@@ -734,8 +734,10 @@ export interface FederatedVerifyOptions extends FederationFetchOptions {
    */
   equivocationProofs?: EquivocationProof[];
   /**
-   * Origins a status list may be fetched from. Filled in with every registry the chain reached;
-   * a verifier that leaves it out will fetch whatever a passport names.
+   * Origins a status list may be fetched from. Filled in with every registry the chain reached,
+   * and used as the fetcher's allow-list: a passport's own URL is fetched only if it points at an
+   * origin this walk actually reached. A caller may seed the set with origins it trusts, and may
+   * not widen it beyond what the chain reaches by leaving it out.
    */
   statusListOrigins?: Set<string>;
 }
@@ -799,6 +801,10 @@ export async function verifyFederatedPassport(
   options: FederatedVerifyOptions,
 ): Promise<FederatedVerifyResult> {
   const now = options.now ?? new Date();
+  // Every origin a status list may be read from, filled by the chain walk below and handed to the
+  // HTTP fetcher. A caller's set is used and extended, never replaced: the chain is the only place
+  // a trusted URL comes from.
+  const listOrigins = options.statusListOrigins ?? new Set<string>();
   const checks: CheckResult[] = [];
   const errors: string[] = [];
   const pass = (id: string, detail: string) => checks.push({ id, status: "pass", detail });
@@ -869,13 +875,11 @@ export async function verifyFederatedPassport(
       chain = located.chain.map((entry) => entry.did);
       // Every registry this walk actually reached is an origin a status list may be read from,
       // and nothing else is: the chain is the only place a trusted URL comes from.
-      if (options.statusListOrigins) {
-        for (const entry of [...located.chain, located.endpoint]) {
-          try {
-            options.statusListOrigins.add(new URL(entry.url).origin);
-          } catch {
-            // A registry URL that is not a URL was already refused by the chain check.
-          }
+      for (const entry of [...located.chain, located.endpoint]) {
+        try {
+          listOrigins.add(new URL(entry.url).origin);
+        } catch {
+          // A registry URL that is not a URL was already refused by the chain check.
         }
       }
       pass(
@@ -1016,6 +1020,11 @@ export async function verifyFederatedPassport(
   checks.push(...evidence.checks);
 
   // The offline verdict, with the home registry's card so its status list signature resolves.
+  //
+  // The fetcher is bounded by the origins the chain walk reached. Before this, `allowOrigins` was
+  // never passed here, so the allow-list was inert on every path except the registry's own: a
+  // passport chose what the verifier fetched, which is a request-forgery primitive aimed at
+  // whatever the verifier can reach (SECURITY-REVIEW-PRIVACY-DOS 2).
   const cards: Record<string, string> = { ...(options.issuerCards ?? {}) };
   if (homeCard) cards[homeCard.did] = homeCard.c1_credential;
   const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}), ...cards } };
@@ -1023,6 +1032,7 @@ export async function verifyFederatedPassport(
     statusLists:
       options.statusLists === undefined
         ? new HttpStatusListFetcher({
+            allowOrigins: listOrigins,
             ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
             ...(options.ca !== undefined ? { ca: options.ca } : {}),
           })
