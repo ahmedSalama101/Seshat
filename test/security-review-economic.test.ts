@@ -444,7 +444,7 @@ test("shipping a genuine issuer card does not make a passport weaker online than
  * that wants the tier should have to supply the authority's card from a source it chose, exactly
  * as it must for a layer.
  */
-test("poc: a self-made authority mints a platinum tier, and the verifier accepts it", async () => {
+test("a self-made authority mints a platinum tier, and the verifier does not accept it", async () => {
   const worker = generateAgentIdentity();
   const authority = generateAgentIdentity();
   const client = generateAgentIdentity();
@@ -471,14 +471,26 @@ test("poc: a self-made authority mints a platinum tier, and the verifier accepts
     now: NOW,
   });
 
-  assert.equal(verdict.valid, true);
-  assert.equal(verdict.tier, "platinum");
-  assert.deepEqual(
-    verdict.checks.map((check) => check.id),
-    ["signature", "subject-binding", "tier", "tier-requirement", "commitment", "validity-window"],
-  );
-  // No check in that list asks who the authority is.
-  assert.equal(verdict.checks.some((check) => /card-source|authority-trusted/.test(check.id)), false);
+  // The credential is genuine and the authority's key is real. Neither says who the authority is,
+  // so the tier requirement fails: `authority-card-source` is the check that asks (SPEC 13.3).
+  assert.equal(verdict.valid, false);
+  assert.equal(verdict.tier, null, "an authority the verifier cannot name leaves no tier to rely on");
+  assert.equal(verdict.authorityLevel, "peer-attested");
+  assert.equal(verdict.checks.find((check) => check.id === "authority-card-source")?.status, "skipped");
+  assert.ok(verdict.errors.some((error) => /peer-attested/.test(error)));
+
+  // The verifier's own copy of the same card makes the same credential usable. The rule is about
+  // where the card came from, not about the credential.
+  const trusted = await verifyTierCredential({
+    credential: issued.credential,
+    ctx: { cards: cardsFromPassports(authorityPassport, workerPassport) },
+    trustedCards: { [authority.did]: cardsFromPassports(authorityPassport)[authority.did] as string },
+    expectedSubject: worker.did,
+    requiredTier: "platinum",
+    now: NOW,
+  });
+  assert.equal(trusted.valid, true, trusted.errors.join("; "));
+  assert.equal(trusted.authorityLevel, "role-attested");
 });
 
 /**
@@ -508,9 +520,12 @@ test("poc: a platinum tier credential that backs no work at all verifies", async
     now: NOW,
   });
 
+  // The authority's card from a source the verifier chose, so the remaining hole is the one this
+  // PoC is about: a tier credential that names no completion at all.
   const verdict = await verifyTierCredential({
     credential: issued.credential,
     ctx: { cards: cardsFromPassports(authorityPassport, workerPassport) },
+    trustedCards: { [authority.did]: cardsFromPassports(authorityPassport)[authority.did] as string },
     expectedSubject: worker.did,
     requiredTier: "gold",
     now: NOW,
@@ -560,6 +575,7 @@ test("poc: one client's tier is minted for a hundred workers and no verifier can
     const verdict = await verifyTierCredential({
       credential: issued.credential,
       ctx: { cards: cardsFromPassports(authorityPassport) },
+      trustedCards: { [authority.did]: cardsFromPassports(authorityPassport)[authority.did] as string },
       expectedSubject: worker.did,
       requiredTier: "platinum",
       now: NOW,
