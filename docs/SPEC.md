@@ -552,9 +552,12 @@ costs, which the next section states.
 | `GET /statuslist` | the registry's status list credential, served as the JWS itself |
 | `GET /trustlist` | the registry's trust list credential: the registries whose registrations it accepts (§18) |
 | `GET /card` | the registry's own C1 credential, which a verifier needs to check the signature on that list |
+| `GET /log` | the registration log: every registration, revocation and deactivation, with the signed tree head that covers it (§18.4) |
+| `GET /log/head` | the signed tree head alone: `tree_size`, `root`, and the JWS over them |
+| `GET /log/entry/<i>` | one entry with the audit path that proves it is in the tree the head covers |
 | `GET /registry`, `GET /registry/<did>` | the records, without the credential material |
 | `POST /register` | register an agent or an issuer: a passport plus a DID document signed by the agent |
-| `POST /verify` | verify a passport online (§15.3) |
+| `POST /verify` | verify a passport online (§15.3), optionally with equivocation evidence (§18.4) |
 | `POST /revoke` | revoke a DID; requires the admin token from the store directory |
 | `POST /deactivate` | take a DID out of circulation for good; requires the admin token (§15.5) |
 | `POST /status/reserve` | assign this DID its bit in the status list, before there is a passport to register |
@@ -609,9 +612,11 @@ binding, and is reported as `subject_bound: false` rather than assumed to match.
 
 ### 15.4 What it does not do
 
-* **No TLS.** Run it behind a proxy. There is a per-client rate limit (§15.4), and it is not
-  a defence against a distributed client. The admin token is a bearer token in a file with
-  mode 0600; it is not a user system, and there is one of them.
+* **No client identity on the transport.** TLS is served when it is configured (§15.6), but
+  there are no client certificates, so a registry cannot tell one verifier from another and
+  authorisation is the admin token rather than a caller. The admin token is a bearer token in a
+  file with mode 0600; it is not a user system, and there is one of them. The per-client rate
+  limit (§15.7) is a guard against a runaway script, not a defence against a distributed one.
 * **No replication.** One process, one JSON file, one list. Federation (§18) lets several
   registries hold different DIDs and lets a verifier walk from one it trusts to the one that
   speaks for a DID; it does not copy records between them, and there is no aggregate view.
@@ -646,14 +651,60 @@ reissuing it with the entry — `oap registry register --status-entry-out` gives
 `oap renew --status` puts it in C1, which the agent signs itself. The quickstart in the README
 walks through it.
 
-### 15.4 Rate limiting
+### 15.6 TLS
 
-`POST` and `GET` are both counted, per source address, in a fixed one-minute window:
-120 requests a minute by default, `--rate-limit <n>` to change it, `--no-rate-limit` to remove
-it. A client over the limit gets `429` with a `retry-after` header and a body naming the limit.
-Two honest limits: the count is per source address, so behind a proxy every client looks like
-the proxy, and a fixed window lets a client spend a full window's budget twice in a row across
-a boundary. It is a guard against a runaway script, not a defence against a distributed one.
+The server speaks HTTPS when it is given a certificate and a key, and the clients it uses to
+reach other registries take a CA:
+
+| Flag | Where | What it does |
+| --- | --- | --- |
+| `--tls-cert <pem> --tls-key <pem>` | `oap registry serve` | serve HTTPS on the same port; every URL the registry prints and publishes becomes `https://…` |
+| `--ca <pem>` | `oap registry serve`, `oap verify`, `oap monitor`, `oap registry trustlist`, `oap registry register`, `oap registry revoke`, `oap registry status-entry` | trust this authority (or bundle) for the registries this process fetches |
+| `--require-https` | `oap registry serve` | refuse a registry endpoint that is not `https://`, naming it |
+
+`--require-https` is the one that matters for federation, because a federated verification
+fetches URLs that other registries named. A registry started with it will not make a plain-http
+request: a trust list naming a plain-http registry fails closed at that entry, with the URL in
+the message, instead of quietly reading a channel anyone on the path can rewrite.
+
+`--ca` is not "skip verification". A certificate that does not chain to an authority the process
+was given, or that does not match the host, is a refusal. `test/tls.test.ts` proves both halves:
+a registry served over HTTPS with a self-signed certificate verifies end to end when the
+certificate is passed as `--ca`, and the same verification fails closed without it. The fixtures
+in `test/fixtures/tls/` are a throwaway self-signed certificate for `127.0.0.1` (SAN
+`IP:127.0.0.1`, valid to 2028) with the `openssl` line that produced them in its README.
+
+What this does not do: no client certificates, so the transport says nothing about who is
+calling; no rotation, no OCSP, no HSTS; and nothing here checks that a registry's host is the
+host its operator meant beyond the certificate chain. Redirects are followed to a bound of five,
+and a redirect that changes scheme is refused rather than followed, because that is the one
+redirect that silently removes the transport.
+
+### 15.7 Rate limiting
+
+`POST` and `GET` are both counted, per client, in a sliding window: at most 120 requests in any
+60 seconds by default (`--rate-limit <n>`, `--no-rate-limit` to remove it). Sliding and not
+fixed: the window is the last 60 seconds from now, so a client cannot spend one budget just
+before a minute boundary and a second just after it, which is the burst a fixed window allows.
+A client over the limit gets `429`, a `retry-after` header, and a body carrying
+`retry_after_seconds` and `limit`.
+
+The client key is the socket's address, unless the request arrived from a proxy this registry was
+told to believe:
+
+| `--trusted-proxy` | Behaviour |
+| --- | --- |
+| not given (the default) | `X-Forwarded-For` is ignored entirely. A client that sets it changes nothing. |
+| addresses or ranges, comma-separated (`10.0.0.0/8`, `::1`) | the header is read only when the socket peer is in the list, and then the client is the rightmost hop that is not itself a trusted proxy |
+
+The default is the part that carries the security: an unconfigured registry cannot be lied to
+about who is calling, because it never reads the header. A list entry that is not an address or a
+range stops the process at start-up with the bad entry in the message, so a typo is a failure to
+start rather than a silent fall back to trusting the header.
+
+The honest limits: the counter is in memory and per process, so a restart forgets it and two
+processes do not share it; and this is a guard against a runaway script, not a defence against a
+distributed client. Both are stated here rather than solved here.
 
 ## 16. Storage and the browser surface
 
@@ -759,10 +810,12 @@ contacts. Walking down, the only registries contacted are the ones a trusted reg
 | `GET /trustlist` | the registry's signed trust list; a new `serial` on every republication, persisted so a restart cannot reset it |
 | `oap registry trustlist --url <u>` | prints a registry's trust list, verified against its own card |
 | `oap verify <passport> --registry <did@url>[,…] [--max-chain-depth N] [--seen-serials <file>]` | federated verification: locate the home through the anchors, then check it |
-| `POST /verify` on a registry | the same, with the registry itself as the anchor: a passport homed elsewhere is acceptable only if the registry's own trust list names that home |
+| `POST /verify` on a registry | the same, with the registry itself as the anchor: a passport homed elsewhere is acceptable only if the registry's own trust list names that home; `equivocation_proofs` in the body are checked against the registries' own cards (§18.4) |
+| `oap monitor --registry <did@url>[,…] [--out <proofs.json>] [--state <file>] [--ca <pem>]` | compares the registries' signed logs, verifies every proof before writing it, and exits 1 when it finds one (§18.4) |
+| `oap verify … --equivocation-proof <file>` | the same federated verification, refusing when a proof naming this DID verifies; it needs `--registry`, because checking a proof means reaching the registries that signed it |
 | `--trust <did@url>[,…]`, `--trust-file <json>` on `oap registry serve` | what the registry publishes in its trust list |
 
-Federated verification reports six checks beyond the offline ones:
+Federated verification reports seven checks beyond the offline ones:
 
 | Check | Rule |
 | --- | --- |
@@ -772,6 +825,7 @@ Federated verification reports six checks beyond the offline ones:
 | `home-resolution` | the DID resolves at that registry, the document it gets there names the same home, and it is not reported deactivated |
 | `home-binding` | the registry holds a record for the DID whose `credentials_hash` is this passport's: not merely *a* passport from that DID |
 | `status-home` | the passport declares a status entry, and that entry names the home registry's own status list |
+| `equivocation` | no proof naming this DID verifies: `skipped` when none was supplied, `pass` when the proof is about another DID, `fail` and a refusal when one proves two homes (§18.4) |
 
 `max_path_length` on a trust-list entry is OpenID Federation's constraint, applied per entry:
 how many levels *below* the listed registry the listing registry stands behind. The default is
@@ -783,31 +837,102 @@ registry, signed inside the list, and a verifier that remembers the last serial 
 lower one. `--seen-serials <file>` keeps that memory across runs of the command line. A repeated
 identical serial is not a rollback: it is the same policy, served twice.
 
-### 18.4 What this does not give you
+### 18.4 Proving equivocation: the log, the monitor, the proof
+
+The single-home rule (§18.1) is a rule that registries and verifiers keep. It does not stop a
+DID's holder from signing two passports that name two different homes and registering each at its
+home, and it does not stop a registry from answering two callers differently. This section is
+what turns that from something a careful observer might notice into a proof anyone can be handed
+and check.
+
+**Every registry keeps a log.** Each registration, revocation and deactivation appends an entry,
+and the registry publishes a signed tree head over the entries:
+
+| Surface | What it is |
+| --- | --- |
+| `GET /log` | the entries, each with its leaf hash, and the head that covers them |
+| `GET /log/head` | `tree_size`, `root`, and a JWS by the registry's own key over `{iss, tree_size, root, iat}` |
+| `GET /log/entry/<i>` | one entry, with the audit path that puts it in the tree the head covers |
+
+The tree is RFC 9162's (§2.1.1): a leaf is `SHA3-256(0x00 ‖ canonical(entry))`, an interior node
+is `SHA3-256(0x01 ‖ left ‖ right)`. The domain separation is load-bearing — a leaf can never be
+read as a node — so a log cannot be made to prove an entry that was never written into it. The
+head carries no expiry, deliberately: it is a statement about what happened at `iat`, and a
+signature over a past statement does not go stale.
+
+**A monitor compares registries.** `oap monitor --registry <did@url>[,…]` reads the card and the
+log of every registry it is given, checks each log against the head that registry signed, and
+finds every DID that appears as a registration in two of them. For each one it builds an
+`OAPEquivocationProof`: two signed heads, the entry under each, and the audit path for each
+entry. It verifies every proof before writing it, so the file contains proofs that check out or
+nothing. `--state <file>` makes the run repeatable: handed the state a previous run wrote, the
+monitor also refuses an entry it saw before that has since changed or disappeared, which is how a
+registry that edits its own history is caught.
+
+**A verifier handed a proof refuses.** Federated verification adds the `equivocation` check:
+
+| What was supplied | Check | Effect |
+| --- | --- | --- |
+| nothing | `skipped`, with a message saying the verifier did not check | no change |
+| a proof that verifies, about another DID | `pass` | no change |
+| a proof that verifies, about this DID | `fail` | the passport is invalid, and the refusal names both registries and both tree sizes |
+| a proof that does not verify | `skipped`, with the reasons | no change: a proof that does not check out is not evidence |
+
+Both heads are checked against the cards of the registries that signed them, and both entries
+against those heads with their audit paths, so a forged proof cannot make a verifier refuse an
+honest passport, and a proof edited to point at a different DID stops verifying. A registry
+checks the evidence itself on `POST /verify` rather than believing its caller, and it checks it
+on both the local and the federated path — a DID this registry hosts can be equivocated
+elsewhere.
+
+**What the log gives, exactly.** A signed head with an inclusion proof proves *what a registry
+said, and when*. The entry cannot be denied later without the signature failing. Two registries'
+heads covering the same DID under different homes is a proof that depends on neither registry's
+cooperation nor anyone's word.
+
+**What the log does not give.** A log proves what a registry said, not that it said everything. A
+registry can leave an entry out of its log, and a head over a log that omits it is perfectly
+valid. It can run two logs and show one to each visitor, or one to a monitor and another to
+everyone else. What catches those is a monitor that sees both, and a monitor sees only what it is
+shown. So the property this section delivers is exact, and it is worth stating in the negative
+too: a DID holder's equivocation is **provable** by anyone who compares the logs, but it is not
+**prevented**, and it is not **noticed by default** — somebody has to run a monitor, against both
+registries, and nothing in this version makes that automatic, pays for it, or gossips its
+findings to other monitors.
+
+There is also no compact consistency proof. The monitor compares the leaf hashes it saw last time
+with the ones it sees now, which means it fetches the whole log; a log too large to fetch cannot
+be monitored this way, and the incremental consistency proofs RFC 9162 defines for exactly that
+case are not implemented.
+
+### 18.5 What this does not give you
 
 * **The trust list is a policy, and every operator sets their own.** Nothing here makes two
   operators agree, and nothing makes a trust list correct or well-chosen. It makes each
   verifier's decision explicit, signed, and checkable after the fact.
 * **A malicious home registry can lie about its own registrations.** It can serve a document, a
   record and a status list that are internally consistent and still false. The chain says who
-  vouches for that registry; it does not make the registry honest. Containment is what the
-  design offers: such a registry can only lie about DIDs homed there, only to verifiers whose
-  anchors name it, and only until it is removed from one trust list.
+  vouches for that registry; it does not make the registry honest. Containment is what the design
+  offers: such a registry can only lie about DIDs homed there, only to verifiers whose anchors
+  name it, and only until it is removed from one trust list. Its log makes it *accountable* — an
+  entry it published cannot be denied — but a consistent lie is still a lie.
 * **A registry's identity rests on its own card.** A registry DID is a `did:pangea` like any
-  other, so its card is self-signed; the chain binds a URL to that DID and TLS binds the host.
-  There is no root above the anchors, because a root is the central authority this design exists
-  to avoid.
-* **A DID's holder can equivocate.** Nothing stops one agent from signing two passports naming
-  two different homes and registering each at its home. Each registry then holds a true record,
-  and only a verifier that compares the two answers can see the fork. KERI makes this provable
-  with one key-event log per identifier; `did:pangea` has no such log, and OAP has no monitors
-  and no gossip. This is the same gap Certificate Transparency closes with public logs, and it
-  is the largest one left.
+  other, so its card is self-signed; the chain binds a URL to that DID and TLS binds the host
+  (§15.6). There is no root above the anchors, because a root is the central authority this
+  design exists to avoid.
+* **Equivocation is provable, and only when somebody looks.** A DID's holder can still sign two
+  passports naming two homes and register each at its home; a registry can still run two logs.
+  Both are caught by a monitor that compares logs (§18.4), and the proof it produces refuses the
+  passport at any verifier given it. Neither is prevented: a registry that accepts the second
+  registration is not stopped, a verifier that is handed no proof does not look, and there is no
+  gossip between monitors, so two monitors can be shown two different logs. This is the largest
+  gap left, and it is now a gap in *detection coverage* rather than in *evidence*.
 * **Nothing is cached, gossiped or aggregated.** A verifier reads the home registry live, every
-  time. An outage is a refusal, not a stale answer, and there is no way for one registry to
-  learn what another holds.
-* **No TLS, no rate limit between registries.** A federated verification makes a handful of
-  plain HTTP requests; on the open internet they need TLS and, in practice, a cache with a
-  freshness policy this version does not have.
+  time. An outage is a refusal, not a stale answer, and there is no way for one registry to learn
+  what another holds.
+* **Transport and rate limits are per process.** TLS is served and can be required (§15.6), and
+  every registry rate-limits its own clients (§15.7); there is no rate limit across a federation,
+  no caching layer in front of a registry, and no freshness policy for a cached registry answer,
+  because there is no cache.
 * **TRQP is not implemented.** §18.2 says why the statements here would be the natural thing to
   serve over it, and nothing in this version does.

@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { canonicalize } from "./canonical.js";
 import { isDidPangea, keyIdFor, publicJwkFromMultibase } from "./didpangea.js";
 import { signingKey } from "./keys.js";
+import { httpRequest, type HttpTransport } from "./http.js";
 import { PassportError } from "./issue.js";
 import type { AgentKeyPair, C1CoreIdentity, IsoDateTime } from "./types.js";
 
@@ -334,11 +335,9 @@ export function didDocumentUrl(baseUrl: string, did: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/did/${DID_METHOD}/${id}`;
 }
 
-export interface HttpDidSourceOptions {
+export interface HttpDidSourceOptions extends HttpTransport {
   /** Milliseconds before a fetch is abandoned. Default 5000. */
   timeoutMs?: number;
-  /** Injected for tests. Defaults to the global fetch. */
-  fetchImpl?: typeof fetch;
 }
 
 /**
@@ -349,16 +348,14 @@ export interface HttpDidSourceOptions {
  */
 export class HttpDidSource implements DidSource {
   readonly name: string;
-  private readonly timeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
+  private readonly options: HttpDidSourceOptions;
 
   constructor(
     private readonly baseUrl: string,
     options: HttpDidSourceOptions = {},
   ) {
     this.name = `https:${baseUrl}`;
-    this.timeoutMs = options.timeoutMs ?? 5000;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.options = options;
   }
 
   async get(did: string): Promise<unknown | null> {
@@ -375,26 +372,26 @@ export class HttpDidSource implements DidSource {
    */
   async getResolution(did: string): Promise<{ document: unknown; metadata: DidDocumentMetadata } | null> {
     const url = didDocumentUrl(this.baseUrl, did);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    try {
-      const response = await this.fetchImpl(url, {
-        headers: { accept: "application/did-resolution+json, application/did+json, application/json" },
-        signal: controller.signal,
-      });
-      if (response.status === 404) return null;
-      if (!response.ok) {
-        throw new PassportError(`http source returned ${response.status} for ${did}`);
-      }
-      const body = (await response.json()) as unknown;
-      if (body !== null && typeof body === "object" && "didDocument" in (body as Record<string, unknown>)) {
-        const result = body as { didDocument: unknown; didDocumentMetadata?: DidDocumentMetadata };
-        return { document: result.didDocument, metadata: result.didDocumentMetadata ?? {} };
-      }
-      return { document: body, metadata: {} };
-    } finally {
-      clearTimeout(timer);
+    const response = await httpRequest(url, {
+      accept: "application/did-resolution+json, application/did+json, application/json",
+      ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
+      ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
+    });
+    if (response.status === 404) return null;
+    if (response.status < 200 || response.status >= 300) {
+      throw new PassportError(`http source returned ${response.status} for ${did}`);
     }
+    let body: unknown;
+    try {
+      body = JSON.parse(response.body) as unknown;
+    } catch {
+      throw new PassportError(`http source returned something that is not JSON for ${did}`);
+    }
+    if (body !== null && typeof body === "object" && "didDocument" in (body as Record<string, unknown>)) {
+      const result = body as { didDocument: unknown; didDocumentMetadata?: DidDocumentMetadata };
+      return { document: result.didDocument, metadata: result.didDocumentMetadata ?? {} };
+    }
+    return { document: body, metadata: {} };
   }
 }
 

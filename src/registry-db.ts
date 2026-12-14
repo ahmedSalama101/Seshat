@@ -26,6 +26,7 @@ import {
   type RegistryKind,
   type RegistryRecord,
 } from "./registry.js";
+import type { LogEntry } from "./log.js";
 import type { AgentIdentity, IssuerRole } from "./types.js";
 import type { DidDocument } from "./didresolver.js";
 
@@ -72,6 +73,10 @@ CREATE TABLE IF NOT EXISTS records (
 CREATE TABLE IF NOT EXISTS reservations (
   did               TEXT PRIMARY KEY,
   status_list_index INTEGER NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS log_entries (
+  seq   INTEGER PRIMARY KEY AUTOINCREMENT,
+  entry TEXT NOT NULL
 );
 `;
 
@@ -202,6 +207,15 @@ export class SqliteRegistryStore implements RegistryBackend {
     return next;
   }
 
+  logEntries(): LogEntry[] {
+    const rows = this.db.prepare("SELECT entry FROM log_entries ORDER BY seq").all() as unknown as { entry: string }[];
+    return rows.map((row) => JSON.parse(row.entry) as LogEntry);
+  }
+
+  private appendLog(entry: LogEntry): void {
+    this.db.prepare("INSERT INTO log_entries(entry) VALUES(?)").run(JSON.stringify(entry));
+  }
+
   register(input: {
     did: string;
     kind: RegistryKind;
@@ -254,7 +268,19 @@ export class SqliteRegistryStore implements RegistryBackend {
         input.credentialsHash,
         this.registryDid,
       );
-    return this.get(input.did) as RegistryRecord;
+    const record = this.get(input.did) as RegistryRecord;
+    this.appendLog({
+      type: "registration",
+      registry: this.registryDid,
+      did: record.did,
+      at: record.registered_at,
+      kind: record.kind,
+      home_registry: record.home_registry,
+      passport_hash: record.passport_hash,
+      credentials_hash: record.credentials_hash,
+      status_list_index: record.status_list_index,
+    });
+    return record;
   }
 
   revoke(did: string, reason: string, now: Date = new Date()): RegistryRecord {
@@ -263,6 +289,7 @@ export class SqliteRegistryStore implements RegistryBackend {
     this.db
       .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ? WHERE did = ?")
       .run(now.toISOString(), reason, did);
+    this.appendLog({ type: "revocation", registry: this.registryDid, did, at: now.toISOString(), reason });
     return this.get(did) as RegistryRecord;
   }
 
@@ -297,6 +324,7 @@ export class SqliteRegistryStore implements RegistryBackend {
       this.db
         .prepare("UPDATE records SET deactivated = 1, deactivated_at = ?, deactivated_reason = ? WHERE did = ?")
         .run(now.toISOString(), reason, did);
+      this.appendLog({ type: "deactivation", registry: this.registryDid, did, at: now.toISOString(), reason });
     }
     return this.get(did) as RegistryRecord;
   }

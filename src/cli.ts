@@ -24,8 +24,10 @@ import { dirname, join, resolve } from "node:path";
 import {
   addRevocation,
   assemblePassport,
+  monitorRegistries,
   parseRegistryEndpoints,
   registryEndpoint,
+  verifyEquivocationProof,
   verifyFederatedPassport,
   verifyRegistryCard,
   verifyTrustListCredential,
@@ -59,6 +61,7 @@ import {
   formatIssues,
   formatVerifyReport,
   generateAgentIdentity,
+  httpRequest,
   identityFromFile,
   issueLayerCredential,
   keyFileFromIdentity,
@@ -82,6 +85,7 @@ import {
   type LayerPayload,
   type PassportEnvelope,
   type CompletionOutcome,
+  type EquivocationProof,
   type FederatedVerifyResult,
   type RegistryEndpoint,
   type IssuerRole as IssuerRoleType,
@@ -112,6 +116,10 @@ const USAGE = `oap — Open Agent Passport v0.3
               [--registry <did@url>[,<did@url>...]] [--max-chain-depth <n>]
               [--seen-serials <file>]              verify against the DID's home registry,
                                                    reached through the registries you trust
+              [--equivocation-proof <file>]        refuse if a monitor proved this DID has
+                                                   two homes
+              [--ca <pem>]                         trust this certificate authority for the
+                                                   registries' TLS
               [--require-fresh-live] [--verbose] [--json]
   oap inspect <passport>                           print the claims, unverified
   oap revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
@@ -139,16 +147,25 @@ const USAGE = `oap — Open Agent Passport v0.3
                                                    vouch for a client's tier without naming it
   oap tier verify --credential <f> --authority <passport> [--worker <passport>]
                  [--tier gold]                     check a tier credential, offline
-  oap registry serve --dir <dir> [--port 8080] [--db sqlite]
+  oap registry serve --dir <dir> [--port 8080] [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
               [--rate-limit <requests-per-minute> | --no-rate-limit]
+              [--trusted-proxy <ip[,ip|range]>]    whose X-Forwarded-For is believed; empty
+                                                   means the header is ignored
+              [--ca <pem>]                         trust this CA for the other registries' TLS
+              [--require-https]                    refuse a plain-http registry endpoint
               [--trust <did@url>[,<did@url>...]]   the registries this one accepts, published
                                                    as its signed trust list at /trustlist
               [--max-trust-chain-depth <n>]        how far it follows trust lists when it
                                                    verifies a passport homed elsewhere
                                                    run the registry, with the browser surface
                                                    at /ui
-  oap registry trustlist --url <u> [--json]        print a registry's trust list, verified
+  oap monitor --registry <did@url>[,<did@url>]    compare the registries' signed logs and
+              [--out <proofs.json>] [--state <f>]  write an equivocation proof for any DID
+              [--ca <pem>] [--json]                two of them both claim
+  oap registry trustlist --url <u> [--ca <pem>] [--json]
+                                                   print a registry's trust list, verified
                                                    against the registry's own card
+  (every oap registry command and oap verify accept --ca <pem> for a private TLS authority)
   oap registry status-entry --url <u> (--did <did> | --keys <key file>) [--out <f>]
                                                    reserve this DID's bit, and print the status
                                                    entry a passport must declare
@@ -517,6 +534,11 @@ async function cmdVerify(args: Args): Promise<number> {
   const maxAgeFlag = flagString(args, "max-status-list-age");
   const passport = readPassport(path);
   const registryFlag = flagString(args, "registry");
+  if (!registryFlag && flagString(args, "equivocation-proof")) {
+    throw new Error(
+      "--equivocation-proof needs --registry: a proof is checked against the registries' own cards, which means reaching them",
+    );
+  }
   if (registryFlag) return await verifyFederated(args, passport, registryFlag, maxAgeFlag);
   if (statusUrl) {
     // A list is signed by whoever maintains it, so a verifier that fetches one over HTTP
@@ -583,9 +605,19 @@ async function verifyFederated(
     }
   }
 
+  const proofPath = flagString(args, "equivocation-proof");
+  const proofs: EquivocationProof[] = [];
+  if (proofPath) {
+    const raw = readJson(proofPath) as unknown;
+    const list = Array.isArray(raw) ? raw : [raw];
+    for (const item of list) proofs.push(item as EquivocationProof);
+  }
+
   const result: FederatedVerifyResult = await verifyFederatedPassport(passport, {
     anchors,
     seenSerials,
+    ...(proofs.length > 0 ? { equivocationProofs: proofs } : {}),
+    ...caFromFlags(args),
     ...(depthFlag !== null ? { maxChainDepth: Number(depthFlag) } : {}),
     ...(maxAgeFlag ? { maxStatusListAgeSeconds: parseSeconds(maxAgeFlag, "max-status-list-age") } : {}),
   });
@@ -611,6 +643,79 @@ async function verifyFederated(
     }
   }
   return result.valid ? 0 : 1;
+}
+
+/**
+ * Compare the signed logs of several registries and write a proof for any DID more than one of
+ * them claims.
+ *
+ * `--state` is what makes the run repeatable: pass back the state this wrote last time and the
+ * monitor also checks that no registry has dropped or rewritten an entry it had already
+ * published. Without it, a single run still catches two registries claiming one DID.
+ */
+async function cmdMonitor(args: Args): Promise<number> {
+  const spec = requireFlag(args, "registry");
+  const registries = parseRegistryEndpoints([spec]);
+  if (registries.length < 2) {
+    throw new Error("monitor needs at least two registries: one registry's log cannot disagree with itself");
+  }
+  const statePath = flagString(args, "state");
+  let previous: Map<string, { treeSize: number; root: string; leafHashes: string[] }> | undefined;
+  if (statePath && existsSync(statePath)) {
+    const raw = readJson(statePath) as Record<string, { treeSize?: number; root?: string; leafHashes?: string[] }>;
+    previous = new Map(
+      Object.entries(raw).map(([did, value]) => [
+        did,
+        { treeSize: value.treeSize ?? 0, root: value.root ?? "", leafHashes: value.leafHashes ?? [] },
+      ]),
+    );
+  }
+
+  const result = await monitorRegistries({
+    registries,
+    ...(previous ? { previous } : {}),
+    ...caFromFlags(args),
+  });
+
+  // Verify what we are about to hand out, so a proof this tool writes is a proof that checks.
+  const verified: EquivocationProof[] = [];
+  for (const finding of result.findings) {
+    const verdict = await verifyEquivocationProof(finding, caFromFlags(args));
+    if (verdict.valid) verified.push(finding);
+    else process.stderr.write(`a finding for ${finding.did} did not verify: ${verdict.errors.join("; ")}\n`);
+  }
+
+  const out = flagString(args, "out");
+  if (out) writeOut(out, JSON.stringify(verified, null, 2));
+  if (statePath) {
+    writeOut(
+      statePath,
+      JSON.stringify(Object.fromEntries([...result.state.entries()].sort()), null, 2),
+    );
+  }
+
+  if (flagBool(args, "json")) {
+    process.stdout.write(
+      `${JSON.stringify({ checked: result.checked, findings: verified, errors: result.errors }, null, 2)}\n`,
+    );
+  } else {
+    for (const registry of result.checked) {
+      process.stdout.write(
+        `LOG  ${registry.did}\n     ${registry.treeSize} entries, root ${registry.root.slice(0, 16)}…, head issued ${registry.issuedAt ?? "?"}\n`,
+      );
+    }
+    for (const error of result.errors) process.stdout.write(`ERROR  ${error}\n`);
+    if (verified.length === 0) {
+      process.stdout.write("NO FINDINGS: no DID is claimed by more than one of these registries\n");
+    }
+    for (const proof of verified) {
+      process.stdout.write(
+        `EQUIVOCATION  ${proof.did} is logged as homed at ${proof.claims[0].registry} and at ${proof.claims[1].registry}\n`,
+      );
+    }
+    if (out) process.stdout.write(`wrote ${out} (${verified.length} proof(s))\n`);
+  }
+  return result.errors.length > 0 || verified.length > 0 ? 1 : 0;
 }
 
 async function cmdInspect(args: Args): Promise<number> {
@@ -652,6 +757,12 @@ function loadRevocationList(path: string): RevocationList {
   } catch (error) {
     throw new Error(`revocation list ${path} is unusable: ${error instanceof Error ? error.message : "?"}`);
   }
+}
+
+/** `--ca <pem>`: the certificate authority to trust for a registry whose TLS is private. */
+function caFromFlags(args: Args): { ca?: string } {
+  const path = flagString(args, "ca");
+  return path ? { ca: readFileSync(path, "utf8") } : {};
 }
 
 function readText(path: string): string {
@@ -818,15 +929,24 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   const useSqlite = flagString(args, "db") === "sqlite";
   const rateFlag = flagString(args, "rate-limit");
   const noRateLimit = flagBool(args, "no-rate-limit");
-  let rateLimit: { windowMs: number; max: number } | false | undefined;
+  // Only a proxy in this list has its X-Forwarded-For believed; without it the header is a
+  // client's own claim and is ignored, so a client cannot dodge the limit by inventing one.
+  const trustedProxyFlag = flagString(args, "trusted-proxy");
+  const trustedProxies = trustedProxyFlag
+    ? trustedProxyFlag
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== "")
+    : [];
+  let rateLimit: { windowMs: number; max: number; trustedProxies?: string[] } | false | undefined;
   if (noRateLimit) {
     rateLimit = false;
-  } else if (rateFlag) {
-    const max = Number(rateFlag);
+  } else if (rateFlag || trustedProxies.length > 0) {
+    const max = rateFlag ? Number(rateFlag) : 120;
     if (!Number.isInteger(max) || max <= 0) {
       throw new Error(`--rate-limit must be a positive number of requests per minute, got ${rateFlag}`);
     }
-    rateLimit = { windowMs: 60_000, max };
+    rateLimit = { windowMs: 60_000, max, ...(trustedProxies.length > 0 ? { trustedProxies } : {}) };
   }
   const trustFlag = flagString(args, "trust");
   const trustFile = flagString(args, "trust-file");
@@ -848,6 +968,18 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     throw new Error(`--max-trust-chain-depth must be a non-negative integer, got ${depthFlag}`);
   }
   const trustValidityFlag = flagString(args, "trust-list-validity");
+  const tlsCert = flagString(args, "tls-cert");
+  const tlsKey = flagString(args, "tls-key");
+  if ((tlsCert === null) !== (tlsKey === null)) {
+    throw new Error("--tls-cert and --tls-key go together: HTTPS needs both halves");
+  }
+  // Read the PEM files whole: `readText` trims, and a certificate is not a line of prose.
+  const caFlag = flagString(args, "ca");
+  const requireHttps = flagBool(args, "require-https");
+  const tls =
+    tlsCert && tlsKey
+      ? { cert: readFileSync(tlsCert, "utf8"), key: readFileSync(tlsKey, "utf8") }
+      : undefined;
   const registry = await startRegistryServer({
     dir,
     ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
@@ -856,21 +988,29 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     ...(trust.length > 0 ? { trust } : {}),
     ...(depthFlag !== null ? { maxTrustChainDepth: Number(depthFlag) } : {}),
     ...(trustValidityFlag ? { trustListValiditySeconds: parseSeconds(trustValidityFlag, "trust-list-validity") } : {}),
+    ...(tls ? { tls } : {}),
+    ...(caFlag ? { ca: readFileSync(caFlag, "utf8") } : {}),
+    ...(requireHttps ? { requireHttps: true } : {}),
   });
-  process.stdout.write(`registry listening on ${registry.url}\n`);
+  process.stdout.write(`registry listening on ${registry.url}${tls ? " (HTTPS)" : ""}\n`);
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
   process.stdout.write(`status list      ${registry.listId}\n`);
   process.stdout.write(`store            ${dir} (${useSqlite ? "sqlite" : "json file"})\n`);
   process.stdout.write(
-    `rate limit       ${rateLimit === false ? "off" : `${(rateLimit ?? { max: 120 }).max} requests/minute per client`}\n`,
+    `rate limit       ${rateLimit === false ? "off" : `${(rateLimit ?? { max: 120 }).max} requests/minute per client, sliding window`}\n`,
   );
+  if (rateLimit !== false && trustedProxies.length > 0) {
+    process.stdout.write(`trusted proxies  ${trustedProxies.join(", ")} (only these may set X-Forwarded-For)\n`);
+  }
   process.stdout.write(`trust list       ${registry.trustListId} (${trust.length} registr${trust.length === 1 ? "y" : "ies"} accepted)\n`);
   for (const entry of trust) {
     process.stdout.write(
       `                 ${entry.did} at ${entry.url}${entry.max_path_length !== undefined ? `, may vouch for ${entry.max_path_length} more level(s)` : ""}\n`,
     );
   }
-  process.stdout.write("routes: GET /health /did/pangea/<id> /statuslist /trustlist /card /registry /registry/<did> /ui\n");
+  process.stdout.write(
+    "routes: GET /health /did/pangea/<id> /statuslist /trustlist /card /registry /registry/<did> /log /log/head /log/entry/<i> /ui\n",
+  );
   process.stdout.write("        POST /register /verify /revoke /deactivate (the last two need the admin token)\n");
   await new Promise<void>((resolve) => {
     const stop = () => resolve();
@@ -889,7 +1029,7 @@ async function cmdRegistryRegister(args: Args): Promise<number> {
   const passport = readPassport(passportPath);
   const document = await didDocumentForRegistration(passport, identity);
   const role = flagString(args, "role");
-  const result = await new RegistryClient(url).register({
+  const result = await new RegistryClient(url, caFromFlags(args)).register({
     passport,
     didDocument: document,
     kind: flagString(args, "kind") === "issuer" ? "issuer" : "agent",
@@ -912,7 +1052,7 @@ async function cmdRegistryStatusEntry(args: Args): Promise<number> {
   const keysPath = flagString(args, "keys");
   const did = flagString(args, "did") ?? (keysPath ? loadIdentity(keysPath).did : null);
   if (!did) throw new Error("status-entry needs --did <did> or --keys <key file>");
-  const result = await new RegistryClient(url).reserve(did);
+  const result = await new RegistryClient(url, caFromFlags(args)).reserve(did);
   const body = result.body as {
     registry_did?: string;
     status_list_index?: number;
@@ -944,18 +1084,21 @@ async function cmdRegistryStatusEntry(args: Args): Promise<number> {
 
 async function cmdRegistryTrustlist(args: Args): Promise<number> {
   const url = requireFlag(args, "url");
-  const client = new RegistryClient(url);
+  const client = new RegistryClient(url, caFromFlags(args));
   const credential = await client.trustList();
   if (credential === null) {
     process.stderr.write(`${url}/trustlist holds no list\n`);
     return 1;
   }
-  const cardResponse = await fetch(`${url.replace(/\/+$/, "")}/card`);
-  if (!cardResponse.ok) {
+  const cardResponse = await httpRequest(`${url.replace(/\/+$/, "")}/card`, {
+    accept: "application/json",
+    ...caFromFlags(args),
+  });
+  if (cardResponse.status !== 200) {
     process.stderr.write(`${url}/card returned ${cardResponse.status}: the registry's card is needed to check the list\n`);
     return 1;
   }
-  const card = (await cardResponse.json()) as { did?: string; c1_credential?: string };
+  const card = JSON.parse(cardResponse.body) as { did?: string; c1_credential?: string };
   if (typeof card.c1_credential !== "string") {
     process.stderr.write(`${url}/card did not return a C1 credential\n`);
     return 1;
@@ -995,7 +1138,7 @@ async function cmdRegistryDeactivate(args: Args): Promise<number> {
   const dir = requireFlag(args, "dir");
   const did = requireFlag(args, "did");
   const token = readText(join(dir, "admin.token"));
-  const result = await new RegistryClient(url).deactivate(did, token, flagString(args, "reason") ?? undefined);
+  const result = await new RegistryClient(url, caFromFlags(args)).deactivate(did, token, flagString(args, "reason") ?? undefined);
   process.stdout.write(`${JSON.stringify(result.body, null, 2)}\n`);
   return result.status === 200 ? 0 : 1;
 }
@@ -1005,7 +1148,7 @@ async function cmdRegistryRevoke(args: Args): Promise<number> {
   const dir = requireFlag(args, "dir");
   const did = requireFlag(args, "did");
   const token = readText(join(dir, "admin.token"));
-  const result = await new RegistryClient(url).revoke(did, token, flagString(args, "reason") ?? undefined);
+  const result = await new RegistryClient(url, caFromFlags(args)).revoke(did, token, flagString(args, "reason") ?? undefined);
   process.stdout.write(`${JSON.stringify(result.body, null, 2)}\n`);
   return result.status === 200 ? 0 : 1;
 }
@@ -1013,7 +1156,7 @@ async function cmdRegistryRevoke(args: Args): Promise<number> {
 async function cmdRegistryVerify(args: Args): Promise<number> {
   const url = requireFlag(args, "url");
   const passportPath = requireFlag(args, "passport");
-  const body = (await new RegistryClient(url).verify(readPassport(passportPath))) as {
+  const body = (await new RegistryClient(url, caFromFlags(args)).verify(readPassport(passportPath))) as {
     valid: boolean;
     offline: { headline: string; status: string; errors: string[] };
     registry: {
@@ -1330,6 +1473,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdVerify(args);
     case "inspect":
       return await cmdInspect(args);
+    case "monitor":
+      return await cmdMonitor(args);
     case "revoke":
       return await cmdRevoke(args);
     case "demo":

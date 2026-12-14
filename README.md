@@ -42,9 +42,17 @@ registry listening on http://127.0.0.1:8080
 registry did     did:pangea:61918a9fc759…
 status list      http://127.0.0.1:8080/statuslist
 store            registry-data (json file)
-rate limit       120 requests/minute per client
+rate limit       120 requests/minute per client, sliding window
 trust list       http://127.0.0.1:8080/trustlist (0 registries accepted)
+routes: GET /health /did/pangea/<id> /statuslist /trustlist /card /registry /registry/<did>
+        /log /log/head /log/entry/<i> /ui
+        POST /register /verify /revoke /deactivate (the last two need the admin token)
 ```
+
+Add `--tls-cert cert.pem --tls-key key.pem` and it serves HTTPS instead, printing `https://`
+URLs; `--require-https` makes it refuse any registry endpoint that is not `https://`;
+`--trusted-proxy 10.0.0.0/8` is how you tell it to believe `X-Forwarded-For` (it ignores the
+header otherwise); `--rate-limit 60` changes the per-client budget.
 
 **2. An agent, its bit, and its passport.** Identifiers are shortened to `…` below; the tool
 prints them in full.
@@ -280,6 +288,46 @@ so a registry that vouches for one subordinate is not thereby used as a bridge t
 subordinate vouches for. `--seen-serials <file>` remembers the trust-list serials a verifier has
 seen, so a registry that rolls its own trust list back is caught on the next run.
 
+## When two registries claim the same DID
+
+One home per DID is a rule; this is what happens when someone breaks it. The same agent signs a
+second passport naming A as its home and registers it at A, having already registered a passport
+naming B at B. Each registry now holds a true record, and each has written it into its own log.
+A monitor that reads both logs proves the fork:
+
+```bash
+$ node dist/src/cli.js monitor \
+      --registry did:pangea:ff4239…@http://127.0.0.1:8182,did:pangea:495767…@http://127.0.0.1:8181 \
+      --out proofs.json --state monitor-state.json
+LOG  did:pangea:ff4239486db0836e…   1 entries, root adee7c90cfcc03a1…, head issued 2026-12-14T16:39:02.000Z
+LOG  did:pangea:4957673f252cf1caf…   1 entries, root e4cda437a777a01c…, head issued 2026-12-14T16:39:02.000Z
+EQUIVOCATION  did:pangea:a2000ef01d44254b… is logged as homed at did:pangea:ff4239486db0836e… and at did:pangea:4957673f252cf1caf…
+wrote proofs.json (1 proof(s))
+```
+
+The proof is two signed tree heads, the entry under each, and the Merkle path for each entry, so
+it checks out on its own terms — against the registries' own cards, not against the word of
+whoever handed it over. A verifier given it refuses, and a verifier not given it says so:
+
+```bash
+$ node dist/src/cli.js verify agent/passport.json --registry did:pangea:ff4239…@http://127.0.0.1:8182 \
+      --equivocation-proof proofs.json
+VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+FEDERATION  refused
+FAIL  equivocation  did:pangea:a2000ef0… is registered as homed at more than one registry
+      (did:pangea:ff423948… and did:pangea:495767…), and both registrations are signed into
+      their logs: this DID has two homes, so neither answer can be relied on
+$ echo $?
+1
+```
+
+Without `--equivocation-proof` the same run passes with `SKIP equivocation` and a line saying the
+verifier did not check whether another registry claims the DID. That is the honest shape of it: a
+log proves what a registry said and when, not that it said everything, so equivocation is
+provable by anyone who compares the logs and is not prevented, and not noticed by default. Pass
+`--state <file>` back to the monitor on the next run and it also catches a registry that rewrote
+an entry it had already published.
+
 ## What works today
 
 1. `did:pangea:<sha3-256(entropy)>`: fixed for the agent's life, with separate
@@ -312,14 +360,21 @@ seen, so a registry that rolls its own trust list back is caught on the next run
    A passport homed at a registry no list names is refused, with the registry and the reason in
    the answer. `docs/SPEC.md` §18 says what it does not give, and §18.2 says why this model beat
    six alternatives.
+13. A registration log per registry, with a signed tree head over it, and a monitor that compares
+   two registries' logs and writes a proof when they both claim the same DID. A verifier handed
+   that proof refuses the passport. What it does not do: detect a log that omits an entry, or
+   notice anything without somebody running a monitor (§18.4).
+14. TLS between registries when it is configured, with `--ca` on the client side and
+   `--require-https` to refuse a plain-http registry by name, and a per-client rate limit on a
+   sliding window that reads `X-Forwarded-For` only from a proxy you named (§15.6, §15.7).
 
 ## Three commands
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 144 tests: library, resolver, status lists, freshness, deactivation,
-                   # binding, rate limiting, federation,
-                   # disclosure, registry, UI and CLI
+npm test           # 160 tests: library, resolver, status lists, freshness, deactivation,
+                   # binding, sliding-window rate limiting, TLS, the log and equivocation
+                   # proofs, federation, disclosure, registry, UI and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
 npm run demo:work  # the work loop: agreement, attestation, passport update
 ```
@@ -448,6 +503,14 @@ DID; leave it off and the passport is a single-registry passport, verifiable off
 by federated verification. `registry serve --trust <did>@<url>` is what a registry publishes as
 its trust list, and `registry trustlist --url <u>` reads one back and checks its signature.
 
+`monitor --registry <did>@<url>,<did>@<url>` compares the registries' logs and writes an
+equivocation proof for any DID two of them both claim; `verify --equivocation-proof <file>`
+refuses a passport that proof names. `--ca <pem>` (on `verify`, `monitor` and every `registry`
+command) trusts a private certificate authority for the registries' TLS, and `registry serve
+--tls-cert/--tls-key` serves HTTPS. `registry serve --require-https` refuses a plain-http
+registry endpoint by name, and `--trusted-proxy <ip|range>` is the only way `X-Forwarded-For` is
+believed for the rate limit.
+
 `verify` exits `0` when valid, `2` when valid but revocation was not checked, and `1` when
 invalid. `--json` prints the whole verdict for machines, `--verbose` every per-layer check.
 `--status-list-url <registry>` fetches the status list named in the credential and the
@@ -500,15 +563,18 @@ Every item below is a deliberate omission, not an oversight. `docs/SPEC.md` §10
 with what it would take.
 
 * **The registry is single-node and open.** It runs, and it makes issuer cards and revocation
-  reachable, but it has no TLS and registration is open by design: "registered" means "known
-  here", not "vetted". An issuer's identity still rests on its own card unless a verifier
-  decides to trust this particular registry.
+  reachable, but registration is open by design: "registered" means "known here", not "vetted".
+  An issuer's identity still rests on its own card unless a verifier decides to trust this
+  particular registry. TLS is served when you give it a certificate and required when you ask
+  for that, but there are no client certificates, so the transport says nothing about who is
+  calling.
 * **Federation is a chain of signed statements, and nothing more.** One home per DID, a signed
   trust list per registry, and a verifier that walks from its own anchors. What it does not give:
   the trust list is each operator's policy and nothing makes two operators agree; a malicious
   home registry can still lie about its own registrations; a registry's identity rests on its own
-  card; and a DID's holder can sign two passports naming two homes, which only a monitor
-  comparing answers could see. `docs/SPEC.md` §18.4 lists all of it.
+  card; and a DID's holder can still sign two passports naming two homes, which is now provable
+  from the registries' own logs but only when somebody runs a monitor against both. `docs/SPEC.md`
+  §18.5 lists all of it.
 * **Revocation is checked, and freshness is the verifier's to demand, but nothing pushes.**
   A credential can carry a status list entry, the verifier fetches the signed list at
   verification time, fails closed when it cannot, and can refuse a list older than a maximum
@@ -574,6 +640,9 @@ src/statuslist.ts  revocation status lists, fail-closed checks, file and HTTPS f
 src/disclosure.ts  tier credentials: a client commitment an authority signs
 src/federation.ts  one home per DID, signed trust lists, trust chains, federated verification
 src/registry.ts    the registry service: store, routes, online verification, client, HTML
+src/registry-card.ts  a registry's own C1 credential, and the check on it
+src/http.ts        one HTTP client for every fetch: CA, timeout, bounded same-scheme redirects
+src/log.ts         the registration log: Merkle tree, signed tree heads, monitors, proofs
 src/registry-db.ts the same registry on SQLite (node:sqlite), behind the same interface
 src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo | work | did
                    | statuslist | tier | registry
@@ -581,8 +650,9 @@ src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
 quickstart/passport.draft.json  the three-line draft the quickstart uses
-test/              144 tests, including deactivation, freshness, binding, rate limiting and
-                   two-registry federation
+test/              160 tests, including deactivation, freshness, binding, sliding-window rate
+                   limiting, TLS with self-signed certificates, the registration log and
+                   equivocation proofs, and two-registry federation
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```

@@ -66,11 +66,16 @@ import { CompactSign, compactVerify } from "jose";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { HttpDidSource, PangeaResolver, type DidResolutionResult } from "./didresolver.js";
 import { findKey } from "./identity.js";
+import { httpRequest } from "./http.js";
+import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
+import { checkEquivocationEvidence, type EquivocationProof } from "./log.js";
 import { credentialsHash, decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
 import { HttpStatusListFetcher, type StatusListFetcher } from "./statuslist.js";
 import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
 import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStatus, type PassportEnvelope } from "./types.js";
+
+export { verifyRegistryCard, type RegistryCard };
 
 export const TRUST_LIST_TYPE = "OAPRegistryTrustListCredential";
 export const TRUST_LIST_SUBJECT_TYPE = "OAPRegistryTrustList";
@@ -257,63 +262,6 @@ export function decodeTrustListCredential(credential: string): TrustListPayload 
   return payload as TrustListPayload;
 }
 
-export interface RegistryCard {
-  did: string;
-  /** The registry's own C1 credential, which is what its list signatures are checked against. */
-  c1_credential: string;
-  payload: C1CoreIdentity;
-}
-
-/**
- * Verify a registry's card on its own terms: it is a C1 credential a DID issued to itself, and
- * its signature checks out against a key in its own archive.
- *
- * That is all a `did:pangea` card can prove — that the holder of the key listed in it produced
- * it. Binding the DID to a host is the chain's job, not the card's.
- */
-export async function verifyRegistryCard(
-  credential: string,
-  expectedDid?: string,
-): Promise<{ valid: boolean; errors: string[]; card: RegistryCard | null }> {
-  const errors: string[] = [];
-  let payload: ReturnType<typeof decodeLayerCredential>;
-  let header: Record<string, unknown>;
-  try {
-    payload = decodeLayerCredential(credential);
-    header = decodeCredentialHeader(credential);
-  } catch (error) {
-    return { valid: false, errors: [error instanceof Error ? error.message : "unreadable card"], card: null };
-  }
-  if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
-    errors.push("a registry card must be a compact JWS with alg=EdDSA and a kid");
-  }
-  if (payload.oap?.layer !== "C1_core_identity") errors.push("a registry card must be a C1_core_identity credential");
-  if (payload.iss !== payload.sub) errors.push("a registry card must be issued by the DID it describes");
-  if (!isDidPangea(payload.iss)) errors.push("a registry card must name a did:pangea identifier");
-  if (expectedDid !== undefined && payload.iss !== expectedDid) {
-    errors.push(`this card is for ${payload.iss}, not ${expectedDid}`);
-  }
-
-  const c1 = payload.layer as C1CoreIdentity;
-  if (errors.length === 0 && typeof header.kid === "string") {
-    try {
-      const { did, fragment } = parseKeyId(header.kid);
-      if (did !== payload.iss) errors.push(`kid names ${did} but the card is issued by ${payload.iss}`);
-      const record = findKey(c1, fragment);
-      if (!record) {
-        errors.push(`key ${fragment} is not in ${payload.iss}'s archive`);
-      } else {
-        await compactVerify(credential, publicJwkFromMultibase(record.public_key_multibase));
-      }
-    } catch (error) {
-      errors.push(`card signature does not verify: ${error instanceof Error ? error.message : "?"}`);
-    }
-  }
-
-  if (errors.length > 0) return { valid: false, errors, card: null };
-  return { valid: true, errors: [], card: { did: payload.iss, c1_credential: credential, payload: c1 } };
-}
-
 export interface TrustListVerdict {
   valid: boolean;
   issuer: string | null;
@@ -455,9 +403,22 @@ export async function verifyTrustListCredential(options: {
 // ---------------------------------------------------------------------------
 
 export interface FederationFetchOptions {
-  fetchImpl?: typeof fetch;
   /** Milliseconds before a request is abandoned. Default 5000. */
   timeoutMs?: number;
+  /**
+   * PEM certificate authorities to trust on top of the system store.
+   *
+   * Two registries that know each other usually do not have public certificates, so this is how
+   * a verifier — or a registry verifying on its own behalf — trusts the home registry's TLS.
+   * The tests run the whole path with a self-signed certificate this way.
+   */
+  ca?: string | string[];
+  /**
+   * Refuse a registry endpoint that is not HTTPS. Off by default so a local registry on
+   * 127.0.0.1 works; a deployment that talks to registries over a network turns it on, and then
+   * a plain-http trust list entry is a refusal with a reason rather than a silent downgrade.
+   */
+  requireHttps?: boolean;
 }
 
 interface RawResponse {
@@ -466,19 +427,17 @@ interface RawResponse {
 }
 
 async function request(url: string, accept: string, options: FederationFetchOptions): Promise<RawResponse> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 5000);
+  let response;
   try {
-    const response = await (options.fetchImpl ?? fetch)(url, {
-      headers: { accept },
-      signal: controller.signal,
+    response = await httpRequest(url, {
+      accept,
+      ...(options.ca !== undefined ? { ca: options.ca } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     });
-    return { status: response.status, text: await response.text() };
   } catch (error) {
     throw new PassportError(`could not reach ${url}: ${error instanceof Error ? error.message : "?"}`);
-  } finally {
-    clearTimeout(timer);
   }
+  return { status: response.status, text: response.body };
 }
 
 export interface RegistryHealth {
@@ -515,8 +474,11 @@ export class RegistryDirectory {
     /** The registries this verifier trusts directly, and where it reaches each one. */
     anchors: RegistryEndpoint[];
     maxChainDepth?: number;
-    fetchImpl?: typeof fetch;
     timeoutMs?: number;
+    /** PEM authorities to trust, for a registry whose TLS is signed by a private CA. */
+    ca?: string | string[];
+    /** Refuse a registry endpoint that is not HTTPS. */
+    requireHttps?: boolean;
     now?: () => Date;
     /**
      * Where to remember the newest trust-list serial per registry. Pass a map to keep it across
@@ -533,15 +495,26 @@ export class RegistryDirectory {
       throw new PassportError("maxChainDepth must be a non-negative integer");
     }
     this.fetchOptions = {
-      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.ca !== undefined ? { ca: options.ca } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.requireHttps ? { requireHttps: true } : {}),
     };
     this.now = options.now ?? (() => new Date());
     this.seenSerials = options.seenSerials ?? null;
   }
 
+  /** Refuse a plain-http registry when this verifier requires TLS. */
+  private checkTransport(endpoint: RegistryEndpoint): void {
+    if (this.fetchOptions.requireHttps && !endpoint.url.startsWith("https://")) {
+      throw new PassportError(
+        `${endpoint.did} is published at ${endpoint.url}, which is not HTTPS, and this verifier only talks to registries over TLS`,
+      );
+    }
+  }
+
   /** What a registry says about itself: its DID, its status list and its trust list. */
   async health(endpoint: RegistryEndpoint): Promise<RegistryHealth> {
+    this.checkTransport(endpoint);
     const response = await request(`${endpoint.url}/health`, "application/json", this.fetchOptions);
     if (response.status !== 200) {
       throw new PassportError(`${endpoint.url}/health answered ${response.status}`);
@@ -564,6 +537,7 @@ export class RegistryDirectory {
 
   /** The registry's card, verified against its own signature. */
   async card(endpoint: RegistryEndpoint): Promise<RegistryCard> {
+    this.checkTransport(endpoint);
     const response = await request(`${endpoint.url}/card`, "application/json", this.fetchOptions);
     if (response.status !== 200) throw new PassportError(`${endpoint.url}/card answered ${response.status}`);
     let body: { did?: unknown; c1_credential?: unknown };
@@ -615,6 +589,7 @@ export class RegistryDirectory {
   }
 
   private async trustListCredential(endpoint: RegistryEndpoint): Promise<string | null> {
+    this.checkTransport(endpoint);
     const response = await request(
       `${endpoint.url}/trustlist`,
       "application/vc+jwt, text/plain, application/json",
@@ -628,6 +603,7 @@ export class RegistryDirectory {
 
   /** A registration record as the registry publishes it, or null when it does not hold one. */
   async record(endpoint: RegistryEndpoint, did: string): Promise<Record<string, unknown> | null> {
+    this.checkTransport(endpoint);
     const response = await request(
       `${endpoint.url}/registry/${encodeURIComponent(did)}`,
       "application/json",
@@ -644,10 +620,11 @@ export class RegistryDirectory {
 
   /** Resolve a DID at one registry, through the same resolver every other caller uses. */
   async resolveAt(endpoint: RegistryEndpoint, did: string): Promise<DidResolutionResult> {
+    this.checkTransport(endpoint);
     const resolver = new PangeaResolver({
       sources: [
         new HttpDidSource(endpoint.url, {
-          ...(this.fetchOptions.fetchImpl ? { fetchImpl: this.fetchOptions.fetchImpl } : {}),
+          ...(this.fetchOptions.ca !== undefined ? { ca: this.fetchOptions.ca } : {}),
           ...(this.fetchOptions.timeoutMs !== undefined ? { timeoutMs: this.fetchOptions.timeoutMs } : {}),
         }),
       ],
@@ -678,6 +655,14 @@ export class RegistryDirectory {
       visited.add(node.endpoint.did);
 
       if (node.endpoint.did === did) {
+        // The transport rule applies to an anchor too: a verifier that requires TLS does not
+        // accept a plain-http registry just because it was configured as one.
+        try {
+          this.checkTransport(node.endpoint);
+        } catch (error) {
+          errors.push(error instanceof Error ? error.message : "?");
+          continue;
+        }
         return { found: true, endpoint: node.endpoint, chain: node.chain, errors };
       }
       if (node.allowance <= 0) continue;
@@ -730,10 +715,18 @@ export interface FederatedVerifyOptions extends FederationFetchOptions {
   issuerCards?: Record<string, string>;
   /** Keep this across verifications to catch a registry rolling its trust list back. */
   seenSerials?: Map<string, number>;
+  /**
+   * Equivocation evidence a monitor produced: two registries' signed logs, each covering a
+   * registration of the same DID. A proof that verifies about this passport's subject makes the
+   * passport fail, because a DID with two homes has no single answer to rely on.
+   */
+  equivocationProofs?: EquivocationProof[];
 }
 
 export interface FederatedVerifyResult {
   valid: boolean;
+  /** Whether an equivocation proof naming this DID was among the evidence, and how many were checked. */
+  evidence: { checked: number; refused: boolean };
   /** The registry the passport names as the DID's home, and where it was found. */
   home_registry: string | null;
   home_url: string | null;
@@ -799,8 +792,9 @@ export async function verifyFederatedPassport(
   const directory = new RegistryDirectory({
     anchors: options.anchors,
     ...(options.maxChainDepth !== undefined ? { maxChainDepth: options.maxChainDepth } : {}),
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    ...(options.ca !== undefined ? { ca: options.ca } : {}),
+    ...(options.requireHttps ? { requireHttps: true } : {}),
     ...(options.seenSerials ? { seenSerials: options.seenSerials } : {}),
     now: () => now,
   });
@@ -975,6 +969,17 @@ export async function verifyFederatedPassport(
     );
   }
 
+  // 7. Equivocation evidence, if the verifier was handed any: two signed logs that both claim
+  // this DID are two homes, and a passport with two homes cannot be relied on.
+  const evidence = await checkEquivocationEvidence({
+    subjectDid,
+    proofs: options.equivocationProofs ?? [],
+    ...(options.ca !== undefined ? { ca: options.ca } : {}),
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    now,
+  });
+  checks.push(...evidence.checks);
+
   // The offline verdict, with the home registry's card so its status list signature resolves.
   const cards: Record<string, string> = { ...(options.issuerCards ?? {}) };
   if (homeCard) cards[homeCard.did] = homeCard.c1_credential;
@@ -982,7 +987,10 @@ export async function verifyFederatedPassport(
   const offline = await verifyPassport(enriched, {
     statusLists:
       options.statusLists === undefined
-        ? new HttpStatusListFetcher({ ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}) })
+        ? new HttpStatusListFetcher({
+            ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+            ...(options.ca !== undefined ? { ca: options.ca } : {}),
+          })
         : options.statusLists,
     now,
     ...(options.clockSkewSeconds !== undefined ? { clockSkewSeconds: options.clockSkewSeconds } : {}),
@@ -991,9 +999,10 @@ export async function verifyFederatedPassport(
       : {}),
   });
 
-  const valid = offline.valid && !checks.some((check) => check.status === "fail");
+  const valid = offline.valid && !evidence.refused && !checks.some((check) => check.status === "fail");
   return {
     valid,
+    evidence: { checked: options.equivocationProofs?.length ?? 0, refused: evidence.refused },
     home_registry: home,
     home_url: homeUrl,
     chain,
