@@ -1,6 +1,6 @@
 {
   "name": "open-agent-passport",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Reference implementation of the Open Agent Passport (OAP v0.3): per-layer credentials with derived trust levels, a did:pangea identity with rotating keys, offline verification, and a two-party work loop (agreement plus completion attestation).",
   "license": "Apache-2.0",
   "type": "module",

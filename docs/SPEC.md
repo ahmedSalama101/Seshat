@@ -1,4 +1,4 @@
-# Open Agent Passport — Specification v0.3
+# Open Agent Passport — Specification v0.4
 
 Status: implementation specification for the reference code in this repository.
 Derived from KRS-006 (Kemet Research Series, March 2026), §3 (identity model), §4.1
@@ -11,6 +11,11 @@ Attribution 4.0 International License (CC BY 4.0):
 https://creativecommons.org/licenses/by/4.0/ — you may quote it, implement from it and
 build on it, including commercially, with attribution. The reference implementation in
 this repository is licensed under the Apache License 2.0; see `LICENSE`.
+
+Version 0.4 closes the defects the three reviews found, adds the operations a deployment needs,
+and makes the registry measurable. The passport document is unchanged: `oap_version` is still
+`urn:oap:schema:passport:v0.3`, and `VERSIONING.md` says why the two numbers are separate. The one
+wire change is the tier commitment, `oap-tier-v2` (§13), with v1 deprecated and still verified.
 
 Conformance words "MUST", "MUST NOT", "SHOULD" are used in their RFC 2119 sense.
 
@@ -339,7 +344,7 @@ to look. Only its issuer can add the entry, by reissuing it.
 
 ## 10. Departures from KRS-006
 
-| KRS-006 | v0.3 | Why |
+| KRS-006 | v0.4 | Why |
 | --- | --- | --- |
 | `passport_signature` as a 3-of-5 threshold signature | one Ed25519 signature per layer credential | No threshold signer implemented; per-layer signatures replace a single envelope signature. |
 | The identifier is written `did:kemet:{sha3-256(agent_entropy)}` | `did:pangea:{sha3-256(agent_entropy)}` | Same derivation, different namespace: Pangea is the project name that stays. Nothing else about the identifier changes. |
@@ -492,7 +497,7 @@ A client that never attests leaves the worker's record empty, and nothing in the
 can force an attestation out of it. Equally, nothing stops two colluding DIDs from
 attesting each other's work in a circle: the evidence is real, its value is not.
 
-## 12. The work loop (v0.3)
+## 12. The work loop (v0.4)
 
 KRS-006 describes the passport, not the transaction around it. The paper records completed
 work in C4, whose mandated issuer is the MIZAN registry, and there is no registry. v0.3 adds

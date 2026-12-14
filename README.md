@@ -1,4 +1,4 @@
-# Open Agent Passport (OAP) — v0.3
+# Open Agent Passport (OAP) — v0.4
 
 A portable identity credential for autonomous agents, and the verifier that grades it with
 no server and no network call.
@@ -11,9 +11,11 @@ economic reputation. The verifier derives a trust level from who signed, so a cl
 agent makes about itself can never be read as one somebody else confirmed.
 
 This is a reference implementation of KRS-006 (Kemet Research Series, March 2026), built
-to prove the idea runs, not to be deployed. **v0.3 is not production software**; see
+to prove the idea runs, not to be deployed. **v0.4 is not production software**; see
 [What this version does not do yet](#what-this-version-does-not-do-yet).
 
+* What changed, release by release: [`CHANGELOG.md`](CHANGELOG.md). What a version
+  number covers here: [`VERSIONING.md`](VERSIONING.md).
 * Specification: [`docs/SPEC.md`](docs/SPEC.md) — identity substrate, credential model,
   trust levels and the verification rules, precise enough to reimplement from.
 * One runtime dependency: [`jose`](https://github.com/panva/jose), for JWS. Node's
@@ -603,7 +605,7 @@ with what it would take.
   the tier credential in `src/disclosure.ts`, which hides one field — which client — behind a
   commitment an authority signs. That authority is trusted absolutely, and nothing else is
   hidden: not the worker, not the time, not the number of credentials.
-* **No threshold signature.** KRS-006 asks for a 3-of-5 signature over the passport; v0.3
+* **No threshold signature.** KRS-006 asks for a 3-of-5 signature over the passport; v0.4
   signs each layer separately and has no envelope signature at all.
 * **No money in the work loop.** The agreement records a price; nothing pays it, holds it or
   settles it. There is no escrow and no payment rail.
