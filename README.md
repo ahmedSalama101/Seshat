@@ -288,6 +288,21 @@ so a registry that vouches for one subordinate is not thereby used as a bridge t
 subordinate vouches for. `--seen-serials <file>` remembers the trust-list serials a verifier has
 seen, so a registry that rolls its own trust list back is caught on the next run.
 
+## What a card is worth
+
+A layer signed by somebody else is only worth as much as the binding between that DID and the key
+that signed it. `did:pangea` commits to entropy, not to a key, so a card that travelled inside the
+passport proves nothing about the DID it names: anyone can make one, and it will check out against
+its own key. So the trust level depends on where the card came from:
+
+- a card from the passport's own `issuers` map caps that layer at `peer-attested`;
+- a card from a source the verifier trusts — a registry's record, or the `trustedCards` a caller
+  passes — is what makes it `role-attested`, and what makes a passport `strong`.
+
+The honest consequence: offline, with only the passport in hand, no third-party layer is
+`role-attested`. `docs/SPEC.md` §7.1 states it, and `oap verify --registry` is the way to get the
+registry's own card for the issuer.
+
 ## When two registries claim the same DID
 
 One home per DID is a rule; this is what happens when someone breaks it. The same agent signs a
@@ -618,8 +633,17 @@ with what it would take.
 * **No reputation calibration or transfer.** `ported_reputation` is carried as data.
 * **No policy layer.** Verification returns facts, not a decision: there is no "require
   C3 from these issuers, reject older than X" API, which is what a relying party needs.
-* **Not hardened.** No fuzzing, no timing analysis, no review by anyone else. The key
-  file format, the CLI surface and the schema may all change.
+* **Reviewed once, adversarially, and fixed where it broke.** An independent review attacked the
+  protocol and found nine working breaks — a forged issuer card reaching "strong identity", any
+  registration replaceable by anyone, a subject choosing its own revocation authority, a binding
+  that ignored work records, a 500 on malformed bytes, unbounded reservations, and a registry
+  that fetched whatever URL a passport named. Each one is closed, and `test/security-fixes.test.ts`
+  re-runs all nine as attacks that must fail. What is still open is listed in that review's
+  follow-up, not hidden here: `seenSerials` is not yet applied to the registry's own `/verify`,
+  the JSON store has no cross-process lock, and `oap verify` has no flag for supplying trusted
+  cards offline.
+* **Not hardened beyond that.** No fuzzing, no timing analysis, and one review is not a proof. The
+  key file format, the CLI surface and the schema may all change.
 
 ## Layout
 
