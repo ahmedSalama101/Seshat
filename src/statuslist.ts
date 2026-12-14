@@ -23,6 +23,7 @@
  * whole bitstring is GZIP-compressed and base64url-encoded without padding.
  */
 
+import { isDateSeconds, isoText } from "./time.js";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { CompactSign } from "jose";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
@@ -315,31 +316,37 @@ export async function verifyStatusListCredential(options: {
   }
 
   const nowSeconds = Math.floor(now.getTime() / 1000);
-  if (typeof payload.exp !== "number") {
+  if (payload.iat !== undefined && !isDateSeconds(payload.iat)) {
+    errors.push("status list iat is not a date a verifier can read");
+  }
+  if (payload.nbf !== undefined && !isDateSeconds(payload.nbf)) {
+    errors.push("status list nbf is not a date a verifier can read");
+  }
+  if (!isDateSeconds(payload.exp)) {
     errors.push("status list has no exp");
   } else if (nowSeconds > payload.exp + skew) {
-    errors.push(`status list expired at ${new Date(payload.exp * 1000).toISOString()}`);
+    errors.push(`status list expired at ${isoText(payload.exp)}`);
   }
-  if (typeof payload.nbf === "number" && payload.nbf > nowSeconds + skew) {
-    errors.push(`status list is not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+  if (isDateSeconds(payload.nbf) && payload.nbf > nowSeconds + skew) {
+    errors.push(`status list is not valid until ${isoText(payload.nbf)}`);
   }
 
   // The verifier's freshness rule, not the issuer's. A list that is still inside its own
   // validity window can be far too old for a relying party that wants an answer from the
   // last few minutes, and that party has no way to demand it unless the check lives here.
   const ageSeconds =
-    typeof payload.iat === "number" ? nowSeconds - payload.iat : Number.NaN;
+    isDateSeconds(payload.iat) ? nowSeconds - payload.iat : Number.NaN;
   if (options.maxAgeSeconds !== undefined) {
     const limit = options.maxAgeSeconds;
     if (!Number.isFinite(limit) || limit <= 0) {
       errors.push(`this verifier's freshness policy is not a positive number of seconds: ${String(limit)}`);
-    } else if (typeof payload.iat !== "number") {
+    } else if (!isDateSeconds(payload.iat)) {
       errors.push(
         `status list has no iat, so this verifier cannot check it against its ${limit}s freshness policy`,
       );
     } else if (ageSeconds > limit) {
       errors.push(
-        `status list is stale: issued at ${new Date(payload.iat * 1000).toISOString()}, ${ageSeconds}s old; this verifier accepts a list no older than ${limit}s`,
+        `status list is stale: issued at ${isoText(payload.iat)}, ${ageSeconds}s old; this verifier accepts a list no older than ${limit}s`,
       );
     }
   }
@@ -384,8 +391,8 @@ export async function verifyStatusListCredential(options: {
       serial,
       size: bits.length * 8,
       bits,
-      issuedAt: new Date(payload.iat * 1000).toISOString(),
-      expiresAt: new Date(payload.exp * 1000).toISOString(),
+      issuedAt: isoText(payload.iat),
+      expiresAt: isoText(payload.exp),
       ageSeconds: Number.isFinite(ageSeconds) ? ageSeconds : 0,
     },
   };

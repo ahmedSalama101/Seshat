@@ -528,7 +528,7 @@ test("the monitor refuses a log response above its cap instead of buffering it",
   void grew;
 });
 
-test("poc: malformed input still reaches a 500, and a deeply nested body reports an internal TypeError", async () => {
+test("malformed input is a 4xx, and a deeply nested body does not report an internal TypeError", async () => {
   // Correct behaviour: every input produces a verdict or a 4xx. A body that parses but is not a
   // passport is a 400 with a sentence about the input, not a 500 with an exception's message.
   // (The long-header case is included because it is the one malformed input that is handled
@@ -551,8 +551,8 @@ test("poc: malformed input still reaches a 500, and a deeply nested body reports
   const deep = `{"passport":${'{"a":'.repeat(300_000)}1${"}".repeat(300_000)}}`;
   const response = await fetch(`${home.url}/verify`, { method: "POST", body: deep });
   const answer = (await response.json()) as { error?: string };
-  assert.equal(response.status, 500);
-  assert.match(String(answer.error), /Cannot convert undefined or null to object/);
+  assert.ok(response.status >= 400 && response.status < 500, `a client error, got ${response.status}`);
+  assert.doesNotMatch(String(answer.error), /Cannot convert|TypeError|undefined/, "no internal exception text");
 });
 
 // ---------------------------------------------------------------------------

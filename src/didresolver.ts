@@ -219,6 +219,17 @@ export interface DidDocumentVerdict {
  * against the key it names, that key is in the document, and it is the current assertion key.
  */
 export async function verifyDidDocument(value: unknown): Promise<DidDocumentVerdict> {
+  try {
+    return await verifyDidDocumentUnguarded(value);
+  } catch (error) {
+    // Total by contract, like verifyPassport: a document shaped in a way no check expected is a
+    // refusal that names the class of error (SECURITY-REVIEW-FUZZ 2).
+    const kind = error instanceof Error ? error.name : "error";
+    return { valid: false, errors: [`the verifier could not read this document (${kind}): a member is not shaped the way a DID document is`] };
+  }
+}
+
+async function verifyDidDocumentUnguarded(value: unknown): Promise<DidDocumentVerdict> {
   const errors: string[] = [];
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return { valid: false, errors: ["document is not a JSON object"] };

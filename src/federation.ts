@@ -62,6 +62,7 @@
  *     a refusal (fail closed), not a stale answer.
  */
 
+import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { CompactSign, compactVerify } from "jose";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { HttpDidSource, PangeaResolver, type DidResolutionResult } from "./didresolver.js";
@@ -363,13 +364,19 @@ export async function verifyTrustListCredential(options: {
   }
 
   const nowSeconds = Math.floor(now.getTime() / 1000);
-  if (typeof payload.exp !== "number") {
+  if (payload.iat !== undefined && !isDateSeconds(payload.iat)) {
+    errors.push("the trust list iat is not a date a verifier can read");
+  }
+  if (payload.nbf !== undefined && !isDateSeconds(payload.nbf)) {
+    errors.push("the trust list nbf is not a date a verifier can read");
+  }
+  if (!isDateSeconds(payload.exp)) {
     errors.push("the trust list has no exp");
   } else if (nowSeconds > payload.exp + skew) {
-    errors.push(`the trust list expired at ${new Date(payload.exp * 1000).toISOString()}`);
+    errors.push(`the trust list expired at ${isoText(payload.exp)}`);
   }
-  if (typeof payload.nbf === "number" && payload.nbf > nowSeconds + skew) {
-    errors.push(`the trust list is not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+  if (isDateSeconds(payload.nbf) && payload.nbf > nowSeconds + skew) {
+    errors.push(`the trust list is not valid until ${isoText(payload.nbf)}`);
   }
 
   if (errors.length === 0 && typeof header.kid === "string" && issuer !== null) {
@@ -392,8 +399,8 @@ export async function verifyTrustListCredential(options: {
     }
   }
 
-  const issuedAt = typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null;
-  const expiresAt = typeof payload.exp === "number" ? new Date(payload.exp * 1000).toISOString() : null;
+  const issuedAt = isoOrNull(payload.iat);
+  const expiresAt = isoOrNull(payload.exp);
   if (errors.length > 0) return { ...empty, issuer, id, serial, errors, issuedAt, expiresAt };
   return { valid: true, issuer, id, serial, entries, errors: [], issuedAt, expiresAt };
 }

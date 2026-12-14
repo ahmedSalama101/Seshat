@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
+import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
@@ -257,8 +258,8 @@ async function verifyLayerCredential(
 
   verdict.issuer = typeof payload.iss === "string" ? payload.iss : null;
   verdict.credentialId = typeof payload.jti === "string" ? payload.jti : null;
-  verdict.issuedAt = typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null;
-  verdict.expiresAt = typeof payload.exp === "number" ? new Date(payload.exp * 1000).toISOString() : null;
+  verdict.issuedAt = isoOrNull(payload.iat);
+  verdict.expiresAt = isoOrNull(payload.exp);
   verdict.issuerRole =
     typeof payload.oap?.issuer_role === "string" && (ISSUER_ROLES as readonly string[]).includes(payload.oap.issuer_role)
       ? payload.oap.issuer_role
@@ -343,12 +344,15 @@ async function verifyLayerCredential(
   }
 
   const nowSeconds = Math.floor(options.now.getTime() / 1000);
-  if (typeof payload.exp !== "number" || typeof payload.nbf !== "number") {
+  if (payload.iat !== undefined && !isDateSeconds(payload.iat)) {
+    fail("validity-window", "iat is not a date a verifier can read");
+  }
+  if (!isDateSeconds(payload.exp) || !isDateSeconds(payload.nbf)) {
     fail("validity-window", "credential has no exp/nbf claims");
   } else if (nowSeconds > payload.exp + options.skew) {
     fail("validity-window", `expired ${humanDuration(nowSeconds - payload.exp)} ago at ${verdict.expiresAt}`);
   } else if (payload.nbf > nowSeconds + options.skew) {
-    fail("validity-window", `not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+    fail("validity-window", `not valid until ${isoText(payload.nbf)}`);
   } else {
     pass("validity-window", `expires ${verdict.expiresAt}`);
   }
@@ -435,7 +439,43 @@ async function verifyLayerCredential(
  * Every layer is checked against its own issuer, and the passport's strength is derived
  * from which layers were attested by someone other than the agent.
  */
+/**
+ * Verify a passport. Total by contract: every input produces a verdict, never a throw.
+ *
+ * Each check handles the shapes it expects, and this guard covers the ones nobody thought of: a
+ * conversion applied to a claim nobody validated is one defect in many places (SECURITY-REVIEW-FUZZ
+ * 1), and the next one should be a failed verdict naming the class of error, not a 500 or an exit
+ * code that reads as "invalid" to a script that cannot tell a crash from a verdict.
+ */
 export async function verifyPassport(
+  envelope: PassportEnvelope | string,
+  options: VerifyOptions = {},
+): Promise<VerifyResult> {
+  try {
+    return await verifyPassportUnguarded(envelope, options);
+  } catch (error) {
+    const kind = error instanceof Error ? error.name : "error";
+    const reason = `the verifier could not read this passport (${kind}): a claim in it is not shaped the way a verifier can use`;
+    return {
+      status: "invalid",
+      valid: false,
+      strength: "weak",
+      headline: "INVALID",
+      strengthReasons: [],
+      checks: [{ id: "envelope-format", status: "fail", detail: reason }],
+      errors: [`envelope-format: ${reason}`],
+      subject: null,
+      layers: [],
+      work: summarizeWorkRecord([]),
+      homeRegistry: null,
+      passportHash: null,
+      issuedAt: null,
+      validUntil: null,
+    };
+  }
+}
+
+async function verifyPassportUnguarded(
   envelope: PassportEnvelope | string,
   options: VerifyOptions = {},
 ): Promise<VerifyResult> {
@@ -500,8 +540,11 @@ export async function verifyPassport(
   try {
     const payload = decodeLayerCredential(c1Credential);
     subjectC1 = payload.layer as C1CoreIdentity;
-  } catch {
-    fail("envelope-format", "C1 credential is unreadable");
+  } catch (error) {
+    fail(
+      "envelope-format",
+      `C1 credential is unreadable${error instanceof PassportError ? `: ${error.message}` : ""}`,
+    );
     return result;
   }
   if (!isDidPangea(subjectC1.did)) {
@@ -719,12 +762,12 @@ export async function verifyPassport(
         fail("update-proof", "update proof does not chain from previous_version_hash");
       } else if (proof.next !== doc.passport_meta.passport_hash) {
         fail("update-proof", "update proof does not name this passport's hash");
-      } else if (typeof proof.exp !== "number" || !Number.isFinite(proof.exp)) {
+      } else if (!isDateSeconds(proof.exp) || !Number.isFinite(proof.exp)) {
         fail("update-proof", "update proof has no exp, so it would authorise this update for ever");
       } else if (proof.exp * 1000 + skew * 1000 < now.getTime()) {
         fail(
           "update-proof",
-          `update proof expired at ${new Date(proof.exp * 1000).toISOString()}: an old proof must not authorise a new update`,
+          `update proof expired at ${isoText(proof.exp)}: an old proof must not authorise a new update`,
         );
       } else {
         const record = findKey(subjectC1, fragment);

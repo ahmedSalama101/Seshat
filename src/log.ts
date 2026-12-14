@@ -45,6 +45,7 @@
  * that talks to another one would find out.
  */
 
+import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { createHash } from "node:crypto";
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize } from "./canonical.js";
@@ -276,10 +277,10 @@ export async function verifyTreeHead(options: {
   if (typeof payload.root !== "string" || !/^[0-9a-f]{64}$/.test(payload.root)) {
     errors.push("root is not a 64-character lowercase hex digest");
   }
-  if (typeof payload.iat !== "number") {
+  if (!isDateSeconds(payload.iat)) {
     errors.push("the tree head has no iat");
   } else if (payload.iat * 1000 > now.getTime() + skew * 1000) {
-    errors.push(`the tree head is dated in the future (${new Date(payload.iat * 1000).toISOString()})`);
+    errors.push(`the tree head is dated in the future (${isoText(payload.iat)})`);
   }
 
   if (errors.length === 0 && typeof header.kid === "string" && issuer !== null) {
@@ -307,7 +308,7 @@ export async function verifyTreeHead(options: {
     issuer,
     treeSize: Number.isInteger(payload.tree_size) ? payload.tree_size : null,
     root: typeof payload.root === "string" ? payload.root : null,
-    issuedAt: typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null,
+    issuedAt: isoOrNull(payload.iat),
     errors,
   };
   return verdict;
