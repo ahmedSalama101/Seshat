@@ -302,7 +302,7 @@ DID's home, that names another home.
 
 The consequence for resolution is what makes federation tractable: a resolver that knows where
 the identifier lives has exactly one place to ask, so two registries cannot return two different
-documents for one identifier and neither is "the right one". `docs/SPEC.md` §18 specifies how a
+documents for one identifier and neither is "the right one". `docs/SPEC.md` §16 specifies how a
 verifier finds that registry without a central authority, and what the rule does not cover: an
 identifier's holder can sign two documents naming two homes, and nothing here detects that
 without a monitor comparing answers.
