@@ -36,6 +36,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -103,6 +104,9 @@ export function assertExpectedPrevious(
 }
 
 export class RegistrationConflict extends PassportError {}
+
+/** How old a lock file has to be before this store treats it as abandoned. */
+export const STALE_LOCK_MS = 30_000;
 
 export const REGISTRY_FILE = "registry.json";
 export const REGISTRY_KEYS_FILE = "registry.keys.json";
@@ -245,6 +249,8 @@ export interface RegistryBackend {
 export class RegistryStore implements RegistryBackend {
   readonly dir: string;
   private state: RegistryState;
+  /** Non-zero while this instance holds the directory lock, so a nested call does not wait on it. */
+  private lockDepth = 0;
 
   constructor(options: { dir: string }) {
     this.dir = options.dir;
@@ -296,6 +302,10 @@ export class RegistryStore implements RegistryBackend {
   }
 
   bumpTrustListSerial(): number {
+    return this.withLock(() => this.bumpTrustListSerialLocked());
+  }
+
+  private bumpTrustListSerialLocked(): number {
     const next = (this.state.trust_list_serial ?? 0) + 1;
     this.state.trust_list_serial = next;
     this.touch();
@@ -303,6 +313,10 @@ export class RegistryStore implements RegistryBackend {
   }
 
   bumpStatusListSerial(): number {
+    return this.withLock(() => this.bumpStatusListSerialLocked());
+  }
+
+  private bumpStatusListSerialLocked(): number {
     const next = (this.state.status_list_serial ?? 0) + 1;
     this.state.status_list_serial = next;
     this.touch();
@@ -318,6 +332,10 @@ export class RegistryStore implements RegistryBackend {
    * entry that was only in memory would be dropped by that reload (a vouch did exactly that).
    */
   appendLog(entry: LogEntry): void {
+    this.withLock(() => this.appendLogLocked(entry));
+  }
+
+  private appendLogLocked(entry: LogEntry): void {
     const log = this.state.log ?? [];
     log.push(entry);
     this.state.log = log;
@@ -342,6 +360,20 @@ export class RegistryStore implements RegistryBackend {
      */
     expectedPrevious?: string | null;
   }): RegistryRecord {
+    return this.withLock(() => this.registerLocked(input));
+  }
+
+  private registerLocked(input: {
+    did: string;
+    kind: RegistryKind;
+    issuerRole?: IssuerRole | null;
+    passportHash: string;
+    credentialsHash: string;
+    c1Credential: string;
+    didDocument: DidDocument;
+    now?: Date;
+    expectedPrevious?: string | null;
+  }): RegistryRecord {
     const existing = this.state.records[input.did];
     assertExpectedPrevious(input, existing ?? null);
     if (existing?.deactivated) {
@@ -349,7 +381,7 @@ export class RegistryStore implements RegistryBackend {
         `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
       );
     }
-    const index = this.reserve(input.did, input.now ?? new Date());
+    const index = this.reserveLocked(input.did, input.now ?? new Date());
     const record: RegistryRecord = {
       did: input.did,
       kind: input.kind,
@@ -369,7 +401,7 @@ export class RegistryStore implements RegistryBackend {
       deactivated_reason: existing?.deactivated_reason ?? null,
     };
     this.state.records[input.did] = record;
-    this.appendLog({
+    this.appendLogLocked({
       type: "registration",
       registry: this.state.registry_did,
       did: record.did,
@@ -385,12 +417,16 @@ export class RegistryStore implements RegistryBackend {
   }
 
   revoke(did: string, reason: string, now: Date = new Date()): RegistryRecord {
+    return this.withLock(() => this.revokeLocked(did, reason, now));
+  }
+
+  private revokeLocked(did: string, reason: string, now: Date): RegistryRecord {
     const record = this.state.records[did];
     if (!record) throw new PassportError(`${did} is not registered`);
     record.revoked = true;
     record.revoked_at = now.toISOString();
     record.revoked_reason = reason;
-    this.appendLog({
+    this.appendLogLocked({
       type: "revocation",
       registry: this.state.registry_did,
       did: record.did,
@@ -402,13 +438,17 @@ export class RegistryStore implements RegistryBackend {
   }
 
   deactivate(did: string, reason: string, now: Date = new Date()): RegistryRecord {
+    return this.withLock(() => this.deactivateLocked(did, reason, now));
+  }
+
+  private deactivateLocked(did: string, reason: string, now: Date): RegistryRecord {
     const record = this.state.records[did];
     if (!record) throw new PassportError(`${did} is not registered`);
     if (!record.deactivated) {
       record.deactivated = true;
       record.deactivated_at = now.toISOString();
       record.deactivated_reason = reason;
-      this.appendLog({
+      this.appendLogLocked({
         type: "deactivation",
         registry: this.state.registry_did,
         did: record.did,
@@ -421,7 +461,11 @@ export class RegistryStore implements RegistryBackend {
   }
 
   reservedCount(): number {
-    return Object.keys(this.state.records).length + Object.keys(this.state.reservations).length;
+    // A DID that registered after reserving holds both, and counting it twice made the list look
+    // fuller than it is: enough, with a handful of registrations, to refuse a bit that was free.
+    const registered = new Set(Object.keys(this.state.records));
+    const reserved = Object.keys(this.state.reservations).filter((did) => !registered.has(did)).length;
+    return registered.size + reserved;
   }
 
   reserve(did: string, now?: Date): number {
@@ -491,6 +535,9 @@ export class RegistryStore implements RegistryBackend {
   }
 
   private withLock<T>(body: () => T): T {
+    // Re-entrant: a mutator takes the lock and then calls another one. Without this the second
+    // attempt waits on the lock file this process already holds, and the write times out.
+    if (this.lockDepth > 0) return body();
     const lock = join(this.dir, "registry.lock");
     const deadline = Date.now() + 5000;
     let handle: number | null = null;
@@ -499,6 +546,20 @@ export class RegistryStore implements RegistryBackend {
         handle = openSync(lock, "wx");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        // A process that died holding the lock leaves the file behind, and every write to this
+        // directory then fails for ever. A lock older than the stale threshold is removed: a write
+        // that takes longer than that is not one this store supports, and the alternative is a
+        // registry that can never be written to again.
+        let stale = false;
+        try {
+          stale = Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS;
+        } catch {
+          stale = false;
+        }
+        if (stale) {
+          rmSync(lock, { force: true });
+          continue;
+        }
         if (Date.now() > deadline) {
           throw new PassportError(
             `${lock} has been held for 5s: another process is writing to this registry directory`,
@@ -506,11 +567,13 @@ export class RegistryStore implements RegistryBackend {
         }
       }
     }
+    this.lockDepth += 1;
     try {
       // Re-read under the lock: the file may have moved on since this process loaded it.
       this.reload();
       return body();
     } finally {
+      this.lockDepth -= 1;
       closeSync(handle);
       rmSync(lock, { force: true });
     }
