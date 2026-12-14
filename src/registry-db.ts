@@ -26,6 +26,7 @@ import {
   type RegistryKind,
   type RegistryRecord,
 } from "./registry.js";
+import type { LogEntry } from "./log.js";
 import type { AgentIdentity, IssuerRole } from "./types.js";
 import type { DidDocument } from "./didresolver.js";
 
@@ -66,11 +67,16 @@ CREATE TABLE IF NOT EXISTS records (
   deactivated       INTEGER NOT NULL DEFAULT 0,
   deactivated_at    TEXT,
   deactivated_reason TEXT,
-  credentials_hash  TEXT
+  credentials_hash  TEXT,
+  home_registry     TEXT
 );
 CREATE TABLE IF NOT EXISTS reservations (
   did               TEXT PRIMARY KEY,
   status_list_index INTEGER NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS log_entries (
+  seq   INTEGER PRIMARY KEY AUTOINCREMENT,
+  entry TEXT NOT NULL
 );
 `;
 
@@ -84,6 +90,7 @@ const ADDED_COLUMNS: { name: string; declaration: string }[] = [
   { name: "deactivated_at", declaration: "TEXT" },
   { name: "deactivated_reason", declaration: "TEXT" },
   { name: "credentials_hash", declaration: "TEXT" },
+  { name: "home_registry", declaration: "TEXT" },
 ];
 
 interface RecordRow {
@@ -102,6 +109,7 @@ interface RecordRow {
   deactivated_at: string | null;
   deactivated_reason: string | null;
   credentials_hash: string | null;
+  home_registry: string | null;
 }
 
 function toRecord(row: RecordRow): RegistryRecord {
@@ -114,6 +122,9 @@ function toRecord(row: RecordRow): RegistryRecord {
     // A record written before passports were bound carries null: the registry says so
     // rather than pretending the passport matches.
     credentials_hash: row.credentials_hash ?? "",
+    // A record written before federation is homed at the registry that holds it, which is
+    // true by construction: this registry reserved the DID's bit and registered the passport.
+    home_registry: row.home_registry ?? "",
     c1_credential: row.c1_credential,
     did_document: JSON.parse(row.did_document) as DidDocument,
     status_list_index: row.status_list_index,
@@ -141,6 +152,7 @@ export class SqliteRegistryStore implements RegistryBackend {
     const existing = this.meta("registry_did");
     if (!existing) this.setMeta("registry_did", identity.did);
     if (!this.meta("next_index")) this.setMeta("next_index", "0");
+    if (!this.meta("trust_list_serial")) this.setMeta("trust_list_serial", "0");
     loadOrCreateAdminToken(this.dir);
   }
 
@@ -177,12 +189,31 @@ export class SqliteRegistryStore implements RegistryBackend {
 
   get(did: string): RegistryRecord | null {
     const row = this.db.prepare("SELECT * FROM records WHERE did = ?").get(did) as RecordRow | undefined;
-    return row ? toRecord(row) : null;
+    return row ? this.withHome(toRecord(row)) : null;
   }
 
   all(): RegistryRecord[] {
     const rows = this.db.prepare("SELECT * FROM records ORDER BY status_list_index").all() as unknown as RecordRow[];
-    return rows.map(toRecord);
+    return rows.map((row) => this.withHome(toRecord(row)));
+  }
+
+  private withHome(record: RegistryRecord): RegistryRecord {
+    return record.home_registry ? record : { ...record, home_registry: this.registryDid };
+  }
+
+  bumpTrustListSerial(): number {
+    const next = Number(this.meta("trust_list_serial") ?? "0") + 1;
+    this.setMeta("trust_list_serial", String(next));
+    return next;
+  }
+
+  logEntries(): LogEntry[] {
+    const rows = this.db.prepare("SELECT entry FROM log_entries ORDER BY seq").all() as unknown as { entry: string }[];
+    return rows.map((row) => JSON.parse(row.entry) as LogEntry);
+  }
+
+  private appendLog(entry: LogEntry): void {
+    this.db.prepare("INSERT INTO log_entries(entry) VALUES(?)").run(JSON.stringify(entry));
   }
 
   register(input: {
@@ -206,8 +237,9 @@ export class SqliteRegistryStore implements RegistryBackend {
       .prepare(
         `INSERT INTO records(did, kind, issuer_role, registered_at, passport_hash, c1_credential,
                              did_document, status_list_index, revoked, revoked_at, revoked_reason,
-                             deactivated, deactivated_at, deactivated_reason, credentials_hash)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             deactivated, deactivated_at, deactivated_reason, credentials_hash,
+                             home_registry)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(did) DO UPDATE SET
            kind = excluded.kind,
            issuer_role = excluded.issuer_role,
@@ -215,7 +247,8 @@ export class SqliteRegistryStore implements RegistryBackend {
            passport_hash = excluded.passport_hash,
            c1_credential = excluded.c1_credential,
            did_document = excluded.did_document,
-           credentials_hash = excluded.credentials_hash`,
+           credentials_hash = excluded.credentials_hash,
+           home_registry = excluded.home_registry`,
       )
       .run(
         input.did,
@@ -233,8 +266,21 @@ export class SqliteRegistryStore implements RegistryBackend {
         existing?.deactivated_at ?? null,
         existing?.deactivated_reason ?? null,
         input.credentialsHash,
+        this.registryDid,
       );
-    return this.get(input.did) as RegistryRecord;
+    const record = this.get(input.did) as RegistryRecord;
+    this.appendLog({
+      type: "registration",
+      registry: this.registryDid,
+      did: record.did,
+      at: record.registered_at,
+      kind: record.kind,
+      home_registry: record.home_registry,
+      passport_hash: record.passport_hash,
+      credentials_hash: record.credentials_hash,
+      status_list_index: record.status_list_index,
+    });
+    return record;
   }
 
   revoke(did: string, reason: string, now: Date = new Date()): RegistryRecord {
@@ -243,9 +289,21 @@ export class SqliteRegistryStore implements RegistryBackend {
     this.db
       .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ? WHERE did = ?")
       .run(now.toISOString(), reason, did);
+    this.appendLog({ type: "revocation", registry: this.registryDid, did, at: now.toISOString(), reason });
     return this.get(did) as RegistryRecord;
   }
 
+  reservedCount(): number {
+    const records = this.db.prepare("SELECT count(*) AS n FROM records").get() as { n: number } | undefined;
+    const reserved = this.db.prepare("SELECT count(*) AS n FROM reservations").get() as { n: number } | undefined;
+    return Number(records?.n ?? 0) + Number(reserved?.n ?? 0);
+  }
+
+  /**
+   * Read-modify-write over three statements, so it runs inside a transaction: without one, two
+   * processes can read the same `next_index`, and the UNIQUE constraint on the reservations table
+   * turns that into a 500 instead of a queue (SECURITY-REVIEW 8).
+   */
   reserve(did: string): number {
     const existing = this.get(did);
     if (existing) return existing.status_list_index;
@@ -253,12 +311,24 @@ export class SqliteRegistryStore implements RegistryBackend {
       .prepare("SELECT status_list_index FROM reservations WHERE did = ?")
       .get(did) as { status_list_index: number } | undefined;
     if (held) return held.status_list_index;
-    const index = Number(this.meta("next_index") ?? "0");
-    this.setMeta("next_index", String(index + 1));
-    this.db
-      .prepare("INSERT INTO reservations(did, status_list_index) VALUES(?, ?)")
-      .run(did, index);
-    return index;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const again = this.db
+        .prepare("SELECT status_list_index FROM reservations WHERE did = ?")
+        .get(did) as { status_list_index: number } | undefined;
+      if (again) {
+        this.db.exec("COMMIT");
+        return again.status_list_index;
+      }
+      const index = Number(this.meta("next_index") ?? "0");
+      this.setMeta("next_index", String(index + 1));
+      this.db.prepare("INSERT INTO reservations(did, status_list_index) VALUES(?, ?)").run(did, index);
+      this.db.exec("COMMIT");
+      return index;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   reservedIndex(did: string): number | null {
@@ -277,6 +347,7 @@ export class SqliteRegistryStore implements RegistryBackend {
       this.db
         .prepare("UPDATE records SET deactivated = 1, deactivated_at = ?, deactivated_reason = ? WHERE did = ?")
         .run(now.toISOString(), reason, did);
+      this.appendLog({ type: "deactivation", registry: this.registryDid, did, at: now.toISOString(), reason });
     }
     return this.get(did) as RegistryRecord;
   }

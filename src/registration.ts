@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Proof of possession for a registration (SECURITY-REVIEW §2).
+ *
+ * `POST /register` used to accept any self-consistent passport and replace whatever record the
+ * DID already had, so anyone could take over any DID at any registry with material they
+ * generated themselves: resolution then served the attacker's keys, the real holder's passport
+ * stopped verifying, and every passport that DID ever issued broke with it.
+ *
+ * The fix is a signature over the registration, by a key that has a reason to authorise it:
+ *
+ *   - the **first** registration is signed by the key in the C1 it registers. That is all a
+ *     `did:pangea` identifier can prove about itself — it commits to entropy, not to a key — so
+ *     this proves possession of the key the record will name, and nothing more.
+ *   - a **re-registration** must be signed by a key in the card the *existing* record holds. The
+ *     holder can therefore replace its own registration (a key rotation is the normal case), and
+ *     nobody else can, because nobody else has that key.
+ *
+ * The statement names the passport it authorises, by hash, so a signature cannot be lifted onto
+ * a different passport, and it carries `iat` so a stale one is refused.
+ */
+
+import { CompactSign, compactVerify } from "jose";
+import { canonicalize } from "./canonical.js";
+import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { findKey } from "./identity.js";
+import { credentialsHash, decodeLayerCredential, PassportError } from "./issue.js";
+import { signingKey } from "./keys.js";
+import { verifyRegistryCard } from "./registry-card.js";
+import type { AgentIdentity, PassportEnvelope } from "./types.js";
+
+export const REGISTRATION_POSSESSION_TYPE = "oap-registration-possession";
+
+/** How stale a possession proof may be, in seconds. */
+export const POSSESSION_WINDOW_SECONDS = 300;
+
+export interface PossessionStatement {
+  typ: typeof REGISTRATION_POSSESSION_TYPE;
+  did: string;
+  passport_hash: string;
+  credentials_hash: string;
+  home_registry: string | null;
+  iat: number;
+}
+
+export interface RegistrationPossessionOptions {
+  passport: PassportEnvelope;
+  identity: AgentIdentity;
+  /** The home registry the passport names, or null for a single-registry passport. */
+  homeRegistry?: string | null;
+  now?: Date;
+}
+
+/**
+ * Sign the registration of this passport, with the DID's verification key.
+ *
+ * This is what `oap registry register` and `RegistryClient.register` send as `possession`.
+ */
+export async function registrationPossession(options: RegistrationPossessionOptions): Promise<string> {
+  const now = options.now ?? new Date();
+  const statement: PossessionStatement = {
+    typ: REGISTRATION_POSSESSION_TYPE,
+    did: options.identity.did,
+    passport_hash: options.passport.passport_meta.passport_hash,
+    credentials_hash: credentialsHash(options.passport),
+    home_registry: options.homeRegistry ?? null,
+    iat: Math.floor(now.getTime() / 1000),
+  };
+  const key = await signingKey(options.identity.keys.verification);
+  return await new CompactSign(new TextEncoder().encode(canonicalize(statement)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(options.identity.did, options.identity.keys.verification.keyId),
+    })
+    .sign(key);
+}
+
+export interface PossessionVerdict {
+  valid: boolean;
+  did: string | null;
+  keyId: string | null;
+  errors: string[];
+}
+
+export interface VerifyPossessionOptions {
+  possession: string;
+  did: string;
+  passport: PassportEnvelope;
+  /**
+   * The card that has to have signed it: the card of the record being replaced, or the C1 the
+   * registration presents when there is no record yet.
+   */
+  authorizingCard: string;
+  now?: Date;
+  windowSeconds?: number;
+}
+
+/**
+ * Check a proof of possession against the card that is allowed to authorise this registration.
+ *
+ * Every failure names what was wrong, because the caller is usually the DID's own operator
+ * working out why a rotation was refused.
+ */
+export async function verifyRegistrationPossession(
+  options: VerifyPossessionOptions,
+): Promise<PossessionVerdict> {
+  const errors: string[] = [];
+  const verdict: PossessionVerdict = { valid: false, did: null, keyId: null, errors };
+
+  let statement: PossessionStatement;
+  let kid: string;
+  try {
+    const { payload, protectedHeader } = await decodePossession(options.possession);
+    statement = payload;
+    if (typeof protectedHeader.kid !== "string") {
+      errors.push("the proof of possession has no kid");
+      return verdict;
+    }
+    kid = protectedHeader.kid;
+    if (protectedHeader.alg !== "EdDSA") {
+      errors.push(`the proof of possession uses ${JSON.stringify(protectedHeader.alg)}, not EdDSA`);
+    }
+  } catch (error) {
+    errors.push(`the proof of possession is unreadable: ${error instanceof Error ? error.message : "?"}`);
+    return verdict;
+  }
+
+  if (statement.typ !== REGISTRATION_POSSESSION_TYPE) {
+    errors.push(`the proof of possession is a ${JSON.stringify(statement.typ)}, not a registration statement`);
+  }
+  verdict.did = typeof statement.did === "string" ? statement.did : null;
+  if (statement.did !== options.did) {
+    errors.push(`the proof of possession is for ${String(statement.did)}, not ${options.did}`);
+  }
+  if (statement.passport_hash !== options.passport.passport_meta.passport_hash) {
+    errors.push("the proof of possession authorises a different passport");
+  }
+  const expectedHash = credentialsHash(options.passport);
+  if (statement.credentials_hash !== expectedHash) {
+    errors.push("the proof of possession authorises different credentials");
+  }
+  const now = options.now ?? new Date();
+  const window = options.windowSeconds ?? POSSESSION_WINDOW_SECONDS;
+  if (typeof statement.iat !== "number" || !Number.isFinite(statement.iat)) {
+    errors.push("the proof of possession has no iat");
+  } else {
+    const age = Math.abs(now.getTime() / 1000 - statement.iat);
+    if (age > window) {
+      errors.push(
+        `the proof of possession is ${Math.round(age)}s old: sign a fresh one, the window is ${window}s`,
+      );
+    }
+  }
+
+  let did: string;
+  let fragment: string;
+  try {
+    ({ did, fragment } = parseKeyId(kid));
+  } catch (error) {
+    errors.push(`the proof of possession's kid is malformed: ${error instanceof Error ? error.message : "?"}`);
+    return verdict;
+  }
+  if (!isDidPangea(did)) {
+    errors.push(`the proof of possession names ${did}, which is not a did:pangea identifier`);
+  }
+  if (did !== options.did) {
+    errors.push(`the proof of possession is signed by a key of ${did}, not ${options.did}`);
+  }
+  verdict.keyId = keyIdFor(did, fragment);
+
+  const card = await verifyRegistryCard(options.authorizingCard, options.did);
+  if (!card.valid || card.card === null) {
+    errors.push(
+      `the card that has to authorise this registration does not verify: ${card.errors.join("; ")}`,
+    );
+    return verdict;
+  }
+  const record = findKey(card.card.payload, fragment);
+  if (!record) {
+    errors.push(
+      `key ${fragment} is not in the archive of the card this DID is registered under, so it cannot authorise a change to that record`,
+    );
+    return verdict;
+  }
+  try {
+    await compactVerify(options.possession, publicJwkFromMultibase(record.public_key_multibase));
+  } catch {
+    errors.push("the proof of possession does not verify against the key it names");
+    return verdict;
+  }
+
+  verdict.valid = errors.length === 0;
+  return verdict;
+}
+
+async function decodePossession(
+  possession: string,
+): Promise<{ payload: PossessionStatement; protectedHeader: Record<string, unknown> }> {
+  const parts = possession.split(".");
+  if (parts.length !== 3) throw new PassportError("a proof of possession is a compact JWS");
+  const header = JSON.parse(Buffer.from(parts[0] as string, "base64url").toString("utf8")) as Record<
+    string,
+    unknown
+  >;
+  const payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8")) as PossessionStatement;
+  if (payload === null || typeof payload !== "object") throw new PassportError("its payload is not an object");
+  return { payload, protectedHeader: header };
+}
+
+/**
+ * The C1 a passport presents, decoded, for a caller that needs the card without a passport.
+ */
+export function c1Of(passport: PassportEnvelope): string | null {
+  const c1 = passport.credentials.C1_core_identity;
+  if (typeof c1 !== "string") return null;
+  try {
+    decodeLayerCredential(c1);
+    return c1;
+  } catch {
+    return null;
+  }
+}

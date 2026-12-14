@@ -165,7 +165,11 @@ test("issue then verify from the terminal, with all three exit codes", async () 
     const verified = oap(["verify", passportPath, "--revocations", listPath, "--status-lists", list.listDir]);
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     assert.match(verified.stdout, /VERDICT {2}VALID — weak identity/);
-    assert.match(verified.stdout, /C2_technical_qualifications .*role-attested \(guild\)/);
+    // A card that travelled with the passport is the presenter's word: `did:pangea` commits to
+    // entropy and not to a key, so the CLI cannot tie the guild's card to the guild's DID. The
+    // layer is peer-attested offline; a caller passing `trustedCards` (or the registry path) is
+    // what makes it role-attested. Spec 7 and 11 say why.
+    assert.match(verified.stdout, /C2_technical_qualifications .*peer-attested \(guild\)/);
     assert.match(verified.stdout, /PASS  status-lists/);
 
     // The passport declares a list, and a verifier with no way to reach it must fail closed.
@@ -458,6 +462,92 @@ test("verify --max-status-list-age refuses a value it cannot read, instead of ig
     // A duration a person would actually type is accepted.
     const good = oap(["verify", passportPath, "--max-status-list-age", "10m", "--allow-unchecked-revocation"]);
     assert.equal(good.status, 2, good.stdout + good.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("issue refuses to guess about revocation, and --no-status says so out loud", async () => {
+  const dir = workspace();
+  try {
+    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    const { draft } = writeDraft(dir);
+    const passportPath = join(dir, "passport.json");
+
+    // No --status and no --no-status: a passport with no status entry cannot be revoked, so
+    // the tool will not produce one by accident.
+    const missing = oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--out", passportPath]);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /issue needs --status/);
+    assert.match(missing.stderr, /--no-status/);
+
+    // Asked for explicitly, it says what it produced.
+    const explicit = oap([
+      "issue",
+      "--keys",
+      join(dir, "agent.keys.json"),
+      "--draft",
+      draft,
+      "--out",
+      passportPath,
+      "--no-status",
+    ]);
+    assert.equal(explicit.status, 0, explicit.stderr);
+    assert.match(explicit.stdout, /status {3}none: this passport declares no status entry/);
+    assert.match(explicit.stdout, /home {5}none/);
+
+    const passport = JSON.parse(readFileSync(passportPath, "utf8")) as PassportEnvelope;
+    assert.equal(passport.passport_meta.issuing_registry, null);
+    assert.equal(decodeLayerCredential(passport.credentials.C1_core_identity as string).credentialStatus, undefined);
+
+    // Offline it is valid, and the exit code says revocation was not checked.
+    const verified = oap(["verify", passportPath]);
+    assert.equal(verified.status, 2, verified.stdout);
+    assert.match(verified.stdout, /status-lists\s+no layer credential declares a status list/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("issue names the home registry the status file came from", async () => {
+  const dir = workspace();
+  try {
+    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    const { draft } = writeDraft(dir);
+    const list = await publishedList(dir);
+    // The shape `oap registry status-entry --out` writes: the entry plus the registry DID.
+    const home = generateAgentIdentity().did;
+    const statusPath = join(dir, "status.json");
+    writeFileSync(
+      statusPath,
+      JSON.stringify({ registry_did: home, status_entry: { statusListCredential: "urn:oap:test:statuslist", statusListIndex: "1" } }, null, 2),
+    );
+    const passportPath = join(dir, "passport.json");
+    const run = oap([
+      "issue",
+      "--keys",
+      join(dir, "agent.keys.json"),
+      "--draft",
+      draft,
+      "--status",
+      statusPath,
+      "--out",
+      passportPath,
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, new RegExp(`home {5}${home}`));
+
+    const passport = JSON.parse(readFileSync(passportPath, "utf8")) as PassportEnvelope;
+    assert.equal(passport.passport_meta.issuing_registry, home);
+    assert.equal(decodeLayerCredential(passport.credentials.C1_core_identity as string).oap.home_registry, home);
+    assert.ok(list.card);
+
+    // The claim is inside what C1 signs, so editing the metadata breaks verification.
+    const tampered = { ...passport, passport_meta: { ...passport.passport_meta, issuing_registry: generateAgentIdentity().did } };
+    writeFileSync(passportPath, JSON.stringify(tampered, null, 2));
+    const verified = oap(["verify", passportPath, "--status-lists", list.listDir]);
+    assert.equal(verified.status, 1, verified.stdout);
+    assert.match(verified.stdout, /registry-binding/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -94,7 +94,8 @@ A `did:pangea` DID document is JSON:
     "creator_did": "did:pangea:2b…",
     "agent_name": "Scribe",
     "agent_version": "1.2.0",
-    "key_archive": ["verification-1", "assertion-1", "agreement-1"]
+    "key_archive": ["verification-1", "assertion-1", "agreement-1"],
+    "home_registry": "did:pangea:2b…"
   },
   "proof": {
     "type": "JsonWebSignature2020",
@@ -119,6 +120,9 @@ Requirements:
 5. The document MUST carry a `proof` (§4).
 6. `oap` is an extension member. A DID Core consumer that does not understand it MUST ignore
    it; nothing in this method depends on a consumer reading it.
+7. `oap.home_registry`, when present, MUST be a `did:pangea` identifier: the registry that speaks
+   for this identifier (§6.5). Only its subject can write it, because only its subject can sign
+   the document.
 
 ### 3.1 Why retired keys stay in the document
 
@@ -286,6 +290,23 @@ A deactivated identifier MUST still resolve — so a caller learns the agent was
 rather than that it never existed — and MUST NOT be re-registered or re-created: deactivation
 is final, and a registry that accepts the identifier again has undone it.
 
+### 6.5 One home per identifier
+
+A `did:pangea` identifier has no parent, so nothing in a name hierarchy says who is authoritative
+about it. This method says it explicitly instead: an identifier has **one home registry**, the
+registry that holds its record, and it is named in two places that its own keys sign —
+`oap.home_registry` in the DID document (§3) and `oap.home_registry` in the `C1_core_identity`
+credential of its passport. A registry that accepts the registration MUST refuse a document
+whose home differs from the passport's, and verification MUST refuse a document, served at the
+DID's home, that names another home.
+
+The consequence for resolution is what makes federation tractable: a resolver that knows where
+the identifier lives has exactly one place to ask, so two registries cannot return two different
+documents for one identifier and neither is "the right one". `docs/SPEC.md` §16 specifies how a
+verifier finds that registry without a central authority, and what the rule does not cover: an
+identifier's holder can sign two documents naming two homes, and nothing here detects that
+without a monitor comparing answers.
+
 ## 7. Security considerations
 
 **The identifier is not a key.** See §2.1 and §4.1. A verifier that accepts a document
@@ -296,6 +317,11 @@ trusting the key holder, which is the best this method can do without a registry
 rotation is published; a stolen verification key forges credentials the agent issues. Neither
 is announced: the archive records rotations, not why. A verifier that has never seen an
 earlier document cannot tell a rotation from a first issue.
+
+**A second home.** Nothing in the method stops a subject from signing two documents that name
+two different home registries, and registering each at its home. Each registry holds a true
+record, and the fork is visible only to a verifier that compares the two answers. The single-home
+rule binds registries and verifiers; it cannot bind the identifier's own holder.
 
 **Replay of old documents.** With no version chain, a source can serve yesterday's document
 and a resolver will accept it if its proof is valid. Pinning, or the registry, is the answer;
@@ -336,6 +362,7 @@ that.
 | Update and rotation (§6.3) | implemented |
 | Deactivation (§6.4) | implemented: document member, status-list bit, resolution metadata, terminal in the registry |
 | Version chain, `versionId` (§5.3) | not implemented |
+| One home registry per identifier (§6.5) | implemented: signed in the document and in C1, enforced at registration and at verification |
 | W3C DID Extensions registry entry | not submitted |
 
 No DID Core conformance is claimed. The document uses DID Core 1.0 member names, but a

@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Equivocation, made provable.
+ *
+ * Federation's honest residual was that a DID's holder can sign two passports naming two homes
+ * and register each at its home: both registries then hold a true record, and nothing in the
+ * protocol could show it. These tests are about turning that "nothing" into two signatures and
+ * two Merkle paths.
+ *
+ * What is proved here:
+ *
+ *   1. each registry's log hashes to the tree head it signs, and one entry can be proved to be
+ *      in it without downloading the log;
+ *   2. a monitor that reads two registries produces a proof when both claim the same DID, and the
+ *      proof verifies on its own terms — no trust in the monitor required;
+ *   3. a verifier handed that proof refuses the passport, while a passport whose DID is only in
+ *      one log passes;
+ *   4. a registry that rewrites or drops an entry it already published is caught by a monitor
+ *      that remembers the earlier log;
+ *   5. a registry that serves entries that do not hash to its own head is an error, not a finding;
+ *   6. a forged proof does not verify: changing one field of an entry breaks the audit path.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  assemblePassport,
+  auditPath,
+  didDocumentForRegistration,
+  EQUIVOCATION_PROOF_TYPE,
+  generateAgentIdentity,
+  leafHash,
+  merkleRoot,
+  monitorRegistries,
+  RegistryClient,
+  registryEndpoint,
+  sampleC1,
+  SAMPLE_SCRIBE,
+  startRegistryServer,
+  statusEntry,
+  verifyEquivocationProof,
+  verifyFederatedPassport,
+  verifyInclusion,
+  type AgentIdentity,
+  type EquivocationProof,
+  type PassportEnvelope,
+  type RegistryEndpoint,
+  type RunningRegistry,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+interface Fed {
+  start(trust?: RegistryEndpoint[]): Promise<RunningRegistry>;
+  close(): Promise<void>;
+}
+
+function federation(): Fed {
+  const dirs: string[] = [];
+  const registries: RunningRegistry[] = [];
+  return {
+    async start(trust: RegistryEndpoint[] = []): Promise<RunningRegistry> {
+      const dir = mkdtempSync(join(tmpdir(), "oap-log-"));
+      dirs.push(dir);
+      const registry = await startRegistryServer({
+        dir,
+        port: 0,
+        now: () => NOW,
+        ...(trust.length > 0 ? { trust } : {}),
+      });
+      registries.push(registry);
+      return registry;
+    },
+    async close(): Promise<void> {
+      for (const registry of registries) await registry.close();
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function endpointOf(registry: RunningRegistry): RegistryEndpoint {
+  return registryEndpoint(registry.registryDid, registry.url);
+}
+
+/** Register a DID at this registry, homed here, and return the passport. */
+async function registerHere(home: RunningRegistry, identity?: AgentIdentity): Promise<PassportEnvelope> {
+  const who = identity ?? generateAgentIdentity();
+  const client = new RegistryClient(home.url);
+  const reserved = await client.reserve(who.did);
+  assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+  const index = reserved.body.status_list_index as number;
+  const passport = await assemblePassport({
+    subjectDid: who.did,
+    now: NOW,
+    homeRegistry: home.registryDid,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(who, SAMPLE_SCRIBE, NOW),
+        issuerDid: who.did,
+        issuerRole: "agent",
+        issuerKey: who.keys.verification,
+        credentialStatus: statusEntry(home.listId, index),
+      },
+    ],
+  });
+  const document = await didDocumentForRegistration(passport, who, NOW);
+  const registered = await client.register({ passport, didDocument: document });
+  assert.equal(registered.status, 201, JSON.stringify(registered.body));
+  return passport;
+}
+
+test("a registry's log hashes to the tree head it signs, and one entry can be proved to be in it", async () => {
+  const fed = federation();
+  try {
+    const registry = await fed.start();
+    await registerHere(registry);
+    await registerHere(registry);
+
+    const log = (await (await fetch(`${registry.url}/log`)).json()) as {
+      tree_size: number;
+      root: string;
+      head: string;
+      entries: { index: number; entry: { did: string }; leaf: string }[];
+    };
+    assert.equal(log.tree_size, 2);
+    assert.equal(log.entries.length, 2);
+    assert.equal(merkleRoot(log.entries.map((entry) => entry.leaf)), log.root);
+
+    const single = (await (await fetch(`${registry.url}/log/entry/1`)).json()) as {
+      index: number;
+      entry: { did: string };
+      leaf: string;
+      tree_size: number;
+      root: string;
+      audit_path: string[];
+    };
+    assert.equal(single.index, 1);
+    assert.equal(
+      verifyInclusion({
+        index: single.index,
+        size: single.tree_size,
+        leaf: single.leaf,
+        path: single.audit_path,
+        root: single.root,
+      }),
+      true,
+    );
+    // A leaf that is not in the tree does not pass, which is what makes the proof worth having.
+    assert.equal(
+      verifyInclusion({
+        index: single.index,
+        size: single.tree_size,
+        leaf: leafHash({ type: "registration", registry: registry.registryDid, did: "did:pangea:" + "0".repeat(64), at: NOW.toISOString() }),
+        path: single.audit_path,
+        root: single.root,
+      }),
+      false,
+    );
+
+    // The head is a signed statement, and the index of an entry outside the log is a 404.
+    const head = (await (await fetch(`${registry.url}/log/head`)).json()) as { head: string; tree_size: number };
+    assert.equal(head.tree_size, 2);
+    assert.equal(head.head.split(".").length, 3);
+    assert.equal((await fetch(`${registry.url}/log/entry/9`)).status, 404);
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a DID registered at two registries is caught by a monitor, and the proof verifies on its own", async () => {
+  const fed = federation();
+  try {
+    const a = await fed.start();
+    const b = await fed.start([endpointOf(a)]);
+    // The same identity, two passports, two homes: exactly the thing the single-home rule cannot
+    // stop a DID's own holder from doing.
+    const identity = generateAgentIdentity();
+    const atA = await registerHere(a, identity);
+    const atB = await registerHere(b, identity);
+    assert.notEqual(atA.passport_meta.issuing_registry, atB.passport_meta.issuing_registry);
+
+    const monitor = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW });
+    assert.deepEqual(monitor.errors, []);
+    assert.equal(monitor.findings.length, 1);
+    const proof = monitor.findings[0] as EquivocationProof;
+    assert.equal(proof.type, EQUIVOCATION_PROOF_TYPE);
+    assert.equal(proof.did, identity.did);
+    assert.deepEqual(
+      proof.claims.map((claim) => claim.registry).sort(),
+      [a.registryDid, b.registryDid].sort(),
+    );
+
+    // The proof stands on its own: two signed heads and two Merkle paths, checked against the
+    // registries' own cards. Nothing here trusts the monitor.
+    const verdict = await verifyEquivocationProof(proof);
+    assert.equal(verdict.valid, true, verdict.errors.join("; "));
+    assert.deepEqual(verdict.registries.sort(), [a.registryDid, b.registryDid].sort());
+
+    // A verifier holding it refuses the passport, whichever home it presents.
+    const refusedA = await verifyFederatedPassport(atA, {
+      anchors: [endpointOf(a), endpointOf(b)],
+      equivocationProofs: [proof],
+      now: NOW,
+    });
+    assert.equal(refusedA.valid, false);
+    assert.equal(refusedA.evidence.refused, true);
+    const check = refusedA.checks.find((entry) => entry.id === "equivocation");
+    assert.ok(check);
+    assert.equal(check.status, "fail");
+    assert.match(check.detail, /two homes|more than one registry/);
+
+    const refusedB = await verifyFederatedPassport(atB, {
+      anchors: [endpointOf(b), endpointOf(a)],
+      equivocationProofs: [proof],
+      now: NOW,
+    });
+    assert.equal(refusedB.valid, false);
+
+    // Without the evidence the same passport passes: the proof is what changes the answer.
+    const withoutEvidence = await verifyFederatedPassport(atA, {
+      anchors: [endpointOf(a), endpointOf(b)],
+      now: NOW,
+    });
+    assert.equal(withoutEvidence.valid, true, withoutEvidence.errors.join("; "));
+    assert.equal(
+      withoutEvidence.checks.find((entry) => entry.id === "equivocation")?.status,
+      "skipped",
+    );
+  } finally {
+    await fed.close();
+  }
+});
+
+test("evidence about another DID does not refuse this one, and a forged proof is not evidence", async () => {
+  const fed = federation();
+  try {
+    const a = await fed.start();
+    const b = await fed.start();
+    const doubled = generateAgentIdentity();
+    await registerHere(a, doubled);
+    await registerHere(b, doubled);
+    const innocent = await registerHere(a);
+
+    const monitor = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW });
+    const proof = monitor.findings[0] as EquivocationProof;
+
+    const other = await verifyFederatedPassport(innocent, {
+      anchors: [endpointOf(a)],
+      equivocationProofs: [proof],
+      now: NOW,
+    });
+    assert.equal(other.valid, true, other.errors.join("; "));
+    assert.equal(other.checks.find((entry) => entry.id === "equivocation")?.status, "pass");
+    assert.equal(other.evidence.refused, false);
+
+    // Change the entry inside one claim: the audit path no longer reaches the signed root.
+    const forged: EquivocationProof = {
+      ...proof,
+      claims: [
+        { ...proof.claims[0], entry: { ...proof.claims[0].entry, at: "2020-01-01T00:00:00.000Z" } },
+        proof.claims[1],
+      ],
+    };
+    const forgedVerdict = await verifyEquivocationProof(forged);
+    assert.equal(forgedVerdict.valid, false);
+    assert.match(forgedVerdict.errors.join(" "), /not in the tree/);
+
+    // And a forged proof does not refuse anything: it is skipped, with the reason.
+    const stillFine = await verifyFederatedPassport(innocent, {
+      anchors: [endpointOf(a)],
+      equivocationProofs: [forged],
+      now: NOW,
+    });
+    assert.equal(stillFine.valid, true, stillFine.errors.join("; "));
+    assert.equal(stillFine.checks.find((entry) => entry.id === "equivocation")?.status, "skipped");
+    assert.match(
+      String(stillFine.checks.find((entry) => entry.id === "equivocation")?.detail),
+      /did not verify/,
+    );
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a monitor that remembers the last log catches an entry that was rewritten", async () => {
+  const fed = federation();
+  try {
+    const registry = await fed.start();
+    await registerHere(registry);
+    await registerHere(registry);
+
+    const first = await monitorRegistries({ registries: [endpointOf(registry)], now: NOW });
+    assert.deepEqual(first.errors, []);
+
+    // The registry's store is a file; rewriting one entry is what a registry that wants to hide
+    // something would do, and it is what the monitor is for.
+    const statePath = join(registry.store.dir, "registry.json");
+    const state = JSON.parse(await (await import("node:fs/promises")).readFile(statePath, "utf8")) as {
+      log: { did: string }[];
+    };
+    (state.log[0] as { did: string }).did = `did:pangea:${"1".repeat(64)}`;
+    await (await import("node:fs/promises")).writeFile(statePath, JSON.stringify(state, null, 2));
+    await registry.close();
+
+    const reopened = await startRegistryServer({ dir: registry.store.dir, port: 0, now: () => NOW });
+    try {
+      const second = await monitorRegistries({
+        registries: [registryEndpoint(reopened.registryDid, reopened.url)],
+        previous: first.state,
+        now: NOW,
+      });
+      assert.equal(second.findings.length, 0);
+      assert.match(second.errors.join(" "), /entry 0 changed since this monitor last read the log/);
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a log that does not hash to its own signed head is an error, not a finding", async () => {
+  const fed = federation();
+  try {
+    const registry = await fed.start();
+    await registerHere(registry);
+
+    const clean = await monitorRegistries({ registries: [endpointOf(registry)], now: NOW });
+    assert.deepEqual(clean.errors, []);
+    assert.equal(clean.checked[0]?.treeSize, 1);
+
+    // A registry showing this monitor a log that does not match the head it signed — one log for
+    // the monitor, another for everyone else, which is what the head exists to prevent.
+    const log = (await (await fetch(`${registry.url}/log`)).json()) as {
+      head: string;
+      entries: { index: number; entry: unknown; leaf: string }[];
+    };
+    const card = (await (await fetch(`${registry.url}/card`)).json()) as { c1_credential: string };
+    // Same signed head, different entries: the shape of the attack the head exists to stop.
+    const tampered = {
+      registry_did: registry.registryDid,
+      tree_size: log.entries.length,
+      root: "00".repeat(32),
+      head: log.head,
+      entries: [
+        {
+          index: 0,
+          entry: { type: "registration", registry: registry.registryDid, did: `did:pangea:${"11".repeat(32)}`, at: NOW.toISOString() },
+          leaf: "00".repeat(32),
+        },
+      ],
+    };
+    const server = (await import("node:http")).createServer((request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(request.url?.endsWith("/card") ? JSON.stringify(card) : JSON.stringify(tampered));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      const broken = await monitorRegistries({
+        registries: [{ did: registry.registryDid, url: `http://127.0.0.1:${port}` }],
+        now: NOW,
+      });
+      assert.equal(broken.checked.length, 0);
+      assert.match(broken.errors.join(" "), /does not hash to its own signed head/);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    await fed.close();
+  }
+});
+
+test("the registry itself refuses a passport whose DID has two homes", async () => {
+  const fed = federation();
+  try {
+    const a = await fed.start();
+    const b = await fed.start();
+    const identity = generateAgentIdentity();
+    const atA = await registerHere(a, identity);
+    await registerHere(b, identity);
+
+    const monitor = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW });
+    const proof = monitor.findings[0] as EquivocationProof;
+
+    // Without the evidence the registry hosting it says yes.
+    const plain = (await new RegistryClient(a.url).verify(atA)) as { valid: boolean; evidence: { refused: boolean } };
+    assert.equal(plain.valid, true, JSON.stringify(plain));
+
+    // With it, the same registry refuses, and says why.
+    const withEvidence = (await new RegistryClient(a.url).verifyWithEvidence(atA, [proof])) as {
+      valid: boolean;
+      evidence: { refused: boolean; checks: { id: string; status: string; detail: string }[] };
+    };
+    assert.equal(withEvidence.valid, false);
+    assert.equal(withEvidence.evidence.refused, true);
+    assert.match(withEvidence.evidence.checks[0]?.detail ?? "", /more than one registry/);
+  } finally {
+    await fed.close();
+  }
+});

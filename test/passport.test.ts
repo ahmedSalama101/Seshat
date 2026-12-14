@@ -320,13 +320,20 @@ test("a fully self-issued passport verifies as valid but weak, in words", async 
   assert.ok(result.strengthReasons.some((r) => /own account of itself/.test(r)));
 });
 
-test("the same passport with attested C2, C3 and C4 is strong", async () => {
+test("the same passport with attested C2, C3 and C4 is strong when the verifier trusts the cards", async () => {
   const { passport } = await build({
     c2Issuer: generateAgentIdentity(),
     c3Issuer: generateAgentIdentity(),
     c4Issuer: generateAgentIdentity(),
   });
-  const result = await verifyPassport(passport, { revocations: emptyRevocationList(NOW), now: NOW });
+  // A card that came with the passport is the presenter's word, so `role-attested` needs the
+  // verifier to hold the same cards from a source it trusts (spec 7, 11). Offline that source is
+  // the caller; online it is the registry.
+  const result = await verifyPassport(passport, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: { ...(passport.issuers ?? {}) },
+  });
 
   assert.equal(result.status, "valid", JSON.stringify(result.errors));
   assert.equal(result.strength, "strong");
@@ -354,7 +361,22 @@ test("a third-party attested layer outranks a self-asserted one, from the same p
   const attested = await build({ subject, c2Issuer: guild });
 
   const selfC2 = await verifyPassport(selfIssued.passport, { revocations: emptyRevocationList(NOW), now: NOW });
-  const attestedC2 = await verifyPassport(attested.passport, { revocations: emptyRevocationList(NOW), now: NOW });
+  const attestedC2 = await verifyPassport(attested.passport, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: { ...(attested.passport.issuers ?? {}) },
+  });
+  // The same passport without a trusted card for the guild is worth less: somebody signed the
+  // layer, and this verifier cannot say who.
+  const untrusted = await verifyPassport(attested.passport, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+  });
+  assert.equal(
+    untrusted.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust,
+    "peer-attested",
+    "a card the presenter shipped cannot lift a layer to role-attested",
+  );
 
   const a = selfC2.layers.find((l) => l.layer === "C2_technical_qualifications");
   const b = attestedC2.layers.find((l) => l.layer === "C2_technical_qualifications");

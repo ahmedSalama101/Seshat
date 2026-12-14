@@ -55,6 +55,11 @@ export interface IssueLayerOptions {
   derivedFrom?: { issuer: string; vc_id: string; layer_hash: Sha3Hash } | null;
   /** Where a verifier can check whether this credential has been revoked. */
   credentialStatus?: CredentialStatus | null;
+  /**
+   * The registry that speaks for the subject DID. Only meaningful on C1, and only signed by
+   * the subject: a third party cannot say where someone else's identity lives.
+   */
+  homeRegistry?: string | null;
 }
 
 /**
@@ -76,6 +81,22 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
     );
   }
 
+  if (options.homeRegistry !== undefined && options.homeRegistry !== null) {
+    if (options.layer !== "C1_core_identity") {
+      throw new PassportError(
+        `only C1_core_identity can name a home registry, got ${options.layer}: where an identity lives is a claim about the identity`,
+      );
+    }
+    if (options.issuerDid !== options.subjectDid) {
+      throw new PassportError(
+        `a home registry claim must be signed by the subject (${options.subjectDid}), not by ${options.issuerDid}`,
+      );
+    }
+    if (!/^did:pangea:[0-9a-f]{64}$/.test(options.homeRegistry)) {
+      throw new PassportError(`a home registry must be a did:pangea identifier, got ${JSON.stringify(options.homeRegistry)}`);
+    }
+  }
+
   const layerHash = hashOf(options.payload);
   const iatMs = Math.floor(now.getTime() / 1000) * 1000;
   const expMs = iatMs + validity * 1000;
@@ -95,6 +116,7 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
       type: ["VerifiableCredential", CREDENTIAL_TYPE],
       context: [VC_CONTEXT],
       derived_from: options.derivedFrom ?? null,
+      ...(options.homeRegistry ? { home_registry: options.homeRegistry } : {}),
     },
     layer: options.payload,
   };
@@ -118,6 +140,7 @@ export interface LayerInput {
   derivedFrom?: { issuer: string; vc_id: string; layer_hash: Sha3Hash } | null;
   validForSeconds?: number;
   credentialStatus?: CredentialStatus | null;
+  homeRegistry?: string | null;
 }
 
 export interface AssembleOptions {
@@ -135,7 +158,46 @@ export interface AssembleOptions {
   /** Completion attestations to carry, each exactly as its issuer signed it. */
   attestations?: string[];
   revocationRegistry?: string | null;
+  /**
+   * The registry that speaks for this DID. It goes into C1 (signed by the subject) and into
+   * `passport_meta.issuing_registry`, so a verifier can find the DID's home without asking
+   * anyone. Omit it and the passport is a single-registry passport: verifiable offline, and
+   * refused by federated verification.
+   */
+  homeRegistry?: string | null;
 }
+
+/**
+ * A hash over the credential JWTs as presented.
+ *
+ * `passport_meta.passport_hash` is derived from the layer payloads, so it does not move when a
+ * credential is re-signed: two passports that differ only in their status entry or their issue
+ * time share it. This hash covers the credentials themselves, which is what lets a registry —
+ * or a verifier checking a registry — bind a DID to *this* passport rather than to any passport
+ * from that DID.
+ */
+export function credentialsHash(passport: PassportEnvelope): string {
+  const credentials: Record<string, string> = {};
+  for (const layer of LAYER_KEYS) {
+    const credential = passport.credentials[layer];
+    if (typeof credential === "string") credentials[layer] = credential;
+  }
+  // Everything else that changes what the passport is worth, and that a third party can add
+  // after registration: a work record lifts a trust level without touching a layer credential
+  // (SECURITY-REVIEW §4). Issuer cards are deliberately outside the binding: a registry fills
+  // them in, so hashing them would make every passport a registry has touched look different
+  // from the one it registered. A card is checked on its own terms instead (§1).
+  return hashOf({
+    binding: BINDING_VERSION,
+    credentials,
+    attestations: (passport.attestations ?? []).map((attestation) => String(attestation)),
+    creator_attestation: passport.creator_attestation ?? null,
+    update_proof: passport.update_proof ?? null,
+  });
+}
+
+/** The shape of `credentialsHash`. A record written under an older shape is not comparable. */
+export const BINDING_VERSION = "oap-passport-envelope-v1";
 
 /** SHA3-256 over the map of layer -> layer hash: the passport's own fingerprint. */
 export function passportHashFrom(layerHashes: Partial<Record<LayerKey, Sha3Hash>>): Sha3Hash {
@@ -192,6 +254,9 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
       validForSeconds: input.validForSeconds ?? validity,
       ...(input.derivedFrom ? { derivedFrom: input.derivedFrom } : {}),
       ...(input.credentialStatus ? { credentialStatus: input.credentialStatus } : {}),
+      ...(input.layer === "C1_core_identity" && options.homeRegistry
+        ? { homeRegistry: options.homeRegistry }
+        : {}),
     });
     credentials[input.layer] = credential;
     const decoded = decodeLayerCredential(credential);
@@ -227,7 +292,7 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
     issued_at: new Date(Math.min(...issued)).toISOString(),
     last_updated: new Date(Math.max(...issued)).toISOString(),
     valid_until: new Date(Math.min(...expiries)).toISOString(),
-    issuing_registry: null,
+    issuing_registry: options.homeRegistry ?? null,
     passport_hash: passportHash,
     previous_version_hash: previousHash,
     revocation_status: "active",
@@ -369,6 +434,8 @@ export interface RenewOptions {
    * the agent renews with it.
    */
   credentialStatus?: CredentialStatus | null;
+  /** The home registry to keep in the new C1. Defaults to the one the previous C1 named. */
+  homeRegistry?: string | null;
 }
 
 /**
@@ -393,6 +460,20 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     );
   }
 
+  // The home registry is part of the DID's identity, not of the renewal: keep the one the
+  // previous C1 named unless the caller says otherwise.
+  const previousHome = (() => {
+    const credential = options.previous.credentials.C1_core_identity;
+    if (typeof credential !== "string") return null;
+    try {
+      const home = (decodeLayerCredential(credential).oap as { home_registry?: unknown }).home_registry;
+      return typeof home === "string" ? home : null;
+    } catch {
+      return null;
+    }
+  })();
+  const homeRegistry = options.homeRegistry === undefined ? previousHome : options.homeRegistry;
+
   const c1Credential = await issueLayerCredential({
     layer: "C1_core_identity",
     payload: options.c1,
@@ -403,6 +484,7 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     now,
     validForSeconds: validity,
     ...(options.credentialStatus ? { credentialStatus: options.credentialStatus } : {}),
+    ...(homeRegistry ? { homeRegistry } : {}),
   });
 
   const credentials: Partial<Record<LayerKey, string>> = {
@@ -439,7 +521,7 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
       issued_at: new Date(Math.min(...issued)).toISOString(),
       last_updated: new Date(Math.max(...issued)).toISOString(),
       valid_until: new Date(Math.min(...expiries)).toISOString(),
-      issuing_registry: null,
+      issuing_registry: homeRegistry,
       passport_hash: passportHash,
       previous_version_hash: options.previous.passport_meta.passport_hash,
       revocation_status: "active",
