@@ -645,6 +645,21 @@ with what it would take.
 * **Not hardened beyond that.** No fuzzing, no timing analysis, and one review is not a proof. The
   key file format, the CLI surface and the schema may all change.
 
+## Conformance vectors
+
+`conformance/` holds eight small files that say exactly what the protocol computes — layer and
+passport hashes, a credential's signature, a DID document's signing input, the status-list bit
+encoding, the tier commitment, a trust list and its serial, a registration possession proof — with
+inputs and expected outputs side by side, so an implementation in another language can be checked
+against them.
+
+```bash
+npm run conformance     # writes the vectors, then checks every one
+```
+
+`conformance/README.md` states the rules they assume (RFC 8785 canonical JSON, SHA3-256, compact
+EdDSA JWS) and what is still missing from them.
+
 ## Layout
 
 ```
