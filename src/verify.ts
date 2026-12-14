@@ -953,6 +953,25 @@ async function verifyPassportUnguarded(
       reasons.push(`${layer} is attested but did not verify`);
     }
   }
+  // One DID may not hold more than one mandated role for one passport. Roles were only checked
+  // per layer, so a single throwaway DID could play guild, guard and registry at once and `strong`
+  // meant "one registered party said so three times" (SECURITY-REVIEW-ECONOMIC 2).
+  if (strong) {
+    const holders = new Map<string, string[]>();
+    for (const layer of STRONG_LAYERS) {
+      const verdict = result.layers.find((l) => l.layer === layer);
+      if (!verdict?.present || typeof verdict.issuer !== "string") continue;
+      holders.set(verdict.issuer, [...(holders.get(verdict.issuer) ?? []), layer]);
+    }
+    for (const [issuer, layers] of holders) {
+      if (layers.length > 1) {
+        strong = false;
+        reasons.push(
+          `${issuer} attests ${layers.join(" and ")}: the mandated roles must be held by distinct parties, so one DID cannot be guild, guard and registry for the same passport`,
+        );
+      }
+    }
+  }
   const liftedC4 =
     workTrust !== null &&
     (result.layers.find((l) => l.layer === "C4_economic_reputation")?.trust ?? "self-asserted") ===

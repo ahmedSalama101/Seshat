@@ -297,7 +297,7 @@ interface OnlineFacts {
  * requires the three mandated roles to be three distinct parties with three separate registration
  * decisions, or §7.1 stops treating a bare registration as a trusted card source.
  */
-test("poc: two free registrations at one open registry buy a strong passport, with no work", async () => {
+test("one DID holding all three mandated roles does not make a strong passport", async () => {
   const h = await harness();
   try {
     // One throwaway DID plays guild, guard and registry. Three roles, one party.
@@ -329,8 +329,8 @@ test("poc: two free registrations at one open registry buy a strong passport, wi
     const facts = (await new RegistryClient(h.registry.url).verify(passport)) as unknown as OnlineFacts;
 
     assert.equal(facts.valid, true);
-    assert.equal(facts.offline.strength, "strong");
-    assert.match(facts.offline.headline, /VALID — strong identity/);
+    assert.equal(facts.offline.strength, "weak", "one party in three roles is not three attestations");
+    assert.match(facts.offline.strengthReasons.join(" "), /distinct parties/);
 
     // The registry recorded the issuer with no role at all, and that is enough: `role-attested`
     // comes from the registration, not from the role anybody claimed.
@@ -402,9 +402,10 @@ test("shipping a genuine issuer card does not make a passport weaker online than
 
     // The one that disclosed its issuer is the one marked down.
     // A card the registry confirms is a card the registry supplied: disclosing it costs nothing.
-    assert.equal(withCard.offline.strength, "strong", withCard.offline.strengthReasons.join(" "));
-    assert.equal(withoutCard.offline.strength, "strong");
+    // (Both are weak now for another reason, ECONOMIC 2: one DID holds all three roles. What this
+    // test pins is that disclosing the card changes nothing.)
     assert.equal(withCard.offline.strength, withoutCard.offline.strength);
+    assert.deepEqual(withCard.offline.strengthReasons, withoutCard.offline.strengthReasons);
     assert.doesNotMatch(withCard.offline.strengthReasons.join(" "), /came with the passport/);
 
     // And offline the two properties are mutually exclusive: the passport that is strong online
