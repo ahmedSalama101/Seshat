@@ -24,7 +24,10 @@ export function findKey(
   const record = c1.key_archive.find((entry) => entry.key_id === keyId) ?? null;
   if (record === null) return null;
   if (options.includeRetired) return record;
-  if (record.active_until === null) return record;
+  // A record with no `active_until` is current. Absent and null mean the same thing here, and a
+  // card written by another implementation may simply omit the field: treating a missing field as
+  // "retired at an unreadable time" would refuse every key in it.
+  if (record.active_until === null || record.active_until === undefined) return record;
   const retiredAt = Date.parse(record.active_until);
   if (Number.isNaN(retiredAt)) return null;
   const at = (options.at ?? new Date()).getTime();
