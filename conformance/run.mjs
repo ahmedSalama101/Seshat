@@ -90,6 +90,26 @@ const checks = {
     if (hash !== vector.expected) problems.push(`commitment is ${hash}, expected ${vector.expected}`);
     return problems;
   },
+  "tier-commitment-v2": (vector) => {
+    const input = `oap:tier:v2:${vector.authority}:${vector.tier}:${vector.client}:${vector.worker}:${vector.nonce}`;
+    const problems = [];
+    if (input !== vector.input) problems.push("the input string differs");
+    const hash = sha3(Buffer.from(input, "utf8"));
+    if (hash !== vector.expected) problems.push(`commitment is ${hash}, expected ${vector.expected}`);
+    if (typeof impl.tierCommitment === "function") {
+      const fromImpl = impl.tierCommitment({
+        authorityDid: vector.authority,
+        tier: vector.tier,
+        clientDid: vector.client,
+        workerDid: vector.worker,
+        nonce: vector.nonce,
+      });
+      if (fromImpl !== vector.expected) problems.push(`the implementation's tierCommitment gives ${fromImpl}`);
+    } else {
+      problems.push("the implementation exports no tierCommitment");
+    }
+    return problems;
+  },
   "registration-possession": (vector) => {
     const problems = [];
     const payload = Buffer.from(vector.jws.split(".")[1] ?? "", "base64url").toString("utf8");

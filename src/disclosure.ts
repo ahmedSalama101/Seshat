@@ -75,8 +75,14 @@ export function newCommitmentNonce(): string {
   return randomBytes(32).toString("base64url");
 }
 
+/** The commitment version this build writes. See `tierCommitment`. */
+export const TIER_COMMITMENT_VERSION = "oap-tier-v2";
+
 /**
- * The commitment that stands in for the client.
+ * The v1 commitment, and it is **deprecated**: it binds the client, the worker and the nonce, and
+ * nothing else, so the same (client, worker, nonce) under two authorities produces the same value
+ * and the two credentials can be joined. Kept because a credential issued under it still has to be
+ * checkable; new credentials carry `oap.commitment_version` and use `tierCommitment`.
  *
  * `sha3-256("oap:tier:" || client || ":" || worker || ":" || nonce)`. The nonce keeps the
  * commitment from being a lookup table over a small set of known client DIDs, which is what
@@ -90,6 +96,51 @@ export function clientCommitment(clientDid: string, workerDid: string, nonce: st
     throw new PassportError("a commitment nonce must be at least 16 characters");
   }
   return sha3_256Hex(`oap:tier:${clientDid}:${workerDid}:${nonce}`);
+}
+
+/**
+ * The v2 commitment: the authority and the tier are part of the input.
+ *
+ * `sha3-256("oap:tier:v2:" || authority || ":" || tier || ":" || client || ":" || worker || ":" ||
+ * nonce)`. Two authorities that see the same client and worker with the same nonce now produce
+ * different commitments, so a rule nobody could enforce ("never reuse a nonce across authorities")
+ * is no longer what the privacy rests on. What it costs: the same client and worker are no longer
+ * recognisable across two authorities, so cross-authority repeat counting is gone.
+ */
+export function tierCommitment(input: {
+  authorityDid: string;
+  tier: Tier;
+  clientDid: string;
+  workerDid: string;
+  nonce: string;
+}): string {
+  if (!isDidPangea(input.authorityDid)) throw new PassportError("a tier commitment needs the authority's did:pangea identifier");
+  tierRank(input.tier);
+  if (!isStrongNonce(input.nonce)) {
+    throw new PassportError("a tier commitment needs a nonce of 32 random bytes, base64url");
+  }
+  if (!isDidPangea(input.clientDid) || !isDidPangea(input.workerDid)) {
+    throw new PassportError("a commitment needs two did:pangea identifiers");
+  }
+  return sha3_256Hex(
+    `oap:tier:v2:${input.authorityDid}:${input.tier}:${input.clientDid}:${input.workerDid}:${input.nonce}`,
+  );
+}
+
+/** Check a revealed v2 commitment. The verifier needs the nonce, and it already has the rest. */
+export function verifyTierCommitment(input: {
+  commitment: string;
+  authorityDid: string;
+  tier: Tier;
+  clientDid: string;
+  workerDid: string;
+  nonce: string;
+}): boolean {
+  try {
+    return tierCommitment(input) === input.commitment;
+  } catch {
+    return false;
+  }
 }
 
 /** Check a revealed commitment: what the client shows to prove it was the one behind it. */
@@ -120,6 +171,11 @@ export interface TierCredentialPayload {
     tier: Tier;
     /** What the verifier may see: no DID of the client appears anywhere in this credential. */
     client_commitment: string;
+    /**
+     * Which derivation `client_commitment` uses. `oap-tier-v2` binds the authority and the tier as
+     * well as the client, the worker and the nonce. Absent means the deprecated v1, which does not.
+     */
+    commitment_version?: string;
     /**
      * The completion this credential rests on, as a salted commitment. The plain attestation id is
      * never written: an attestation names the client in `iss`, so pointing at one by id publishes
@@ -196,7 +252,13 @@ export async function issueTierCredential(
     );
   }
   const nonce = options.nonce ?? newCommitmentNonce();
-  const commitment = clientCommitment(options.clientDid, options.workerDid, nonce);
+  const commitment = tierCommitment({
+    authorityDid: options.authorityDid,
+    tier: options.tier,
+    clientDid: options.clientDid,
+    workerDid: options.workerDid,
+    nonce,
+  });
   const now = options.now ?? new Date();
   const iat = Math.floor(now.getTime() / 1000);
 
@@ -212,6 +274,7 @@ export async function issueTierCredential(
       context: [VC_CONTEXT],
       tier: options.tier,
       client_commitment: commitment,
+      commitment_version: TIER_COMMITMENT_VERSION,
       ...(options.attestationId
         ? options.publishAttestationId
           ? { attestation_id: options.attestationId }
@@ -260,6 +323,8 @@ export interface TierVerdict {
   attestationId: string | null;
   /** The salted pointer, when the credential carries one instead of a plain id. */
   attestationCommitment: string | null;
+  /** Which commitment derivation the credential's `client_commitment` uses. */
+  commitmentVersion: string;
   issuedAt: string | null;
   expiresAt: string | null;
   checks: CheckResult[];
@@ -321,6 +386,7 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
     commitment: null,
     attestationId: null,
     attestationCommitment: null,
+    commitmentVersion: "oap-tier-v1",
     issuedAt: null,
     expiresAt: null,
     checks: [],
@@ -347,6 +413,8 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
   verdict.subject = typeof payload.sub === "string" ? payload.sub : null;
   verdict.commitment = typeof payload.oap?.client_commitment === "string" ? payload.oap.client_commitment : null;
   verdict.attestationId = typeof payload.oap?.attestation_id === "string" ? payload.oap.attestation_id : null;
+  verdict.commitmentVersion =
+    typeof payload.oap?.commitment_version === "string" ? payload.oap.commitment_version : "oap-tier-v1";
   verdict.attestationCommitment =
     typeof payload.oap?.attestation_commitment === "string" ? payload.oap.attestation_commitment : null;
   verdict.issuedAt = isoOrNull(payload.iat);

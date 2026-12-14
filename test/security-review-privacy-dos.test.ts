@@ -37,7 +37,10 @@ import {
   issueLayerCredential,
   attestationCommitment,
   issueTierCredential,
+  decodeTierCredential,
   newCommitmentNonce,
+  TIER_COMMITMENT_VERSION,
+  verifyTierCommitment,
   leafHash,
   merkleRoot,
   monitorRegistries,
@@ -637,13 +640,8 @@ test("poc: two tier credentials for the same client and worker never share a com
   assert.notEqual(first.nonce, second.nonce);
 });
 
-test("poc: the same nonce under two different authorities yields the same commitment, so two authorities can be joined", async () => {
-  // Correct behaviour: the commitment binds the authority (and the tier) as well as the client,
-  // the worker and the nonce, so a commitment from one authority says nothing about the same
-  // client at another. The assertion below becomes `notEqual`.
+test("two authorities that see the same client and worker cannot be joined", async () => {
   const { client, worker, authorityA, authorityB } = await tierWorld();
-  // A strong nonce, because a weak one is now refused: this PoC is about the authority not being
-  // part of the commitment, not about the nonce.
   const nonce = newCommitmentNonce();
   const fromA = await issueTierCredential({
     authorityDid: authorityA.did,
@@ -663,8 +661,34 @@ test("poc: the same nonce under two different authorities yields the same commit
     nonce,
     now: NOW,
   });
-  assert.equal(fromA.commitment, fromB.commitment, "two independent authorities produced one identifier");
-  assert.notEqual(fromA.credential, fromB.credential);
+  // The authority and the tier are part of the commitment now, so one authority's value says
+  // nothing about the same client at another: the rule "never reuse a nonce across authorities"
+  // is no longer what the privacy rests on.
+  assert.notEqual(fromA.commitment, fromB.commitment, "two authorities produce two identifiers");
+  assert.equal(decodeTierCredential(fromA.credential).oap.commitment_version, TIER_COMMITMENT_VERSION);
+  assert.equal(
+    verifyTierCommitment({
+      commitment: fromA.commitment,
+      authorityDid: authorityA.did,
+      tier: "gold",
+      clientDid: client.did,
+      workerDid: worker.did,
+      nonce,
+    }),
+    true,
+  );
+  // And it does not check out against the other authority.
+  assert.equal(
+    verifyTierCommitment({
+      commitment: fromA.commitment,
+      authorityDid: authorityB.did,
+      tier: "gold",
+      clientDid: client.did,
+      workerDid: worker.did,
+      nonce,
+    }),
+    false,
+  );
 });
 
 test("a weak commitment nonce is refused, so the commitment cannot be opened from a public DID list", async () => {

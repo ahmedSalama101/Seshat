@@ -1,6 +1,7 @@
 {
   "kind": "tier-commitment",
-  "note": "expected is lowercase hex of SHA3-256 over the UTF-8 bytes of `input`, with no JSON canonicalization",
+  "note": "DEPRECATED v1, kept so a credential issued under it stays checkable. It binds the client, the worker and the nonce only, so the same triple under two authorities gives the same value. New credentials use tier-commitment-v2. expected is lowercase hex of SHA3-256 over the UTF-8 bytes of `input`, with no JSON canonicalization",
+  "deprecated": true,
   "client": "did:pangea:2222222222222222222222222222222222222222222222222222222222222222",
   "worker": "did:pangea:3333333333333333333333333333333333333333333333333333333333333333",
   "nonce": "9f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f",
