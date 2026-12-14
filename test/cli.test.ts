@@ -165,7 +165,11 @@ test("issue then verify from the terminal, with all three exit codes", async () 
     const verified = oap(["verify", passportPath, "--revocations", listPath, "--status-lists", list.listDir]);
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     assert.match(verified.stdout, /VERDICT {2}VALID — weak identity/);
-    assert.match(verified.stdout, /C2_technical_qualifications .*role-attested \(guild\)/);
+    // A card that travelled with the passport is the presenter's word: `did:pangea` commits to
+    // entropy and not to a key, so the CLI cannot tie the guild's card to the guild's DID. The
+    // layer is peer-attested offline; a caller passing `trustedCards` (or the registry path) is
+    // what makes it role-attested. Spec 7 and 11 say why.
+    assert.match(verified.stdout, /C2_technical_qualifications .*peer-attested \(guild\)/);
     assert.match(verified.stdout, /PASS  status-lists/);
 
     // The passport declares a list, and a verifier with no way to reach it must fail closed.
