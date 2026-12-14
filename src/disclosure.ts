@@ -55,6 +55,22 @@ export function tierRank(tier: string): number {
 }
 
 /** A fresh nonce for a client commitment. 32 bytes, base64url. */
+/** Whether a nonce is the shape this scheme requires: 32 random bytes, base64url. */
+export function isStrongNonce(nonce: unknown): boolean {
+  if (typeof nonce !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(nonce)) return false;
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(nonce, "base64url");
+  } catch {
+    return false;
+  }
+  if (bytes.length !== 32) return false;
+  // A shape check cannot prove entropy, but it can refuse the degenerate cases a caller reaches
+  // for: all zeros, a repeated byte, a counter padded out to 32 bytes. Eight distinct values is a
+  // floor, not a measurement.
+  return new Set(bytes).size >= 8;
+}
+
 export function newCommitmentNonce(): string {
   return randomBytes(32).toString("base64url");
 }
@@ -170,6 +186,15 @@ export async function issueTierCredential(
   if (!isDidPangea(options.workerDid)) throw new PassportError("the worker must be a did:pangea identifier");
   tierRank(options.tier);
 
+  // A caller-supplied nonce is a salt, and a weak one makes the commitment a lookup table over a
+  // small set of client DIDs: the whole privacy property rests on it being unguessable. 32 random
+  // bytes, base64url, is the only shape accepted; anything else is refused rather than quietly
+  // weakening the commitment (SECURITY-REVIEW-CRYPTO-STATE 10).
+  if (options.nonce !== undefined && !isStrongNonce(options.nonce)) {
+    throw new PassportError(
+      "a caller-supplied nonce must be 32 random bytes, base64url-encoded (43 characters): a weak nonce turns the client commitment into a lookup table",
+    );
+  }
   const nonce = options.nonce ?? newCommitmentNonce();
   const commitment = clientCommitment(options.clientDid, options.workerDid, nonce);
   const now = options.now ?? new Date();

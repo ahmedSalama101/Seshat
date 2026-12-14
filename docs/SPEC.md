@@ -665,6 +665,13 @@ costs, which the next section states.
   protocol now does is make the verifier name that party: an authority whose card came with
   the credential is `peer-attested` and satisfies no tier requirement, so "the authority lied"
   and "there is no authority" are different answers.
+* **The commitment does not bind the authority.** The same (client, worker, nonce) produces the
+  same commitment under two different authorities, so two authorities that see the same pair with
+  the same nonce can be joined. The nonce is generated per (client, worker) pair and never reused,
+  which is what keeps that from happening; a protocol that bound the authority would be a change to
+  the commitment input and to the conformance vector, and it is not made here. What the protocol
+  now does enforce is that the nonce is 32 random bytes: a counter, a date or a short string is
+  refused by name, because a weak nonce makes the commitment a lookup over a public DID list.
 * **The commitment links a client to a worker.** Two attestations from the same client to the
   same worker share a commitment, deliberately: that is how repeat clients are counted. The
   same client across different workers is not linkable.
