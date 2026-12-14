@@ -26,7 +26,9 @@ import {
   SAMPLE_SCRIBE,
   sampleC1,
   tierCredentialLeaksClient,
+  TIER_COMMITMENT_VERSION,
   verifyCommitment,
+  verifyTierCommitment,
   verifyTierCredential,
   type AgentIdentity,
   type PassportEnvelope,
@@ -331,9 +333,12 @@ test("the issued nonce proves the commitment the credential carries", async () =
   });
   const payload = decodeTierCredential(issued.credential);
   assert.equal(payload.oap.client_commitment, issued.commitment);
+  assert.equal(payload.oap.commitment_version, TIER_COMMITMENT_VERSION);
   assert.equal(
-    verifyCommitment({
+    verifyTierCommitment({
       commitment: payload.oap.client_commitment,
+      authorityDid: w.authority.did,
+      tier: "gold",
       clientDid: w.client.did,
       workerDid: w.worker.did,
       nonce: issued.nonce,
