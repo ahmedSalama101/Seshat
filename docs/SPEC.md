@@ -202,6 +202,31 @@ requires". It does not mean the signer is that organisation: until the registry 
 `self-asserted`. A passport that verifies but is not strong is reported as **valid but
 weak**, in words, with the reason per layer.
 
+### 7.1 What makes a layer `role-attested`, and what does not
+
+A trust level is only as good as the binding between a DID and the key that signed the layer.
+`did:pangea` commits to **entropy, not to a key** (section 3), so nothing in the identifier says
+which key belongs to it. The only thing that binds a DID to a key is a C1 credential the DID
+signed about itself - and a card that travelled inside the passport proves nothing about the DID
+it names, because anyone can build one: a card is self-consistent by construction, its signature
+checking out against the key it carries.
+
+So the rule is about where the card came from, not whether its signature checks out:
+
+| Where the verifier got the issuer's card | Highest level that layer can reach |
+| --- | --- |
+| the passport's own `issuers` map | `peer-attested` - somebody signed it, and this verifier cannot say who |
+| a source the verifier trusts: a registry's record for that DID, a list it was configured with, the caller's `trustedCards` | `role-attested` |
+
+A layer capped this way carries the check `issuer-card-source: skipped`, and the passport cannot
+be `strong`: "strong" is reserved for a layer attested by a party the verifier can identify from
+something other than the presenter. The consequence is worth stating plainly, because it changes
+what the headline means: **offline, with only the passport in hand, no layer signed by a third
+party is `role-attested`.** A verifier that wants more has to hold the card it trusts, which
+online means asking a registry that knows the issuer, and offline means being given the card out
+of band. This came out of an adversarial review, which reached "VALID - strong identity" for a
+passport whose every layer its own holder had signed against a card it made up.
+
 ## 8. Verification rules
 
 Passport-level checks, each reported `pass`, `fail` or `skipped`:

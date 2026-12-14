@@ -92,6 +92,12 @@ export interface VerifyResult {
 export interface VerifyOptions {
   revocations?: RevocationList | null;
   /**
+   * Cards the verifier got from a source it trusts (a registry's record, its own list), by DID.
+   * A card in `passport.issuers` is the presenter's word and cannot lift a layer to
+   * `role-attested` on its own.
+   */
+  trustedCards?: Record<string, string>;
+  /**
    * Where to fetch status lists from. When a credential declares one and this is absent,
    * verification fails: an unchecked credential is not a clean one.
    */
@@ -136,6 +142,8 @@ interface LayerContext {
   subjectC1: C1CoreIdentity | null;
   /** The home registry the passport's own C1 names, if any. */
   homeRegistry: string | null;
+  /** Issuers whose card came with the passport rather than from a source this verifier trusts. */
+  presenterCards: Set<string>;
   issuerCards: Record<string, string>;
   /** Every DID whose card this verification can see, including the subject's own. */
   cards: Record<string, string>;
@@ -385,6 +393,27 @@ async function verifyLayerCredential(
     subjectDid,
     issuerRole: verdict.issuerRole ?? "agent",
   });
+  // A card that came with the passport is the presenter's word. `did:pangea` commits to entropy
+  // and not to a key, so nothing binds a card to the DID it names except a source the verifier
+  // trusts - which means a presenter-supplied card can carry a signature that checks out and
+  // still be nobody's. Such a layer is worth "peer-attested": somebody signed it, and this
+  // verifier cannot say who. A card from a trusted source (a registry's record, a verifier's own
+  // list, the caller's `trustedCards`) lifts it back to "role-attested".
+  const presenterOnly = ctx.presenterCards.has(payload.iss) && payload.iss !== subjectDid;
+  if (presenterOnly && verdict.trust === "role-attested") {
+    skip(
+      "issuer-card-source",
+      `the card for ${payload.iss} came with the passport, and nothing binds a card to a DID except a source the verifier trusts: this layer is worth "peer-attested", not "role-attested"`,
+    );
+    verdict.trust = "peer-attested";
+  } else if (presenterOnly) {
+    pass(
+      "issuer-card-source",
+      `the card for ${payload.iss} came with the passport; this layer is ${verdict.trust} whatever the card says`,
+    );
+  } else {
+    pass("issuer-card-source", `the card for ${payload.iss} came from a source this verifier trusts`);
+  }
   verdict.valid = verdict.checks.every((check) => check.status !== "fail");
   return verdict;
 }
@@ -489,8 +518,15 @@ export async function verifyPassport(
       return null;
     }
   })();
+  // Cards that came with the passport are the presenter's word: a `did:pangea` identifier commits
+  // to entropy, so nothing binds a card to a DID except a source the verifier trusts. A layer
+  // attested by a presenter-supplied card is therefore capped below `role-attested` unless the
+  // caller passes the same card as trusted input (SECURITY-REVIEW 1, spec 11).
+  const presenterCards = new Set(Object.keys(doc.issuers ?? {}));
+  for (const did of Object.keys(options.trustedCards ?? {})) presenterCards.delete(did);
   const ctx: LayerContext = {
     subjectC1,
+    presenterCards,
     homeRegistry,
     issuerCards: doc.issuers ?? {},
     cards: { ...(doc.issuers ?? {}), [subjectDid]: c1Credential },
@@ -845,6 +881,14 @@ export async function verifyPassport(
     } else if (trust === "self-asserted") {
       strong = false;
       reasons.push(`${layer} is self-asserted: the agent signed its own claim`);
+    } else if (trust !== "role-attested") {
+      // Somebody signed it, and this verifier cannot say who: the card came with the passport
+      // (spec 7, 11). "Strong" is reserved for a layer attested by a party the verifier can
+      // identify from a source other than the presenter.
+      strong = false;
+      reasons.push(
+        `${layer} is ${trust}: its issuer's card came with the passport, so nothing ties that card to the DID it names`,
+      );
     } else if (!verdict.valid) {
       strong = false;
       reasons.push(`${layer} is attested but did not verify`);

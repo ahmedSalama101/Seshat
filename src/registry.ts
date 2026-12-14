@@ -409,6 +409,11 @@ export interface RegistryServerOptions {
    */
   maxStatusListAgeSeconds?: number;
   /**
+   * How many DIDs this registry will hold, and therefore how many bits its status list carries.
+   * Defaults to the list's own capacity; reservations past it are refused with 507.
+   */
+  maxRegistrations?: number;
+  /**
    * How often the registry republishes its status list, in seconds. The list is re-signed
    * when its contents change and otherwise at this interval, so its `iat` says when the copy
    * was published rather than when it was asked for. Default 60.
@@ -804,6 +809,9 @@ function enrichWithKnownCards(
  */
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
   const store: RegistryBackend = options.store ?? new RegistryStore({ dir: options.dir });
+  // One number for "how many DIDs can this registry hold": the list is published at the same
+  // size reservations are bounded by, so an assigned index always has a bit.
+  const capacity = options.maxRegistrations ?? statusListCapacity;
   const limiter = options.rateLimit === false ? null : new RateLimiter(options.rateLimit ?? DEFAULT_RATE_LIMIT);
   const identity = store.identity;
   const clock = options.now ?? (() => new Date());
@@ -1076,12 +1084,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           // then fail to publish for every verifier at once (SECURITY-REVIEW §6). A full registry
           // says so, cleanly, instead.
           const already = store.reservedIndex(did);
-          if (already === null && store.reservedCount() >= statusListCapacity) {
+          if (already === null && store.reservedCount() >= capacity) {
             return json(response, {
               status: 507,
               body: {
                 error: `this registry has no free status bits left: its list holds ${statusListCapacity}, and ${store.reservedCount()} are reserved. A status list is bounded because every verifier fetches all of it`,
-                capacity: statusListCapacity,
+                capacity,
               },
             });
           }
@@ -1746,8 +1754,17 @@ export async function verifyOnline(
   }
 
   const { enriched, cardsAdded } = enrichWithKnownCards(store, passport, registryCard);
+  // The cards this registry holds are trusted input: they came from a record, not from the
+  // passport, so a layer one of them attests can be worth "role-attested" here.
+  const trustedCards: Record<string, string> = {};
+  for (const issuer of new Set(cardsAdded)) {
+    const record = store.get(issuer);
+    if (record) trustedCards[issuer] = record.c1_credential;
+  }
+  if (registryCard) trustedCards[store.registryDid] = registryCard;
 
   const offline = await verifyPassport(enriched, {
+    trustedCards,
     statusLists: fetcher,
     now,
     ...(policy.maxStatusListAgeSeconds !== undefined
@@ -1872,16 +1889,18 @@ export class RegistryClient {
     possession?: string;
   }): Promise<{ status: number; body: Record<string, unknown> }> {
     const carried = (input.didDocument as { oap_possession?: unknown }).oap_possession;
+    // The proof that came with the document was signed when the document was built, so it is the
+    // one to send: signing a fresh one here would stamp a different clock than the caller's.
     const possession =
       input.possession ??
-      (input.identity
-        ? await registrationPossession({
-            passport: input.passport,
-            identity: input.identity,
-            homeRegistry: input.passport.passport_meta.issuing_registry ?? null,
-          })
-        : typeof carried === "string"
-          ? carried
+      (typeof carried === "string"
+        ? carried
+        : input.identity
+          ? await registrationPossession({
+              passport: input.passport,
+              identity: input.identity,
+              homeRegistry: input.passport.passport_meta.issuing_registry ?? null,
+            })
           : undefined);
     if (possession === undefined) {
       throw new PassportError(
