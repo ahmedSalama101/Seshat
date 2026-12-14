@@ -104,8 +104,17 @@ export interface TierCredentialPayload {
     tier: Tier;
     /** What the verifier may see: no DID of the client appears anywhere in this credential. */
     client_commitment: string;
-    /** The completion attestation this tier credential backs, when it backs one. */
-    attestation_id: string | null;
+    /**
+     * The completion this credential rests on, as a salted commitment. The plain attestation id is
+     * never written: an attestation names the client in `iss`, so pointing at one by id publishes
+     * the client the commitment exists to hide (SECURITY-REVIEW-PRIVACY-DOS 5).
+     */
+    attestation_commitment?: string;
+    /**
+     * Legacy: the plain attestation id. Only written when the issuer asks for it by name, and a
+     * credential carrying one names the client to anyone holding the worker's passport.
+     */
+    attestation_id?: string | null;
     /** Free-form label the authority wants to publish, e.g. the tier scheme's name. */
     tier_scheme: string;
   };
@@ -123,6 +132,12 @@ export interface IssueTierCredentialOptions {
   nonce?: string;
   /** Bind the tier credential to one completion attestation. */
   attestationId?: string | null;
+  /**
+   * Write the plain attestation id instead of a salted commitment. This publishes the client to
+   * anyone holding the worker's passport, and it exists only so an operator can make that trade
+   * deliberately.
+   */
+  publishAttestationId?: boolean;
   tierScheme?: string;
   now?: Date;
   validForSeconds?: number;
@@ -172,7 +187,11 @@ export async function issueTierCredential(
       context: [VC_CONTEXT],
       tier: options.tier,
       client_commitment: commitment,
-      attestation_id: options.attestationId ?? null,
+      ...(options.attestationId
+        ? options.publishAttestationId
+          ? { attestation_id: options.attestationId }
+          : { attestation_commitment: attestationCommitment(options.attestationId, nonce) }
+        : { attestation_id: null }),
       tier_scheme: options.tierScheme ?? "oap-tiers-v1",
     },
   };
@@ -186,6 +205,11 @@ export async function issueTierCredential(
     })
     .sign(key);
   return { credential, nonce, commitment };
+}
+
+/** The salted pointer a tier credential carries to the completion it rests on. */
+export function attestationCommitment(attestationId: string, nonce: string): string {
+  return sha3_256Hex(`oap:tier:attestation:${attestationId}:${nonce}`);
 }
 
 export function decodeTierCredential(credential: string): TierCredentialPayload {
@@ -209,6 +233,8 @@ export interface TierVerdict {
   subject: string | null;
   commitment: string | null;
   attestationId: string | null;
+  /** The salted pointer, when the credential carries one instead of a plain id. */
+  attestationCommitment: string | null;
   issuedAt: string | null;
   expiresAt: string | null;
   checks: CheckResult[];
@@ -246,6 +272,11 @@ export interface VerifyTierCredentialOptions {
   attestation?: string;
   /** Set false to accept a tier credential that names no completion. The verdict records that. */
   requireAttestation?: boolean;
+  /**
+   * The client's nonce, when the verifier has it. A credential binds its completion by a salted
+   * commitment, so checking which completion that is needs the nonce the commitment was made with.
+   */
+  nonce?: string;
   now?: Date;
   clockSkewSeconds?: number;
 }
@@ -264,6 +295,7 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
     subject: null,
     commitment: null,
     attestationId: null,
+    attestationCommitment: null,
     issuedAt: null,
     expiresAt: null,
     checks: [],
@@ -290,6 +322,8 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
   verdict.subject = typeof payload.sub === "string" ? payload.sub : null;
   verdict.commitment = typeof payload.oap?.client_commitment === "string" ? payload.oap.client_commitment : null;
   verdict.attestationId = typeof payload.oap?.attestation_id === "string" ? payload.oap.attestation_id : null;
+  verdict.attestationCommitment =
+    typeof payload.oap?.attestation_commitment === "string" ? payload.oap.attestation_commitment : null;
   verdict.issuedAt = isoOrNull(payload.iat);
   verdict.expiresAt = isoOrNull(payload.exp);
 
@@ -397,7 +431,7 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
       status: "skipped",
       detail: "this verifier does not require the tier credential to name the completion it rests on",
     });
-  } else if (verdict.attestationId === null) {
+  } else if (verdict.attestationId === null && verdict.attestationCommitment === null) {
     fail(
       "attestation-required",
       "the credential names no completion attestation, so it rests on nothing: a tier with no work behind it is one signature",
@@ -405,7 +439,7 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
   } else if (options.attestation === undefined) {
     fail(
       "attestation-required",
-      `the credential names attestation ${verdict.attestationId} but the verifier was not given it, so it cannot check that the work exists`,
+      `the credential names a completion but the verifier was not given it, so it cannot check that the work exists`,
     );
   } else {
     const attestation = await verifyCompletionAttestation({
@@ -415,8 +449,33 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
       now,
       clockSkewSeconds: skew,
     });
+    // A salted commitment is checked against the attestation and the client's nonce, so the
+    // credential points at a completion without publishing which one to anyone else.
+    const expected =
+      verdict.attestationCommitment !== null && options.nonce !== undefined
+        ? attestationCommitment(String(attestation.credentialId), options.nonce)
+        : null;
     if (!attestation.valid) {
       fail("attestation-required", `the attestation behind this tier does not verify: ${attestation.errors.join("; ")}`);
+    } else if (verdict.attestationCommitment !== null) {
+      if (options.nonce === undefined) {
+        fail(
+          "attestation-required",
+          "the credential binds its completion by a salted commitment, and the verifier has no nonce, so it cannot check which completion that is",
+        );
+      } else if (expected !== verdict.attestationCommitment) {
+        fail(
+          "attestation-required",
+          "the attestation supplied is not the one this credential commits to",
+        );
+      } else if (attestation.subject !== payload.sub) {
+        fail(
+          "attestation-required",
+          `the attestation is about ${String(attestation.subject)}, not about this credential's worker ${payload.sub}`,
+        );
+      } else {
+        pass("attestation-required", "rests on a completion this verifier checked, about the same worker");
+      }
     } else if (attestation.credentialId !== verdict.attestationId) {
       fail(
         "attestation-required",
@@ -428,6 +487,12 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
         `the attestation is about ${String(attestation.subject)}, not about this credential's worker ${payload.sub}`,
       );
     } else {
+      // A plain id works, and it is the one thing in this credential that names the client.
+      verdict.checks.push({
+        id: "attestation-identity",
+        status: "skipped",
+        detail: `this credential carries the plain attestation id ${verdict.attestationId}, so anyone holding the worker's passport can read the client off the attestation it names`,
+      });
       pass("attestation-required", `rests on completion ${verdict.attestationId}, about the same worker`);
     }
   }

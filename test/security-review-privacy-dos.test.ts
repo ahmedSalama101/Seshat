@@ -35,6 +35,7 @@ import {
   generateAgentIdentity,
   issueCompletionAttestation,
   issueLayerCredential,
+  attestationCommitment,
   issueTierCredential,
   leafHash,
   merkleRoot,
@@ -693,7 +694,7 @@ test("poc: the worker is its own tier authority and the credential verifies as p
   assert.equal(verdict.checks.every((check) => check.status !== "fail"), true);
 });
 
-test("poc: the tier credential's attestation_id names a public attestation that names the client", async () => {
+test("a tier credential does not carry a join key to an object that names the client", async () => {
   // Correct behaviour: a tier credential that exists to hide the client does not carry a join key
   // to an object that names it — either `attestation_id` is a commitment, or the credential says
   // in so many words that naming the attestation names the client, and §13.3 lists it as a limit.
@@ -737,18 +738,37 @@ test("poc: the tier credential's attestation_id names a public attestation that 
     now: NOW,
   });
 
-  // What a verifier holds: the worker's public passport and the tier credential. Nothing else.
+  // What a verifier holds: the worker's public passport and the tier credential. The passport's
+  // attestation does name the client - it is an attestation, its issuer is the client - so the
+  // credential must not be a pointer to it. It is not: it carries a salted commitment.
   const verified = await verifyPassport(withAttestation, { now: new Date(NOW.getTime() + DAY) });
   const named = verified.work.attestations.filter((entry) => entry.credentialId === attestationId);
   assert.equal(named.length, 1);
-  assert.equal(named[0]?.issuer, client.did, "the attestation the credential points at names the client");
+  assert.equal(named[0]?.issuer, client.did, "the attestation itself names the client, as an attestation must");
 
-  // And the credential itself is the pointer.
   const payload = JSON.parse(Buffer.from(tier.credential.split(".")[1] as string, "base64url").toString("utf8")) as {
-    oap: { attestation_id: string; client_commitment: string };
+    oap: { attestation_id?: string | null; attestation_commitment?: string; client_commitment: string };
   };
-  assert.equal(payload.oap.attestation_id, attestationId);
+  assert.equal(payload.oap.attestation_id ?? null, null, "no plain attestation id to join on");
+  assert.equal(payload.oap.attestation_commitment, attestationCommitment(attestationId, tier.nonce));
   assert.ok(!JSON.stringify(payload).includes(client.did), "the credential alone does not name the client");
+  assert.ok(!JSON.stringify(payload).includes(attestationId), "and it does not name the attestation either");
+
+  // The authority can still make the trade deliberately, and the credential then says so.
+  const plain = await issueTierCredential({
+    authorityDid: authority.did,
+    authorityKey: authority.keys.verification,
+    workerDid: worker.did,
+    clientDid: client.did,
+    tier: "gold",
+    attestationId,
+    publishAttestationId: true,
+    now: NOW,
+  });
+  const plainPayload = JSON.parse(Buffer.from(plain.credential.split(".")[1] as string, "base64url").toString("utf8")) as {
+    oap: { attestation_id?: string | null };
+  };
+  assert.equal(plainPayload.oap.attestation_id, attestationId);
 });
 
 test("poc: a tier credential about one worker verifies with no complaint when the caller forgets to bind the subject", async () => {
