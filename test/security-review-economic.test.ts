@@ -833,18 +833,19 @@ test("poc: five purchased attestations for work that never happened verify, and 
  * subject, and `summarizeWorkRecord` should never count one. That is one comparison, in the place
  * the verifier already has both DIDs.
  */
-test("poc: an attestation about another DID is counted in this passport's work record", async () => {
+test("an attestation about another DID is refused, not counted in this passport's work record", async () => {
   const realClient = generateAgentIdentity();
   const workerA = generateAgentIdentity();
   const workerB = generateAgentIdentity();
   const real = await fakeCompletion(realClient, workerA, "real-task", { price: "120000.00" });
 
-  // The documented route refuses the resale: `attachAttestation` compares `sub` to the subject.
+  // The documented route refuses the resale, and it still does.
   const workerBPassport = await barePassport(workerB);
   assert.throws(() => attachAttestation(workerBPassport, real), /this passport belongs to/);
 
-  // A presenter does not have to use that route. Ship the attestation, the client's card and the
-  // agreement's own worker card, and the verification path is satisfied.
+  // A presenter does not have to use that route: assemble the envelope by hand, with the client's
+  // card and the agreement's own worker card, and the work record must still refuse to count work
+  // that belongs to workerA.
   const resold = await farmPassport({
     worker: workerB,
     clients: [realClient, workerA],
@@ -852,31 +853,28 @@ test("poc: an attestation about another DID is counted in this passport's work r
   });
   const verdict = await verifyPassport(resold, { now: NOW, allowUncheckedRevocation: true });
 
-  assert.equal(verdict.valid, true);
-  assert.equal(verdict.checks.find((entry) => entry.id === "work-record")?.status, "pass");
-  assert.equal(verdict.work?.counted, 1);
-  assert.equal(verdict.work?.bestTrust, "peer-attested");
-  // The passport is workerB's; the work is workerA's; nothing in the verdict says so.
   assert.equal(verdict.subject?.did, workerB.did);
-  assert.equal(verdict.work?.attestations[0]?.subject, workerA.did);
-  assert.equal(verdict.work?.attestations[0]?.valid, true);
-  assert.match(verdict.work?.explanation[0] ?? "", /1 counted completion attestation\(s\) from 1 client/);
+  assert.equal(verdict.work?.attestations[0]?.subject, workerA.did, "the attestation is about workerA");
+  assert.equal(verdict.work?.attestations[0]?.valid, false, "it does not verify for workerB's passport");
+  assert.ok(
+    verdict.work?.attestations[0]?.checks.some(
+      (check) => check.id === "about-this-passport" && check.status === "fail",
+    ),
+    "the verdict says why: the attestation is about another DID",
+  );
+  assert.equal(verdict.work?.counted, 0, "no completion attestation is counted");
+  assert.equal(verdict.checks.find((entry) => entry.id === "work-record")?.status, "fail");
+  assert.equal(verdict.valid, false);
 
-  // And a registry accepts it too, because the work record is inside the binding when it is
-  // registered: register the reselling passport and the resale is online as well as offline.
+  // And online: a registry that verifies the passport reaches the same verdict.
   const h = await harness();
   try {
     await registerAt(h.registry, workerB, (await homedPassport(h.registry, workerB)).passport, "agent");
-    const carrying = await farmPassport({
-      worker: workerB,
-      clients: [realClient, workerA],
-      attestations: [real],
-    });
     const bound = await assemblePassport({
       subjectDid: workerB.did,
       now: NOW,
       homeRegistry: h.registry.registryDid,
-      issuerCards: carrying.issuers,
+      issuerCards: resold.issuers,
       attestations: [real],
       layers: [
         {
@@ -889,12 +887,8 @@ test("poc: an attestation about another DID is counted in this passport's work r
         },
       ],
     });
-    // Re-registration is authorised by the key in the record's own card, which is workerB's.
-    const again = await registerAt(h.registry, workerB, bound, "agent");
-    assert.equal(again.status, 201, JSON.stringify(again.body));
     const online = (await new RegistryClient(h.registry.url).verify(bound)) as unknown as OnlineFacts;
-    assert.equal(online.valid, true);
-    assert.equal(online.registry.credentials_match, true);
+    assert.equal(online.valid, false, "the registry does not accept the resale either");
   } finally {
     await h.close();
   }

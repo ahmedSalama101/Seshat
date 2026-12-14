@@ -811,9 +811,12 @@ export async function verifyPassport(
           ctx: { cards },
           now,
           clockSkewSeconds: skew,
+          expectedSubject: subjectDid,
         }),
       );
     }
+    // Counterparty attestations are the other side's, about the other DID: they are here to show
+    // a loop, so they are deliberately not held to this passport's subject.
     for (const attestation of options.counterpartAttestations ?? []) {
       counterpartVerdicts.push(
         await verifyCompletionAttestation({
