@@ -19,11 +19,21 @@ import { createHash } from "node:crypto";
  * Infinity, functions, symbols, BigInt, Date objects (callers pass ISO strings).
  */
 export function canonicalize(value: unknown): string {
-  const out = canonicalPart(value, "$");
+  const out = canonicalPart(value, "$", 0);
   return out;
 }
 
-function canonicalPart(value: unknown, path: string): string {
+/**
+ * How deep a canonicalised value may nest. Real credentials are a handful of levels deep; the
+ * recursion below used the call stack, so a payload 5000 deep was a crash primitive
+ * (SECURITY-REVIEW-FUZZ 1). Past this the value is refused with a TypeError that names the limit.
+ */
+export const MAX_CANONICAL_DEPTH = 128;
+
+function canonicalPart(value: unknown, path: string, depth: number): string {
+  if (depth > MAX_CANONICAL_DEPTH) {
+    throw new TypeError(`canonicalize: nesting deeper than ${MAX_CANONICAL_DEPTH} levels at ${path.slice(0, 40)}...`);
+  }
   if (value === null) return "null";
 
   switch (typeof value) {
@@ -42,7 +52,7 @@ function canonicalPart(value: unknown, path: string): string {
 
     case "object": {
       if (Array.isArray(value)) {
-        const parts = value.map((item, i) => canonicalPart(item, `${path}[${i}]`));
+        const parts = value.map((item, i) => canonicalPart(item, `${path}[${i}]`, depth + 1));
         return `[${parts.join(",")}]`;
       }
       if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
@@ -52,7 +62,7 @@ function canonicalPart(value: unknown, path: string): string {
       const keys = Object.keys(record)
         .filter((k) => record[k] !== undefined)
         .sort();
-      const parts = keys.map((k) => `${JSON.stringify(k)}:${canonicalPart(record[k], `${path}.${k}`)}`);
+      const parts = keys.map((k) => `${JSON.stringify(k)}:${canonicalPart(record[k], `${path}.${k}`, depth + 1)}`);
       return `{${parts.join(",")}}`;
     }
 
@@ -74,4 +84,43 @@ export function sha256Hex(text: string): string {
 /** Canonical JSON of a value plus its SHA3-256 digest. */
 export function hashOf(value: unknown): string {
   return sha3_256Hex(canonicalize(value));
+}
+
+/**
+ * The first member name that appears twice in one object of this JSON text, or null.
+ *
+ * RFC 8785 forbids duplicate member names, and `JSON.parse` quietly keeps the last one, so two
+ * parsers can read two different credentials from the same signed bytes (SECURITY-REVIEW-FUZZ 5).
+ * Only call this on text `JSON.parse` has already accepted: it assumes the text is well formed.
+ * It is iterative, so depth costs nothing here.
+ */
+export function duplicateMemberName(text: string): string | null {
+  const stack: ({ keys: Set<string>; expectKey: boolean } | null)[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i] as string;
+    if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const token = text.slice(i, j + 1);
+      const top = stack[stack.length - 1];
+      if (top && top.expectKey) {
+        const name = JSON.parse(token) as string;
+        if (top.keys.has(name)) return name;
+        top.keys.add(name);
+        top.expectKey = false;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (c === "{") stack.push({ keys: new Set(), expectKey: true });
+    else if (c === "[") stack.push(null);
+    else if (c === "}" || c === "]") stack.pop();
+    else if (c === ",") {
+      const top = stack[stack.length - 1];
+      if (top) top.expectKey = true;
+    }
+    i += 1;
+  }
+  return null;
 }

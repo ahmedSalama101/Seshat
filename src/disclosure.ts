@@ -27,6 +27,7 @@
  * timing, the worker's identity, the number of credentials — is not hidden at all.
  */
 
+import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { randomBytes } from "node:crypto";
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize, sha3_256Hex } from "./canonical.js";
@@ -266,8 +267,8 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
   verdict.subject = typeof payload.sub === "string" ? payload.sub : null;
   verdict.commitment = typeof payload.oap?.client_commitment === "string" ? payload.oap.client_commitment : null;
   verdict.attestationId = typeof payload.oap?.attestation_id === "string" ? payload.oap.attestation_id : null;
-  verdict.issuedAt = typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null;
-  verdict.expiresAt = typeof payload.exp === "number" ? new Date(payload.exp * 1000).toISOString() : null;
+  verdict.issuedAt = isoOrNull(payload.iat);
+  verdict.expiresAt = isoOrNull(payload.exp);
 
   if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
     fail("format", "tier credential must be a compact JWS with alg=EdDSA and a kid");
@@ -351,12 +352,15 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
   }
 
   const nowSeconds = Math.floor(now.getTime() / 1000);
-  if (typeof payload.exp !== "number" || typeof payload.nbf !== "number") {
+  if (payload.iat !== undefined && !isDateSeconds(payload.iat)) {
+    fail("validity-window", "tier credential iat is not a date a verifier can read");
+  }
+  if (!isDateSeconds(payload.exp) || !isDateSeconds(payload.nbf)) {
     fail("validity-window", "tier credential has no exp/nbf claims");
   } else if (nowSeconds > payload.exp + skew) {
     fail("validity-window", `tier credential expired at ${verdict.expiresAt}`);
   } else if (payload.nbf > nowSeconds + skew) {
-    fail("validity-window", `tier credential is not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+    fail("validity-window", `tier credential is not valid until ${isoText(payload.nbf)}`);
   } else {
     pass("validity-window", `valid until ${verdict.expiresAt}`);
   }

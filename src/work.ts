@@ -27,8 +27,9 @@
  * module does not pretend to have them (docs/SPEC.md §10, §12).
  */
 
+import { isDateSeconds, isoText } from "./time.js";
 import { CompactSign, compactVerify } from "jose";
-import { canonicalize, hashOf } from "./canonical.js";
+import { canonicalize, duplicateMemberName, hashOf } from "./canonical.js";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
@@ -551,10 +552,14 @@ export function decodeCompletionAttestation(attestation: string): CompletionAtte
     throw new PassportError("attestation is not a compact JWS (expected three dot-separated parts)");
   }
   let payload: unknown;
+  const text = Buffer.from(parts[1] as string, "base64url").toString("utf8");
   try {
-    payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8"));
+    payload = JSON.parse(text);
   } catch {
     throw new PassportError("attestation payload is not valid base64url JSON");
+  }
+  if (duplicateMemberName(text) !== null) {
+    throw new PassportError("attestation payload repeats a member name: RFC 8785 forbids it");
   }
   if (payload === null || typeof payload !== "object") {
     throw new PassportError("attestation payload is not a JSON object");
@@ -762,14 +767,17 @@ export async function verifyCompletionAttestation(
   }
 
   const nowSeconds = Math.floor(now.getTime() / 1000);
-  if (typeof payload.exp !== "number" || typeof payload.nbf !== "number") {
+  if (payload.iat !== undefined && !isDateSeconds(payload.iat)) {
+    fail("validity-window", "attestation iat is not a date a verifier can read");
+  }
+  if (!isDateSeconds(payload.exp) || !isDateSeconds(payload.nbf)) {
     fail("validity-window", "attestation has no exp/nbf claims");
   } else if (nowSeconds > payload.exp + skew) {
-    fail("validity-window", `attestation expired at ${new Date(payload.exp * 1000).toISOString()}`);
+    fail("validity-window", `attestation expired at ${isoText(payload.exp)}`);
   } else if (payload.nbf > nowSeconds + skew) {
-    fail("validity-window", `attestation is not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+    fail("validity-window", `attestation is not valid until ${isoText(payload.nbf)}`);
   } else {
-    pass("validity-window", `valid until ${new Date(payload.exp * 1000).toISOString()}`);
+    pass("validity-window", `valid until ${isoText(payload.exp)}`);
   }
 
   if (payload.oap.quality_score !== null && payload.oap.quality_score !== undefined) {
