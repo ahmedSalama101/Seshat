@@ -279,7 +279,7 @@ test("the bitstring decoder refuses anything above its ceiling", async () => {
 // Where a bomb comes from: a URL the passport chooses
 // ---------------------------------------------------------------------------
 
-test("poc: a passport makes a federated verifier fetch a status list from an origin it never named", async () => {
+test("a passport cannot make a federated verifier fetch a status list from an origin it never named", async () => {
   // Correct behaviour: `verifyFederatedPassport` builds its own `HttpStatusListFetcher` with
   // `allowOrigins` set to the origins its chain walk reached, exactly as the registry does, so a
   // URL the passport chose is never fetched. `hits` then stays 0.
@@ -295,17 +295,16 @@ test("poc: a passport makes a federated verifier fetch a status list from an ori
   const anchor = registryEndpoint(`did:pangea:${"2".repeat(64)}`, served.url);
 
   const result = await verifyFederatedPassport(passport, { anchors: [anchor] });
-  assert.equal(hits, 1, "the verifier fetched the URL the passport chose");
-  assert.equal(result.valid, false, "and only then decided the passport is not valid");
+  assert.equal(hits, 0, "the verifier did not fetch the URL the passport chose");
+  assert.equal(result.valid, false, "and the passport is not valid");
 
-  // The option that exists to bound this is not wired to the fetcher: `statusListOrigins` is
-  // filled in by the chain walk and then never handed to `HttpStatusListFetcher` as
-  // `allowOrigins`, so naming an origin allow-list changes nothing at all.
+  // A caller that seeds the allow-list cannot widen it: the chain walk still decides, and the
+  // passport's origin is not on it.
   await verifyFederatedPassport(passport, { anchors: [anchor], statusListOrigins: new Set(["http://127.0.0.1:1"]) });
-  assert.equal(hits, 2, "the passport's URL is fetched again even with an origin allow-list supplied");
+  assert.equal(hits, 0, "naming an origin the chain did not reach does not make it fetchable");
 });
 
-test("poc: `oap verify --registry` fetches the passport's status list from an origin it was not told to trust", async () => {
+test("`oap verify --registry` does not fetch the passport's status list from an origin it was not told to trust", async () => {
   // Correct behaviour: the CLI passes a `statusListOrigins` set (or the fetch fails closed), so a
   // passport a user was emailed cannot make their terminal fetch a URL of the sender's choosing.
   let hits = 0;
@@ -328,7 +327,7 @@ test("poc: `oap verify --registry` fetches the passport's status list from an or
     });
   });
 
-  assert.equal(hits, 1, "the CLI fetched the URL the passport chose");
+  assert.equal(hits, 0, "the CLI did not fetch the URL the passport chose");
   assert.equal(exit, 1, "and refused the passport afterwards");
 });
 

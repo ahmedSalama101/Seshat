@@ -413,7 +413,12 @@ else is being told what that somewhere else wants it to believe.
 
 **A verifier does not fetch what a passport tells it to.** A status list is read only from an
 origin the trust walk actually reached. Otherwise a submitted credential is a request-forgery
-primitive aimed at whatever the verifier can reach, cloud metadata included.
+primitive aimed at whatever the verifier can reach, cloud metadata included. The rule is enforced
+in `verifyFederatedPassport` itself: the origins the walk reaches become the HTTP fetcher's
+allow-list, on every path including `oap verify --registry`, and a caller that seeds the set
+cannot widen it. A passport whose list lives somewhere the chain never reached fails closed. This
+was inert until SECURITY-REVIEW-PRIVACY-DOS 2: the set was filled and never read, so the
+allow-list existed on the registry's path only.
 
 **Equivocation is provable, not prevented.** A DID's holder can sign two passports naming two
 homes, and a registry can answer two callers differently. A monitor that compares registries'
