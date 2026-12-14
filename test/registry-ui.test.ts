@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createRequire } from "node:module";
 import {
   assemblePassport,
   didDocumentForRegistration,
@@ -24,6 +25,17 @@ import {
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+const sqliteUnavailable = (() => {
+  try {
+    createRequire(import.meta.url)("node:sqlite");
+    return false;
+  } catch {
+    return "the sqlite backend needs node:sqlite, which ships with Node 22.5 and later";
+  }
+})();
+
+
 
 async function passportFor(identity: AgentIdentity, name = "Scribe"): Promise<PassportEnvelope> {
   return await assemblePassport({
@@ -41,7 +53,7 @@ async function passportFor(identity: AgentIdentity, name = "Scribe"): Promise<Pa
   });
 }
 
-test("the sqlite store keeps records, indexes and revocations across a reopen", () => {
+test("the sqlite store keeps records, indexes and revocations across a reopen", { skip: sqliteUnavailable }, () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-sqlite-"));
   try {
     const first = new SqliteRegistryStore({ dir });
@@ -74,7 +86,7 @@ test("the sqlite store keeps records, indexes and revocations across a reopen", 
   }
 });
 
-test("the server runs on the sqlite backend", async () => {
+test("the server runs on the sqlite backend", { skip: sqliteUnavailable }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-sqlite-server-"));
   const store = new SqliteRegistryStore({ dir });
   const registry = await startRegistryServer({ dir, store, port: 0, now: () => NOW });
