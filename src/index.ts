@@ -270,6 +270,7 @@ export {
   DEFAULT_STATUS_LIST_SIZE,
   DEFAULT_STATUS_LIST_VALIDITY_SECONDS,
   decodeBitstring,
+  MAX_STATUS_LIST_BYTES,
   decodeStatusListCredential,
   encodeBitstring,
   FileStatusListFetcher,

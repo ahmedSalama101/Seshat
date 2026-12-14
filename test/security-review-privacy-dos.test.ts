@@ -214,7 +214,7 @@ async function signedBombStatusList(
   return { credential, card: await cardFor(issuer) };
 }
 
-test("poc: a correctly signed 464 KiB status list decodes to 256 MiB, and the verdict says so", async () => {
+test("a correctly signed status list that decodes to 256 MiB is refused", async () => {
   // Correct behaviour: `encodedList` is bounded before it is inflated (zlib's `maxOutputLength`,
   // and a ceiling on the decoded bitstring in `verifyStatusListCredential`), so an oversized list
   // is refused as malformed rather than decompressed. The assertions below then become
@@ -226,14 +226,17 @@ test("poc: a correctly signed 464 KiB status list decodes to 256 MiB, and the ve
 
   const verdict = await verifyStatusListCredential({ credential, ctx: { cards: { [issuer.did]: card } }, now: NOW });
 
-  // Every check passes: the signature is the issuer's, the purpose is right, it has not expired.
-  assert.equal(verdict.valid, true);
-  assert.equal(verdict.errors.length, 0);
-  // And the "status list" is 2^31 bits, which is 256 MiB this verifier is now holding.
-  assert.equal(verdict.list?.size, 256 * MIB * 8);
+  // The signature is the issuer's and the purpose is right, and it is still refused: the ceiling
+  // is on what the list decodes to, not on who signed it.
+  assert.equal(verdict.valid, false);
+  assert.equal(verdict.list, null, "nothing was handed back to read");
+  assert.ok(
+    verdict.errors.some((error) => /decodes to more than|refuses/.test(error)),
+    `the refusal names the ceiling: ${verdict.errors.join("; ")}`,
+  );
 });
 
-test("poc: an unsigned status list is inflated before its signature is looked at", async () => {
+test("an unsigned status list is not inflated before its signature is looked at", async () => {
   // Correct behaviour: the signature is checked first, and the payload is not inflated until the
   // issuer's key has vouched for it. The assertion below then becomes `assert.ok(!errors.some(...))`.
   // Three bytes is not a multiple of 8, so the only way to see this error is to have decoded the
@@ -247,20 +250,24 @@ test("poc: an unsigned status list is inflated before its signature is looked at
   const verdict = await verifyStatusListCredential({ credential, ctx: { cards: {} }, now: NOW });
   assert.equal(verdict.valid, false);
   assert.ok(
-    verdict.errors.some((error) => error.includes("not a positive multiple of 8")),
+    !verdict.errors.some((error) => error.includes("not a positive multiple of 8")),
     `it was decoded anyway: ${verdict.errors.join("; ")}`,
+  );
+  assert.ok(
+    verdict.errors.some((error) => /not read: the list did not verify/.test(error)),
+    `the verdict says the list was never inflated: ${verdict.errors.join("; ")}`,
   );
 });
 
-test("poc: the bitstring decoder has no output limit at all", async () => {
+test("the bitstring decoder refuses anything above its ceiling", async () => {
   // Correct behaviour: `decodeBitstring` refuses anything above a documented ceiling (the
   // published list is 16 KiB; a few megabytes would be generous), and the ceiling is a parameter
   // of the function rather than a hope about the caller.
   const encoded = gzipSync(Buffer.alloc(64 * MIB), { level: 9 }).toString("base64url");
   assert.ok(encoded.length < 90 * 1024);
-  const bits = decodeBitstring(encoded);
-  assert.equal(bits.length, 64 * MIB); // 1028:1, unbounded
-  assert.ok(bits.length % 8 === 0);
+  assert.throws(() => decodeBitstring(encoded), /decodes to more than/);
+  // And a list inside the ceiling still decodes, so the cap is a cap and not a ban.
+  assert.equal(decodeBitstring(gzipSync(Buffer.alloc(16 * 1024)).toString("base64url")).length, 16 * 1024);
 });
 
 // ---------------------------------------------------------------------------
