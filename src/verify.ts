@@ -106,6 +106,18 @@ export interface VerifyOptions {
   /** Downgrade a missing status list from a failure to a skipped check. Off by default. */
   allowUncheckedRevocation?: boolean;
   /**
+   * Accept a subject credential whose status list was chosen by the presenter because the passport
+   * declares no home registry. Off by default: the subject would be choosing who may revoke it.
+   * When set, the status check is reported `skipped`, not `pass`.
+   */
+  allowPresenterChosenStatusList?: boolean;
+  /**
+   * The registries this verifier knows, by DID: its own, and the ones it trusts. A passport that
+   * declares no home registry is still checkable when its status list is published by one of
+   * these. Empty by default, and then a passport with no declared home does not verify.
+   */
+  knownRegistries?: string[];
+  /**
    * This verifier's freshness policy for status lists, in seconds: a list issued longer ago
    * than this is refused even if the list itself has not expired. Unset by default, which
    * leaves the list's own `exp` as the only limit. This is the policy layer's job, so it is
@@ -228,6 +240,8 @@ async function verifyLayerCredential(
      */
     seenListSerials?: Map<string, number>;
     allowUncheckedRevocation?: boolean;
+    allowPresenterChosenStatusList?: boolean;
+    knownRegistries?: { has(did: string): boolean };
     maxStatusListAgeSeconds?: number;
   },
 ): Promise<LayerVerdict> {
@@ -396,7 +410,7 @@ async function verifyLayerCredential(
       subjectDid,
       // Only the subject's own credential is bound to its home registry's list: a layer a guild
       // signed declares the guild's list, which is the guild's business.
-      ...(payload.iss === subjectDid ? { homeRegistry: ctx.homeRegistry } : {}),
+      ...(payload.iss === subjectDid ? { homeRegistry: ctx.homeRegistry, subjectCredential: true } : {}),
       now: options.now,
       clockSkewSeconds: options.skew,
       ...(options.maxStatusListAgeSeconds !== undefined
@@ -404,8 +418,11 @@ async function verifyLayerCredential(
         : {}),
       ...(options.statusCache ? { cache: options.statusCache } : {}),
       ...(options.seenListSerials ? { seenListSerials: options.seenListSerials } : {}),
+      ...(options.allowPresenterChosenStatusList ? { allowUnboundStatusList: true } : {}),
+      ...(options.knownRegistries ? { knownRegistries: options.knownRegistries } : {}),
     });
     if (result.state === "valid") pass("status-list", result.detail);
+    else if (result.state === "unchecked") skip("status-list", result.detail);
     else fail("status-list", result.detail);
   }
 
@@ -619,6 +636,8 @@ async function verifyPassportUnguarded(
       now,
       skew,
       statusFetcher: options.statusLists ?? null,
+      ...(options.allowPresenterChosenStatusList ? { allowPresenterChosenStatusList: true } : {}),
+      ...(options.knownRegistries ? { knownRegistries: new Set(options.knownRegistries) } : {}),
       statusCache,
       ...(options.seenListSerials ? { seenListSerials: options.seenListSerials } : {}),
       ...(options.allowUncheckedRevocation ? { allowUncheckedRevocation: true } : {}),

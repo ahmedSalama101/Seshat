@@ -77,6 +77,9 @@ async function passportAgainst(fixture: Fixture): Promise<PassportEnvelope> {
   return await assemblePassport({
     subjectDid: subject.did,
     now: NOW,
+    // The list's issuer is the home registry the passport declares: a DID with no declared home
+    // would be picking its own revocation authority.
+    homeRegistry: fixture.listId.split("#")[0] as string,
     layers: [
       {
         layer: "C1_core_identity",

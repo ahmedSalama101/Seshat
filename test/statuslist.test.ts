@@ -183,6 +183,9 @@ async function workerWithStatus(options: { revokedIndex?: number; listPresent?: 
   const passport = await assemblePassport({
     subjectDid: worker.did,
     now: NOW,
+    // The list is the issuer's, and the passport says so: a DID with no declared home would be
+    // choosing its own revocation authority (SECURITY-REVIEW-CRYPTO-STATE 8).
+    homeRegistry: issuer.did,
     issuerCards: { [issuer.did]: issuerPassport.credentials.C1_core_identity as string },
     layers: [
       {

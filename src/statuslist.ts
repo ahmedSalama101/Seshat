@@ -521,7 +521,13 @@ export class ChainStatusListFetcher implements StatusListFetcher {
 // Checking one entry
 // ---------------------------------------------------------------------------
 
-export type StatusState = "valid" | "revoked" | "unreachable" | "invalid";
+export type StatusState =
+  | "valid"
+  | "revoked"
+  | "invalid"
+  | "unreachable"
+  /** The caller allowed a list the presenter chose. The verdict says so instead of passing it. */
+  | "unchecked";
 
 export interface StatusCheckResult {
   state: StatusState;
@@ -558,6 +564,25 @@ export interface CheckStatusOptions {
    * detection; callers that do not still refuse a list with no serial at all.
    */
   seenListSerials?: Map<string, number>;
+  /**
+   * Accept a subject credential that declares no home registry, so the presenter chose which list
+   * may revoke it. Off by default: an unchecked revocation is not a clean one, and the state is
+   * reported as `unchecked` so the caller can say so.
+   */
+  allowUnboundStatusList?: boolean;
+  /**
+   * The registries this verifier knows, by DID: its own, and the ones on its trust list. A
+   * subject credential that declares no home registry is still checkable when the list it names
+   * is published by one of these, because then the verifier did not take the presenter's word for
+   * who may revoke it.
+   */
+  knownRegistries?: { has(did: string): boolean };
+  /**
+   * Whether this is the subject's own credential. Only then is "who may revoke me" a question the
+   * presenter is answering for itself; a layer a guild signed declares the guild's list, which is
+   * the guild's business.
+   */
+  subjectCredential?: boolean;
 }
 
 /**
@@ -650,6 +675,30 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
       listId,
       index,
       detail: `the status list at ${listId} is signed by ${verdict.list.issuer}, which is the DID it is about: a subject can always publish a list that clears its own bit, so this proves nothing`,
+    };
+  }
+  if (
+    options.subjectCredential === true &&
+    options.subjectDid !== undefined &&
+    verdict.list.issuer !== options.subjectDid &&
+    !options.homeRegistry &&
+    !(options.knownRegistries?.has(verdict.list.issuer) ?? false)
+  ) {
+    // No home registry: the presenter named the only authority that can take this DID out of
+    // circulation, and nothing else in the passport contradicts it (SECURITY-REVIEW-CRYPTO-STATE 8).
+    if (options.allowUnboundStatusList) {
+      return {
+        state: "unchecked",
+        listId,
+        index,
+        detail: `this DID declares no home registry, so ${verdict.list.issuer} is the list the presenter chose: not checked (explicitly allowed)`,
+      };
+    }
+    return {
+      state: "invalid",
+      listId,
+      index,
+      detail: `this DID declares no home registry, so the list at ${listId} is one the presenter chose: a status is checked where the verifier looks, not where the presenter points`,
     };
   }
   if (options.homeRegistry && verdict.list.issuer !== options.homeRegistry) {
