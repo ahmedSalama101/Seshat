@@ -75,6 +75,7 @@ import {
   type RegistryEndpoint,
 } from "./federation.js";
 import { generateAgentIdentity, identityFromFile, keyFileFromIdentity, type AgentKeyFile } from "./keys.js";
+import { validateEnvelopeShell } from "./schema.js";
 import { registrationPossession, verifyRegistrationPossession } from "./registration.js";
 import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
 import {
@@ -1287,6 +1288,15 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           if (!body?.passport || !body.did_document) {
             return json(response, { status: 400, body: { error: "passport and did_document are required" } });
           }
+          // Shape first: this route is unauthenticated, and indexing into a body nobody has checked
+          // is how a missing field became a 500 carrying an internal exception (SECURITY-REVIEW-FUZZ 6).
+          const shape = validateEnvelopeShell(body.passport);
+          if (!shape.ok) {
+            return json(response, {
+              status: 422,
+              body: { error: "the passport is not shaped like a passport", issues: shape.issues.slice(0, 10) },
+            });
+          }
           const kind: RegistryKind = body.kind === "issuer" ? "issuer" : "agent";
           const c1 = body.passport.credentials.C1_core_identity;
           if (typeof c1 !== "string") {
@@ -1560,6 +1570,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             equivocation_proofs?: EquivocationProof[];
           } | null;
           if (!body?.passport) return json(response, { status: 400, body: { error: "passport is required" } });
+          const verifyShape = validateEnvelopeShell(body.passport);
+          if (!verifyShape.ok) {
+            return json(response, {
+              status: 422,
+              body: { error: "the passport is not shaped like a passport", issues: verifyShape.issues.slice(0, 10) },
+            });
+          }
           return json(response, {
             status: 200,
             body: await verifyOnline(
