@@ -311,3 +311,13 @@ export {
   sampleC7,
   type SampleProfile,
 } from "./sample.js";
+export {
+  ISSUER_VOUCH_TYPE,
+  issueIssuerVouch,
+  levelOf,
+  verifyIssuerVouch,
+  vouchBook,
+  type IssuerLevel,
+  type VouchRecord,
+  type VouchVerdict,
+} from "./vouch.js";

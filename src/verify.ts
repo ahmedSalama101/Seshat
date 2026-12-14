@@ -118,6 +118,12 @@ export interface VerifyOptions {
    */
   seenListSerials?: Map<string, number>;
   /**
+   * The issuers some registry holds a valid vouch for. When given, `strong` also requires every
+   * attesting issuer to be in it: being on file is `known`, and a known issuer is not attested
+   * (SPEC 14.5). Left unset, offline behaviour is unchanged: no registry, no vouches to consult.
+   */
+  attestedIssuers?: ReadonlySet<string>;
+  /**
    * Attestations the verifier holds from the counterparties' own records. They are never
    * counted for this passport; they exist so that an attestation loop — A vouches for B and B
    * vouches for A — is visible, which one passport alone cannot show.
@@ -968,6 +974,18 @@ async function verifyPassportUnguarded(
         strong = false;
         reasons.push(
           `${issuer} attests ${layers.join(" and ")}: the mandated roles must be held by distinct parties, so one DID cannot be guild, guard and registry for the same passport`,
+        );
+      }
+    }
+  }
+  if (strong && options.attestedIssuers) {
+    for (const layer of STRONG_LAYERS) {
+      const verdict = result.layers.find((l) => l.layer === layer);
+      if (!verdict?.present || typeof verdict.issuer !== "string") continue;
+      if (!options.attestedIssuers.has(verdict.issuer)) {
+        strong = false;
+        reasons.push(
+          `${layer}: ${verdict.issuer} is known to a registry but no party has vouched for it: registration alone claims nothing`,
         );
       }
     }

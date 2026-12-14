@@ -202,6 +202,11 @@ requires". It does not mean the signer is that organisation: until the registry 
 `self-asserted`. A passport that verifies but is not strong is reported as **valid but
 weak**, in words, with the reason per layer.
 
+Online, `strong` is bound to `attested` (§14.5): the registry also requires that every
+strong-layer issuer has been vouched for by a registered party, so being on file is not enough.
+Whether the verifier *accepts* the attesting party is reported separately (`registry.accepted`),
+because that is the verifier's own list and not a fact about the passport.
+
 ### 7.1 What makes a layer `role-attested`, and what does not
 
 A trust level is only as good as the binding between a DID and the key that signed the layer.
@@ -642,8 +647,11 @@ costs, which the next section states.
 | `POST /register` | register an agent or an issuer: a passport plus a DID document signed by the agent |
 | `POST /verify` | verify a passport online (§14.3), optionally with equivocation evidence (§16.4) |
 | `POST /revoke` | revoke a DID; requires the admin token from the store directory |
-| `POST /deactivate` | take a DID out of circulation for good; requires the admin token (§14.5) |
+| `POST /deactivate` | take a DID out of circulation for good; requires the admin token (§14.6) |
 | `POST /status/reserve` | assign this DID its bit in the status list, before there is a passport to register |
+| `POST /vouch` | record a signed issuer vouch from a registered DID (§14.5) |
+| `POST /vouch/anchor` | the registry vouches for an issuer itself; requires the admin token |
+| `GET /vouches/<did>` | every vouch for a subject, with each voucher's strikes and whether it counts |
 
 Registration is open, and it requires a passport that declares a status entry naming this
 registry's list at the bit this registry reserved for the DID. That is what makes the entry
@@ -726,10 +734,85 @@ binding, and is reported as `subject_bound: false` rather than assumed to match.
   re-verification of stored passports as they age.
 * **Storage is a JSON file replaced atomically on every write.** Phase 6 puts a database
   behind the same interface; nothing here is designed for concurrent writers.
-* **It is not a trust anchor.** A verifier that trusts this registry trusts the operator's
-  decision to accept registrations, which is exactly as strong as that operator.
+* **It is not a trust anchor, and it is not the root of anything.** A verifier that trusts this
+  registry trusts the operator's decision to accept registrations, which is exactly as strong as
+  that operator. Vouches (§14.5) let a registry say which issuers a named party checked, but the
+  decision to accept that party is the verifier's, from its own configuration.
 
-### 14.5 Deactivation, and why it is not just a flag
+### 14.5 Issuer levels: known, attested, accepted
+
+Registration is open, so "this registry has the issuer on file" is not a claim about the issuer.
+The three levels say exactly how much a registry knows, and the fourth word is the verifier's,
+not the registry's.
+
+| Level | What it means | Who decides |
+| --- | --- | --- |
+| `unknown` | no record here | the registry |
+| `known` | the DID registered here. It exists, it holds the key it presented, and nothing more is claimed | the registry |
+| `attested` | a named, registered party signed a vouch saying it checked this issuer | the registry, by recording the vouch |
+| `accepted` | an attester of this issuer is on the verifier's own list | the verifier alone |
+
+**A vouch.** `oap-issuer-vouch`: a compact JWS with payload
+`{typ, iss: voucher, sub: issuer, role, iat}`, signed by a key the voucher's own C1 card carries
+at `iat`. `POST /vouch` takes the JWS and records it; `POST /vouch/anchor` (admin token) has the
+registry vouch for an issuer itself. `GET /vouches/<did>` returns every vouch for a subject, with
+each voucher's strike count and whether it counts. The record is a `vouch` entry in the log, so
+anyone holding the log recomputes the book without the registry.
+
+Refused: a vouch by a DID not registered here (422), a DID vouching for itself (422), a vouch
+whose signature or key-at-`iat` does not check out (422), a vouch for a subject that is not a live
+registered issuer (422), and a voucher that is revoked, deactivated or struck (403).
+
+**A vouch does not expire**, because it is a record of something that happened. What changes is
+the voucher's standing: **a vouch for an issuer that is later revoked or deactivated is a
+permanent strike against the voucher**, it is never cleared, and a struck voucher attests nobody
+(its earlier vouches stop counting too). A voucher may vouch for `vouchBudget` issuers, default 3,
+and the budget does not refill: it is spent per vouch, for good. The registry's own DID, vouching
+through the admin token, is the anchor of its own verifications and is not budgeted.
+
+**Strong is bound to attested.** `Strong(I(a))` (§7) now also requires that every issuer of a
+strong layer is attested. A registry hands `verifyPassport` the set of attested issuers, so an
+online `strong` means "every strong-layer issuer was vouched for by someone this registry holds a
+vouch from", not "every strong-layer issuer is on file". Offline, with no registry in hand, there
+are no vouches to consult and the check is not made: a verifier that wants it must hold a vouch
+source. `accepted` is reported beside `strong` as `registry.accepted`, never folded into it, so a
+reader can tell "somebody stands behind this" from "somebody I chose stands behind this".
+
+**The anchor is each verifier's own configuration.** There is no global root and no root above the
+anchors: a registry's default `acceptedAttesters` is itself, a verifier that wants to accept a
+guild, a platform or a government registrar lists that DID, and a caller may pass
+`accepted_attesters` in the `/verify` body. This is the deliberate difference from eIDAS, where a
+single supervised list decides what everyone accepts. OAP says: whoever runs the verifier names
+the parties it takes, and the answer is only meaningful next to that list.
+
+#### The threat model, by name
+
+| Party | What it controls | What it can and cannot do |
+| --- | --- | --- |
+| **A registrant** | its own keys, its own card, its own passport | can register and be `known`. Cannot make itself `attested`: that needs another registered DID's signature, and cannot vouch for itself |
+| **A vouching party** | its own key, its own judgement | can attest up to its budget. Cannot un-vouch: the record stands. A bad vouch costs it a permanent strike and stops all its vouches counting |
+| **A struck voucher** | nothing | its old and new vouches are both dead. Recovery means a new DID and a new reputation, which is the cost the strike is meant to impose |
+| **The registry operator** | records, the log, its own anchor vouch | can refuse or deactivate a record, and can vouch for anyone as the anchor. Cannot make a verifier accept its anchor: that verifier's own list decides |
+| **A verifier** | its accepted-attester list | decides `accepted` for itself. Cannot make anyone else agree, and its list is the whole of its trust decision, so a careless list is a careless verifier |
+| **A passport presenter** | the passport it sends | can carry a genuine card for an issuer it does not control, and it still gets nothing: the card's source, not its signature, decides the level (§7.1) |
+| **A network attacker** | what it can replay, delay or drop | can withhold a vouch, which lowers a level and never raises one. Cannot manufacture an attestation without a voucher's key |
+
+What this does **not** give:
+
+* **No global trust decision.** Two verifiers with different lists reach different answers about
+  the same passport, and both are correct for themselves. There is nothing to appeal to.
+* **No quality floor on a vouch.** A budget of three is not a check. A voucher can vouch for a
+  garbage issuer; the strike rule punishes it only after that issuer is revoked, and only if the
+  verifier knows it. `attested` means "somebody put their name to it", not "somebody competent
+  did".
+* **No anonymity for the voucher.** The vouch is signed and public in the log. There is no blind
+  or unlinkable vouch.
+* **No offline acceptance.** Offline there is no vouch source, so a layer is at best
+  `role-attested` from a card the verifier was given out of band (§7.1), and `accepted` is not
+  computed at all.
+* **No revocation of a vouch.** Only the strike, which is a consequence, not a retraction.
+
+### 14.6 Deactivation, and why it is not just a flag
 
 Deactivation is terminal, and it is enforced on four surfaces rather than recorded on one:
 
@@ -753,7 +836,7 @@ reissuing it with the entry — `oap registry register --status-entry-out` gives
 `oap renew --status` puts it in C1, which the agent signs itself. The quickstart in the README
 walks through it.
 
-### 14.6 TLS
+### 14.7 TLS
 
 The server speaks HTTPS when it is given a certificate and a key, and the clients it uses to
 reach other registries take a CA:
@@ -782,7 +865,7 @@ host its operator meant beyond the certificate chain. Redirects are followed to 
 and a redirect that changes scheme is refused rather than followed, because that is the one
 redirect that silently removes the transport.
 
-### 14.7 Rate limiting
+### 14.8 Rate limiting
 
 `POST` and `GET` are both counted, per client, in a sliding window: at most 120 requests in any
 60 seconds by default (`--rate-limit <n>`, `--no-rate-limit` to remove it). Sliding and not
@@ -1027,7 +1110,7 @@ case are not implemented.
   entry it published cannot be denied — but a consistent lie is still a lie.
 * **A registry's identity rests on its own card.** A registry DID is a `did:pangea` like any
   other, so its card is self-signed; the chain binds a URL to that DID and TLS binds the host
-  (§14.6). There is no root above the anchors, because a root is the central authority this
+  (§14.7). There is no root above the anchors, because a root is the central authority this
   design exists to avoid.
 * **Equivocation is provable, and only when somebody looks.** A DID's holder can still sign two
   passports naming two homes and register each at its home; a registry can still run two logs.
@@ -1039,8 +1122,8 @@ case are not implemented.
 * **Nothing is cached, gossiped or aggregated.** A verifier reads the home registry live, every
   time. An outage is a refusal, not a stale answer, and there is no way for one registry to learn
   what another holds.
-* **Transport and rate limits are per process.** TLS is served and can be required (§14.6), and
-  every registry rate-limits its own clients (§14.7); there is no rate limit across a federation,
+* **Transport and rate limits are per process.** TLS is served and can be required (§14.7), and
+  every registry rate-limits its own clients (§14.8); there is no rate limit across a federation,
   no caching layer in front of a registry, and no freshness policy for a cached registry answer,
   because there is no cache.
 * **TRQP is not implemented.** §16.2 says why the statements here would be the natural thing to

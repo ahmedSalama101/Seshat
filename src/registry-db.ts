@@ -224,6 +224,11 @@ export class SqliteRegistryStore implements RegistryBackend {
     this.db.prepare("INSERT INTO log_entries(entry) VALUES(?)").run(JSON.stringify(entry));
   }
 
+  /** SQLite serializes its own writes, and this store is one writer in one process. */
+  transaction<T>(body: () => T): T {
+    return body();
+  }
+
   register(input: {
     did: string;
     kind: RegistryKind;

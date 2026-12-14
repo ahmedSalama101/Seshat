@@ -54,7 +54,9 @@ import {
   type PassportEnvelope,
   type RunningRegistry,
   type WorkTerms,
+  issueIssuerVouch,
 } from "../src/index.js";
+import { httpRequest } from "../src/http.js";
 import { registrationPossession } from "../src/registration.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
@@ -69,13 +71,14 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function harness(options: { maxRegistrations?: number } = {}): Promise<Harness> {
+async function harness(options: { maxRegistrations?: number; vouchBudget?: number } = {}): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "oap-econ-"));
   const registry = await startRegistryServer({
     dir,
     port: 0,
     now: () => NOW,
     ...(options.maxRegistrations !== undefined ? { maxRegistrations: options.maxRegistrations } : {}),
+    ...(options.vouchBudget !== undefined ? { vouchBudget: options.vouchBudget } : {}),
   });
   return {
     registry,
@@ -1080,5 +1083,152 @@ test("poc: squatting a DID costs two POSTs and the victim bears all of it", asyn
     assert.equal(JSON.stringify(record).includes(squatter.did), false);
   } finally {
     await h.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The three levels: known, attested, accepted (SPEC 14.5)
+// ---------------------------------------------------------------------------
+
+interface LevelFacts {
+  registry: {
+    issuers: { did: string; level: string; attested_by: string[] }[];
+    attested: boolean;
+    accepted: boolean;
+  };
+}
+
+async function levelsWorld(vouchBudget?: number) {
+  const h = await harness(vouchBudget !== undefined ? { vouchBudget } : {});
+  const issuer = generateAgentIdentity();
+  const agent = generateAgentIdentity();
+  assert.equal((await registerAt(h.registry, issuer, (await homedPassport(h.registry, issuer)).passport, "issuer")).status, 201);
+  const agentHomed = await homedPassport(h.registry, agent);
+  const passport = await threeHatPassport({
+    registry: h.registry,
+    agent,
+    index: agentHomed.index,
+    issuer,
+    issuerCard: await card(issuer, "Three Hats Ltd"),
+    shipCard: false,
+  });
+  assert.equal((await registerAt(h.registry, agent, passport, "agent")).status, 201);
+  const client = new RegistryClient(h.registry.url);
+  const facts = async (accepted?: string[]) =>
+    (await client.verify(passport, accepted ? { acceptedAttesters: accepted } : {})) as unknown as LevelFacts;
+  const newVoucher = async () => {
+    const voucher = generateAgentIdentity();
+    assert.equal((await registerAt(h.registry, voucher, (await homedPassport(h.registry, voucher)).passport, "agent")).status, 201);
+    return voucher;
+  };
+  return { h, client, issuer, facts, newVoucher };
+}
+
+test("registration alone is known, not attested: it claims nothing", async () => {
+  const w = await levelsWorld();
+  try {
+    const facts = await w.facts();
+    assert.equal(facts.registry.issuers.find((entry) => entry.did === w.issuer.did)?.level, "known");
+    assert.deepEqual(facts.registry.issuers.find((entry) => entry.did === w.issuer.did)?.attested_by, []);
+    assert.equal(facts.registry.attested, false);
+    assert.equal(facts.registry.accepted, false);
+  } finally {
+    await w.h.close();
+  }
+});
+
+test("a vouch from a registered party makes an issuer attested, and accepted only under the verifier's own list", async () => {
+  const w = await levelsWorld();
+  try {
+    const voucher = await w.newVoucher();
+    const vouch = await issueIssuerVouch({ voucher, subjectDid: w.issuer.did, role: "guild", now: NOW });
+    assert.equal((await w.client.vouch(vouch)).status, 201);
+
+    const attested = await w.facts();
+    assert.equal(attested.registry.issuers.find((entry) => entry.did === w.issuer.did)?.level, "attested");
+    assert.deepEqual(attested.registry.issuers.find((entry) => entry.did === w.issuer.did)?.attested_by, [voucher.did]);
+    assert.equal(attested.registry.attested, true);
+    assert.equal(attested.registry.accepted, false, "the registry's default list is itself, not this voucher");
+
+    // The same facts, a verifier that accepts that voucher: only the label the verifier computes changes.
+    const accepted = await w.facts([voucher.did]);
+    assert.equal(accepted.registry.issuers.find((entry) => entry.did === w.issuer.did)?.level, "accepted");
+    assert.equal(accepted.registry.accepted, true);
+    // And a verifier that accepts someone else does not.
+    const other = await w.facts([generateAgentIdentity().did]);
+    assert.equal(other.registry.issuers.find((entry) => entry.did === w.issuer.did)?.level, "attested");
+  } finally {
+    await w.h.close();
+  }
+});
+
+test("an unregistered party, a self-vouch and a forged vouch attest nothing", async () => {
+  const w = await levelsWorld();
+  try {
+    const stranger = generateAgentIdentity();
+    const fromStranger = await issueIssuerVouch({ voucher: stranger, subjectDid: w.issuer.did, now: NOW });
+    assert.equal((await w.client.vouch(fromStranger)).status, 422, "only a registered DID may vouch");
+    const selfVouch = await issueIssuerVouch({ voucher: w.issuer, subjectDid: w.issuer.did, now: NOW });
+    assert.equal((await w.client.vouch(selfVouch)).status, 422, "a DID cannot vouch for itself");
+    const voucher = await w.newVoucher();
+    const forged = (await issueIssuerVouch({ voucher: stranger, subjectDid: w.issuer.did, now: NOW })).replace(
+      /^[^.]+\.[^.]+/,
+      (await issueIssuerVouch({ voucher, subjectDid: w.issuer.did, now: NOW })).split(".").slice(0, 2).join("."),
+    );
+    assert.equal((await w.client.vouch(forged)).status, 422, "a vouch signed by someone else does not verify");
+    assert.equal((await w.facts()).registry.attested, false);
+  } finally {
+    await w.h.close();
+  }
+});
+
+test("a vouch spends a budget that does not refill", async () => {
+  const w = await levelsWorld(1);
+  try {
+    const voucher = await w.newVoucher();
+    assert.equal((await w.client.vouch(await issueIssuerVouch({ voucher, subjectDid: w.issuer.did, now: NOW }))).status, 201);
+    const second = generateAgentIdentity();
+    assert.equal((await registerAt(w.h.registry, second, (await homedPassport(w.h.registry, second)).passport, "issuer")).status, 201);
+    const over = await w.client.vouch(await issueIssuerVouch({ voucher, subjectDid: second.did, now: NOW }));
+    assert.equal(over.status, 403);
+    assert.match(String(over.body.error), /spent its budget/);
+  } finally {
+    await w.h.close();
+  }
+});
+
+test("a vouch for an issuer that is later revoked is a permanent strike, and a struck voucher attests nobody", async () => {
+  const w = await levelsWorld();
+  try {
+    const voucher = await w.newVoucher();
+    assert.equal((await w.client.vouch(await issueIssuerVouch({ voucher, subjectDid: w.issuer.did, now: NOW }))).status, 201);
+    assert.equal((await w.facts()).registry.attested, true);
+    assert.equal((await w.client.revoke(w.issuer.did, w.h.registry.store.adminToken)).status, 200);
+
+    // The voucher cannot vouch for anyone else any more, and the standing is on the record.
+    const next = generateAgentIdentity();
+    assert.equal((await registerAt(w.h.registry, next, (await homedPassport(w.h.registry, next)).passport, "issuer")).status, 201);
+    const again = await w.client.vouch(await issueIssuerVouch({ voucher, subjectDid: next.did, now: NOW }));
+    assert.equal(again.status, 403);
+    assert.match(String(again.body.error), /strike/);
+    const record = JSON.parse((await httpRequest(`${w.h.registry.url}/vouches/${w.issuer.did}`)).body) as {
+      vouches: { voucher_strikes: number }[];
+    };
+    assert.equal(record.vouches[0]?.voucher_strikes, 1);
+  } finally {
+    await w.h.close();
+  }
+});
+
+test("the registry operator's own vouch is the anchor, and is accepted by default", async () => {
+  const w = await levelsWorld();
+  try {
+    assert.equal((await w.client.vouchAnchor(w.issuer.did, "wrong-token")).status, 401);
+    assert.equal((await w.client.vouchAnchor(w.issuer.did, w.h.registry.store.adminToken, "guild")).status, 201);
+    const facts = await w.facts();
+    assert.equal(facts.registry.issuers.find((entry) => entry.did === w.issuer.did)?.level, "accepted");
+    assert.equal(facts.registry.accepted, true);
+  } finally {
+    await w.h.close();
   }
 });
