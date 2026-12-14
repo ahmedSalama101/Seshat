@@ -633,13 +633,21 @@ with what it would take.
 * **No reputation calibration or transfer.** `ported_reputation` is carried as data.
 * **No policy layer.** Verification returns facts, not a decision: there is no "require
   C3 from these issuers, reject older than X" API, which is what a relying party needs.
-* **Reviewed once, adversarially, and fixed where it broke.** An independent review attacked the
+* **Reviewed twice, adversarially, and fixed where it broke.** An independent review attacked the
   protocol and found nine working breaks — a forged issuer card reaching "strong identity", any
   registration replaceable by anyone, a subject choosing its own revocation authority, a binding
   that ignored work records, a 500 on malformed bytes, unbounded reservations, and a registry
   that fetched whatever URL a passport named. Each one is closed, and `test/security-fixes.test.ts`
-  re-runs all nine as attacks that must fail. What is still open is listed in that review's
-  follow-up, not hidden here: `seenSerials` is not yet applied to the registry's own `/verify`,
+  re-runs all nine as attacks that must fail. A second review found six more, all closed: an
+  equivocation proof from a stranger's registry could refuse any passport (a proof now needs a
+  registry the verifier accepts, and each entry is corroborated against the record that registry
+  holds), a captured possession proof could re-register a DID with another document and role (the
+  statement now names the document, the kind and the role, and its clock runs one way), federation
+  dropped the "every issuer is known" check, the conformance suite could not see a change in the
+  implementation (`npm run conformance` now verifies only and calls the implementation for every
+  primitive), and a contested DID is now recorded and reported.
+  `test/security-review-2-fixes.test.ts` re-runs all six as attacks that must fail. What is still
+  open is listed in that review's follow-up, not hidden here: `seenSerials` is not yet applied to the registry's own `/verify`,
   the JSON store has no cross-process lock, and `oap verify` has no flag for supplying trusted
   cards offline.
 * **Not hardened beyond that.** No fuzzing, no timing analysis, and one review is not a proof. The
