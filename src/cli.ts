@@ -149,9 +149,12 @@ const USAGE = `oap — Open Agent Passport v0.3
                                                    vouch for a client's tier without naming it
   oap tier verify --credential <f> --authority <passport> [--worker <passport>]
                  [--trusted-authority <passport>] [--tier <tier>]
+                 [--attestation <f>] [--nonce <nonce>]
       Without --trusted-authority the authority's card came with the credential, so the verifier
       can say the key is the authority's and not who the authority is: the authority is reported
-      peer-attested and a required tier fails.
+      peer-attested and a required tier fails. --tier also requires the completion behind it:
+      --attestation names it, and --nonce is the client's, which is what says which completion the
+      credential commits to.
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
               [--rate-limit <requests-per-minute> | --no-rate-limit]
@@ -1347,10 +1350,16 @@ async function cmdTierVerify(args: Args): Promise<number> {
   const workerDid = workerPath ? (decodeLayerCredential(passports[1]?.credentials.C1_core_identity as string).layer as { did: string }).did : undefined;
 
   const trustedCards = trustedPath ? cardsFromPassports(passports[passports.length - 1] as PassportEnvelope) : undefined;
+  // The client's nonce, when the verifier has it: a credential binds its completion by a salted
+  // commitment, so this is what says which completion that is.
+  const nonce = flagString(args, "nonce");
+  const attestationPath = flagString(args, "attestation");
   const verdict = await verifyTierCredential({
     credential: readText(credentialPath),
     ctx: { cards: cardsFromPassports(...passports) },
     ...(trustedCards ? { trustedCards } : {}),
+    ...(nonce ? { nonce } : {}),
+    ...(attestationPath ? { attestation: readText(attestationPath) } : {}),
     ...(workerDid ? { expectedSubject: workerDid } : {}),
     ...(requiredTier ? { requiredTier: requiredTier as Tier } : {}),
   });
