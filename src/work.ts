@@ -835,23 +835,146 @@ export function attachAttestation(
   return { ...passport, issuers, attestations: [attestation, ...others] };
 }
 
+/**
+ * One closed loop of attestations. Everyone in `participants` vouches for someone else in it,
+ * so none of their attestations is evidence of anything: they are one group agreeing with
+ * itself.
+ */
+export interface CircularityFinding {
+  participants: string[];
+  /** Credential ids of the attestations that were discounted. */
+  attestations: string[];
+  reason: string;
+}
+
 /** The derived summary of a passport's work record. Nothing here is signed; it is a reading. */
 export interface WorkRecordVerdict {
   /** Every attestation carried, with its own verdict. */
   attestations: AttestationVerdict[];
   present: number;
+  /** Attestations whose signature and agreement check out. */
   valid: number;
+  /** Verified attestations that actually count, after circular ones are discounted. */
+  counted: number;
+  /** Credential ids of verified attestations that were discounted as circular. */
+  discounted: string[];
+  circular: CircularityFinding[];
   bestTrust: TrustLevel | null;
   explanation: string[];
 }
 
-export function summarizeWorkRecord(verdicts: AttestationVerdict[]): WorkRecordVerdict {
-  const valid = verdicts.filter((verdict) => verdict.valid);
-  let bestTrust: TrustLevel | null = null;
+/** Tarjan's strongly connected components, over the attestation graph. */
+function stronglyConnectedComponents(adjacency: Map<string, Set<string>>): string[][] {
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const components: string[][] = [];
+  let counter = 0;
+
+  const nodes = new Set<string>(adjacency.keys());
+  for (const targets of adjacency.values()) for (const target of targets) nodes.add(target);
+
+  const visit = (node: string): void => {
+    index.set(node, counter);
+    low.set(node, counter);
+    counter += 1;
+    stack.push(node);
+    onStack.add(node);
+    for (const next of adjacency.get(node) ?? []) {
+      if (!index.has(next)) {
+        visit(next);
+        low.set(node, Math.min(low.get(node) as number, low.get(next) as number));
+      } else if (onStack.has(next)) {
+        low.set(node, Math.min(low.get(node) as number, index.get(next) as number));
+      }
+    }
+    if (low.get(node) === index.get(node)) {
+      const component: string[] = [];
+      let popped: string;
+      do {
+        popped = stack.pop() as string;
+        onStack.delete(popped);
+        component.push(popped);
+      } while (popped !== node);
+      components.push(component);
+    }
+  };
+
+  for (const node of nodes) if (!index.has(node)) visit(node);
+  return components;
+}
+
+/**
+ * Find attestations that close a loop.
+ *
+ * Independence has to be earned from evidence, not assumed from the fact that two DIDs are
+ * different: two agents can attest each other all day at no cost. Every strongly connected
+ * component with more than one member is a closed loop, and an attestation inside one is
+ * discounted — it still verifies, it simply does not count.
+ */
+export function findCircularAttestations(verdicts: AttestationVerdict[]): CircularityFinding[] {
+  const valid = verdicts.filter(
+    (verdict) => verdict.valid && verdict.issuer !== null && verdict.subject !== null && verdict.issuer !== verdict.subject,
+  );
+  const adjacency = new Map<string, Set<string>>();
   for (const verdict of valid) {
+    const from = verdict.issuer as string;
+    const to = verdict.subject as string;
+    const targets = adjacency.get(from) ?? new Set<string>();
+    targets.add(to);
+    adjacency.set(from, targets);
+  }
+
+  const findings: CircularityFinding[] = [];
+  for (const component of stronglyConnectedComponents(adjacency)) {
+    if (component.length < 2) continue;
+    const members = new Set(component);
+    const inside = valid.filter(
+      (verdict) => members.has(verdict.issuer as string) && members.has(verdict.subject as string),
+    );
+    if (inside.length === 0) continue;
+    findings.push({
+      participants: [...component].sort(),
+      attestations: inside.map((verdict) => verdict.credentialId ?? "?"),
+      reason:
+        component.length === 2
+          ? `${component[0]} and ${component[1]} attest each other, so neither attestation is independent`
+          : `${component.length} DIDs attest each other in a loop, so none of their attestations is independent`,
+    });
+  }
+  return findings;
+}
+
+export interface SummarizeOptions {
+  /**
+   * Further attestations the verifier holds from elsewhere — typically the ones the
+   * counterparties carry in their own passports. They are never counted for this record;
+   * they exist so a loop can be seen at all, because one passport shows only the
+   * attestations that point at its subject.
+   */
+  context?: AttestationVerdict[];
+}
+
+export function summarizeWorkRecord(
+  verdicts: AttestationVerdict[],
+  options: SummarizeOptions = {},
+): WorkRecordVerdict {
+  const valid = verdicts.filter((verdict) => verdict.valid);
+  const context = (options.context ?? []).filter((verdict) => verdict.valid);
+  const circular = findCircularAttestations([...valid, ...context]);
+  const discounted = new Set(circular.flatMap((finding) => finding.attestations));
+  // Only this record's own attestations are reported as discounted; the counterparties' ones
+  // are evidence, not part of this passport.
+  const discountedOwn = valid.filter((verdict) => discounted.has(verdict.credentialId ?? "?"));
+  const counted = valid.filter((verdict) => !discounted.has(verdict.credentialId ?? "?"));
+
+  let bestTrust: TrustLevel | null = null;
+  for (const verdict of counted) {
     if (verdict.trust === null) continue;
     if (bestTrust === null || TRUST_RANK[verdict.trust] > TRUST_RANK[bestTrust]) bestTrust = verdict.trust;
   }
+
   const explanation: string[] = [];
   if (verdicts.length === 0) {
     explanation.push("no completion attestations on record");
@@ -859,11 +982,31 @@ export function summarizeWorkRecord(verdicts: AttestationVerdict[]): WorkRecordV
     explanation.push(`${verdicts.length} completion attestation(s) present, none verified`);
   } else {
     explanation.push(
-      `${valid.length} verified completion attestation(s) from ${new Set(valid.map((v) => v.issuer)).size} client(s)`,
+      `${counted.length} counted completion attestation(s) from ${new Set(counted.map((v) => v.issuer)).size} client(s)`,
     );
+    if (circular.length > 0) {
+      explanation.push(
+        `${discountedOwn.length} of this record's attestation(s) discounted: ${circular.map((finding) => finding.reason).join("; ")}`,
+      );
+      explanation.push("a loop of attestations is not evidence of work, so it raises nothing");
+    }
+    if (context.length === 0) {
+      explanation.push(
+        "independence not checked: one passport shows only the attestations that point at its subject, so a mutual pair cannot be ruled out from it alone",
+      );
+    }
     explanation.push(
-      `work record trust: ${bestTrust} — ${describeAttestationTrust(bestTrust ?? "self-asserted")}`,
+      `work record trust: ${bestTrust ?? "self-asserted"} — ${describeAttestationTrust(bestTrust ?? "self-asserted")}`,
     );
   }
-  return { attestations: verdicts, present: verdicts.length, valid: valid.length, bestTrust, explanation };
+  return {
+    attestations: verdicts,
+    present: verdicts.length,
+    valid: valid.length,
+    counted: counted.length,
+    discounted: discountedOwn.map((verdict) => verdict.credentialId ?? "?"),
+    circular,
+    bestTrust,
+    explanation,
+  };
 }

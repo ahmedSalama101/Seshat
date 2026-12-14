@@ -421,11 +421,42 @@ best verified attestation. Nothing else moves:
 * the passport's `strength` verdict stays a statement about identity layers, and the work
   record is reported next to it, in its own words.
 
-### 12.4 What this does not do
+### 12.4 Independence, and why a loop counts for nothing
+
+Two DIDs are not two parties. An agent can register a second identity in a minute and attest
+itself through it, or two agents can attest each other's work all day at no cost. The
+protocol therefore does not treat "a different DID signed it" as independence; it checks for
+loops.
+
+An attestation is **discounted** when it lies inside a cycle of the attestation graph: A
+attests B and B attests A, or A attests B, B attests C and C attests A. Every attestation
+inside a strongly connected component with more than one member still verifies — the
+signature and the agreement are genuine — but it raises nothing, and the report marks it
+`CIRC` with the reason.
+
+Detecting a loop needs the whole evidence set, and one passport holds only the attestations
+that point at its subject. So:
+
+* `verifyPassport` accepts `counterpartAttestations`: attestations the verifier obtained from
+  the counterparties' own records. They are never counted for the passport being verified;
+  they exist so a loop is visible. With them, the check `independence` reports that the
+  reciprocity question was asked and answered.
+* Without them, the check is reported `skipped` and the work record says, in words,
+  "independence not checked: one passport shows only the attestations that point at its
+  subject, so a mutual pair cannot be ruled out from it alone". The verifier is told what it
+  has not established instead of being handed a comfortable answer.
+
+**The residual gap, stated plainly:** a passport presented on its own cannot prove that its
+attestations are independent. Any verifier that must know has to hold the counterparties'
+evidence — from their passports, or from the registry, which is where this becomes routine
+(Phase 5).
+
+### 12.5 What this does not do
 
 * It does not prove the client is a real organisation: its DID is self-signed until S5.
 * It does not prove the work was done, or done well. The client's word is the evidence.
 * It does not move money, hold funds or settle anything. There is no payment rail here.
-* It does not prevent two DIDs from attesting each other's work in a circle.
+* It does not make a loop impossible. It makes a loop worthless once the verifier can see it,
+  and says so when it cannot (§12.4).
 * It does not make an unattested worker look worse: an empty work record is reported as
   "no completion attestations on record", not as a failure.

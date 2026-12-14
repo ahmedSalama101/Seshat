@@ -44,7 +44,7 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 79 tests: library, resolver, status lists and CLI
+npm test           # 87 tests: library, resolver, status lists and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
 npm run demo:work  # the work loop: agreement, attestation, passport update
 ```
@@ -235,6 +235,10 @@ with what it would take.
 * **An unattested worker is not marked down.** An empty work record reads "no completion
   attestations on record"; nothing distinguishes a worker nobody hired from one whose
   client withheld the attestation.
+* **A loop is caught only when the verifier can see it.** Two agents attesting each other are
+  discounted, but only if the verifier holds the counterparty's attestation too; one passport
+  shows only what points at its subject, and the report says "independence not checked"
+  rather than pretending otherwise.
 * **No live monitoring feed.** C7 is a credential like any other, normally self-issued.
 * **No global resolvability.** The DID method is written and the resolver runs, but a
   `did:pangea` identifier cannot be resolved from the identifier alone: a resolver needs a
@@ -269,7 +273,7 @@ src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo
 src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
-test/              79 tests
+test/              87 tests
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```

@@ -92,6 +92,12 @@ export interface VerifyOptions {
   statusLists?: StatusListFetcher | null;
   /** Downgrade a missing status list from a failure to a skipped check. Off by default. */
   allowUncheckedRevocation?: boolean;
+  /**
+   * Attestations the verifier holds from the counterparties' own records. They are never
+   * counted for this passport; they exist so that an attestation loop — A vouches for B and B
+   * vouches for A — is visible, which one passport alone cannot show.
+   */
+  counterpartAttestations?: string[];
   now?: Date;
   clockSkewSeconds?: number;
   requireFreshLive?: boolean;
@@ -672,6 +678,7 @@ export async function verifyPassport(
   // Carried, never re-signed. Each one is checked against the client's own key and
   // against the agreement both parties signed, so nothing here depends on the worker.
   const attestationVerdicts: AttestationVerdict[] = [];
+  const counterpartVerdicts: AttestationVerdict[] = [];
   const attestations = Array.isArray(doc.attestations) ? doc.attestations : [];
   if (attestations.length === 0) {
     skip("work-record", "no completion attestations on record");
@@ -687,6 +694,17 @@ export async function verifyPassport(
         }),
       );
     }
+    for (const attestation of options.counterpartAttestations ?? []) {
+      counterpartVerdicts.push(
+        await verifyCompletionAttestation({
+          attestation,
+          ctx: { cards },
+          now,
+          clockSkewSeconds: skew,
+        }),
+      );
+    }
+    result.work = summarizeWorkRecord(attestationVerdicts, { context: counterpartVerdicts });
     const broken = attestationVerdicts.filter((verdict) => !verdict.valid);
     if (broken.length > 0) {
       fail(
@@ -696,13 +714,31 @@ export async function verifyPassport(
           .join(", ")}`,
       );
     } else {
+      const circularCount = result.work.circular.reduce((total, finding) => total + finding.attestations.length, 0);
       pass(
         "work-record",
-        `${attestationVerdicts.length} completion attestation(s) verified against the client's key`,
+        circularCount > 0
+          ? `${attestationVerdicts.length} completion attestation(s) verified; ${circularCount} discounted as circular`
+          : `${attestationVerdicts.length} completion attestation(s) verified against the client's key`,
       );
     }
   }
-  result.work = summarizeWorkRecord(attestationVerdicts);
+  if (attestations.length > 0) {
+    if (counterpartVerdicts.length === 0) {
+      skip(
+        "independence",
+        "no counterparty attestations supplied, so a mutual pair of attestations cannot be ruled out from this passport alone",
+      );
+    } else {
+      const discounted = result.work.discounted.length;
+      pass(
+        "independence",
+        discounted > 0
+          ? `${discounted} attestation(s) discounted as circular after checking ${counterpartVerdicts.length} counterparty attestation(s)`
+          : `checked against ${counterpartVerdicts.length} counterparty attestation(s); no loop found`,
+      );
+    }
+  }
 
   // --- strength (R-024, R-025) --------------------------------------------
   // C4 is the one layer where a verified client attestation can lift the level: the paper
@@ -736,7 +772,7 @@ export async function verifyPassport(
       "self-asserted";
   if (liftedC4) {
     reasons.push(
-      `C4 economic reputation is self-issued, but ${result.work.valid} verified client completion(s) vouch for the work: peer-attested, not role-attested`,
+      `C4 economic reputation is self-issued, but ${result.work.counted} verified client completion(s) vouch for the work: peer-attested, not role-attested`,
     );
   }
   result.strength = strong ? "strong" : "weak";

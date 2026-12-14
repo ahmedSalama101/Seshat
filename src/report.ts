@@ -57,13 +57,16 @@ export function formatVerifyReport(result: VerifyResult, options: { verbose?: bo
     lines.push("");
     lines.push(`WORK RECORD  ${result.work.valid}/${result.work.present} completion attestation(s) verified`);
     for (const attestation of result.work.attestations) {
-      const mark = attestation.valid ? "PASS" : "FAIL";
+      const discounted = result.work.discounted.includes(attestation.credentialId ?? "?");
+      const mark = !attestation.valid ? "FAIL" : discounted ? "CIRC" : "PASS";
       const agreement = attestation.agreementId ? attestation.agreementId.replace("urn:oap:agreement:", "").slice(0, 16) : "?";
       lines.push(
         `  ${mark}  client ${shortDid(attestation.issuer)}  task ${attestation.taskId ?? "?"}  agreement ${agreement}…  ${attestation.trust ?? "unknown"}`,
       );
       if (!attestation.valid) {
         for (const error of attestation.errors) lines.push(`        ${error}`);
+      } else if (discounted) {
+        lines.push("        verified, but discounted: it is part of an attestation loop");
       }
     }
     for (const line of result.work.explanation) lines.push(`  · ${line}`);
