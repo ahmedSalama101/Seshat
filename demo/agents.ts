@@ -221,6 +221,9 @@ export async function runDemo(): Promise<number> {
     },
   };
   writeFileSync(`${EXAMPLES}cartographer/passport.draft.json`, `${JSON.stringify(cartographerDraft, null, 2)}\n`);
+  // `--no-status`: the demo has no registry, so these passports declare no status entry and
+  // cannot be revoked. That is the honest shape for a demo that runs offline; a passport meant
+  // to be registered always declares one, and the registry refuses one that does not.
   const issueOutput = runCli([
     "issue",
     "--keys",
@@ -229,6 +232,7 @@ export async function runDemo(): Promise<number> {
     `${EXAMPLES}cartographer/passport.draft.json`,
     "--out",
     `${EXAMPLES}cartographer/passport.json`,
+    "--no-status",
   ]);
   const cartographerPassport = JSON.parse(
     readFileSync(`${EXAMPLES}cartographer/passport.json`, "utf8"),
