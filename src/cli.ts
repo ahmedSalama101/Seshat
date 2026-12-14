@@ -20,7 +20,7 @@
  */
 
 import { isoText } from "./time.js";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
   addRevocation,
@@ -36,6 +36,7 @@ import {
   RegistryClient,
   SqliteRegistryStore,
   startRegistryServer,
+  assertTrustedProxyList,
   decodeTierCredential,
   describeTierVerdict,
   issueTierCredential,
@@ -158,6 +159,11 @@ const USAGE = `oap — Open Agent Passport v0.3
                                                    as its signed trust list at /trustlist
               [--max-trust-chain-depth <n>]        how far it follows trust lists when it
                                                    verifies a passport homed elsewhere
+              [--drain-timeout <seconds>]          how long a stop waits for in-flight requests
+                                                   (default 10); a second signal does not wait
+              [--drain-delay <seconds>]            keep answering, and answer /ready with 503,
+                                                   for this long before the port closes, so a
+                                                   load balancer can see the stop coming
                                                    run the registry, with the browser surface
                                                    at /ui
   oap monitor --registry <did@url>[,<did@url>]    compare the registries' signed logs and
@@ -972,6 +978,27 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     throw new Error(`--max-trust-chain-depth must be a non-negative integer, got ${depthFlag}`);
   }
   const trustValidityFlag = flagString(args, "trust-list-validity");
+  // Startup validation: refuse a bad configuration now, with a message naming the flag, rather
+  // than failing on the first request or, worse, serving with half a certificate.
+  if (portFlag !== null) {
+    const port = Number(portFlag);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`--port must be an integer from 0 to 65535, got ${portFlag}`);
+    }
+  }
+  // A trusted proxy list that cannot be parsed is a rate limit that reads a header the client
+  // writes, so it fails here instead of quietly doing nothing.
+  assertTrustedProxyList(trustedProxies);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const probe = join(dir, ".write-probe");
+    writeFileSync(probe, "ok");
+    rmSync(probe, { force: true });
+  } catch (error) {
+    throw new Error(
+      `--dir ${dir} is not writable, and a registry that cannot write its store must not start: ${error instanceof Error ? error.message : "?"}`,
+    );
+  }
   const tlsCert = flagString(args, "tls-cert");
   const tlsKey = flagString(args, "tls-key");
   if ((tlsCert === null) !== (tlsKey === null)) {
@@ -1016,12 +1043,32 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     "routes: GET /health /did/pangea/<id> /statuslist /trustlist /card /registry /registry/<did> /log /log/head /log/entry/<i> /ui\n",
   );
   process.stdout.write("        POST /register /verify /revoke /deactivate (the last two need the admin token)\n");
+  // Graceful shutdown: stop taking new work, finish what is in flight, then leave. A second
+  // signal does not wait - an operator asking twice means it.
   await new Promise<void>((resolve) => {
-    const stop = () => resolve();
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    let stopping = false;
+    const stop = (signal: NodeJS.Signals) => {
+      if (stopping) {
+        process.stderr.write(`${signal} again: leaving without waiting for in-flight requests\n`);
+        process.exit(1);
+      }
+      stopping = true;
+      process.stdout.write(`${signal}: draining (in-flight requests finish, /ready answers 503)\n`);
+      resolve();
+    };
+    // `on`, not `once`: after a first signal the handler has to stay in place to catch a second
+    // one, otherwise the second falls through to the default action and the operator gets a
+    // signal death instead of the exit code this promises.
+    process.on("SIGINT", () => stop("SIGINT"));
+    process.on("SIGTERM", () => stop("SIGTERM"));
   });
-  await registry.close();
+  const drainTimeout = Number(flagString(args, "drain-timeout") ?? 10) * 1000;
+  const drainDelay = Number(flagString(args, "drain-delay") ?? 0) * 1000;
+  await registry.close({
+    timeoutMs: Number.isFinite(drainTimeout) ? drainTimeout : 10_000,
+    delayMs: Number.isFinite(drainDelay) && drainDelay > 0 ? drainDelay : 0,
+  });
+  process.stdout.write("closed\n");
   return 0;
 }
 

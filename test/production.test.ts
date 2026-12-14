@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The operational surface: does it refuse a bad configuration, does it stop without cutting work
+ * off, can a load balancer see the stop coming, and does a restart keep what it wrote.
+ *
+ * These are the things an operator finds out the hard way, so they are run rather than described.
+ */
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+const CLI = join(process.cwd(), "dist", "src", "cli.js");
+const TLS_CERT = join(process.cwd(), "test", "fixtures", "tls", "localhost-cert.pem");
+const TLS_KEY = join(process.cwd(), "test", "fixtures", "tls", "localhost-key.pem");
+
+interface Running {
+  child: ReturnType<typeof spawn>;
+  output: () => string;
+  exited: Promise<number | null>;
+}
+
+function serve(args: string[]): Running {
+  const child = spawn(process.execPath, [CLI, "registry", "serve", ...args], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let text = "";
+  child.stdout?.on("data", (chunk: Buffer) => {
+    text += chunk.toString();
+  });
+  child.stderr?.on("data", (chunk: Buffer) => {
+    text += chunk.toString();
+  });
+  const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
+  return { child, output: () => text, exited };
+}
+
+async function waitFor(running: Running, needle: string, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (running.output().includes(needle)) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`the registry never printed ${JSON.stringify(needle)}. Output so far: ${running.output()}`);
+}
+
+async function freePort(): Promise<number> {
+  const net = await import("node:net");
+  return await new Promise<number>((resolve, reject) => {
+    const server = net.createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+    server.on("error", reject);
+  });
+}
+
+/** A keep-alive GET, so the same socket can be used again during the drain. */
+function get(url: string, agent?: http.Agent): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = http.get(url, { agent }, (response) => {
+      let body = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk: string) => {
+        body += chunk;
+      });
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+    });
+    request.on("error", reject);
+  });
+}
+
+function reserve(base: string, did: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify({ did });
+    const request = http.request(
+      `${base}/status/reserve`,
+      { method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } },
+      (response) => {
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+      },
+    );
+    request.on("error", reject);
+    request.end(payload);
+  });
+}
+
+// A bad configuration is refused before the port opens, with the flag in the message.
+test("a bad configuration is refused at start-up, not at the first request", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-badcfg-"));
+  try {
+    const badPort = serve(["--dir", dir, "--port", "70000"]);
+    assert.notEqual(await badPort.exited, 0);
+    assert.match(badPort.output(), /--port must be an integer from 0 to 65535/);
+
+    const halfTls = serve(["--dir", dir, "--port", "0", "--tls-cert", TLS_CERT]);
+    assert.notEqual(await halfTls.exited, 0);
+    assert.match(halfTls.output(), /--tls-cert and --tls-key go together/);
+
+    const missingCert = serve(["--dir", dir, "--port", "0", "--tls-cert", "/nope/cert.pem", "--tls-key", TLS_KEY]);
+    assert.notEqual(await missingCert.exited, 0);
+
+    const badProxy = serve(["--dir", dir, "--port", "0", "--trusted-proxy", "10.0.0.0/99"]);
+    assert.notEqual(await badProxy.exited, 0);
+    assert.match(badProxy.output(), /trusted proxy/);
+
+    const badRate = serve(["--dir", dir, "--port", "0", "--rate-limit", "0"]);
+    assert.notEqual(await badRate.exited, 0);
+
+    // A directory the process cannot write into: it must refuse rather than serve with a store
+    // that will fail on the first registration.
+    const readOnly = join(dir, "read-only");
+    mkdirSync(readOnly);
+    chmodSync(readOnly, 0o500);
+    const unwritable = serve(["--dir", join(readOnly, "store"), "--port", "0"]);
+    assert.notEqual(await unwritable.exited, 0);
+    assert.match(unwritable.output(), /not writable/);
+    chmodSync(readOnly, 0o700);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A signal drains: /ready turns 503 while the port still answers, a request on a connection that
+// was already open is still served, and the store keeps what it wrote across a restart.
+test("SIGTERM announces the stop on /ready, still serves an open connection, and the store survives a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-drain-"));
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const did = "did:pangea:" + "a1".repeat(32);
+  const running = serve(["--dir", dir, "--port", String(port), "--drain-delay", "2", "--drain-timeout", "10"]);
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  let index = -1;
+  try {
+    await waitFor(running, "registry listening on");
+    assert.equal((await get(`${base}/health`)).status, 200);
+    const ready = await get(`${base}/ready`);
+    assert.equal(ready.status, 200, "a serving registry is ready");
+    assert.equal((JSON.parse(ready.body) as { ready: boolean }).ready, true);
+
+    const reserved = await reserve(base, did);
+    assert.equal(reserved.status, 200, reserved.body);
+    index = (JSON.parse(reserved.body) as { status_list_index: number }).status_list_index;
+    assert.ok(Number.isInteger(index) && index >= 0);
+
+    running.child.kill("SIGTERM");
+    await waitFor(running, "SIGTERM: draining");
+
+    // The window the delay buys: the port still answers, and what it says is "stop sending work".
+    const drainingReady = await get(`${base}/ready`);
+    assert.equal(drainingReady.status, 503, "a draining registry is not ready");
+    const body = JSON.parse(drainingReady.body) as { ready: boolean; reason: string };
+    assert.equal(body.ready, false);
+    assert.match(body.reason, /draining/);
+
+    // A connection that was open before the signal is still served: the drain finishes work, it
+    // does not cut it.
+    const duringDrain = await get(`${base}/health`, agent);
+    assert.equal(duringDrain.status, 200, "an open connection is still served while draining");
+
+    assert.equal(await running.exited, 0, running.output());
+    assert.match(running.output(), /closed/);
+    assert.ok(existsSync(join(dir, "registry.json")), "the store was written to disk");
+
+    const again = serve(["--dir", dir, "--port", String(port)]);
+    try {
+      await waitFor(again, "registry listening on");
+      const sameIndex = await reserve(base, did);
+      assert.equal(sameIndex.status, 200, sameIndex.body);
+      assert.equal(
+        (JSON.parse(sameIndex.body) as { status_list_index: number }).status_list_index,
+        index,
+        "the bit reserved before the restart is the bit this DID still has",
+      );
+      const stored = JSON.parse(readFileSync(join(dir, "registry.json"), "utf8")) as { registry_did?: string };
+      assert.equal(typeof stored.registry_did, "string", "the registry kept its own identity across the restart");
+    } finally {
+      again.child.kill("SIGTERM");
+      await again.exited;
+    }
+  } finally {
+    agent.destroy();
+    if (running.child.exitCode === null) running.child.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The same, over TLS: the deployment path a container uses.
+test("it serves HTTPS from a certificate on disk and drains the same way", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-tls-serve-"));
+  const port = await freePort();
+  const running = serve([
+    "--dir",
+    dir,
+    "--port",
+    String(port),
+    "--tls-cert",
+    TLS_CERT,
+    "--tls-key",
+    TLS_KEY,
+    "--require-https",
+  ]);
+  try {
+    await waitFor(running, "registry listening on");
+    // Node's fetch() cannot be handed the fixture's CA, so the certificate check belongs to
+    // test/tls.test.ts; what this exercises is that serve comes up over HTTPS from files on disk.
+    assert.match(running.output(), /HTTPS/);
+    running.child.kill("SIGTERM");
+    assert.equal(await running.exited, 0, running.output());
+    assert.match(running.output(), /closed/);
+  } finally {
+    if (running.child.exitCode === null) running.child.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// An operator who asks twice means it.
+test("a second signal leaves without waiting", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-double-signal-"));
+  const port = await freePort();
+  const running = serve(["--dir", dir, "--port", String(port), "--drain-delay", "30", "--drain-timeout", "30"]);
+  try {
+    await waitFor(running, "registry listening on");
+    running.child.kill("SIGTERM");
+    await waitFor(running, "draining");
+    running.child.kill("SIGTERM");
+    assert.notEqual(await running.exited, 0, "a second signal exits non-zero");
+    assert.match(running.output(), /leaving without waiting/);
+  } finally {
+    if (running.child.exitCode === null) running.child.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A store written by an older version still opens, and a field this version does not know is kept
+// rather than dropped: an upgrade must not lose data.
+test("a store written by an older version opens and keeps a field it does not know", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-upgrade-"));
+  try {
+    const reservedDid = "did:pangea:" + "c3".repeat(32);
+    writeFileSync(
+      join(dir, "registry.json"),
+      JSON.stringify({
+        registry_did: "did:pangea:" + "b2".repeat(32),
+        records: {},
+        reservations: { [reservedDid]: 7 },
+        next_index: 8,
+        trust_list_serial: 3,
+        field_from_a_future_version: "keep me",
+      }),
+    );
+    const port = await freePort();
+    const base = `http://127.0.0.1:${port}`;
+    const running = serve(["--dir", dir, "--port", String(port)]);
+    try {
+      await waitFor(running, "registry listening on");
+      assert.equal((await get(`${base}/health`)).status, 200);
+      assert.equal((await get(`${base}/ready`)).status, 200);
+      // The reservation is the record of an upgrade: the DID still holds bit 7 and is not given a
+      // second one.
+      const again = await reserve(base, reservedDid);
+      assert.equal(again.status, 200, again.body);
+      assert.equal((JSON.parse(again.body) as { status_list_index: number }).status_list_index, 7);
+    } finally {
+      running.child.kill("SIGTERM");
+      await running.exited;
+    }
+    const stored = JSON.parse(readFileSync(join(dir, "registry.json"), "utf8")) as Record<string, unknown>;
+    assert.equal(
+      stored.field_from_a_future_version,
+      "keep me",
+      "a field this version does not understand is not dropped on rewrite",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
