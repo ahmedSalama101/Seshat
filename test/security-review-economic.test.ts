@@ -365,7 +365,7 @@ test("poc: two free registrations at one open registry buy a strong passport, wi
  * layer whose presented card matches the registry's record should be `role-attested` and the
  * report should say the registry confirmed it.
  */
-test("poc: shipping a genuine issuer card makes a passport weaker online than stripping it", async () => {
+test("shipping a genuine issuer card does not make a passport weaker online than stripping it", async () => {
   const h = await harness();
   try {
     const issuer = generateAgentIdentity();
@@ -401,11 +401,11 @@ test("poc: shipping a genuine issuer card makes a passport weaker online than st
     assert.equal(withoutCard.valid, true);
 
     // The one that disclosed its issuer is the one marked down.
-    assert.equal(withCard.offline.strength, "weak");
+    // A card the registry confirms is a card the registry supplied: disclosing it costs nothing.
+    assert.equal(withCard.offline.strength, "strong", withCard.offline.strengthReasons.join(" "));
     assert.equal(withoutCard.offline.strength, "strong");
-    assert.deepEqual(withCard.registry.cards_added, []);
-    assert.deepEqual(withoutCard.registry.cards_added, [issuer.did]);
-    assert.match(withCard.offline.strengthReasons.join(" "), /came with the passport/);
+    assert.equal(withCard.offline.strength, withoutCard.offline.strength);
+    assert.doesNotMatch(withCard.offline.strengthReasons.join(" "), /came with the passport/);
 
     // And offline the two properties are mutually exclusive: the passport that is strong online
     // does not verify at all without a registry, because its issuer's key cannot be resolved.
