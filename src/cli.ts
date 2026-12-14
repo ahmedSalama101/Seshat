@@ -15,6 +15,7 @@
  *   oap work agree|attest|attach|verify|demo     the two-party work loop
  *   oap did document|resolve                     did:pangea DID documents
  *   oap statuslist create|revoke|show            revocation status lists
+ *   oap tier issue|verify                        selective disclosure of a client tier
  */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,6 +23,11 @@ import { dirname, join, resolve } from "node:path";
 import {
   addRevocation,
   assemblePassport,
+  decodeTierCredential,
+  describeTierVerdict,
+  issueTierCredential,
+  verifyTierCredential,
+  type Tier,
   decodeStatusListCredential,
   didDocumentFromC1,
   FileDidSource,
@@ -99,6 +105,11 @@ const USAGE = `oap — Open Agent Passport v0.3
   oap statuslist revoke --list <f> --index N --keys <issuer> --out <f>
                                                    revoke one index and re-sign the list
   oap statuslist show --list <f>                   read a list without trusting it
+  oap tier issue --keys <authority> --worker <did> --client <did> --tier gold
+                 --out <credential> [--attestation <id>] [--nonce-out <f>]
+                                                   vouch for a client's tier without naming it
+  oap tier verify --credential <f> --authority <passport> [--worker <passport>]
+                 [--tier gold]                     check a tier credential, offline
 
 Draft format:
   { "agent_name": "Scribe", "agent_version": "1.2.0", "creator_did": "did:pangea:...",
@@ -573,6 +584,77 @@ async function cmdDidResolve(args: Args): Promise<number> {
   return result.didDocument ? 0 : 1;
 }
 
+async function cmdTierIssue(args: Args): Promise<number> {
+  const keysPath = requireFlag(args, "keys");
+  const outPath = requireFlag(args, "out");
+  const identity = loadIdentity(keysPath);
+  const workerDid = requireFlag(args, "worker");
+  const clientDid = requireFlag(args, "client");
+  const tier = requireFlag(args, "tier") as Tier;
+  const issued = await issueTierCredential({
+    authorityDid: identity.did,
+    authorityKey: identity.keys.verification,
+    workerDid,
+    clientDid,
+    tier,
+    ...(flagString(args, "attestation") ? { attestationId: flagString(args, "attestation") as string } : {}),
+  });
+  writeOut(outPath, issued.credential);
+  const noncePath = flagString(args, "nonce-out") ?? `${outPath}.nonce`;
+  writeOut(noncePath, issued.nonce);
+  chmodSync(noncePath, 0o600);
+  process.stdout.write(`wrote ${outPath}\n`);
+  process.stdout.write(`authority ${identity.did}\n`);
+  process.stdout.write(`worker    ${workerDid}\n`);
+  process.stdout.write(`tier      ${tier}\n`);
+  process.stdout.write(`commitment ${issued.commitment}\n`);
+  process.stdout.write(`the client is not named anywhere in this credential\n`);
+  process.stdout.write(`nonce written to ${noncePath} (mode 0600): the client needs it to prove it was the client\n`);
+  return 0;
+}
+
+async function cmdTierVerify(args: Args): Promise<number> {
+  const credentialPath = requireFlag(args, "credential");
+  const authorityPath = requireFlag(args, "authority");
+  const workerPath = flagString(args, "worker");
+  const passports = [authorityPath, ...(workerPath ? [workerPath] : [])].map((path) => readPassport(path));
+  const requiredTier = flagString(args, "tier");
+  const workerDid = workerPath ? (decodeLayerCredential(passports[1]?.credentials.C1_core_identity as string).layer as { did: string }).did : undefined;
+
+  const verdict = await verifyTierCredential({
+    credential: readText(credentialPath),
+    ctx: { cards: cardsFromPassports(...passports) },
+    ...(workerDid ? { expectedSubject: workerDid } : {}),
+    ...(requiredTier ? { requiredTier: requiredTier as Tier } : {}),
+  });
+
+  process.stdout.write(`VERDICT   ${verdict.valid ? "VALID tier credential" : "INVALID"}\n`);
+  process.stdout.write(`tier      ${verdict.tier ?? "?"}\n`);
+  process.stdout.write(`worker    ${verdict.subject ?? "?"}\n`);
+  process.stdout.write(`authority ${verdict.authority ?? "?"}\n`);
+  process.stdout.write(`client    not disclosed (commitment ${verdict.commitment?.slice(0, 16) ?? "?"}…)\n`);
+  process.stdout.write(`summary   ${describeTierVerdict(verdict)}\n\n`);
+  for (const check of verdict.checks) {
+    const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";
+    process.stdout.write(`${mark}  ${check.id.padEnd(22)}${check.detail}\n`);
+  }
+  return verdict.valid ? 0 : 1;
+}
+
+async function cmdTier(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  switch (sub) {
+    case "issue":
+      return await cmdTierIssue(rest);
+    case "verify":
+      return await cmdTierVerify(rest);
+    default:
+      process.stderr.write(`unknown tier command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
+      return 1;
+  }
+}
+
 async function cmdStatuslistCreate(args: Args): Promise<number> {
   const keysPath = requireFlag(args, "keys");
   const outPath = requireFlag(args, "out");
@@ -740,6 +822,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdDid(args);
     case "statuslist":
       return await cmdStatuslist(args);
+    case "tier":
+      return await cmdTier(args);
     case "help":
     case "--help":
     case "-h":

@@ -159,6 +159,26 @@ export {
 } from "./work.js";
 export { formatVerifyReport, summarize, trustTable } from "./report.js";
 export {
+  clientCommitment,
+  decodeTierCredential,
+  DEFAULT_TIER_VALIDITY_SECONDS,
+  describeTierVerdict,
+  issueTierCredential,
+  newCommitmentNonce,
+  TIER_CREDENTIAL_TYPE,
+  TIER_LEVELS,
+  tierCredentialLeaksClient,
+  tierRank,
+  verifyCommitment,
+  verifyTierCredential,
+  type IssueTierCredentialOptions,
+  type IssuedTierCredential,
+  type Tier,
+  type TierCredentialPayload,
+  type TierVerdict,
+  type VerifyTierCredentialOptions,
+} from "./disclosure.js";
+export {
   bitAt,
   ChainStatusListFetcher,
   checkStatusEntry,

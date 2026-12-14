@@ -302,7 +302,7 @@ the old one keeps the old answer until it expires.
 | `issuing_registry`, on-chain revocation | null and an informational URL | No registry (S4/S5). |
 | ZK proofs (`zk_security_proof`, `zk_economic_proof`) | fields accepted, never produced or verified | Out of scope. |
 | Nested VCs per C2 credential with `vc_signature` | carried as data, never verified | The layer credential is the signature that counts. |
-| Field-level selective disclosure (BBS+/SD-JWT) | layer-level disclosure only | No ZK library; layer granularity needs no new cryptography. |
+| Field-level selective disclosure (BBS+/SD-JWT) | layer-level disclosure, plus tier credentials for the one field that matters most (§14) | No ZK library, and no group arithmetic beyond Ed25519. A tier credential hides the client behind a commitment an authority signs; it does not hide arbitrary fields of a credential. |
 | `Fresh(C7) <= 5 min` inside `Valid()` | opt-in check, off by default | A passport lives 90 days; its live layer does not. |
 | Live monitoring feed for C7 (R-027) | C7 is a credential like any other, usually self-issued | No monitors exist yet; the trust level says so. |
 | Registry-anchored issuer identity | issuer identity rests on its own card | Nothing else is available offline (S5). |
@@ -460,3 +460,65 @@ evidence — from their passports, or from the registry, which is where this bec
   and says so when it cannot (§12.4).
 * It does not make an unattested worker look worse: an empty work record is reported as
   "no completion attestations on record", not as a failure.
+
+## 14. Selective disclosure: tier without identity
+
+An agent that has done work for a large client should be able to say so. Publishing the
+client's DID to every verifier is not an acceptable price for that, so v0.4 adds one
+disclosure mechanism, scoped to the question a verifier actually asks: *was this worker
+vouched for by a client of at least this tier?*
+
+### 14.1 The mechanism
+
+A **tier authority** — a party the verifier already trusts, and in the finished system the
+registry — issues an `OAPTierCredential`:
+
+| Field | Meaning |
+| --- | --- |
+| `iss` | the authority's DID |
+| `sub` | the worker's DID |
+| `oap.tier` | `bronze`, `silver`, `gold` or `platinum`, ordered |
+| `oap.client_commitment` | `sha3-256("oap:tier:" + client_did + ":" + worker_did + ":" + nonce)` |
+| `oap.attestation_id` | the completion attestation this credential backs, or null |
+| `oap.tier_scheme` | the tier scheme's name, so a verifier can apply its own policy |
+
+The client's DID is an **input to the commitment and never appears in the credential**. The
+nonce is generated per (client, worker) pair and given to the client, not to the worker. A
+verifier sees the tier, the worker, the authority and the commitment; it learns nothing about
+which client.
+
+`verifyTierCredential` checks the authority's signature against its own C1 card, the subject
+binding, the tier against the verifier's requirement, the commitment's shape, the optional
+attestation binding, and the validity window. It has no parameter for a client DID, because it
+has no use for one.
+
+### 14.2 Why not BBS+ or an SD-JWT
+
+BBS+ would let the holder disclose arbitrary fields of a credential without revealing the
+issuer. It needs a pairing-friendly curve and a library this repository does not have, and
+adding one to a reference implementation whose whole claim is "you can read all of it" is a
+worse trade than the limitation it removes. An SD-JWT hides fields from the *verifier*, but
+the issuer is still named in the credential, which is exactly the field this phase has to
+hide.
+
+So the mechanism is a commitment plus an authority that already knows the answer. It buys the
+same verifier experience with primitives already present — and it costs what it looks like it
+costs, which the next section states.
+
+### 14.3 What it does not protect
+
+* **The authority is trusted absolutely.** It knows which client is behind the commitment and
+  can lie about the tier. A verifier is trusting that party, not cryptography, when it accepts
+  a tier credential. This is the same trust the registry will carry.
+* **The commitment links a client to a worker.** Two attestations from the same client to the
+  same worker share a commitment, deliberately: that is how repeat clients are counted. The
+  same client across different workers is not linkable.
+* **Metadata is not hidden.** The worker's identity, the authority, the issuance time and the
+  number of credentials are all visible, and timing can be correlated with a client's
+  activity. Nothing here is a mix network.
+* **The client has to cooperate.** It must ask the authority, or the authority must observe
+  the completion. Nothing in the protocol forces a client to allow its tier to be used.
+* **Revocation of a tier credential is a status list away, and nothing more.** Reuse §9.1; a
+  tier credential that is not revoked stays good until it expires.
+* **It is one field, not arbitrary disclosure.** A verifier that wants to see the task, the
+  price or the dates cannot: those are not in the tier credential at all.

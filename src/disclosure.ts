@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Selective disclosure (OAP v0.4, Phase 4): "a gold-tier client completed work for me",
+ * without naming the client.
+ *
+ * The mechanism, stated plainly, because the choice matters more than the code:
+ *
+ *   A **tier authority** — a party the verifier already trusts, and in the finished system
+ *   the registry — signs a credential that says *this worker* was attested by *a client at
+ *   this tier*, and identifies the client only by a commitment: a hash over the client DID,
+ *   the worker DID and a nonce the client keeps. The verifier sees the tier, the worker and
+ *   the authority's signature. It does not see the client.
+ *
+ * Why this and not a zero-knowledge proof: proving "I hold a signature from some member of
+ * this set" without revealing which member needs either a BBS+/CL signature scheme or a ring
+ * signature over the same curve, and this repository has one dependency (`jose`) and no
+ * group arithmetic. A commitment plus an authority that already knows the answer gets the
+ * same verifier experience — tier without identity — with primitives that are already here,
+ * and it costs exactly what it looks like it costs: the authority must be trusted, and it
+ * must know the client.
+ *
+ * What it does not protect is in §"limits" of docs/SPEC.md §14, and repeated in the code
+ * below where it matters: the authority can lie, the commitment links a client to a worker
+ * across attestations (deliberately, so repeat clients can be counted), and metadata —
+ * timing, the worker's identity, the number of credentials — is not hidden at all.
+ */
+
+import { randomBytes } from "node:crypto";
+import { CompactSign, compactVerify } from "jose";
+import { canonicalize, sha3_256Hex } from "./canonical.js";
+import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { signingKey } from "./keys.js";
+import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
+import { findKey } from "./identity.js";
+import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type IsoDateTime } from "./types.js";
+import type { CheckResult } from "./verify.js";
+
+export const TIER_CREDENTIAL_TYPE = "OAPTierCredential";
+
+/** Tiers, lowest first. A credential satisfies a requirement at or below its own tier. */
+export const TIER_LEVELS = ["bronze", "silver", "gold", "platinum"] as const;
+export type Tier = (typeof TIER_LEVELS)[number];
+
+export const DEFAULT_TIER_VALIDITY_SECONDS = 90 * 24 * 60 * 60;
+
+export function tierRank(tier: string): number {
+  const index = (TIER_LEVELS as readonly string[]).indexOf(tier);
+  if (index === -1) throw new PassportError(`unknown tier ${JSON.stringify(tier)}; expected one of ${TIER_LEVELS.join(", ")}`);
+  return index;
+}
+
+/** A fresh nonce for a client commitment. 32 bytes, base64url. */
+export function newCommitmentNonce(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+/**
+ * The commitment that stands in for the client.
+ *
+ * `sha3-256("oap:tier:" || client || ":" || worker || ":" || nonce)`. The nonce keeps the
+ * commitment from being a lookup table over a small set of known client DIDs, which is what
+ * an unsalted hash would be.
+ */
+export function clientCommitment(clientDid: string, workerDid: string, nonce: string): string {
+  if (!isDidPangea(clientDid) || !isDidPangea(workerDid)) {
+    throw new PassportError("a commitment needs two did:pangea identifiers");
+  }
+  if (typeof nonce !== "string" || nonce.length < 16) {
+    throw new PassportError("a commitment nonce must be at least 16 characters");
+  }
+  return sha3_256Hex(`oap:tier:${clientDid}:${workerDid}:${nonce}`);
+}
+
+/** Check a revealed commitment: what the client shows to prove it was the one behind it. */
+export function verifyCommitment(input: {
+  commitment: string;
+  clientDid: string;
+  workerDid: string;
+  nonce: string;
+}): boolean {
+  try {
+    return clientCommitment(input.clientDid, input.workerDid, input.nonce) === input.commitment;
+  } catch {
+    return false;
+  }
+}
+
+export interface TierCredentialPayload {
+  iss: string;
+  sub: string;
+  jti: string;
+  nbf: number;
+  iat: number;
+  exp: number;
+  oap: {
+    type: string[];
+    context: string[];
+    /** The tier the authority assigns to the client behind the commitment. */
+    tier: Tier;
+    /** What the verifier may see: no DID of the client appears anywhere in this credential. */
+    client_commitment: string;
+    /** The completion attestation this tier credential backs, when it backs one. */
+    attestation_id: string | null;
+    /** Free-form label the authority wants to publish, e.g. the tier scheme's name. */
+    tier_scheme: string;
+  };
+}
+
+export interface IssueTierCredentialOptions {
+  /** The authority that vouches for the client's tier. Its key signs; its DID is public. */
+  authorityDid: string;
+  authorityKey: AgentKeyPair;
+  workerDid: string;
+  /** The client. It is hashed into the commitment and never written into the credential. */
+  clientDid: string;
+  tier: Tier;
+  /** Keep this to prove later which client it was. Generated when omitted. */
+  nonce?: string;
+  /** Bind the tier credential to one completion attestation. */
+  attestationId?: string | null;
+  tierScheme?: string;
+  now?: Date;
+  validForSeconds?: number;
+  credentialId?: string;
+}
+
+export interface IssuedTierCredential {
+  credential: string;
+  /** The client's secret: whoever holds it can prove the commitment. */
+  nonce: string;
+  commitment: string;
+}
+
+/**
+ * Issue a tier credential. The authority's key signs; the client's DID goes in as a hash.
+ *
+ * The nonce is returned to the caller because the client needs it later. It is not in the
+ * credential, and losing it costs the client the ability to prove it was the client — not the
+ * ability of the worker to use the credential.
+ */
+export async function issueTierCredential(
+  options: IssueTierCredentialOptions,
+): Promise<IssuedTierCredential> {
+  if (options.authorityKey.role !== "verification") {
+    throw new PassportError(
+      `a tier credential must be signed with a verification key, got a ${options.authorityKey.role} key`,
+    );
+  }
+  if (!isDidPangea(options.authorityDid)) throw new PassportError("the tier authority must be a did:pangea identifier");
+  if (!isDidPangea(options.workerDid)) throw new PassportError("the worker must be a did:pangea identifier");
+  tierRank(options.tier);
+
+  const nonce = options.nonce ?? newCommitmentNonce();
+  const commitment = clientCommitment(options.clientDid, options.workerDid, nonce);
+  const now = options.now ?? new Date();
+  const iat = Math.floor(now.getTime() / 1000);
+
+  const payload: TierCredentialPayload = {
+    iss: options.authorityDid,
+    sub: options.workerDid,
+    jti: options.credentialId ?? `urn:uuid:${crypto.randomUUID()}`,
+    nbf: iat,
+    iat,
+    exp: iat + (options.validForSeconds ?? DEFAULT_TIER_VALIDITY_SECONDS),
+    oap: {
+      type: ["VerifiableCredential", TIER_CREDENTIAL_TYPE],
+      context: [VC_CONTEXT],
+      tier: options.tier,
+      client_commitment: commitment,
+      attestation_id: options.attestationId ?? null,
+      tier_scheme: options.tierScheme ?? "oap-tiers-v1",
+    },
+  };
+
+  const key = await signingKey(options.authorityKey);
+  const credential = await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(options.authorityDid, options.authorityKey.keyId),
+    })
+    .sign(key);
+  return { credential, nonce, commitment };
+}
+
+export function decodeTierCredential(credential: string): TierCredentialPayload {
+  const parts = credential.split(".");
+  if (parts.length !== 3) throw new PassportError("tier credential is not a compact JWS");
+  let payload: unknown;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8"));
+  } catch {
+    throw new PassportError("tier credential payload is not valid base64url JSON");
+  }
+  if (payload === null || typeof payload !== "object") throw new PassportError("tier credential payload is not an object");
+  return payload as TierCredentialPayload;
+}
+
+export interface TierVerdict {
+  valid: boolean;
+  /** The tier the verifier may rely on, or null when the credential did not verify. */
+  tier: Tier | null;
+  authority: string | null;
+  subject: string | null;
+  commitment: string | null;
+  attestationId: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  checks: CheckResult[];
+  errors: string[];
+}
+
+export interface VerifyTierCredentialOptions {
+  credential: string;
+  /** DID -> C1 credential, so the authority's key resolves offline. */
+  ctx: { cards: Record<string, string> };
+  /** The worker this credential must be about. */
+  expectedSubject?: string;
+  /** The tier the verifier requires. A higher tier satisfies it; a lower one does not. */
+  requiredTier?: Tier;
+  /** When the verifier also holds the completion attestation, its id is checked against this. */
+  expectedAttestationId?: string;
+  now?: Date;
+  clockSkewSeconds?: number;
+}
+
+/**
+ * Verify a tier credential. The client's identity is never an input and never an output: the
+ * verifier learns the tier, the worker, and which authority vouched.
+ */
+export async function verifyTierCredential(options: VerifyTierCredentialOptions): Promise<TierVerdict> {
+  const now = options.now ?? new Date();
+  const skew = options.clockSkewSeconds ?? 60;
+  const verdict: TierVerdict = {
+    valid: false,
+    tier: null,
+    authority: null,
+    subject: null,
+    commitment: null,
+    attestationId: null,
+    issuedAt: null,
+    expiresAt: null,
+    checks: [],
+    errors: [],
+  };
+  const pass = (id: string, detail: string) => verdict.checks.push({ id, status: "pass", detail });
+  const fail = (id: string, detail: string) => {
+    verdict.checks.push({ id, status: "fail", detail });
+    verdict.errors.push(`${id}: ${detail}`);
+  };
+
+  let payload: TierCredentialPayload;
+  let header: Record<string, unknown>;
+  try {
+    payload = decodeTierCredential(options.credential);
+    header = decodeCredentialHeader(options.credential);
+  } catch (error) {
+    fail("format", error instanceof Error ? error.message : "unreadable tier credential");
+    return verdict;
+  }
+
+  verdict.authority = typeof payload.iss === "string" ? payload.iss : null;
+  verdict.subject = typeof payload.sub === "string" ? payload.sub : null;
+  verdict.commitment = typeof payload.oap?.client_commitment === "string" ? payload.oap.client_commitment : null;
+  verdict.attestationId = typeof payload.oap?.attestation_id === "string" ? payload.oap.attestation_id : null;
+  verdict.issuedAt = typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null;
+  verdict.expiresAt = typeof payload.exp === "number" ? new Date(payload.exp * 1000).toISOString() : null;
+
+  if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
+    fail("format", "tier credential must be a compact JWS with alg=EdDSA and a kid");
+    return verdict;
+  }
+  const types = Array.isArray(payload.oap?.type) ? payload.oap.type : [];
+  if (!types.includes(TIER_CREDENTIAL_TYPE)) fail("credential-type", `oap.type must include ${TIER_CREDENTIAL_TYPE}`);
+  if (!isDidPangea(payload.iss)) return { ...verdict, errors: [...verdict.errors, "authority must be a did:pangea identifier"] };
+
+  const card = options.ctx.cards[payload.iss];
+  if (!card) {
+    fail("authority-key", `no C1 credential for ${payload.iss}, so its key cannot be resolved offline`);
+    return verdict;
+  }
+  try {
+    const cardPayload = decodeLayerCredential(card);
+    if (cardPayload.oap.layer !== "C1_core_identity" || cardPayload.iss !== payload.iss) {
+      fail("authority-key", `the card for ${payload.iss} is not that DID's own C1 credential`);
+      return verdict;
+    }
+    const { did, fragment } = parseKeyId(header.kid as string);
+    if (did !== payload.iss) {
+      fail("authority-key", `kid names ${did} but the credential is issued by ${payload.iss}`);
+      return verdict;
+    }
+    const record = findKey(cardPayload.layer as C1CoreIdentity, fragment);
+    if (!record) {
+      fail("authority-key", `key ${fragment} is not in ${payload.iss}'s archive`);
+      return verdict;
+    }
+    await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase));
+    pass("signature", `signed by the authority ${payload.iss}#${fragment}`);
+  } catch (error) {
+    fail("signature", `tier credential does not verify: ${error instanceof Error ? error.message : "?"}`);
+    return verdict;
+  }
+
+  if (options.expectedSubject !== undefined && payload.sub !== options.expectedSubject) {
+    fail("subject-binding", `credential is about ${payload.sub}, not ${options.expectedSubject}`);
+  } else {
+    pass("subject-binding", `about ${payload.sub}`);
+  }
+
+  let tier: Tier | null = null;
+  try {
+    tierRank(payload.oap?.tier ?? "");
+    tier = payload.oap.tier;
+    verdict.tier = tier;
+    pass("tier", `tier ${tier}`);
+  } catch (error) {
+    fail("tier", error instanceof Error ? error.message : "unknown tier");
+  }
+
+  if (options.requiredTier !== undefined && tier !== null) {
+    if (tierRank(tier) >= tierRank(options.requiredTier)) {
+      pass("tier-requirement", `${tier} satisfies the required ${options.requiredTier}`);
+    } else {
+      fail("tier-requirement", `${tier} does not satisfy the required ${options.requiredTier}`);
+    }
+  }
+
+  if (typeof payload.oap?.client_commitment !== "string" || payload.oap.client_commitment.length !== 64) {
+    fail("commitment", "the credential carries no client commitment");
+  } else {
+    pass("commitment", `client commitment ${payload.oap.client_commitment.slice(0, 16)}… (the client is not named)`);
+  }
+
+  if (options.expectedAttestationId !== undefined) {
+    if (payload.oap?.attestation_id !== options.expectedAttestationId) {
+      fail(
+        "attestation-binding",
+        `credential backs ${String(payload.oap?.attestation_id)}, not ${options.expectedAttestationId}`,
+      );
+    } else {
+      pass("attestation-binding", `backs attestation ${options.expectedAttestationId}`);
+    }
+  }
+
+  const nowSeconds = Math.floor(now.getTime() / 1000);
+  if (typeof payload.exp !== "number" || typeof payload.nbf !== "number") {
+    fail("validity-window", "tier credential has no exp/nbf claims");
+  } else if (nowSeconds > payload.exp + skew) {
+    fail("validity-window", `tier credential expired at ${verdict.expiresAt}`);
+  } else if (payload.nbf > nowSeconds + skew) {
+    fail("validity-window", `tier credential is not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+  } else {
+    pass("validity-window", `valid until ${verdict.expiresAt}`);
+  }
+
+  verdict.valid = verdict.checks.every((check) => check.status !== "fail");
+  if (!verdict.valid) verdict.tier = null;
+  return verdict;
+}
+
+/**
+ * Everything the verifier may see about a tier credential, for a report. Deliberately built
+ * from the fields above and never from the payload, so a client DID cannot leak by accident.
+ */
+export function describeTierVerdict(verdict: TierVerdict): string {
+  if (!verdict.valid) return `tier credential INVALID: ${verdict.errors.join("; ")}`;
+  return `${verdict.tier} client (unnamed, commitment ${verdict.commitment?.slice(0, 12)}…), vouched by ${verdict.authority}`;
+}
+
+/** The payload a verifier would see if it were careless enough to print the credential. */
+export function tierCredentialLeaksClient(credential: string, clientDid: string): boolean {
+  try {
+    const payload = decodeTierCredential(credential);
+    return canonicalize(payload).includes(clientDid);
+  } catch {
+    return false;
+  }
+}

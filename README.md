@@ -36,7 +36,9 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
 7. The work loop: a client and a worker sign the same work agreement, the client attests
    completion, and the attestation lands in the worker's passport where any verifier can
    check it against the client's own key. A worker cannot attest itself.
-8. A written DID method and a resolver: `docs/DID-METHOD-PANGEA.md` specifies `did:pangea`
+8. Selective disclosure: a tier authority signs "this worker was vouched for by a gold-tier
+   client" over a commitment, so the verifier learns the tier and never the client.
+9. A written DID method and a resolver: `docs/DID-METHOD-PANGEA.md` specifies `did:pangea`
    end to end, and `PangeaResolver` turns an identifier into a signed DID document from a
    file or an HTTPS source, refusing any document that does not prove itself.
 
@@ -44,7 +46,7 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 87 tests: library, resolver, status lists and CLI
+npm test           # 97 tests: library, resolver, status lists, disclosure and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
 npm run demo:work  # the work loop: agreement, attestation, passport update
 ```
@@ -222,9 +224,10 @@ with what it would take.
   closed when it cannot. What is missing is freshness beyond the list's own expiry, any push
   or gossip, and a verifier policy that demands a list no older than N minutes. The old
   static, unsigned list still exists as an offline fallback.
-* **No zero-knowledge proofs, no BBS+, no SD-JWT.** Disclosure is at layer granularity:
-  you withhold a whole layer by not shipping its credential. There is no proof that a
-  withheld layer exists.
+* **No zero-knowledge proofs, no BBS+, no SD-JWT.** Disclosure is at layer granularity, plus
+  the tier credential in `src/disclosure.ts`, which hides one field — which client — behind a
+  commitment an authority signs. That authority is trusted absolutely, and nothing else is
+  hidden: not the worker, not the time, not the number of credentials.
 * **No threshold signature.** KRS-006 asks for a 3-of-5 signature over the passport; v0.3
   signs each layer separately and has no envelope signature at all.
 * **No money in the work loop.** The agreement records a price; nothing pays it, holds it or
@@ -269,11 +272,13 @@ src/revocation.ts  static revocation lists
 src/work.ts        work agreements, completion attestations, the work record
 src/didresolver.ts did:pangea DID documents, proofs, file and HTTPS sources, resolution
 src/statuslist.ts  revocation status lists, fail-closed checks, file and HTTPS fetchers
+src/disclosure.ts  tier credentials: a client commitment an authority signs
 src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo | work | did
+                   | statuslist | tier
 src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
-test/              87 tests
+test/              97 tests
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```
