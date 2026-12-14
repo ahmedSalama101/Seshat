@@ -1,0 +1,19 @@
+{
+  "kind": "registration-possession",
+  "note": "verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; the kid is `<did>#<key id>` and the statement must name the passport it authorises",
+  "statement": {
+    "typ": "oap-registration-possession",
+    "did": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "passport_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "credentials_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "home_registry": null,
+    "iat": 1765706400
+  },
+  "signing_input": "{\"credentials_hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"home_registry\":null,\"iat\":1765706400,\"passport_hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"typ\":\"oap-registration-possession\"}",
+  "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpwYW5nZWE6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiN2ZXJpZmljYXRpb24tMSJ9.eyJjcmVkZW50aWFsc19oYXNoIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsImRpZCI6ImRpZDpwYW5nZWE6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiIsImhvbWVfcmVnaXN0cnkiOm51bGwsImlhdCI6MTc2NTcwNjQwMCwicGFzc3BvcnRfaGFzaCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJ0eXAiOiJvYXAtcmVnaXN0cmF0aW9uLXBvc3Nlc3Npb24ifQ.3pYG48uL_ooVDdJ05rnku9ZGKSQPfrCKU9rLDxA2dnTjtnAP9d7iF_nLz2qJC8gdJbznuLwKR4J5Gc6HDqzJAg",
+  "public_key_jwk": {
+    "crv": "Ed25519",
+    "x": "rBu9BRkybKPUMds4vqjYjsfmSevWT5IbKZLk7ToeoUI",
+    "kty": "OKP"
+  }
+}
