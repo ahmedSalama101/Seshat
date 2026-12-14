@@ -67,6 +67,9 @@ async function passportAt(registry: RunningRegistry): Promise<Registered> {
   const passport = await assemblePassport({
     subjectDid: identity.did,
     now: NOW,
+    // The bit is this registry's, so the passport declares it as home: without that, the DID
+    // would be naming whoever it liked as the authority that may revoke it.
+    homeRegistry: registry.registryDid,
     layers: [
       {
         layer: "C1_core_identity",

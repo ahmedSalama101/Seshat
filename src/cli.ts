@@ -567,8 +567,13 @@ async function cmdVerify(args: Args): Promise<number> {
     if (!card.did || !card.c1_credential) throw new Error(`${base}/card did not return a DID and a C1 credential`);
     passport.issuers = { ...(passport.issuers ?? {}), [card.did]: card.c1_credential };
   }
+  // The registries this verifier knows: a passport that declares no home registry is checkable
+  // only against one of these, because otherwise the presenter chose who may revoke it.
+  const knownRegistry = flagString(args, "known-registry");
+  const knownRegistries = knownRegistry ? [knownRegistry] : [];
   const result = await verifyPassport(passport, {
     revocations: revocationsPath ? loadRevocationList(revocationsPath) : null,
+    ...(knownRegistries.length > 0 ? { knownRegistries } : {}),
     ...(statusUrl
       ? { statusLists: new HttpStatusListFetcher() }
       : statusDir

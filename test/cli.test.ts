@@ -163,7 +163,18 @@ test("issue then verify from the terminal, with all three exit codes", async () 
     writeFileSync(listPath, JSON.stringify(emptyRevocationList(), null, 2));
     attachCard(passportPath, list.issuerDid, list.card);
 
-    const verified = oap(["verify", passportPath, "--revocations", listPath, "--status-lists", list.listDir]);
+    // `--known-registry` is how a verifier says which registries it will read a status from: the
+    // passport declares no home, so without it the presenter would be choosing who may revoke it.
+    const verified = oap([
+      "verify",
+      passportPath,
+      "--revocations",
+      listPath,
+      "--status-lists",
+      list.listDir,
+      "--known-registry",
+      list.issuerDid,
+    ]);
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     assert.match(verified.stdout, /VERDICT {2}VALID — weak identity/);
     // A card that travelled with the passport is the presenter's word: `did:pangea` commits to
