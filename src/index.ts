@@ -258,6 +258,7 @@ export {
   tierRank,
   verifyCommitment,
   attestationCommitment,
+  isStrongNonce,
   verifyTierCredential,
   type IssueTierCredentialOptions,
   type IssuedTierCredential,
