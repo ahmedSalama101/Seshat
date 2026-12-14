@@ -84,6 +84,7 @@ test("a status list verifies, and its bits say who is revoked", async () => {
   const issuer = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
   const credential = await issueStatusListCredential({
+      serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -131,7 +132,7 @@ test("an entry pointing at a clear bit is valid, and at a set bit is revoked", a
   });
   const cards = cardsFromPassports(passport);
   const listId = `${issuer.did}#statuslist`;
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -153,7 +154,7 @@ async function workerWithStatus(options: { revokedIndex?: number; listPresent?: 
   const issuer = generateAgentIdentity();
   const worker = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -281,7 +282,7 @@ test("a tampered status list is rejected, not read as all-clear", async () => {
 test("a status list whose issuer has no card cannot be checked, so it fails", async () => {
   const issuer = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -307,7 +308,7 @@ test("an expired status list is not used", async () => {
       issuerKey: issuer.keys.verification,
     }],
   });
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -338,7 +339,7 @@ test("an index outside the list is an error, not a silent not-revoked", async ()
       issuerKey: issuer.keys.verification,
     }],
   });
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -368,7 +369,7 @@ test("a list served under the wrong identifier is refused", async () => {
       issuerKey: issuer.keys.verification,
     }],
   });
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: `${issuer.did}#statuslist`,
@@ -388,7 +389,7 @@ test("a list served under the wrong identifier is refused", async () => {
 test("revoking through the CLI helper re-signs the list and flips the bit", async () => {
   const issuer = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -411,7 +412,7 @@ test("revoking through the CLI helper re-signs the list and flips the bit", asyn
 test("file and http fetchers behave: a file round-trips, 404 is a miss, 500 is an error", async () => {
   const issuer = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -441,7 +442,7 @@ test("file and http fetchers behave: a file round-trips, 404 is a miss, 500 is a
 test("a chain fetcher falls through to the source that has the list", async () => {
   const issuer = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -457,7 +458,7 @@ test("a status list is only as good as its signature: a swapped issuer is caught
   const real = generateAgentIdentity();
   const impostor = generateAgentIdentity();
   const listId = `${real.did}#statuslist`;
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: real.did,
     issuerKey: real.keys.verification,
     id: listId,

@@ -300,6 +300,7 @@ test("a deactivated agent cannot verify against a status list it signed itself",
 
     const ownListId = "http://attacker.example/statuslist";
     const ownList = await issueStatusListCredential({
+      serial: 1,
       issuerDid: agent.did,
       issuerKey: agent.keys.verification,
       id: ownListId,
