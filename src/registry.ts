@@ -154,6 +154,8 @@ export interface RegistryState {
   records: Record<string, RegistryRecord>;
   /** DID -> the bit it asked for before it had a passport to register. */
   reservations: Record<string, number>;
+  /** DID -> when that reservation was made, so a stale one can be released. */
+  reservation_times?: Record<string, string>;
   /**
    * Monotonic counter behind the trust list's `serial`. It is persisted so a restart cannot
    * reset it: a verifier that remembers the last serial it saw would otherwise read a fresh
@@ -207,11 +209,20 @@ export interface RegistryBackend {
    * passport must declare its status entry when it is issued, which is before it can be
    * registered, so the slot has to be reservable first.
    */
-  reserve(did: string): number;
+  reserve(did: string, now?: Date): number;
   /** The bit this DID would get, without assigning one. Null when nothing is reserved. */
   reservedIndex(did: string): number | null;
   /** How many bits are reserved or registered, which is what the status list has to hold. */
   reservedCount(): number;
+  /**
+   * Drop reservations older than `cutoff` that never became a record, and say how many. A
+   * reservation has to be open (the bit must exist before the passport that names it) and it must
+   * not be permanent: otherwise 131 072 unauthenticated requests close a registry to new DIDs for
+   * good (SECURITY-REVIEW-PRIVACY-DOS 4).
+   */
+  releaseStaleReservations(cutoff: Date): number;
+  /** Drop one reservation, if it never became a record. True when something was released. */
+  releaseReservation(did: string): boolean;
   /** The next trust-list serial: always higher than every one this registry has published. */
   bumpTrustListSerial(): number;
   /**
@@ -338,7 +349,7 @@ export class RegistryStore implements RegistryBackend {
         `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
       );
     }
-    const index = this.reserve(input.did);
+    const index = this.reserve(input.did, input.now ?? new Date());
     const record: RegistryRecord = {
       did: input.did,
       kind: input.kind,
@@ -413,11 +424,11 @@ export class RegistryStore implements RegistryBackend {
     return Object.keys(this.state.records).length + Object.keys(this.state.reservations).length;
   }
 
-  reserve(did: string): number {
-    return this.withLock(() => this.reserveLocked(did));
+  reserve(did: string, now?: Date): number {
+    return this.withLock(() => this.reserveLocked(did, now));
   }
 
-  private reserveLocked(did: string): number {
+  private reserveLocked(did: string, now: Date = new Date()): number {
     const record = this.state.records[did];
     if (record) return record.status_list_index;
     const held = this.state.reservations[did];
@@ -425,8 +436,43 @@ export class RegistryStore implements RegistryBackend {
     const index = this.state.next_index;
     this.state.next_index += 1;
     this.state.reservations[did] = index;
+    // The registry's clock, not the process's: a reservation's age is measured against the same
+    // clock that decides whether it is stale.
+    this.state.reservation_times = { ...(this.state.reservation_times ?? {}), [did]: now.toISOString() };
     this.touch();
     return index;
+  }
+
+  releaseStaleReservations(cutoff: Date): number {
+    return this.withLock(() => {
+      const times = this.state.reservation_times ?? {};
+      let released = 0;
+      for (const did of Object.keys(this.state.reservations)) {
+        if (this.state.records[did]) continue;
+        const at = times[did];
+        if (at === undefined || new Date(at).getTime() > cutoff.getTime()) continue;
+        delete this.state.reservations[did];
+        delete times[did];
+        released += 1;
+      }
+      if (released > 0) {
+        this.state.reservation_times = times;
+        this.touch();
+      }
+      return released;
+    });
+  }
+
+  releaseReservation(did: string): boolean {
+    return this.withLock(() => {
+      if (this.state.records[did] || this.state.reservations[did] === undefined) return false;
+      delete this.state.reservations[did];
+      const times = this.state.reservation_times ?? {};
+      delete times[did];
+      this.state.reservation_times = times;
+      this.touch();
+      return true;
+    });
   }
 
   reservedIndex(did: string): number | null {
@@ -566,6 +612,12 @@ export interface RegistryServerOptions {
    * is the anchor and is not budgeted.
    */
   vouchBudget?: number;
+  /**
+   * How long a reservation lives before it is released, in seconds. Default 900. A reservation
+   * exists so a DID can name its bit before it has a passport; it must not be permanent, or 131 072
+   * open requests close the registry to new DIDs for good (SECURITY-REVIEW-PRIVACY-DOS 4).
+   */
+  reservationTtlSeconds?: number;
   /**
    * The attesting parties this registry accepts when it verifies a passport, from its own
    * configuration. Default: only itself. There is no global root; a different verifier lists
@@ -1327,6 +1379,29 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           // says so, cleanly, instead.
           const already = store.reservedIndex(did);
           if (already === null && store.reservedCount() >= capacity) {
+            // Before saying "full", drop the reservations nobody came back for. This is the only
+            // place it runs, because it is the only place it can matter.
+            const ttl = options.reservationTtlSeconds ?? 900;
+            const released = store.releaseStaleReservations(new Date(clock().getTime() - ttl * 1000));
+            if (released > 0) {
+              // Re-check with the freed bits.
+              if (store.reservedCount() < capacity) {
+                const index = store.reserve(did, clock());
+                return json(response, {
+                  status: 200,
+                  body: {
+                    did,
+                    registry_did: store.registryDid,
+                    status_list_index: index,
+                    status_entry: statusEntry(listId(), index),
+                    status_list: listId(),
+                    released_stale: released,
+                  },
+                });
+              }
+            }
+          }
+          if (already === null && store.reservedCount() >= capacity) {
             return json(response, {
               status: 507,
               body: {
@@ -1335,7 +1410,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               },
             });
           }
-          const index = store.reserve(did);
+          const index = store.reserve(did, clock());
           return json(response, {
             status: 200,
             body: {
@@ -1346,6 +1421,17 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               status_list: listId(),
             },
           });
+        }
+
+        // An operator clearing a reservation that never became a record. Without this, a bit taken
+        // by someone who never came back waits for the TTL.
+        if (method === "POST" && path === "/status/release") {
+          const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+          if (token !== store.adminToken) return json(response, { status: 401, body: { error: "the registry admin token is required" } });
+          const body = (await readBody(request)) as { did?: unknown } | null;
+          if (typeof body?.did !== "string") return json(response, { status: 400, body: { error: "did is required" } });
+          const released = store.releaseReservation(body.did);
+          return json(response, { status: released ? 200 : 404, body: { released, did: body.did } });
         }
 
         // The registry's own C1 credential. A status list is signed by whoever maintains it,
@@ -2538,6 +2624,11 @@ export class RegistryClient {
   async reserve(did: string): Promise<{ status: number; body: Record<string, unknown> }> {
     const result = await this.call("POST", "/status/reserve", { did });
     return { status: result.status, body: result.body as Record<string, unknown> };
+  }
+
+  /** Clear a reservation that never became a record. Admin token. */
+  async releaseReservation(did: string, token: string): Promise<{ status: number; body: Record<string, unknown> }> {
+    return (await this.call("POST", "/status/release", { did }, token)) as { status: number; body: Record<string, unknown> };
   }
 
   async revoke(did: string, token: string, reason?: string): Promise<{ status: number; body: unknown }> {

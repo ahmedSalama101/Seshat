@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS records (
 );
 CREATE TABLE IF NOT EXISTS reservations (
   did               TEXT PRIMARY KEY,
-  status_list_index INTEGER NOT NULL UNIQUE
+  status_list_index INTEGER NOT NULL UNIQUE,
+  reserved_at       TEXT
 );
 CREATE TABLE IF NOT EXISTS log_entries (
   seq   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -166,6 +167,17 @@ export class SqliteRegistryStore implements RegistryBackend {
       if (existing.has(column.name)) continue;
       this.db.exec(`ALTER TABLE records ADD COLUMN ${column.name} ${column.declaration}`);
     }
+    // Reservations gained a timestamp, so a reservation that never became a record can expire. A
+    // database written before it holds reservations with no time; they are left alone rather than
+    // expired, because guessing when they were made would release a bit someone is about to use.
+    const reservationColumns = new Set(
+      (this.db.prepare("PRAGMA table_info(reservations)").all() as unknown as { name: string }[]).map(
+        (column) => column.name,
+      ),
+    );
+    if (!reservationColumns.has("reserved_at")) {
+      this.db.exec("ALTER TABLE reservations ADD COLUMN reserved_at TEXT");
+    }
   }
 
   private meta(key: string): string | null {
@@ -253,7 +265,7 @@ export class SqliteRegistryStore implements RegistryBackend {
         `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
       );
     }
-    const index = this.reserve(input.did);
+    const index = this.reserve(input.did, input.now ?? new Date());
     this.db
       .prepare(
         `INSERT INTO records(did, kind, issuer_role, registered_at, passport_hash, c1_credential,
@@ -325,7 +337,7 @@ export class SqliteRegistryStore implements RegistryBackend {
    * processes can read the same `next_index`, and the UNIQUE constraint on the reservations table
    * turns that into a 500 instead of a queue (SECURITY-REVIEW 8).
    */
-  reserve(did: string): number {
+  reserve(did: string, now: Date = new Date()): number {
     const existing = this.get(did);
     if (existing) return existing.status_list_index;
     const held = this.db
@@ -343,13 +355,32 @@ export class SqliteRegistryStore implements RegistryBackend {
       }
       const index = Number(this.meta("next_index") ?? "0");
       this.setMeta("next_index", String(index + 1));
-      this.db.prepare("INSERT INTO reservations(did, status_list_index) VALUES(?, ?)").run(did, index);
+      this.db
+        .prepare("INSERT INTO reservations(did, status_list_index, reserved_at) VALUES(?, ?, ?)")
+        .run(did, index, now.toISOString());
       this.db.exec("COMMIT");
       return index;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  releaseStaleReservations(cutoff: Date): number {
+    const stale = this.db
+      .prepare(
+        "SELECT did FROM reservations WHERE reserved_at IS NOT NULL AND reserved_at <= ? AND did NOT IN (SELECT did FROM records)",
+      )
+      .all(cutoff.toISOString()) as { did: string }[];
+    const drop = this.db.prepare("DELETE FROM reservations WHERE did = ?");
+    for (const row of stale) drop.run(row.did);
+    return stale.length;
+  }
+
+  releaseReservation(did: string): boolean {
+    if (this.get(did)) return false;
+    const result = this.db.prepare("DELETE FROM reservations WHERE did = ?").run(did);
+    return Number(result.changes ?? 0) > 0;
   }
 
   reservedIndex(did: string): number | null {
