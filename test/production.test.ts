@@ -241,7 +241,9 @@ test("a second signal leaves without waiting", async () => {
     const sent = Date.now();
     running.child.kill("SIGTERM");
     assert.notEqual(await running.exited, 0, "a second signal exits non-zero");
-    assert.ok(Date.now() - sent < 5000, "a second signal does not wait out the drain delay");
+    // Generous, because the point is that the second signal leaves instead of waiting out the
+    // 10 s drain delay; under a loaded CI runner the process spawn alone can take seconds.
+    assert.ok(Date.now() - sent < 9000, "a second signal does not wait out the drain delay");
     assert.match(running.output(), /leaving without waiting/);
   } finally {
     if (running.child.exitCode === null) running.child.kill("SIGKILL");

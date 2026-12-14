@@ -73,7 +73,12 @@ const registries: RunningRegistry[] = [];
 
 test.after(async () => {
   for (const registry of registries) await registry.close();
-  for (const server of servers) await new Promise<void>((resolve) => server.close(() => resolve()));
+  for (const server of servers) await new Promise<void>((resolve) => {
+      // Idle keep-alive sockets keep `close` from calling back, and on Node 20 that hung the whole
+      // file's cleanup: the tests passed and the process never exited.
+      server.closeAllConnections();
+      server.close(() => resolve());
+    });
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -377,8 +382,11 @@ test("poc: every /log, /log/head and /log/entry request rehashes the whole log, 
   const one = await timed("/log/head");
   const oneFull = await timed("/log");
 
-  // One DID, re-registering itself: each re-registration appends a log entry.
-  const entries = 1000;
+  // One DID, re-registering itself: each re-registration appends a log entry. 300 is enough for
+  // the slope to be plain and small enough that a two-core CI runner is not the slow part: at
+  // 1000 this test alone took 20 s on a developer machine and starved the other files running
+  // beside it.
+  const entries = 300;
   for (let i = 0; i < entries; i += 1) {
     offsetSeconds = i + 1;
     const document = await didDocumentForRegistration(passport, identity, new Date(NOW.getTime() + offsetSeconds * 1000));
