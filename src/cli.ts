@@ -17,8 +17,11 @@
  *   oap statuslist create|revoke|show            revocation status lists
  *   oap tier issue|verify                        selective disclosure of a client tier
  *   oap registry serve|register|revoke|verify    the running registry
+  oap registry backup --dir <dir> --out <f>     back up a registry directory (keys, records, log)
+  oap registry restore --from <f> --dir <dir> [--force]
  */
 
+import { backupRegistryDirectory, restoreRegistryBackup, type RegistryBackup } from "./backup.js";
 import { isoText } from "./time.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -157,6 +160,7 @@ const USAGE = `oap — Open Agent Passport v0.3
       credential commits to.
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
+                     [--log-json] [--require-https] [--drain-delay <s>] [--drain-timeout <s>]
               [--rate-limit <requests-per-minute> | --no-rate-limit]
               [--trusted-proxy <ip[,ip|range]>]    whose X-Forwarded-For is believed; empty
                                                    means the header is ignored
@@ -1043,8 +1047,16 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
 
+  // One JSON object per line, which is what a log pipeline can index without parsing prose. The
+  // request id is the one the caller sent, or one this registry minted and returned.
+  const logger = flagBool(args, "log-json")
+    ? (record: Record<string, unknown>): void => {
+        process.stdout.write(`${JSON.stringify(record)}\n`);
+      }
+    : undefined;
   const registry = await startRegistryServer({
     dir,
+    ...(logger ? { logger } : {}),
     ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
     ...(portFlag ? { port: Number(portFlag) } : {}),
     ...(rateLimit !== undefined ? { rateLimit } : {}),
@@ -1086,6 +1098,38 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     delayMs: Number.isFinite(drainDelay) && drainDelay > 0 ? drainDelay : 0,
   });
   process.stdout.write("closed\n");
+  return 0;
+}
+
+/**
+ * Back up a registry directory. The registry does not have to be stopped, but the files are copied
+ * one at a time, so a write that lands between two of them is not in the backup: stop it, or accept
+ * that the backup is of a moment that may be a few milliseconds old.
+ */
+async function cmdRegistryBackup(args: Args): Promise<number> {
+  const dir = requireFlag(args, "dir");
+  const out = requireFlag(args, "out");
+  const backup = backupRegistryDirectory(dir);
+  writeOut(out, JSON.stringify(backup, null, 2));
+  chmodSync(out, 0o600);
+  const bytes = backup.files.reduce((total, file) => total + file.bytes, 0);
+  process.stdout.write(`wrote ${out}\n`);
+  process.stdout.write(`registry ${backup.registry_did || "(no DID in the store)"}\n`);
+  process.stdout.write(`files    ${backup.files.length}, ${bytes} bytes\n`);
+  for (const file of backup.files) process.stdout.write(`         ${file.name} (${file.bytes} bytes)\n`);
+  process.stdout.write("mode 0600: this holds the registry's keys and its admin token\n");
+  return 0;
+}
+
+/** Restore a backup into a directory, verifying every digest before writing anything. */
+async function cmdRegistryRestore(args: Args): Promise<number> {
+  const from = requireFlag(args, "from");
+  const dir = requireFlag(args, "dir");
+  const backup = JSON.parse(readText(from)) as RegistryBackup;
+  const result = restoreRegistryBackup(backup, dir, { force: flagBool(args, "force") });
+  process.stdout.write(`restored ${result.files} file(s), ${result.bytes} bytes, into ${dir}\n`);
+  process.stdout.write(`registry ${result.registry_did || "(no DID in the backup)"}\n`);
+  process.stdout.write("every file's bytes hash to the digest the backup recorded\n");
   return 0;
 }
 
@@ -1293,6 +1337,10 @@ async function cmdRegistry(args: Args): Promise<number> {
   switch (sub) {
     case "serve":
       return await cmdRegistryServe(rest);
+    case "backup":
+      return await cmdRegistryBackup(rest);
+    case "restore":
+      return await cmdRegistryRestore(rest);
     case "register":
       return await cmdRegistryRegister(rest);
     case "revoke":
