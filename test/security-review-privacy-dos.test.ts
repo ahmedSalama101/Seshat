@@ -472,7 +472,7 @@ test("poc: every reservation rewrites the whole registry file, so filling the li
 // The monitor and the HTTP client
 // ---------------------------------------------------------------------------
 
-test("poc: the monitor buffers a log of any size, because nothing caps a response", async () => {
+test("the monitor refuses a log response above its cap instead of buffering it", async () => {
   // Correct behaviour: `httpRequest` refuses a body above a documented cap, and the monitor caps
   // the number of entries it will read. The monitor then reports an error instead of the log.
   const registryIdentity = generateAgentIdentity();
@@ -509,13 +509,23 @@ test("poc: the monitor buffers a log of any size, because nothing caps a respons
   });
 
   const before = rssMiB();
-  const result = await monitorRegistries({ registries: [{ did: registryIdentity.did, url: served.url }] });
+  // The subject is the cap, not the clock: a slow machine must not change the answer, so the
+  // request timeout is raised out of the way.
+  const result = await monitorRegistries({
+    registries: [{ did: registryIdentity.did, url: served.url }],
+    timeoutMs: 120_000,
+  });
   const grew = rssMiB() - before;
 
-  assert.equal(result.errors.length, 0, "the monitor read it all without complaint");
-  assert.equal(result.checked[0]?.entries, entries.length);
+  // A body over the cap is refused, and the refusal names the limit rather than arriving as a
+  // parse error or a truncated read. This is review 1's cap doing its job on the monitor path.
+  assert.equal(result.errors.length, 1, `the monitor refuses it: ${result.errors.join("; ")}`);
+  assert.match(result.errors[0] ?? "", /response is larger than \d+ bytes/);
+  assert.equal(result.checked.length, 0, "and it checked nothing, because it read nothing");
   assert.ok(body.length > 8 * MIB, `one response body of ${(body.length / MIB).toFixed(1)} MiB`);
-  assert.ok(grew > 8, `and the monitor held it: RSS grew ${grew.toFixed(0)} MiB`);
+  // No RSS assertion here: the fixture itself holds the nine megabytes it built, so growth would
+  // measure the test rather than the monitor. "Checked nothing" is the statement that matters.
+  void grew;
 });
 
 test("poc: malformed input still reaches a 500, and a deeply nested body reports an internal TypeError", async () => {
