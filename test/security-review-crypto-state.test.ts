@@ -897,38 +897,44 @@ test("poc: an old DID document replays a deactivation away", async () => {
  * knows against it offline. Nothing warns, and the credential looks exactly like one that was
  * issued with a random nonce.
  */
-test("poc: a caller-chosen commitment nonce makes the client recoverable by brute force", async () => {
-  const { clientCommitment, issueTierCredential, verifyCommitment } = await import("../src/index.js");
+test("a weak commitment nonce is refused, so the client is not recoverable by brute force", async () => {
+  const { clientCommitment, issueTierCredential, newCommitmentNonce, verifyCommitment } = await import("../src/index.js");
   const worker = generateAgentIdentity();
   const client = generateAgentIdentity();
   const authority = generateAgentIdentity();
-  const fixedNonce = "0".repeat(16); // a counter, a constant, or a "bring your own salt" nonce
 
-  const issued = await issueTierCredential({
-    authorityDid: authority.did,
-    authorityKey: authority.keys.verification,
-    workerDid: worker.did,
-    clientDid: client.did,
-    tier: "gold",
-    nonce: fixedNonce,
-    now: NOW,
-  });
+  // A counter, a constant, or a "bring your own salt" nonce: the shape a caller reaches for.
+  for (const weak of ["0".repeat(16), "counter-1", "0".repeat(43), `${"a".repeat(42)}!`]) {
+    await assert.rejects(
+      () =>
+        issueTierCredential({
+          authorityDid: authority.did,
+          authorityKey: authority.keys.verification,
+          workerDid: worker.did,
+          clientDid: client.did,
+          tier: "gold",
+          nonce: weak,
+          now: NOW,
+        }),
+      /32 random bytes, base64url/,
+      `nonce ${JSON.stringify(weak)} was accepted`,
+    );
+  }
 
-  // A verifier holding the credential and a list of candidate client DIDs recovers the client.
+  // The generated nonce is the shape the scheme requires, and the commitment it makes is not a
+  // lookup table: the same candidate list finds nothing without the nonce.
+  const nonce = newCommitmentNonce();
+  const commitment = clientCommitment(client.did, worker.did, nonce);
   const candidates = [generateAgentIdentity().did, client.did, generateAgentIdentity().did];
-  const found = candidates.filter((did) =>
-    verifyCommitment({
-      commitment: issued.commitment,
-      clientDid: did,
-      workerDid: worker.did,
-      nonce: fixedNonce,
-    }),
+  assert.deepEqual(
+    candidates.filter((did) => verifyCommitment({ commitment, clientDid: did, workerDid: worker.did, nonce: "guess" })),
+    [],
+    "without the nonce, no candidate is confirmed",
   );
-  assert.deepEqual(found, [client.did], "the client named in the credential is recovered from it");
-  assert.equal(
-    issued.commitment,
-    clientCommitment(client.did, worker.did, fixedNonce),
-    "because the commitment is a deterministic hash of two public DIDs and a nonce the caller chose",
+  assert.deepEqual(
+    candidates.filter((did) => verifyCommitment({ commitment, clientDid: did, workerDid: worker.did, nonce })),
+    [client.did],
+    "and with it, the client is confirmed to the party that already had it",
   );
 });
 

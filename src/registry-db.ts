@@ -149,6 +149,9 @@ export class SqliteRegistryStore implements RegistryBackend {
     const DatabaseSyncImpl = databaseSync();
     this.db = new DatabaseSyncImpl(join(this.dir, "registry.sqlite"));
     this.db.exec(SCHEMA);
+    // Two processes on one database contend for the write lock. Without a busy timeout the loser
+    // gets SQLITE_BUSY immediately and the route answers 500; with it, it waits its turn.
+    this.db.exec("PRAGMA busy_timeout = 5000");
     this.migrate();
     const identity = loadOrCreateRegistryIdentity(this.dir);
     const existing = this.meta("registry_did");
@@ -157,6 +160,23 @@ export class SqliteRegistryStore implements RegistryBackend {
     if (!this.meta("trust_list_serial")) this.setMeta("trust_list_serial", "0");
     if (!this.meta("status_list_serial")) this.setMeta("status_list_serial", "0");
     loadOrCreateAdminToken(this.dir);
+  }
+
+  /**
+   * One mutation, one transaction: the record, the reservation and the log entry land together or
+   * not at all. A crash between them leaves a record the signed log does not cover, which is the
+   * one thing the log exists to make checkable (SECURITY-REVIEW-CRYPTO-STATE 11).
+   */
+  private atomic<T>(body: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = body();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   private migrate(): void {
@@ -265,7 +285,22 @@ export class SqliteRegistryStore implements RegistryBackend {
         `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
       );
     }
-    const index = this.reserve(input.did, input.now ?? new Date());
+    return this.atomic(() => this.registerLocked(input));
+  }
+
+  private registerLocked(input: {
+    did: string;
+    kind: RegistryKind;
+    issuerRole?: IssuerRole | null;
+    passportHash: string;
+    credentialsHash: string;
+    c1Credential: string;
+    didDocument: DidDocument;
+    now?: Date;
+    expectedPrevious?: string | null;
+  }): RegistryRecord {
+    const existing = this.get(input.did);
+    const index = this.reserveLocked(input.did, input.now ?? new Date());
     this.db
       .prepare(
         `INSERT INTO records(did, kind, issuer_role, registered_at, passport_hash, c1_credential,
@@ -317,19 +352,26 @@ export class SqliteRegistryStore implements RegistryBackend {
   }
 
   revoke(did: string, reason: string, now: Date = new Date()): RegistryRecord {
-    const existing = this.get(did);
-    if (!existing) throw new PassportError(`${did} is not registered`);
-    this.db
-      .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ? WHERE did = ?")
-      .run(now.toISOString(), reason, did);
-    this.appendLog({ type: "revocation", registry: this.registryDid, did, at: now.toISOString(), reason });
-    return this.get(did) as RegistryRecord;
+    return this.atomic(() => {
+      const existing = this.get(did);
+      if (!existing) throw new PassportError(`${did} is not registered`);
+      this.db
+        .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ? WHERE did = ?")
+        .run(now.toISOString(), reason, did);
+      this.appendLog({ type: "revocation", registry: this.registryDid, did, at: now.toISOString(), reason });
+      return this.get(did) as RegistryRecord;
+    });
   }
 
   reservedCount(): number {
-    const records = this.db.prepare("SELECT count(*) AS n FROM records").get() as { n: number } | undefined;
-    const reserved = this.db.prepare("SELECT count(*) AS n FROM reservations").get() as { n: number } | undefined;
-    return Number(records?.n ?? 0) + Number(reserved?.n ?? 0);
+    // A DID that registered after reserving holds both, and counting it twice made the list look
+    // fuller than it is (SECURITY-REVIEW-CRYPTO-STATE 7).
+    const row = this.db
+      .prepare(
+        "SELECT (SELECT count(*) FROM records) + (SELECT count(*) FROM reservations WHERE did NOT IN (SELECT did FROM records)) AS n",
+      )
+      .get() as { n: number } | undefined;
+    return Number(row?.n ?? 0);
   }
 
   /**
@@ -338,32 +380,23 @@ export class SqliteRegistryStore implements RegistryBackend {
    * turns that into a 500 instead of a queue (SECURITY-REVIEW 8).
    */
   reserve(did: string, now: Date = new Date()): number {
+    return this.atomic(() => this.reserveLocked(did, now));
+  }
+
+  /** The reservation, inside a transaction the caller already opened. */
+  private reserveLocked(did: string, now: Date): number {
     const existing = this.get(did);
     if (existing) return existing.status_list_index;
     const held = this.db
       .prepare("SELECT status_list_index FROM reservations WHERE did = ?")
       .get(did) as { status_list_index: number } | undefined;
     if (held) return held.status_list_index;
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const again = this.db
-        .prepare("SELECT status_list_index FROM reservations WHERE did = ?")
-        .get(did) as { status_list_index: number } | undefined;
-      if (again) {
-        this.db.exec("COMMIT");
-        return again.status_list_index;
-      }
-      const index = Number(this.meta("next_index") ?? "0");
-      this.setMeta("next_index", String(index + 1));
-      this.db
-        .prepare("INSERT INTO reservations(did, status_list_index, reserved_at) VALUES(?, ?, ?)")
-        .run(did, index, now.toISOString());
-      this.db.exec("COMMIT");
-      return index;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    const index = Number(this.meta("next_index") ?? "0");
+    this.setMeta("next_index", String(index + 1));
+    this.db
+      .prepare("INSERT INTO reservations(did, status_list_index, reserved_at) VALUES(?, ?, ?)")
+      .run(did, index, now.toISOString());
+    return index;
   }
 
   releaseStaleReservations(cutoff: Date): number {
@@ -393,15 +426,17 @@ export class SqliteRegistryStore implements RegistryBackend {
   }
 
   deactivate(did: string, reason: string, now: Date = new Date()): RegistryRecord {
-    const existing = this.get(did);
-    if (!existing) throw new PassportError(`${did} is not registered`);
-    if (!existing.deactivated) {
-      this.db
-        .prepare("UPDATE records SET deactivated = 1, deactivated_at = ?, deactivated_reason = ? WHERE did = ?")
-        .run(now.toISOString(), reason, did);
-      this.appendLog({ type: "deactivation", registry: this.registryDid, did, at: now.toISOString(), reason });
-    }
-    return this.get(did) as RegistryRecord;
+    return this.atomic(() => {
+      const existing = this.get(did);
+      if (!existing) throw new PassportError(`${did} is not registered`);
+      if (!existing.deactivated) {
+        this.db
+          .prepare("UPDATE records SET deactivated = 1, deactivated_at = ?, deactivated_reason = ? WHERE did = ?")
+          .run(now.toISOString(), reason, did);
+        this.appendLog({ type: "deactivation", registry: this.registryDid, did, at: now.toISOString(), reason });
+      }
+      return this.get(did) as RegistryRecord;
+    });
   }
 
   close(): void {
