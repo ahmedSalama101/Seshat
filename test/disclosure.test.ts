@@ -21,6 +21,7 @@ import {
   decodeCompletionAttestation,
   issueCompletionAttestation,
   issueTierCredential,
+  attestationCommitment,
   signWorkAgreement,
   SAMPLE_SCRIBE,
   sampleC1,
@@ -55,7 +56,10 @@ async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
  * A real completion: an agreement both sides signed, and the client's attestation of it. A tier
  * credential that rests on nothing is refused, so the tests that require a tier need one of these.
  */
-async function completion(client: AgentIdentity, worker: AgentIdentity): Promise<{ attestation: string; id: string }> {
+async function completion(
+  client: AgentIdentity,
+  worker: AgentIdentity,
+): Promise<{ attestation: string; id: string }> {
   let agreement: WorkAgreement = createWorkAgreement({
     client_did: client.did,
     worker_did: worker.did,
@@ -118,7 +122,7 @@ test("a gold tier verifies, and the client is not in the credential", async () =
     expectedSubject: w.worker.did,
     requiredTier: "gold",
     attestation: done.attestation,
-    expectedAttestationId: done.id,
+    nonce: issued.nonce,
     now: NOW,
   });
   assert.equal(verdict.valid, true, verdict.errors.join("; "));
@@ -126,6 +130,10 @@ test("a gold tier verifies, and the client is not in the credential", async () =
   assert.equal(verdict.authorityLevel, "role-attested");
   assert.equal(verdict.authority, w.authority.did);
   assert.equal(verdict.subject, w.worker.did);
+  // The completion is bound by a salted commitment, not by its id: the credential does not name
+  // the attestation, so it does not name the client through it either.
+  assert.equal(verdict.attestationId, null);
+  assert.equal(verdict.attestationCommitment, attestationCommitment(done.id, issued.nonce));
 
   // Nothing in the credential names the client.
   assert.equal(tierCredentialLeaksClient(issued.credential, w.client.did), false);
@@ -250,23 +258,42 @@ test("an expired tier credential is refused", async () => {
 
 test("a tier credential backs one attestation, not any of them", async () => {
   const w = await world();
+  // Two real completions, and a credential that commits to the first.
+  const first = await completion(w.client, w.worker);
+  const second = await completion(w.client, w.worker);
   const issued = await issueTierCredential({
     authorityDid: w.authority.did,
     authorityKey: w.authority.keys.verification,
     workerDid: w.worker.did,
     clientDid: w.client.did,
     tier: "gold",
-    attestationId: "urn:uuid:attestation-1",
+    attestationId: first.id,
     now: NOW,
   });
+  const trustedCards = { [w.authority.did]: w.cards[w.authority.did] as string };
   const wrong = await verifyTierCredential({
     credential: issued.credential,
     ctx: { cards: w.cards },
-    expectedAttestationId: "urn:uuid:attestation-2",
+    trustedCards,
+    attestation: second.attestation,
+    nonce: issued.nonce,
+    requiredTier: "gold",
     now: NOW,
   });
   assert.equal(wrong.valid, false);
-  assert.ok(wrong.errors.some((error) => /attestation-binding/.test(error)));
+  assert.ok(wrong.errors.some((error) => /not the one this credential commits to/.test(error)));
+
+  // The right one, with the right nonce, passes.
+  const right = await verifyTierCredential({
+    credential: issued.credential,
+    ctx: { cards: w.cards },
+    trustedCards,
+    attestation: first.attestation,
+    nonce: issued.nonce,
+    requiredTier: "gold",
+    now: NOW,
+  });
+  assert.equal(right.valid, true, right.errors.join("; "));
 });
 
 test("the commitment binds a client to a worker, and only its holder can prove it", async () => {

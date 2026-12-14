@@ -588,7 +588,7 @@ registry — issues an `OAPTierCredential`:
 | `sub` | the worker's DID |
 | `oap.tier` | `bronze`, `silver`, `gold` or `platinum`, ordered |
 | `oap.client_commitment` | `sha3-256("oap:tier:" + client_did + ":" + worker_did + ":" + nonce)` |
-| `oap.attestation_id` | the completion attestation this credential backs, or null |
+| `oap.attestation_commitment` | `sha3-256("oap:tier:attestation:" + attestation_jti + ":" + nonce)`: the completion this credential rests on, salted with the same nonce as the client commitment. Absent when the credential rests on nothing |
 | `oap.tier_scheme` | the tier scheme's name, so a verifier can apply its own policy |
 
 The client's DID is an **input to the commitment and never appears in the credential**. The
@@ -614,6 +614,15 @@ of any size. So the verdict carries `authorityLevel`:
 `--trusted-authority` is the verifier's own copy of that card. Without the second, a verifier
 with two DIDs a moment old can mint itself a `platinum` and be believed, because a card for a
 DID the presenter owns verifies perfectly.
+
+**The pointer to the completion is salted, because the completion names the client.** An
+attestation's `iss` *is* the client's DID, so a credential carrying a plain `attestation_id` is a
+join key: anyone holding the worker's passport and the credential reads the client off the
+attestation the credential points at, and the commitment's whole purpose is undone by its own
+binding (SECURITY-REVIEW-PRIVACY-DOS 5). The credential carries the salted commitment instead, so
+checking which completion it rests on needs the nonce, which the client holds. `publishAttestationId`
+writes the plain id, for an operator making that trade deliberately, and the verdict then records
+`attestation-identity: skipped` saying what it costs.
 
 **A tier rests on a completion, or it rests on nothing.** A verifier that requires a tier also
 requires, by default, that the credential names an `attestation_id`, that the attestation is
@@ -651,6 +660,10 @@ costs, which the next section states.
 * **Metadata is not hidden.** The worker's identity, the authority, the issuance time and the
   number of credentials are all visible, and timing can be correlated with a client's
   activity. Nothing here is a mix network.
+* **A verifier that cannot check the completion does not learn which one it is.** The salted
+  pointer means a verifier without the client's nonce cannot tell which completion the tier rests
+  on, so it cannot tell whether that work was any good either. It knows a tier, a worker and an
+  authority, which is what the mechanism promises and all it promises.
 * **The client has to cooperate.** It must ask the authority, or the authority must observe
   the completion. Nothing in the protocol forces a client to allow its tier to be used.
 * **The completion behind a tier is checked, not weighed.** The verifier learns that an

@@ -256,6 +256,7 @@ export {
   tierCredentialLeaksClient,
   tierRank,
   verifyCommitment,
+  attestationCommitment,
   verifyTierCredential,
   type IssueTierCredentialOptions,
   type IssuedTierCredential,
