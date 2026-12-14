@@ -1,6 +1,6 @@
 # Conformance vectors
 
-Eight small files that say exactly what this protocol computes, with the inputs and the expected
+Eleven small files that say exactly what this protocol computes, with the inputs and the expected
 output side by side. An implementation of `did:pangea` in any language can be checked against them
 without reading this one.
 
@@ -35,6 +35,17 @@ node conformance/run.mjs # checks the vectors that are in the tree
 | `tier-commitment.json` | `sha3-256("oap:tier:" + client + ":" + worker + ":" + nonce)` |
 | `trust-list.json` | a trust list is a signed payload with a `serial` that must increase on every republication |
 | `registration-possession.json` | a registration is authorised by a signed statement naming the passport it registers |
+| `negative-tampered-layer.json` | a payload edited after signing must fail `layer-hash`, even though the JWS still verifies |
+| `negative-card-wrong-key.json` | a card signed by a key that is not in its own archive must be refused: a card proves only what the key inside it signed |
+| `negative-status-list-self-signed.json` | a status list whose issuer is the DID it is about must be refused as a revocation check |
+
+## The negative vectors, and why they come first
+
+A second implementation is most likely to agree with the positive vectors and disagree about what
+to refuse. Three files state a refusal that a signature alone does not produce: an edited payload
+whose JWS still verifies, a card signed by a key it does not list, and a status list signed by the
+DID it is about. Each one carries `must_refuse`, the check id that has to fail, so a runner can
+compare the reason and not only the verdict.
 
 ## What is not covered yet
 

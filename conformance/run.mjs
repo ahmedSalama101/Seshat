@@ -111,6 +111,38 @@ const checks = {
   },
 };
 
+checks["negative-tampered-layer"] = (vector) => {
+  const problems = [];
+  const signed = JSON.parse(Buffer.from(vector.jws.split(".")[1] ?? "", "base64url").toString("utf8"));
+  const signedHash = sha3(Buffer.from(canonicalize(signed.layer), "utf8"));
+  if (signedHash !== vector.signed_layer_hash) problems.push("the signed payload does not hash to signed_layer_hash");
+  const tamperedHash = sha3(Buffer.from(canonicalize(vector.tampered_payload.layer), "utf8"));
+  if (tamperedHash !== vector.tampered_layer_hash) problems.push("tampered_layer_hash is wrong");
+  if (signedHash === tamperedHash) problems.push("the two payloads hash the same, so this vector proves nothing");
+  return problems;
+};
+
+checks["negative-card-wrong-key"] = (vector) => {
+  const problems = [];
+  const card = JSON.parse(Buffer.from(vector.card_jws.split(".")[1] ?? "", "base64url").toString("utf8"));
+  const archiveKey = card.layer.key_archive.find((entry) => entry.role === "verification");
+  if (archiveKey.public_key_multibase !== vector.archive_key_multibase) problems.push("the archive key differs");
+  const archiveJwk = { kty: "OKP", crv: "Ed25519", x: archiveKey.public_key_multibase.slice(1) };
+  if (verifyJws(vector.card_jws, archiveJwk)) {
+    problems.push("the card verifies against the key in its own archive, so this vector proves nothing");
+  }
+  if (!verifyJws(vector.card_jws, vector.signing_key_jwk)) problems.push("the card does not verify against the key it was signed with");
+  return problems;
+};
+
+checks["negative-status-list-self-signed"] = (vector) => {
+  const problems = [];
+  const list = JSON.parse(Buffer.from(vector.status_list_jws.split(".")[1] ?? "", "base64url").toString("utf8"));
+  if (list.iss !== vector.subject_did) problems.push("the list is not issued by the subject, so this vector proves nothing");
+  if (!verifyJws(vector.status_list_jws, vector.signing_key_jwk)) problems.push("the list's signature does not verify");
+  return problems;
+};
+
 let failed = 0;
 let total = 0;
 for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {

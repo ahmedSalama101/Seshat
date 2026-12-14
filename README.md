@@ -647,11 +647,12 @@ with what it would take.
 
 ## Conformance vectors
 
-`conformance/` holds eight small files that say exactly what the protocol computes — layer and
+`conformance/` holds eleven small files that say exactly what the protocol computes — layer and
 passport hashes, a credential's signature, a DID document's signing input, the status-list bit
 encoding, the tier commitment, a trust list and its serial, a registration possession proof — with
 inputs and expected outputs side by side, so an implementation in another language can be checked
-against them.
+against them. Three of them are negative: an edited payload whose signature still verifies, a card
+signed by a key it does not list, and a status list signed by the DID it is about.
 
 ```bash
 npm run conformance     # writes the vectors, then checks every one
