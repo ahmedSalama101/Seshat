@@ -14,7 +14,8 @@
  * and no migration story beyond "create the table if it is not there".
  */
 
-import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
+import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { PassportError } from "./issue.js";
@@ -27,6 +28,23 @@ import {
 } from "./registry.js";
 import type { AgentIdentity, IssuerRole } from "./types.js";
 import type { DidDocument } from "./didresolver.js";
+
+const nodeRequire = createRequire(import.meta.url);
+
+/**
+ * `node:sqlite` only exists from Node 22.5. Resolving it when the backend is constructed rather
+ * than when this module is imported keeps the JSON-file store (the default) working on Node 20,
+ * and turns a missing builtin into a sentence instead of a crash at import time.
+ */
+function databaseSync(): typeof import("node:sqlite").DatabaseSync {
+  try {
+    return (nodeRequire("node:sqlite") as typeof import("node:sqlite")).DatabaseSync;
+  } catch {
+    throw new PassportError(
+      "the sqlite backend needs node:sqlite, which ships with Node 22.5 and later; use the JSON file store on Node 20",
+    );
+  }
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -85,7 +103,8 @@ export class SqliteRegistryStore implements RegistryBackend {
   constructor(options: { dir: string }) {
     this.dir = options.dir;
     mkdirSync(this.dir, { recursive: true });
-    this.db = new DatabaseSync(join(this.dir, "registry.sqlite"));
+    const DatabaseSyncImpl = databaseSync();
+    this.db = new DatabaseSyncImpl(join(this.dir, "registry.sqlite"));
     this.db.exec(SCHEMA);
     const identity = loadOrCreateRegistryIdentity(this.dir);
     const existing = this.meta("registry_did");
