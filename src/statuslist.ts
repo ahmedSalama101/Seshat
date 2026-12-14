@@ -85,14 +85,30 @@ export function encodeBitstring(bits: Uint8Array): string {
   return gzipSync(Buffer.from(bits), { level: 9 }).toString("base64url");
 }
 
-export function decodeBitstring(encoded: string): Uint8Array {
+/**
+ * The most a status list may decode to: 1 MiB, which is 8,388,608 bits and sixty-four times the
+ * capacity this implementation publishes. The ceiling exists because GZIP is a decompressor that
+ * will happily produce a thousand times its input: a 348 KB encoded list measured 268 MB decoded,
+ * before anything had checked that the list was even signed (SECURITY-REVIEW-FUZZ 4, PRIVACY-DOS 1).
+ */
+export const MAX_STATUS_LIST_BYTES = 1 << 20;
+
+export function decodeBitstring(encoded: string, options: { maxBytes?: number } = {}): Uint8Array {
   if (typeof encoded !== "string" || encoded.length === 0) {
     throw new PassportError("encodedList must be a non-empty base64url string");
   }
+  const maxBytes = options.maxBytes ?? MAX_STATUS_LIST_BYTES;
   let raw: Buffer;
   try {
-    raw = gunzipSync(Buffer.from(encoded, "base64url"));
-  } catch {
+    raw = gunzipSync(Buffer.from(encoded, "base64url"), { maxOutputLength: maxBytes });
+  } catch (error) {
+    // zlib stops at the ceiling rather than growing the process, and says which ceiling it hit.
+    const code = (error as { code?: string }).code;
+    if (code === "ERR_BUFFER_TOO_LARGE" || /maxOutputLength|buffer too large/i.test(String(error))) {
+      throw new PassportError(
+        `encodedList decodes to more than ${maxBytes} bytes, which this verifier refuses: a status list is bounded, so a list that exceeds the bound is not one`,
+      );
+    }
     throw new PassportError("encodedList is not valid GZIP");
   }
   return new Uint8Array(raw);
@@ -312,11 +328,17 @@ export async function verifyStatusListCredential(options: {
   }
 
   let bits: Uint8Array | null = null;
-  try {
-    bits = decodeBitstring(payload.credentialSubject?.encodedList ?? "");
-    if (bits.length === 0 || bits.length % 8 !== 0) errors.push("decoded bitstring length is not a positive multiple of 8 bytes");
-  } catch (error) {
-    errors.push(error instanceof Error ? error.message : "encodedList does not decode");
+  if (errors.length > 0) {
+    // Nothing is decompressed until the list has passed every check above, signature included.
+    // Decompressing first is what let an unsigned list cost the verifier memory.
+    errors.push("encodedList was not read: the list did not verify");
+  } else {
+    try {
+      bits = decodeBitstring(payload.credentialSubject?.encodedList ?? "");
+      if (bits.length === 0 || bits.length % 8 !== 0) errors.push("decoded bitstring length is not a positive multiple of 8 bytes");
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "encodedList does not decode");
+    }
   }
 
   if (errors.length > 0 || bits === null) return { valid: false, errors, list: null };
