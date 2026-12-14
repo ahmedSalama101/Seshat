@@ -227,6 +227,30 @@ test("it serves HTTPS from a certificate on disk and drains the same way", async
   }
 });
 
+test("a signal that arrives while the registry is still starting still drains cleanly", async () => {
+  // The window this closes: the handlers used to be installed after the server was listening and
+  // after the start-up banner, so a SIGTERM in between killed the process outright - exit code
+  // null, no drain, no "closed" line. The signal is sent the moment the process writes its first
+  // byte, which is the earliest point a caller can react to, and the exit code must still be 0.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const dir = mkdtempSync(join(tmpdir(), "oap-early-signal-"));
+    const port = await freePort();
+    const running = serve(["--dir", dir, "--port", String(port)]);
+    try {
+      const deadline = Date.now() + 20_000;
+      while (running.output() === "" && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      running.child.kill("SIGTERM");
+      assert.equal(await running.exited, 0, `attempt ${attempt}: ${running.output()}`);
+      assert.match(running.output(), /closed/);
+    } finally {
+      if (running.child.exitCode === null) running.child.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 // An operator who asks twice means it.
 test("a second signal leaves without waiting", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-double-signal-"));
