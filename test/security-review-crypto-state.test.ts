@@ -785,7 +785,7 @@ test("a lock file left by a crashed process is recovered instead of stopping the
  * checks the card, so the card need not even be one anybody signed: the presenter's word is
  * enough to be told the credential is not revoked.
  */
-test("poc: a passport with no home registry picks a status list and verifies after revocation", async () => {
+test("a passport with no home registry cannot pick its own revocation authority", async () => {
   const subject = generateAgentIdentity();
   const authority = generateAgentIdentity();
   const listId = "https://status.example.invalid/list";
@@ -824,16 +824,33 @@ test("poc: a passport with no home registry picks a status list and verifies aft
     issuerCards: { [authority.did]: authorityCard },
   });
 
-  const verdict = await verifyPassport(passport, {
-    statusLists: new MemoryStatusListFetcher({ [listId]: list }),
-    now: NOW,
-  });
-  assert.equal(verdict.valid, true, "the passport verifies");
-  assert.equal(verdict.status, "valid", "with a full VALID, not valid-unchecked");
+  const statusLists = new MemoryStatusListFetcher({ [listId]: list });
+  const verdict = await verifyPassport(passport, { statusLists, now: NOW });
+  assert.equal(verdict.valid, false, "the passport does not verify");
+  assert.ok(
+    verdict.layers.flatMap((layer) => layer.errors).some((error) => /declares no home registry, so the list at/.test(error)),
+    JSON.stringify(verdict.layers.map((layer) => [layer.layer, layer.errors])),
+  );
+
+  // A verifier that knows the list's issuer can check it, because then the choice was the
+  // verifier's and not the presenter's.
+  const known = await verifyPassport(passport, { statusLists, now: NOW, knownRegistries: [authority.did] });
+  assert.equal(known.valid, true, JSON.stringify(known.layers.map((layer) => [layer.layer, layer.errors])));
+  assert.equal(known.checks.find((check) => check.id === "status-lists")?.status, "pass");
+
+  // And a verifier that says, in the open, that it will take the presenter's word gets a
+  // `skipped`, not a `pass`: the report says what was not checked.
+  const lenient = await verifyPassport(passport, { statusLists, now: NOW, allowPresenterChosenStatusList: true });
+  assert.equal(lenient.valid, true);
+  assert.equal(lenient.checks.find((check) => check.id === "status-lists")?.status, "skipped");
+  // The layer check is where the reason lives, and it says what was not checked.
   assert.equal(
-    verdict.checks.find((check) => check.id === "status-lists")?.status,
-    "pass",
-    "and a clean status check, signed by a DID that has nothing to do with the subject",
+    lenient.layers[0]?.checks.find((check) => check.id === "status-list")?.status,
+    "skipped",
+  );
+  assert.ok(
+    lenient.layers[0]?.checks.some((check) => /the list the presenter chose/.test(check.detail)),
+    JSON.stringify(lenient.layers[0]?.checks),
   );
 });
 
