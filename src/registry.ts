@@ -23,8 +23,10 @@
  * database behind the same `RegistryStore` interface.
  */
 
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { createHash, randomBytes } from "node:crypto";
+import * as net from "node:net";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -32,6 +34,17 @@ import {
   verifyDidDocument,
   type DidDocument,
 } from "./didresolver.js";
+import { httpRequest } from "./http.js";
+import {
+  auditPath,
+  checkEquivocationEvidence,
+  leafHash,
+  merkleRoot,
+  signTreeHead,
+  EQUIVOCATION_PROOF_TYPE,
+  type EquivocationProof,
+  type LogEntry,
+} from "./log.js";
 import { credentialsHash, decodeLayerCredential, issueLayerCredential, PassportError } from "./issue.js";
 import { isDidPangea } from "./didpangea.js";
 import { SAMPLE_SCRIBE, sampleC1 } from "./sample.js";
@@ -115,6 +128,12 @@ export interface RegistryState {
    * process as a rollback.
    */
   trust_list_serial?: number;
+  /**
+   * Every registration, revocation and deactivation, in the order it happened, never edited.
+   * The signed tree head over this list is what makes a second home for one DID provable rather
+   * than merely suspicious.
+   */
+  log?: LogEntry[];
   updated_at: string;
 }
 
@@ -152,6 +171,8 @@ export interface RegistryBackend {
   reservedIndex(did: string): number | null;
   /** The next trust-list serial: always higher than every one this registry has published. */
   bumpTrustListSerial(): number;
+  /** The append-only log, in order. */
+  logEntries(): LogEntry[];
 }
 
 /** A tiny persistent store: one JSON file, replaced atomically. */
@@ -214,6 +235,17 @@ export class RegistryStore implements RegistryBackend {
     return next;
   }
 
+  logEntries(): LogEntry[] {
+    return this.state.log ?? [];
+  }
+
+  /** Append one entry. Written with the record change, so a crash cannot register without logging. */
+  private appendLog(entry: LogEntry): void {
+    const log = this.state.log ?? [];
+    log.push(entry);
+    this.state.log = log;
+  }
+
   /** Register a DID, or replace its record when the same DID registers again. */
   register(input: {
     did: string;
@@ -251,6 +283,17 @@ export class RegistryStore implements RegistryBackend {
       deactivated_reason: existing?.deactivated_reason ?? null,
     };
     this.state.records[input.did] = record;
+    this.appendLog({
+      type: "registration",
+      registry: this.state.registry_did,
+      did: record.did,
+      at: record.registered_at,
+      kind: record.kind,
+      home_registry: record.home_registry,
+      passport_hash: record.passport_hash,
+      credentials_hash: record.credentials_hash,
+      status_list_index: record.status_list_index,
+    });
     this.touch();
     return record;
   }
@@ -261,6 +304,13 @@ export class RegistryStore implements RegistryBackend {
     record.revoked = true;
     record.revoked_at = now.toISOString();
     record.revoked_reason = reason;
+    this.appendLog({
+      type: "revocation",
+      registry: this.state.registry_did,
+      did: record.did,
+      at: record.revoked_at,
+      reason,
+    });
     this.touch();
     return record;
   }
@@ -272,6 +322,13 @@ export class RegistryStore implements RegistryBackend {
       record.deactivated = true;
       record.deactivated_at = now.toISOString();
       record.deactivated_reason = reason;
+      this.appendLog({
+        type: "deactivation",
+        registry: this.state.registry_did,
+        did: record.did,
+        at: record.deactivated_at,
+        reason,
+      });
       this.touch();
     }
     return record;
@@ -351,6 +408,14 @@ export interface RegistryServerOptions {
   /** Per-client request limit. Pass `false` to turn it off. Default 120 a minute. */
   rateLimit?: RateLimitOptions | false;
   /**
+   * Serve over HTTPS with this certificate and key (PEM).
+   *
+   * Off by default because a registry on 127.0.0.1 has nothing to protect; a registry that
+   * another registry can reach turns it on, and the verifier on the other side trusts the
+   * certificate's authority through `ca` on `verifyFederatedPassport` / `RegistryDirectory`.
+   */
+  tls?: { cert: string | Buffer; key: string | Buffer };
+  /**
    * The registries this one accepts, published as its signed trust list at `/trustlist`.
    *
    * This is the registry's whole federation policy, and it is the only thing a verifier needs
@@ -365,6 +430,16 @@ export interface RegistryServerOptions {
    * another registry. Default 3, the same default a standalone verifier uses.
    */
   maxTrustChainDepth?: number;
+  /**
+   * Certificate authorities to trust when this registry calls another one.
+   *
+   * Two registries that know each other usually do not have public certificates, so the CA that
+   * signed the other side's certificate goes here. Without it a registry that serves HTTPS is
+   * unreachable to this one, and the verification fails closed with the certificate error.
+   */
+  ca?: string | string[];
+  /** Refuse a registry endpoint that is not HTTPS when verifying a passport homed elsewhere. */
+  requireHttps?: boolean;
   now?: () => Date;
 }
 
@@ -385,41 +460,152 @@ interface Reply {
 export interface RateLimitOptions {
   /** Length of the counting window in milliseconds. */
   windowMs: number;
-  /** Requests one client may make inside one window. */
+  /** Requests one client may make inside any window of that length. */
   max: number;
+  /**
+   * Addresses whose `X-Forwarded-For` is believed: the proxies in front of this service.
+   *
+   * Empty by default, which means the header is ignored entirely — a client that could set its
+   * own key would dodge the limit by setting a new one on every request. Each entry is an
+   * address (`10.0.0.5`), an IPv4 range (`10.0.0.0/8`) or an IPv6 address (`::1`); anything else
+   * is refused when the server starts, because a proxy list that silently does not match is
+   * worse than no list.
+   */
+  trustedProxies?: string[];
+  /** Injected clock in milliseconds, for tests. Default `Date.now`. */
+  nowMs?: () => number;
 }
 
 /**
  * 120 requests a minute per client, which is generous for a person and not for a script.
- * The limit is per source address: behind a proxy every client looks like the proxy, which
- * the docs say rather than hide.
+ * The limit is per source address, or per `X-Forwarded-For` entry when the request arrives from
+ * a configured proxy.
  */
 export const DEFAULT_RATE_LIMIT: RateLimitOptions = { windowMs: 60_000, max: 120 };
 
-/** A fixed-window counter per client. Small on purpose: no dependency, no background timer. */
-class RateLimiter {
-  private readonly hits = new Map<string, { count: number; resetAt: number }>();
+/** One address or IPv4 range, parsed once at start-up. */
+interface TrustedProxy {
+  address: string;
+  /** Null for an exact address; otherwise the number of leading bits that must match. */
+  bits: number | null;
+  network: number | null;
+}
 
-  constructor(private readonly options: RateLimitOptions) {}
+function parseTrustedProxy(value: string): TrustedProxy {
+  const text = value.trim();
+  const slash = text.indexOf("/");
+  if (slash === -1) {
+    if (net.isIP(text) === 0) {
+      throw new PassportError(`a trusted proxy must be an IP address or an IPv4 range, got ${JSON.stringify(value)}`);
+    }
+    return { address: normalizeAddress(text), bits: null, network: null };
+  }
+  const address = text.slice(0, slash);
+  const bits = Number(text.slice(slash + 1));
+  if (net.isIP(address) !== 4 || !Number.isInteger(bits) || bits < 0 || bits > 32) {
+    throw new PassportError(
+      `a trusted proxy range must be IPv4 with a prefix length from 0 to 32, got ${JSON.stringify(value)}`,
+    );
+  }
+  const octets = address.split(".").map(Number);
+  const network =
+    (((octets[0] as number) << 24) | ((octets[1] as number) << 16) | ((octets[2] as number) << 8) | (octets[3] as number)) >>> 0;
+  return { address: normalizeAddress(address), bits, network };
+}
+
+/** `::ffff:127.0.0.1` and `127.0.0.1` are the same client: Node reports both. */
+function normalizeAddress(value: string): string {
+  const lower = value.toLowerCase();
+  return lower.startsWith("::ffff:") && net.isIP(lower.slice(7)) === 4 ? lower.slice(7) : lower;
+}
+
+function addressInRange(address: string, proxy: TrustedProxy): boolean {
+  const normalized = normalizeAddress(address);
+  if (proxy.bits === null || proxy.network === null) return normalized === proxy.address;
+  if (net.isIP(normalized) !== 4) return false;
+  const octets = normalized.split(".").map(Number);
+  const value =
+    (((octets[0] as number) << 24) | ((octets[1] as number) << 16) | ((octets[2] as number) << 8) | (octets[3] as number)) >>> 0;
+  const mask = proxy.bits === 0 ? 0 : (0xffffffff << (32 - proxy.bits)) >>> 0;
+  return (value & mask) === (proxy.network & mask);
+}
+
+/**
+ * Which address a request is counted against.
+ *
+ * With no trusted proxies configured this is the socket address, full stop: `X-Forwarded-For`
+ * is whatever the client typed. With proxies configured, the header is believed only when the
+ * request came from one of them, and then the rightmost entry that is not itself a trusted proxy
+ * is the client — the last hop a proxy we trust actually observed.
+ */
+export function clientKey(
+  remoteAddress: string | undefined,
+  forwardedFor: string | string[] | undefined,
+  trustedProxies: TrustedProxy[],
+): string {
+  const peer = remoteAddress ?? "unknown";
+  if (trustedProxies.length === 0) return normalizeAddress(peer);
+  if (!trustedProxies.some((proxy) => addressInRange(peer, proxy))) return normalizeAddress(peer);
+  const header = Array.isArray(forwardedFor) ? forwardedFor.join(",") : forwardedFor;
+  if (!header) return normalizeAddress(peer);
+  const chain = header
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    const hop = chain[index] as string;
+    if (net.isIP(hop) === 0) continue;
+    if (!trustedProxies.some((proxy) => addressInRange(hop, proxy))) return normalizeAddress(hop);
+  }
+  return normalizeAddress(chain[0] ?? peer);
+}
+
+/**
+ * A sliding-window counter per client: the timestamps of the last `max` requests, dropped once
+ * they age out of the window.
+ *
+ * A fixed window lets a client spend a full budget twice across the boundary — 120 requests at
+ * 59.9 s and 120 more at 60.1 s — which is exactly the burst the limit exists to stop. Keeping
+ * the timestamps answers the same question exactly, at one array per active client.
+ */
+class RateLimiter {
+  private readonly hits = new Map<string, number[]>();
+  private readonly trustedProxies: TrustedProxy[];
+
+  constructor(private readonly options: RateLimitOptions) {
+    this.trustedProxies = (options.trustedProxies ?? []).map(parseTrustedProxy);
+  }
+
+  /** The key this request is counted against. */
+  keyFor(remoteAddress: string | undefined, forwardedFor: string | string[] | undefined): string {
+    return clientKey(remoteAddress, forwardedFor, this.trustedProxies);
+  }
 
   /** Null when the request may proceed, otherwise the seconds to wait. */
   check(key: string, nowMs: number): number | null {
-    const entry = this.hits.get(key);
-    if (!entry || nowMs >= entry.resetAt) {
-      this.hits.set(key, { count: 1, resetAt: nowMs + this.options.windowMs });
-      if (this.hits.size > 4096) this.prune(nowMs);
-      return null;
+    const cutoff = nowMs - this.options.windowMs;
+    let stamps = this.hits.get(key);
+    if (!stamps) {
+      stamps = [];
+      this.hits.set(key, stamps);
+    } else {
+      let expired = 0;
+      while (expired < stamps.length && (stamps[expired] as number) <= cutoff) expired += 1;
+      if (expired > 0) stamps.splice(0, expired);
     }
-    if (entry.count >= this.options.max) {
-      return Math.max(1, Math.ceil((entry.resetAt - nowMs) / 1000));
+    if (stamps.length >= this.options.max) {
+      const oldest = stamps[0] as number;
+      return Math.max(1, Math.ceil((oldest + this.options.windowMs - nowMs) / 1000));
     }
-    entry.count += 1;
+    stamps.push(nowMs);
+    if (this.hits.size > 4096) this.prune(nowMs);
     return null;
   }
 
   private prune(nowMs: number): void {
-    for (const [key, entry] of this.hits) {
-      if (nowMs >= entry.resetAt) this.hits.delete(key);
+    const cutoff = nowMs - this.options.windowMs;
+    for (const [key, stamps] of this.hits) {
+      if (stamps.length === 0 || (stamps[stamps.length - 1] as number) <= cutoff) this.hits.delete(key);
     }
   }
 }
@@ -657,6 +843,27 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     return credential;
   };
 
+  // The signed tree head over the registration log. Re-signed only when the log moves, so the
+  // `iat` on a head says when that log became the log it is, not when someone asked.
+  let cachedHead: { treeSize: number; root: string; head: string } | null = null;
+  const treeHead = async (): Promise<{ treeSize: number; root: string; head: string; leafHashes: string[] }> => {
+    const entries = store.logEntries();
+    const leafHashes = entries.map((entry) => leafHash(entry));
+    const root = merkleRoot(leafHashes);
+    if (cachedHead && cachedHead.treeSize === entries.length && cachedHead.root === root) {
+      return { ...cachedHead, leafHashes };
+    }
+    const head = await signTreeHead({
+      registryDid: identity.did,
+      key: identity.keys.verification,
+      treeSize: entries.length,
+      root,
+      now: clock(),
+    });
+    cachedHead = { treeSize: entries.length, root, head };
+    return { treeSize: entries.length, root, head, leafHashes };
+  };
+
   const fetcher: StatusListFetcher = {
     name: "registry",
     async fetch(id: string) {
@@ -664,14 +871,16 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     },
   };
 
-  const server: Server = createServer((request, response) => {
+  const handler = (request: IncomingMessage, response: ServerResponse): void => {
     void (async () => {
       try {
         if (limiter) {
           // Wall-clock time, not the registry's data clock: this is about how fast someone is
           // knocking, and a frozen clock would freeze the window with it.
-          const client = request.socket.remoteAddress ?? "unknown";
-          const wait = limiter.check(client, Date.now());
+          const client = limiter.keyFor(request.socket.remoteAddress, request.headers["x-forwarded-for"]);
+          const wallClock =
+            options.rateLimit !== false && options.rateLimit?.nowMs ? options.rateLimit.nowMs() : Date.now();
+          const wait = limiter.check(client, wallClock);
           if (wait !== null) {
             const limit = (options.rateLimit === false ? DEFAULT_RATE_LIMIT : options.rateLimit ?? DEFAULT_RATE_LIMIT).max;
             response.writeHead(429, {
@@ -751,6 +960,54 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             "cache-control": "no-store",
           });
           return response.end(await trustListCredential());
+        }
+
+        // The registration log, its signed head, and one entry with the audit path that puts it
+        // in the tree the head covers. This is what a monitor reads and what an equivocation
+        // proof is made of.
+        if (method === "GET" && path === "/log") {
+          const entries = store.logEntries();
+          const { treeSize, root, head, leafHashes } = await treeHead();
+          return json(response, {
+            status: 200,
+            body: {
+              registry_did: store.registryDid,
+              tree_size: treeSize,
+              root,
+              head,
+              entries: entries.map((entry, index) => ({ index, entry, leaf: leafHashes[index] })),
+            },
+          });
+        }
+
+        if (method === "GET" && path === "/log/head") {
+          const { treeSize, root, head } = await treeHead();
+          return json(response, {
+            status: 200,
+            body: { registry_did: store.registryDid, tree_size: treeSize, root, head },
+          });
+        }
+
+        if (method === "GET" && path.startsWith("/log/entry/")) {
+          const index = Number(path.slice("/log/entry/".length));
+          const entries = store.logEntries();
+          if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
+            return json(response, { status: 404, body: { error: "no such log entry", index } });
+          }
+          const { treeSize, root, head, leafHashes } = await treeHead();
+          return json(response, {
+            status: 200,
+            body: {
+              registry_did: store.registryDid,
+              index,
+              entry: entries[index],
+              leaf: leafHashes[index],
+              tree_size: treeSize,
+              root,
+              head,
+              audit_path: auditPath(index, leafHashes),
+            },
+          });
         }
 
         // A passport must declare its status entry when it is issued, and the bit is assigned
@@ -1034,7 +1291,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "POST" && path === "/verify") {
-          const body = (await readBody(request)) as { passport?: PassportEnvelope } | null;
+          const body = (await readBody(request)) as {
+            passport?: PassportEnvelope;
+            equivocation_proofs?: EquivocationProof[];
+          } | null;
           if (!body?.passport) return json(response, { status: 400, body: { error: "passport is required" } });
           return json(response, {
             status: 200,
@@ -1048,12 +1308,17 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                 ...(options.maxStatusListAgeSeconds !== undefined
                   ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
                   : {}),
+                ...(Array.isArray(body.equivocation_proofs)
+                  ? { equivocationProofs: body.equivocation_proofs }
+                  : {}),
               },
               // This registry is its own trust anchor: a passport homed elsewhere is
               // acceptable here only if this registry's own trust list names that home.
               {
                 anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
                 ...(options.maxTrustChainDepth !== undefined ? { maxChainDepth: options.maxTrustChainDepth } : {}),
+                ...(options.ca !== undefined ? { ca: options.ca } : {}),
+                ...(options.requireHttps ? { requireHttps: true } : {}),
               },
             ),
           });
@@ -1119,6 +1384,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               {
                 anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
                 ...(options.maxTrustChainDepth !== undefined ? { maxChainDepth: options.maxTrustChainDepth } : {}),
+                ...(options.ca !== undefined ? { ca: options.ca } : {}),
+                ...(options.requireHttps ? { requireHttps: true } : {}),
               },
             );
             const layerRows = result.offline.layers
@@ -1186,7 +1453,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         });
       }
     })();
-  });
+  };
+
+  const server: HttpServer | HttpsServer = options.tls
+    ? createHttpsServer({ cert: options.tls.cert, key: options.tls.key }, handler)
+    : createServer(handler);
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -1195,7 +1466,9 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
 
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : (options.port ?? 8080);
-  if (!publicBaseUrl) publicBaseUrl = options.publicBaseUrl ?? `http://127.0.0.1:${port}`;
+  if (!publicBaseUrl) {
+    publicBaseUrl = options.publicBaseUrl ?? `${options.tls ? "https" : "http"}://127.0.0.1:${port}`;
+  }
   publicBaseUrl = publicBaseUrl.replace(/\/+$/, "");
 
   return {
@@ -1217,6 +1490,10 @@ export interface OnlineFederationOptions {
   maxChainDepth?: number;
   /** Kept across verifications to catch a registry rolling its trust list back. */
   seenSerials?: Map<string, number>;
+  /** Certificate authorities to trust for the other registries' TLS. */
+  ca?: string | string[];
+  /** Refuse a registry endpoint that is not HTTPS. */
+  requireHttps?: boolean;
 }
 
 export interface OnlineVerdict {
@@ -1236,6 +1513,8 @@ export interface OnlineVerdict {
     unknown_issuers: string[];
     cards_added: string[];
   };
+  /** What this registry did with the equivocation evidence it was handed. */
+  evidence: { checked: number; refused: boolean; checks: CheckResult[] };
   /**
    * Present when the passport is homed at another registry: the chain this registry walked,
    * and every check it made. Null for a passport this registry hosts itself.
@@ -1261,7 +1540,7 @@ export async function verifyOnline(
   passport: PassportEnvelope,
   now: Date,
   registryCard?: string,
-  policy: { maxStatusListAgeSeconds?: number } = {},
+  policy: { maxStatusListAgeSeconds?: number; equivocationProofs?: EquivocationProof[] } = {},
   federation?: OnlineFederationOptions,
 ): Promise<OnlineVerdict> {
   const home = passport.passport_meta?.issuing_registry ?? null;
@@ -1279,6 +1558,7 @@ export async function verifyOnline(
       });
       return {
         valid: false,
+        evidence: { checked: 0, refused: false, checks: [] },
         offline,
         registry: {
           subject_registered: false,
@@ -1311,10 +1591,16 @@ export async function verifyOnline(
       anchors: federation.anchors,
       ...(federation.maxChainDepth !== undefined ? { maxChainDepth: federation.maxChainDepth } : {}),
       ...(federation.seenSerials ? { seenSerials: federation.seenSerials } : {}),
+      ...(federation.ca !== undefined ? { ca: federation.ca } : {}),
+      ...(federation.requireHttps ? { requireHttps: true } : {}),
+      ...(policy.equivocationProofs ? { equivocationProofs: policy.equivocationProofs } : {}),
       now,
       // This registry's own list is answered in process; a list published by the passport's
       // home registry is fetched over HTTP, which is the only way it can be reached.
-      statusLists: new ChainStatusListFetcher([fetcher, new HttpStatusListFetcher()]),
+      statusLists: new ChainStatusListFetcher([
+        fetcher,
+        new HttpStatusListFetcher(federation.ca !== undefined ? { ca: federation.ca } : {}),
+      ]),
       ...(policy.maxStatusListAgeSeconds !== undefined
         ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
         : {}),
@@ -1322,6 +1608,11 @@ export async function verifyOnline(
 
     return {
       valid: federated.valid,
+      evidence: {
+        checked: federated.evidence.checked,
+        refused: federated.evidence.refused,
+        checks: federated.checks.filter((check) => check.id === "equivocation"),
+      },
       offline: federated.offline,
       registry: {
         subject_registered: federated.registry?.subject_registered_at_home ?? false,
@@ -1372,9 +1663,19 @@ export async function verifyOnline(
       return { did, registered: record !== null, revoked: record?.revoked ?? false, role: record?.issuer_role ?? null };
     });
 
+  // A passport this registry hosts can still be equivocated elsewhere, so the evidence is
+  // checked here too rather than only on the federated path.
+  const evidence = await checkEquivocationEvidence({
+    subjectDid,
+    proofs: policy.equivocationProofs ?? [],
+    ...(federation?.ca !== undefined ? { ca: federation.ca } : {}),
+    now,
+  });
+
   const unknown = issuers.filter((issuer) => !issuer.registered).map((issuer) => issuer.did);
   const valid =
     offline.valid &&
+    !evidence.refused &&
     subjectRecord !== null &&
     !subjectRecord.revoked &&
     !subjectRecord.deactivated &&
@@ -1384,6 +1685,11 @@ export async function verifyOnline(
 
   return {
     valid,
+    evidence: {
+      checked: policy.equivocationProofs?.length ?? 0,
+      refused: evidence.refused,
+      checks: evidence.checks,
+    },
     offline,
     registry: {
       subject_registered: subjectRecord !== null,
@@ -1400,23 +1706,35 @@ export async function verifyOnline(
   };
 }
 
-/** A small client, so the CLI and the tests do not each grow their own fetch calls. */
+/**
+ * A small client, so the CLI and the tests do not each grow their own request code.
+ *
+ * It goes through the same transport as everything else, which is what lets it talk to a
+ * registry whose TLS certificate is signed by a private authority: pass `ca`.
+ */
 export class RegistryClient {
-  constructor(private readonly baseUrl: string) {}
+  constructor(
+    private readonly baseUrl: string,
+    private readonly options: { ca?: string | string[]; timeoutMs?: number } = {},
+  ) {}
 
-  private async call(method: string, path: string, body?: unknown, token?: string): Promise<{ status: number; body: unknown }> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
+  private async call(
+    method: string,
+    path: string,
+    body?: unknown,
+    token?: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const response = await httpRequest(`${this.baseUrl}${path}`, {
       method,
-      headers: {
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      accept: "application/json",
+      ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
+      ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      ...(token ? { headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), authorization: `Bearer ${token}` } } : {}),
     });
-    const text = await response.text();
-    let parsed: unknown = text;
+    let parsed: unknown = response.body;
     try {
-      parsed = JSON.parse(text) as unknown;
+      parsed = JSON.parse(response.body) as unknown;
     } catch {
       // leave as text
     }
@@ -1446,6 +1764,22 @@ export class RegistryClient {
     return (await this.call("POST", "/verify", { passport })).body as Record<string, unknown>;
   }
 
+  /**
+   * Verify a passport and hand the registry equivocation evidence.
+   *
+   * The registry checks the evidence itself, against the registries' own cards, so a proof that
+   * does not verify changes nothing and a proof that does refuses the passport.
+   */
+  async verifyWithEvidence(
+    passport: PassportEnvelope,
+    proofs: EquivocationProof[],
+  ): Promise<Record<string, unknown>> {
+    return (await this.call("POST", "/verify", { passport, equivocation_proofs: proofs })).body as Record<
+      string,
+      unknown
+    >;
+  }
+
   async reserve(did: string): Promise<{ status: number; body: Record<string, unknown> }> {
     const result = await this.call("POST", "/status/reserve", { did });
     return { status: result.status, body: result.body as Record<string, unknown> };
@@ -1461,12 +1795,16 @@ export class RegistryClient {
 
   /** This registry's trust list credential, exactly as it serves it. */
   async trustList(): Promise<string | null> {
-    const response = await fetch(`${this.baseUrl}/trustlist`, {
-      headers: { accept: "application/vc+jwt, text/plain" },
+    const response = await httpRequest(`${this.baseUrl}/trustlist`, {
+      accept: "application/vc+jwt, text/plain, application/json",
+      ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
+      ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
     });
     if (response.status === 404) return null;
-    if (!response.ok) throw new PassportError(`${this.baseUrl}/trustlist returned ${response.status}`);
-    const text = (await response.text()).trim();
+    if (response.status < 200 || response.status >= 300) {
+      throw new PassportError(`${this.baseUrl}/trustlist returned ${response.status}`);
+    }
+    const text = response.body.trim();
     return text === "" ? null : text;
   }
 

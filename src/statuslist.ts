@@ -33,6 +33,7 @@ import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStat
 import { compactVerify } from "jose";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { httpRequest } from "./http.js";
 
 export const STATUS_LIST_TYPE = "BitstringStatusListCredential";
 export const STATUS_ENTRY_TYPE = "BitstringStatusListEntry";
@@ -383,23 +384,25 @@ export class FileStatusListFetcher implements StatusListFetcher {
 
 export class HttpStatusListFetcher implements StatusListFetcher {
   readonly name = "https";
-  constructor(
-    private readonly options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
-  ) {}
+  /**
+   * `ca` is what lets a verifier read a list from a registry whose TLS certificate is issued by
+   * a private authority — the normal case between two registries that already know each other.
+   */
+  constructor(private readonly options: { timeoutMs?: number; ca?: string | string[] } = {}) {}
   async fetch(id: string): Promise<string | null> {
     if (!/^https?:\/\//.test(id)) {
       throw new PassportError(`status list ${id} is not an HTTP(S) URL, so the HTTPS fetcher cannot read it`);
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? 5000);
-    try {
-      const response = await (this.options.fetchImpl ?? fetch)(id, { signal: controller.signal });
-      if (response.status === 404) return null;
-      if (!response.ok) throw new PassportError(`status list ${id} returned ${response.status}`);
-      return (await response.text()).trim();
-    } finally {
-      clearTimeout(timer);
+    const response = await httpRequest(id, {
+      accept: "application/vc+jwt, text/plain, application/json",
+      ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
+      ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
+    });
+    if (response.status === 404) return null;
+    if (response.status < 200 || response.status >= 300) {
+      throw new PassportError(`status list ${id} returned ${response.status}`);
     }
+    return response.body.trim();
   }
 }
 

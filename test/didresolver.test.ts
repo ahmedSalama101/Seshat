@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import test from "node:test";
 import {
   assemblePassport,
@@ -201,24 +202,44 @@ test("after a rotation the document publishes both keys and authorises only the 
   assert.equal((await verifyDidDocument(before)).valid, true);
 });
 
+/** A real HTTP server answering one status, so the source is tested against the wire. */
+async function withServer<T>(status: number, body: string, run: (base: string) => Promise<T>): Promise<T> {
+  const server = createServer((_request, response) => {
+    response.writeHead(status, { "content-type": "application/did+json" });
+    response.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  try {
+    return await run(`http://127.0.0.1:${port}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
 test("the http source maps 404 to a miss, 500 to an error, and reads a document", async () => {
   const { identity, document } = await agent();
   assert.equal(didDocumentUrl("https://example.test/", identity.did), `https://example.test/did/pangea/${methodSpecificId(identity.did)}`);
 
-  const ok = new HttpDidSource("https://example.test", {
-    fetchImpl: (async () => new Response(JSON.stringify(document), { status: 200 })) as typeof fetch,
-  });
-  assert.deepEqual((await ok.get(identity.did)) as DidDocument, document);
+  const ok = await withServer(200, JSON.stringify(document), async (base) =>
+    ((await new HttpDidSource(base).get(identity.did)) as DidDocument),
+  );
+  assert.deepEqual(ok, document);
 
-  const missing = new HttpDidSource("https://example.test", {
-    fetchImpl: (async () => new Response("", { status: 404 })) as typeof fetch,
-  });
-  assert.equal(await missing.get(identity.did), null);
+  assert.equal(await withServer(404, "", async (base) => new HttpDidSource(base).get(identity.did)), null);
 
-  const broken = new HttpDidSource("https://example.test", {
-    fetchImpl: (async () => new Response("", { status: 503 })) as typeof fetch,
-  });
-  await assert.rejects(() => broken.get(identity.did), /503/);
+  await assert.rejects(
+    () => withServer(503, "", async (base) => new HttpDidSource(base).get(identity.did)),
+    /503/,
+  );
+
+  // A body that is not JSON is an error, never a miss: a source that answers nonsense is broken,
+  // not empty.
+  await assert.rejects(
+    () => withServer(200, "not json", async (base) => new HttpDidSource(base).get(identity.did)),
+    /not JSON/,
+  );
 });
 
 test("a resolver with no sources is a programming error, not a silent notFound", () => {

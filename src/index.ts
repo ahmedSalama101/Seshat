@@ -14,6 +14,7 @@
 
 export * from "./types.js";
 export { canonicalize, hashOf, sha256Hex, sha3_256Hex } from "./canonical.js";
+export { httpJson, httpRequest, HttpError, type HttpRequestOptions, type HttpResponse, type HttpTransport } from "./http.js";
 export {
   base58btcDecode,
   base58btcEncode,
@@ -169,7 +170,9 @@ export {
   shortHash,
   startRegistryServer,
   verifyOnline,
+  DEFAULT_RATE_LIMIT,
   type OnlineFederationOptions,
+  type RateLimitOptions,
   type OnlineVerdict,
   type RegistryBackend,
   type RegistryKind,
@@ -179,6 +182,31 @@ export {
   type RunningRegistry,
 } from "./registry.js";
 export { SqliteRegistryStore } from "./registry-db.js";
+export { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
+export {
+  auditPath,
+  checkEquivocationEvidence,
+  EQUIVOCATION_PROOF_TYPE,
+  leafHash,
+  merkleRoot,
+  monitorRegistries,
+  signTreeHead,
+  TREE_HEAD_TYPE,
+  verifyEquivocationProof,
+  verifyInclusion,
+  verifyTreeHead,
+  type EquivocationProof,
+  type EquivocationVerdict,
+  type LogClaim,
+  type LogEntry,
+  type LogEntryType,
+  type LogRegistry,
+  type MonitoredRegistry,
+  type MonitorOptions,
+  type MonitorResult,
+  type TreeHeadPayload,
+  type TreeHeadVerdict,
+} from "./log.js";
 export {
   declaredStatusEntry,
   DEFAULT_MAX_CHAIN_DEPTH,
@@ -194,14 +222,12 @@ export {
   TRUST_LIST_SUBJECT_TYPE,
   TRUST_LIST_TYPE,
   verifyFederatedPassport,
-  verifyRegistryCard,
   verifyTrustListCredential,
   type FederatedVerifyOptions,
   type FederatedVerifyResult,
   type FederationFetchOptions,
   type IssueTrustListOptions,
   type LocatedRegistry,
-  type RegistryCard,
   type RegistryEndpoint,
   type RegistryHealth,
   type TrustListPayload,
