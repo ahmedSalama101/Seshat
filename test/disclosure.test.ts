@@ -17,7 +17,11 @@ import {
   decodeTierCredential,
   describeTierVerdict,
   generateAgentIdentity,
+  createWorkAgreement,
+  decodeCompletionAttestation,
+  issueCompletionAttestation,
   issueTierCredential,
+  signWorkAgreement,
   SAMPLE_SCRIBE,
   sampleC1,
   tierCredentialLeaksClient,
@@ -25,6 +29,7 @@ import {
   verifyTierCredential,
   type AgentIdentity,
   type PassportEnvelope,
+  type WorkAgreement,
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
@@ -44,6 +49,33 @@ async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
       },
     ],
   });
+}
+
+/**
+ * A real completion: an agreement both sides signed, and the client's attestation of it. A tier
+ * credential that rests on nothing is refused, so the tests that require a tier need one of these.
+ */
+async function completion(client: AgentIdentity, worker: AgentIdentity): Promise<{ attestation: string; id: string }> {
+  let agreement: WorkAgreement = createWorkAgreement({
+    client_did: client.did,
+    worker_did: worker.did,
+    task: { task_id: "task-2026-0042", title: "Review a lease", description: "Flag the repair clauses." },
+    acceptance_criteria: ["Every clause is quoted with its page number"],
+    price: { amount: "1200.00", currency: "EUR" },
+    deadline: new Date(NOW.getTime() + 7 * DAY).toISOString(),
+    created_at: NOW.toISOString(),
+  });
+  agreement = await signWorkAgreement({ agreement, did: worker.did, key: worker.keys.assertion });
+  agreement = await signWorkAgreement({ agreement, did: client.did, key: client.keys.assertion });
+  const attestation = await issueCompletionAttestation({
+    agreement,
+    clientDid: client.did,
+    clientKey: client.keys.verification,
+    now: NOW,
+  });
+  // The id a tier credential names is the attestation's own jti, which is what a verifier holding
+  // the attestation can compare against.
+  return { attestation, id: decodeCompletionAttestation(attestation).jti as string };
 }
 
 async function world() {
@@ -66,13 +98,14 @@ async function world() {
 
 test("a gold tier verifies, and the client is not in the credential", async () => {
   const w = await world();
+  const done = await completion(w.client, w.worker);
   const issued = await issueTierCredential({
     authorityDid: w.authority.did,
     authorityKey: w.authority.keys.verification,
     workerDid: w.worker.did,
     clientDid: w.client.did,
     tier: "gold",
-    attestationId: "urn:uuid:attestation-1",
+    attestationId: done.id,
     now: NOW,
   });
 
@@ -84,7 +117,8 @@ test("a gold tier verifies, and the client is not in the credential", async () =
     trustedCards: { [w.authority.did]: w.cards[w.authority.did] as string },
     expectedSubject: w.worker.did,
     requiredTier: "gold",
-    expectedAttestationId: "urn:uuid:attestation-1",
+    attestation: done.attestation,
+    expectedAttestationId: done.id,
     now: NOW,
   });
   assert.equal(verdict.valid, true, verdict.errors.join("; "));
@@ -341,6 +375,8 @@ test("a self-made authority mints a platinum tier, and a verifier that cannot na
     ctx: { cards: cardsFromPassports(authorityPassport, workerPassport) },
     trustedCards: { [fakeAuthority.did]: cardsFromPassports(authorityPassport)[fakeAuthority.did] as string },
     requiredTier: "platinum",
+    // This test is about who the authority is; the completion requirement has its own tests.
+    requireAttestation: false,
     now: NOW,
   });
   assert.equal(trusted.valid, true, trusted.errors.join("; "));

@@ -592,8 +592,8 @@ verifier sees the tier, the worker, the authority and the commitment; it learns 
 which client.
 
 `verifyTierCredential` checks the authority's signature against its own C1 card, the subject
-binding, the tier against the verifier's requirement, the commitment's shape, the optional
-attestation binding, and the validity window. It has no parameter for a client DID, because it
+binding, the tier against the verifier's requirement, the completion the tier rests on, the
+commitment's shape, the optional attestation binding, and the validity window. It has no parameter for a client DID, because it
 has no use for one.
 
 **Who the authority is comes from the card's source, not from the card** (the same rule as
@@ -609,6 +609,15 @@ of any size. So the verdict carries `authorityLevel`:
 `--trusted-authority` is the verifier's own copy of that card. Without the second, a verifier
 with two DIDs a moment old can mint itself a `platinum` and be believed, because a card for a
 DID the presenter owns verifies perfectly.
+
+**A tier rests on a completion, or it rests on nothing.** A verifier that requires a tier also
+requires, by default, that the credential names an `attestation_id`, that the attestation is
+supplied, that it verifies, that its `jti` is the id the credential names, and that its `sub` is
+the same worker. The check is `attestation-required`. That is what gives the tier a cost: one
+credential per completion means a hundred `platinum` workers cost a hundred agreements, so one
+client's vouching cannot be replayed across a farm. A verifier that deliberately does not want
+the completion sets `requireAttestation: false` and the verdict records `attestation-required:
+skipped`, so the omission is visible in the report rather than assumed away.
 
 ### 13.2 Why not BBS+ or an SD-JWT
 
@@ -639,6 +648,10 @@ costs, which the next section states.
   activity. Nothing here is a mix network.
 * **The client has to cooperate.** It must ask the authority, or the authority must observe
   the completion. Nothing in the protocol forces a client to allow its tier to be used.
+* **The completion behind a tier is checked, not weighed.** The verifier learns that an
+  attestation exists, verifies and is about the same worker. It does not learn whether the work
+  was any good, and the authority can still point a tier at a trivial completion. The cost of a
+  tier is the cost of *an* agreement, not of a good one.
 * **Revocation of a tier credential is a status list away, and nothing more.** Reuse §9.1; a
   tier credential that is not revoked stays good until it expires.
 * **It is one field, not arbitrary disclosure.** A verifier that wants to see the task, the
