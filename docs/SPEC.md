@@ -363,6 +363,31 @@ records what was presented and verifies that it verifies, nothing more (§14.2).
 that needs more has to decide who to trust: its own list of issuer DIDs, or a registry on its
 own federation chain, whose trust list is that operator's policy and no one else's (§16.1).
 
+**A card is not a credential unless somebody the verifier trusts handed it over.** Section 7.1 is
+the rule; this is why it exists. A `did:pangea` identifier is a hash of entropy, so a card can
+prove only that its own key produced it, and anyone can produce one for anyone's DID. Offline,
+with only the passport, a third-party layer is therefore worth `peer-attested`. The registry path
+is what changes that: a card out of a registry's record came from a source the verifier chose.
+The residual, stated rather than hidden: a verifier that is handed a card map by its caller is
+trusting the caller, and no signature check inside the library can tell a forged card from a real
+one.
+
+**A registration is authorised, not merely self-consistent.** `POST /register` requires a proof of
+possession: a JWS by the DID's verification key over the passport it registers, with a short
+expiry. A first registration is authorised by the key in the C1 it presents — all a `did:pangea`
+can prove about itself — and replacing a record needs a key in the card that record already holds,
+so only the holder can rotate its own registration. Without that, a record could be taken over by
+anyone with a passport of their own, and every passport that DID ever issued would break with it.
+
+**Revocation is only as good as the party that publishes the list.** A status entry must name a
+list its issuer or its home registry publishes; a list the subject signed about itself is refused,
+because a subject can always clear its own bit. A verifier that is handed a list from somewhere
+else is being told what that somewhere else wants it to believe.
+
+**A verifier does not fetch what a passport tells it to.** A status list is read only from an
+origin the trust walk actually reached. Otherwise a submitted credential is a request-forgery
+primitive aimed at whatever the verifier can reach, cloud metadata included.
+
 **Equivocation is provable, not prevented.** A DID's holder can sign two passports naming two
 homes, and a registry can answer two callers differently. A monitor that compares registries'
 signed logs produces a proof, and a verifier handed that proof refuses (§16.4). Without a

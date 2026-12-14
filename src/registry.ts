@@ -27,7 +27,17 @@ import { createServer, type IncomingMessage, type Server as HttpServer, type Ser
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { createHash, randomBytes } from "node:crypto";
 import * as net from "node:net";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   didDocumentFromC1,
@@ -344,6 +354,10 @@ export class RegistryStore implements RegistryBackend {
   }
 
   reserve(did: string): number {
+    return this.withLock(() => this.reserveLocked(did));
+  }
+
+  private reserveLocked(did: string): number {
     const record = this.state.records[did];
     if (record) return record.status_list_index;
     const held = this.state.reservations[did];
@@ -361,9 +375,47 @@ export class RegistryStore implements RegistryBackend {
     return this.state.reservations[did] ?? null;
   }
 
+  /**
+   * Run a read-modify-write under a lock file, so two registry processes sharing a directory
+   * cannot lose each other's records. An atomic rename makes one write safe; it does not make
+   * read-then-write safe (SECURITY-REVIEW 8).
+   */
+  private withLock<T>(body: () => T): T {
+    const lock = join(this.dir, "registry.lock");
+    const deadline = Date.now() + 5000;
+    let handle: number | null = null;
+    while (handle === null) {
+      try {
+        handle = openSync(lock, "wx");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (Date.now() > deadline) {
+          throw new PassportError(
+            `${lock} has been held for 5s: another process is writing to this registry directory`,
+          );
+        }
+      }
+    }
+    try {
+      // Re-read under the lock: the file may have moved on since this process loaded it.
+      this.reload();
+      return body();
+    } finally {
+      closeSync(handle);
+      rmSync(lock, { force: true });
+    }
+  }
+
   private touch(): void {
     this.state.updated_at = new Date().toISOString();
     this.persist();
+  }
+
+  /** Re-read the file from disk, so a write under the lock builds on the current state. */
+  private reload(): void {
+    const path = join(this.dir, REGISTRY_FILE);
+    if (!existsSync(path)) return;
+    this.state = JSON.parse(readFileSync(path, "utf8")) as RegistryState;
   }
 
   private persist(): void {
@@ -812,6 +864,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   // One number for "how many DIDs can this registry hold": the list is published at the same
   // size reservations are bounded by, so an assigned index always has a bit.
   const capacity = options.maxRegistrations ?? statusListCapacity;
+
   const limiter = options.rateLimit === false ? null : new RateLimiter(options.rateLimit ?? DEFAULT_RATE_LIMIT);
   const identity = store.identity;
   const clock = options.now ?? (() => new Date());
@@ -1705,7 +1758,7 @@ export async function verifyOnline(
       statusListOrigins,
       anchors: federation.anchors,
       ...(federation.maxChainDepth !== undefined ? { maxChainDepth: federation.maxChainDepth } : {}),
-      ...(federation.seenSerials ? { seenSerials: federation.seenSerials } : {}),
+      seenSerials: federation.seenSerials ?? seenSerials,
       ...(federation.ca !== undefined ? { ca: federation.ca } : {}),
       ...(federation.requireHttps ? { requireHttps: true } : {}),
       ...(policy.equivocationProofs ? { equivocationProofs: policy.equivocationProofs } : {}),
@@ -2024,6 +2077,13 @@ export async function didDocumentForRegistration(
  * it, so an index can never be assigned that the list cannot carry (SECURITY-REVIEW 6).
  */
 const statusListCapacity = DEFAULT_STATUS_LIST_SIZE;
+
+/**
+ * Trust-list serials this process has accepted as a verifier, so the registry's own answers notice
+ * a registry rolling its trust list back - the check the CLI already does with `--seen-serials`
+ * (SECURITY-REVIEW 8). Per process, and a restart forgets: stated in SPEC 14.4 rather than implied.
+ */
+const seenSerials = new Map<string, number>();
 
 /** A short fingerprint, used in logs and tests. */
 export function shortHash(value: string): string {
