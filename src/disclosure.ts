@@ -212,12 +212,24 @@ export interface TierVerdict {
   expiresAt: string | null;
   checks: CheckResult[];
   errors: string[];
+  /**
+   * Who the verifier can say the authority is. `role-attested` means the verifier held the
+   * authority's card from a source it chose; `peer-attested` means the card came with the
+   * credential, so it proves the key and nothing about the party (SPEC 7.1, 13.3).
+   */
+  authorityLevel: "peer-attested" | "role-attested";
 }
 
 export interface VerifyTierCredentialOptions {
   credential: string;
-  /** DID -> C1 credential, so the authority's key resolves offline. */
+  /** DID -> C1 credential, so the authority's key resolves offline. Presenter-supplied: it proves the key, not the party. */
   ctx: { cards: Record<string, string> };
+  /**
+   * DID -> C1 credential from a source the verifier chose (its own configuration, a registry
+   * record). Only a card from here can make the authority `role-attested`, and only then does a
+   * `requiredTier` mean anything: a self-made authority's card is as valid as a real one.
+   */
+  trustedCards?: Record<string, string>;
   /** The worker this credential must be about. */
   expectedSubject?: string;
   /** The tier the verifier requires. A higher tier satisfies it; a lower one does not. */
@@ -246,6 +258,7 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
     expiresAt: null,
     checks: [],
     errors: [],
+    authorityLevel: "peer-attested",
   };
   const pass = (id: string, detail: string) => verdict.checks.push({ id, status: "pass", detail });
   const fail = (id: string, detail: string) => {
@@ -316,6 +329,26 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
     pass("subject-binding", `about ${payload.sub}`);
   }
 
+  // The card proves the key. Where the card came from is what says who the authority is, and it is
+  // the same rule the layer report uses (SPEC 7.1): a card that travelled with the credential is
+  // the presenter's word.
+  const trustedCard = options.trustedCards?.[payload.iss as string];
+  if (trustedCard !== undefined && trustedCard === card) {
+    verdict.authorityLevel = "role-attested";
+    pass("authority-card-source", `the verifier holds ${payload.iss}'s card from a source it chose`);
+  } else if (trustedCard !== undefined) {
+    fail(
+      "authority-card-source",
+      `the verifier's own card for ${payload.iss} is not the one presented, so the presented key is the presenter's claim`,
+    );
+  } else {
+    verdict.checks.push({
+      id: "authority-card-source",
+      status: "skipped",
+      detail: `the card for ${payload.iss} came with the credential, so this verifier cannot say who the authority is: a card for a DID the presenter owns verifies perfectly`,
+    });
+  }
+
   let tier: Tier | null = null;
   try {
     tierRank(payload.oap?.tier ?? "");
@@ -326,7 +359,12 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
     fail("tier", error instanceof Error ? error.message : "unknown tier");
   }
 
-  if (options.requiredTier !== undefined && tier !== null) {
+  if (options.requiredTier !== undefined && tier !== null && verdict.authorityLevel !== "role-attested") {
+    fail(
+      "tier-requirement",
+      `${tier} is claimed but the authority is only peer-attested, so the claim rests on a card the presenter supplied: supply the authority's card from a source you chose to check it`,
+    );
+  } else if (options.requiredTier !== undefined && tier !== null) {
     if (tierRank(tier) >= tierRank(options.requiredTier)) {
       pass("tier-requirement", `${tier} satisfies the required ${options.requiredTier}`);
     } else {
@@ -376,7 +414,11 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
  */
 export function describeTierVerdict(verdict: TierVerdict): string {
   if (!verdict.valid) return `tier credential INVALID: ${verdict.errors.join("; ")}`;
-  return `${verdict.tier} client (unnamed, commitment ${verdict.commitment?.slice(0, 12)}…), vouched by ${verdict.authority}`;
+  const party =
+    verdict.authorityLevel === "role-attested"
+      ? `vouched by ${verdict.authority} (a party this verifier identified)`
+      : `vouched by ${verdict.authority}, which this verifier cannot identify: its card came with the credential`;
+  return `${verdict.tier} client (unnamed, commitment ${verdict.commitment?.slice(0, 12)}…), ${party}`;
 }
 
 /** The payload a verifier would see if it were careless enough to print the credential. */

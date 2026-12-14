@@ -148,6 +148,10 @@ const USAGE = `oap — Open Agent Passport v0.3
                  --out <credential> [--attestation <id>] [--nonce-out <f>]
                                                    vouch for a client's tier without naming it
   oap tier verify --credential <f> --authority <passport> [--worker <passport>]
+                 [--trusted-authority <passport>] [--tier <tier>]
+      Without --trusted-authority the authority's card came with the credential, so the verifier
+      can say the key is the authority's and not who the authority is: the authority is reported
+      peer-attested and a required tier fails.
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
               [--rate-limit <requests-per-minute> | --no-rate-limit]
@@ -1327,13 +1331,21 @@ async function cmdTierVerify(args: Args): Promise<number> {
   const credentialPath = requireFlag(args, "credential");
   const authorityPath = requireFlag(args, "authority");
   const workerPath = flagString(args, "worker");
-  const passports = [authorityPath, ...(workerPath ? [workerPath] : [])].map((path) => readPassport(path));
+  // The authority's card comes from wherever the presenter put it. `--trusted-authority` is the
+  // verifier's own copy, from a source it chose: only that makes the authority a party the
+  // verifier can name, and only then does --tier mean anything (SPEC 13.3).
+  const trustedPath = flagString(args, "trusted-authority");
+  const passports = [authorityPath, ...(workerPath ? [workerPath] : []), ...(trustedPath ? [trustedPath] : [])].map((path) =>
+    readPassport(path),
+  );
   const requiredTier = flagString(args, "tier");
   const workerDid = workerPath ? (decodeLayerCredential(passports[1]?.credentials.C1_core_identity as string).layer as { did: string }).did : undefined;
 
+  const trustedCards = trustedPath ? cardsFromPassports(passports[passports.length - 1] as PassportEnvelope) : undefined;
   const verdict = await verifyTierCredential({
     credential: readText(credentialPath),
     ctx: { cards: cardsFromPassports(...passports) },
+    ...(trustedCards ? { trustedCards } : {}),
     ...(workerDid ? { expectedSubject: workerDid } : {}),
     ...(requiredTier ? { requiredTier: requiredTier as Tier } : {}),
   });
@@ -1341,7 +1353,7 @@ async function cmdTierVerify(args: Args): Promise<number> {
   process.stdout.write(`VERDICT   ${verdict.valid ? "VALID tier credential" : "INVALID"}\n`);
   process.stdout.write(`tier      ${verdict.tier ?? "?"}\n`);
   process.stdout.write(`worker    ${verdict.subject ?? "?"}\n`);
-  process.stdout.write(`authority ${verdict.authority ?? "?"}\n`);
+  process.stdout.write(`authority ${verdict.authority ?? "?"} (${verdict.authorityLevel})\n`);
   process.stdout.write(`client    not disclosed (commitment ${verdict.commitment?.slice(0, 16) ?? "?"}…)\n`);
   process.stdout.write(`summary   ${describeTierVerdict(verdict)}\n\n`);
   for (const check of verdict.checks) {

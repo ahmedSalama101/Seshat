@@ -79,6 +79,9 @@ test("a gold tier verifies, and the client is not in the credential", async () =
   const verdict = await verifyTierCredential({
     credential: issued.credential,
     ctx: { cards: w.cards },
+    // The verifier's own copy of the authority's card: without it the authority is a DID nobody
+    // can name, and a required tier would be a claim resting on the presenter's own card.
+    trustedCards: { [w.authority.did]: w.cards[w.authority.did] as string },
     expectedSubject: w.worker.did,
     requiredTier: "gold",
     expectedAttestationId: "urn:uuid:attestation-1",
@@ -86,6 +89,7 @@ test("a gold tier verifies, and the client is not in the credential", async () =
   });
   assert.equal(verdict.valid, true, verdict.errors.join("; "));
   assert.equal(verdict.tier, "gold");
+  assert.equal(verdict.authorityLevel, "role-attested");
   assert.equal(verdict.authority, w.authority.did);
   assert.equal(verdict.subject, w.worker.did);
 
@@ -108,6 +112,7 @@ test("a lower tier does not satisfy a higher requirement", async () => {
   const verdict = await verifyTierCredential({
     credential: issued.credential,
     ctx: { cards: w.cards },
+    trustedCards: { [w.authority.did]: w.cards[w.authority.did] as string },
     requiredTier: "gold",
     now: NOW,
   });
@@ -296,4 +301,72 @@ test("a tampered tier credential fails its signature", async () => {
   const verdict = await verifyTierCredential({ credential: upgraded, ctx: { cards: w.cards }, now: NOW });
   assert.equal(verdict.valid, false);
   assert.ok(verdict.errors.some((error) => /signature/.test(error)));
+});
+
+// ---------------------------------------------------------------------------
+// Economic 3: the authority's card proves the key, not the party
+// ---------------------------------------------------------------------------
+
+test("a self-made authority mints a platinum tier, and a verifier that cannot name the authority refuses it", async () => {
+  // Two DIDs a moment old: the worker, and a "tier authority" that is nobody.
+  const worker = generateAgentIdentity();
+  const fakeAuthority = generateAgentIdentity();
+  const workerPassport = await passportFor(worker);
+  const authorityPassport = await passportFor(fakeAuthority);
+  const issued = await issueTierCredential({
+    authorityDid: fakeAuthority.did,
+    authorityKey: fakeAuthority.keys.verification,
+    workerDid: worker.did,
+    clientDid: generateAgentIdentity().did,
+    tier: "platinum",
+    now: NOW,
+  });
+
+  // Everything the presenter can supply: the authority's own passport, which verifies perfectly.
+  const presented = await verifyTierCredential({
+    credential: issued.credential,
+    ctx: { cards: cardsFromPassports(authorityPassport, workerPassport) },
+    requiredTier: "platinum",
+    now: NOW,
+  });
+  assert.equal(presented.valid, false, "a required tier cannot rest on a card the presenter supplied");
+  assert.equal(presented.authorityLevel, "peer-attested");
+  assert.equal(presented.checks.find((check) => check.id === "authority-card-source")?.status, "skipped");
+  assert.ok(presented.errors.some((error) => /peer-attested/.test(error)));
+
+  // The same credential, with the authority's card from a source the verifier chose, is accepted:
+  // the rule is about the card's source, not about the credential.
+  const trusted = await verifyTierCredential({
+    credential: issued.credential,
+    ctx: { cards: cardsFromPassports(authorityPassport, workerPassport) },
+    trustedCards: { [fakeAuthority.did]: cardsFromPassports(authorityPassport)[fakeAuthority.did] as string },
+    requiredTier: "platinum",
+    now: NOW,
+  });
+  assert.equal(trusted.valid, true, trusted.errors.join("; "));
+  assert.equal(trusted.authorityLevel, "role-attested");
+  assert.match(describeTierVerdict(trusted), /a party this verifier identified/);
+});
+
+test("a card under the authority's DID that is not the one the verifier holds does not become trusted", async () => {
+  const w = await world();
+  const issued = await issueTierCredential({
+    authorityDid: w.authority.did,
+    authorityKey: w.authority.keys.verification,
+    workerDid: w.worker.did,
+    clientDid: w.client.did,
+    tier: "gold",
+    now: NOW,
+  });
+  // A second card for the same DID, made by whoever holds that DID: the verifier's own copy wins.
+  const otherAuthorityPassport = await passportFor(w.authority);
+  const verdict = await verifyTierCredential({
+    credential: issued.credential,
+    ctx: { cards: cardsFromPassports(otherAuthorityPassport) },
+    trustedCards: { [w.authority.did]: w.cards[w.authority.did] as string },
+    requiredTier: "gold",
+    now: NOW,
+  });
+  assert.equal(verdict.valid, false);
+  assert.equal(verdict.checks.find((check) => check.id === "authority-card-source")?.status, "fail");
 });
