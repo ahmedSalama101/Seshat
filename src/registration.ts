@@ -29,7 +29,7 @@ import { findKey } from "./identity.js";
 import { credentialsHash, decodeLayerCredential, PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
 import { verifyRegistryCard } from "./registry-card.js";
-import type { AgentIdentity, PassportEnvelope } from "./types.js";
+import type { AgentIdentity, C1CoreIdentity, KeyRecord, PassportEnvelope } from "./types.js";
 
 export const REGISTRATION_POSSESSION_TYPE = "oap-registration-possession";
 
@@ -118,6 +118,15 @@ export interface VerifyPossessionOptions {
    * registration presents when there is no record yet.
    */
   authorizingCard: string;
+  /**
+   * The C1 this registration presents, when it presents one.
+   *
+   * It is what makes a rotation reportable: the proof cannot be signed by the key in the record
+   * being replaced, because the point of a rotation is that the old key is gone. With this, a
+   * proof signed by a key that provably succeeds the record's key is accepted
+   * (SECURITY-REVIEW-CRYPTO-STATE 2).
+   */
+  presentedCard?: string | null;
   /** What this request actually registers. The statement has to name the same document and role. */
   didDocument?: unknown;
   kind?: "agent" | "issuer";
@@ -226,22 +235,93 @@ export async function verifyRegistrationPossession(
     );
     return verdict;
   }
-  const record = findKey(card.card.payload, fragment);
-  if (!record) {
-    errors.push(
-      `key ${fragment} is not in the archive of the card this DID is registered under, so it cannot authorise a change to that record`,
-    );
-    return verdict;
-  }
-  try {
-    await compactVerify(options.possession, publicJwkFromMultibase(record.public_key_multibase));
-  } catch {
-    errors.push("the proof of possession does not verify against the key it names");
-    return verdict;
+  const current = card.card.payload;
+  const record = findKey(current, fragment);
+  if (record) {
+    try {
+      await compactVerify(options.possession, publicJwkFromMultibase(record.public_key_multibase));
+    } catch {
+      errors.push("the proof of possession does not verify against the key it names");
+      return verdict;
+    }
+  } else {
+    // Not a key of the record being replaced. Before refusing, ask whether it is that record's
+    // successor: a rotation is reported by the key that replaced the old one, and refusing every
+    // key that is not in the old card made a rotation impossible to report at all.
+    const successor = await successorKey(options.presentedCard ?? null, current, fragment, errors);
+    if (successor === null) return verdict;
+    try {
+      await compactVerify(options.possession, publicJwkFromMultibase(successor.public_key_multibase));
+    } catch {
+      errors.push("the proof of possession does not verify against the key it names");
+      return verdict;
+    }
   }
 
   verdict.valid = errors.length === 0;
   return verdict;
+}
+
+/**
+ * Is `fragment` the successor of a key in `current`'s archive?
+ *
+ * The proof has to be checkable without trusting the presenter's word, so the claim is proved
+ * from the presented card itself: it must be the same DID's C1, it must carry the record's key for
+ * the same role with an `active_until`, and the key doing the signing must be the current key of
+ * that role at a higher generation. A card that simply lists a different key proves nothing.
+ */
+async function successorKey(
+  presentedCard: string | null,
+  current: C1CoreIdentity,
+  fragment: string,
+  errors: string[],
+): Promise<KeyRecord | null> {
+  if (presentedCard === null) {
+    errors.push(
+      `key ${fragment} is not in the archive of the card this DID is registered under, so it cannot authorise a change to that record`,
+    );
+    return null;
+  }
+  const presented = await verifyRegistryCard(presentedCard, current.did);
+  if (!presented.valid || presented.card === null) {
+    errors.push(`the C1 presented with this registration does not verify: ${presented.errors.join("; ")}`);
+    return null;
+  }
+  const next = presented.card.payload;
+  if (next.did !== current.did) {
+    errors.push(`the presented C1 is for ${next.did}, not ${current.did}`);
+    return null;
+  }
+  const candidate = findKey(next, fragment);
+  if (candidate === null || candidate.active_until !== null) {
+    errors.push(
+      `key ${fragment} is not a current key of this DID: it is neither in the record's card nor a current key of the card presented with this registration`,
+    );
+    return null;
+  }
+  const retired = next.key_archive.find(
+    (entry) => entry.role === candidate.role && entry.active_until !== null && entry.key_id === retiredOf(current, candidate.role),
+  );
+  if (!retired) {
+    errors.push(
+      `key ${fragment} does not succeed a key of the record being replaced: the presented card does not retire this DID's ${candidate.role} key from that record`,
+    );
+    return null;
+  }
+  const generation = (keyId: string): number => Number(keyId.split("-")[1] ?? 0);
+  if (generation(candidate.key_id) <= generation(retired.key_id)) {
+    errors.push(
+      `key ${fragment} is not newer than the ${retired.key_id} it would replace: a successor has a higher generation`,
+    );
+    return null;
+  }
+  return candidate;
+}
+
+/** The key id the record's card holds for a role, which is the one the successor has to retire. */
+function retiredOf(current: C1CoreIdentity, role: KeyRecord["role"]): string | null {
+  const entry = current.key_archive.find((candidate) => candidate.role === role);
+  return entry ? entry.key_id : null;
 }
 
 async function decodePossession(

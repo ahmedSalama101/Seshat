@@ -1304,6 +1304,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             did: subject,
             passport: body.passport,
             authorizingCard: previous?.c1_credential ?? c1,
+            presentedCard: c1,
             didDocument: body.did_document,
             kind,
             issuerRole: body.issuer_role ?? null,
