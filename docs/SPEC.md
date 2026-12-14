@@ -1070,12 +1070,19 @@ and the registry publishes a signed tree head over the entries:
 
 | Surface | What it is |
 | --- | --- |
-| `GET /log` | the entries, each with its leaf hash, and the head that covers them |
+| `GET /log?from=<i>&count=<n>` | a page of the entries, each with its leaf hash, and the head that covers them. Default page 200, maximum 1000; `more` says whether another page follows |
 | `GET /log/head` | `tree_size`, `root`, and a JWS by the registry's own key over `{iss, tree_size, root, iat}` |
 | `GET /log/entry/<i>` | one entry, with the audit path that puts it in the tree the head covers |
 
 The tree is RFC 9162's (§2.1.1): a leaf is `SHA3-256(0x00 ‖ canonical(entry))`, an interior node
-is `SHA3-256(0x01 ‖ left ‖ right)`. The domain separation is load-bearing — a leaf can never be
+is `SHA3-256(0x01 ‖ left ‖ right)`.
+
+**Answering costs the new entries, not the whole log.** Leaf hashes are cached against the log
+length, so an append extends the list instead of rebuilding it, and `/log` is paged: before this, a
+DID that re-registered itself 100 000 times made a 20-byte `/log/head` request occupy the event
+loop for about a second, and `/log` answered 60 MiB. A monitor walks the pages and refuses a log
+past its own `maxLogEntries` (default 50 000) by name, because reading a log means holding it in
+memory. The domain separation is load-bearing — a leaf can never be
 read as a node — so a log cannot be made to prove an entry that was never written into it. The
 head carries no expiry, deliberately: it is a statement about what happened at `iat`, and a
 signature over a past statement does not go stale.

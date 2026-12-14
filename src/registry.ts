@@ -1065,10 +1065,34 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
 
   // The signed tree head over the registration log. Re-signed only when the log moves, so the
   // `iat` on a head says when that log became the log it is, not when someone asked.
+  // One page of the log, and the default page. A caller that wants all of it walks it.
+  const LOG_PAGE_MAX = 1000;
+  const LOG_PAGE_DEFAULT = 200;
   let cachedHead: { treeSize: number; root: string; head: string } | null = null;
+  /**
+   * Leaf hashes, cached against the log length. The log is append-only, so a longer log extends
+   * the list it had and the work per request is the new entries only. Without this every /log,
+   * /log/head and /log/entry request canonicalized and hashed the whole log: one DID re-registering
+   * itself 100 000 times made a 20-byte request occupy the event loop for a second
+   * (SECURITY-REVIEW-PRIVACY-DOS 3).
+   */
+  let leafCache: { treeSize: number; leafHashes: string[] } | null = null;
+  const leafHashesFor = (entries: { type: string; did: string; at: string }[]): string[] => {
+    if (leafCache && leafCache.treeSize <= entries.length) {
+      const next = leafCache.leafHashes.slice();
+      for (let index = leafCache.treeSize; index < entries.length; index += 1) {
+        next.push(leafHash(entries[index] as Parameters<typeof leafHash>[0]));
+      }
+      leafCache = { treeSize: entries.length, leafHashes: next };
+      return next;
+    }
+    const leafHashes = entries.map((entry) => leafHash(entry as Parameters<typeof leafHash>[0]));
+    leafCache = { treeSize: entries.length, leafHashes };
+    return leafHashes;
+  };
   const treeHead = async (): Promise<{ treeSize: number; root: string; head: string; leafHashes: string[] }> => {
     const entries = store.logEntries();
-    const leafHashes = entries.map((entry) => leafHash(entry));
+    const leafHashes = leafHashesFor(entries);
     const root = merkleRoot(leafHashes);
     if (cachedHead && cachedHead.treeSize === entries.length && cachedHead.root === root) {
       return { ...cachedHead, leafHashes };
@@ -1219,8 +1243,17 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // in the tree the head covers. This is what a monitor reads and what an equivocation
         // proof is made of.
         if (method === "GET" && path === "/log") {
+          // Paged, because the log is append-only and a whole-log answer is a bandwidth amplifier:
+          // 100 000 entries is a 60 MiB body for a 20-byte request, and the monitor reads it all
+          // into memory (SECURITY-REVIEW-PRIVACY-DOS 3). `?from=<i>&count=<n>` walks it.
+          const from = Math.max(0, Number(url.searchParams.get("from") ?? 0) || 0);
+          const count = Math.min(
+            LOG_PAGE_MAX,
+            Math.max(1, Number(url.searchParams.get("count") ?? LOG_PAGE_DEFAULT) || LOG_PAGE_DEFAULT),
+          );
           const entries = store.logEntries();
           const { treeSize, root, head, leafHashes } = await treeHead();
+          const page = entries.slice(from, from + count);
           return json(response, {
             status: 200,
             body: {
@@ -1228,7 +1261,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               tree_size: treeSize,
               root,
               head,
-              entries: entries.map((entry, index) => ({ index, entry, leaf: leafHashes[index] })),
+              from,
+              count: page.length,
+              more: from + page.length < treeSize,
+              entries: page.map((entry, offset) => ({ index: from + offset, entry, leaf: leafHashes[from + offset] })),
             },
           });
         }

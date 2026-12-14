@@ -582,6 +582,11 @@ export interface MonitorOptions {
   now?: Date;
   /** What the previous run saw, per registry DID. A registry that dropped or rewrote an entry is reported. */
   previous?: Map<string, { treeSize: number; root: string; leafHashes: string[] }>;
+  /**
+   * How many entries this monitor will read from one registry. Default 50 000. A log past it is
+   * refused by name, because reading it means holding it in memory.
+   */
+  maxLogEntries?: number;
 }
 
 interface FetchedLog {
@@ -606,24 +611,48 @@ async function fetchLog(registry: LogRegistry, options: MonitorOptions): Promise
   const card = JSON.parse(cardResponse.body) as { c1_credential?: unknown };
   if (typeof card.c1_credential !== "string") throw new PassportError(`${base}/card returned no C1 credential`);
 
-  const logResponse = await httpRequest(`${base}/log`, transport);
-  if (logResponse.status !== 200) throw new PassportError(`${base}/log answered ${logResponse.status}`);
-  const body = JSON.parse(logResponse.body) as {
-    tree_size?: unknown;
-    root?: unknown;
-    head?: unknown;
-    entries?: unknown;
-  };
-  if (typeof body.head !== "string" || !Array.isArray(body.entries)) {
-    throw new PassportError(`${base}/log did not answer with a head and entries`);
-  }
-  const entries = body.entries.map((item) => {
-    const record = item as { entry?: LogEntry };
-    if (!record || typeof record !== "object" || record.entry === undefined) {
-      throw new PassportError(`${base}/log returned an entry it could not describe`);
+  // `/log` is paged, so a monitor walks it instead of asking for one unbounded body. The cap is
+  // the monitor's own: a log past it is refused by name rather than swallowed into memory
+  // (SECURITY-REVIEW-PRIVACY-DOS 3).
+  const maxEntries = options.maxLogEntries ?? 50_000;
+  const pageSize = 1000;
+  const entries: LogEntry[] = [];
+  let head: string | null = null;
+  for (let from = 0; ; ) {
+    const logResponse = await httpRequest(`${base}/log?from=${from}&count=${pageSize}`, transport);
+    if (logResponse.status !== 200) throw new PassportError(`${base}/log answered ${logResponse.status}`);
+    const body = JSON.parse(logResponse.body) as {
+      tree_size?: unknown;
+      root?: unknown;
+      head?: unknown;
+      entries?: unknown;
+      more?: unknown;
+    };
+    if (typeof body.head !== "string" || !Array.isArray(body.entries)) {
+      throw new PassportError(`${base}/log did not answer with a head and entries`);
     }
-    return record.entry;
-  });
+    if (head !== null && head !== body.head) {
+      throw new PassportError(`${base}/log changed its signed head while this monitor was reading it`);
+    }
+    head = body.head;
+    for (const item of body.entries) {
+      const record = item as { entry?: LogEntry };
+      if (!record || typeof record !== "object" || record.entry === undefined) {
+        throw new PassportError(`${base}/log returned an entry it could not describe`);
+      }
+      entries.push(record.entry);
+    }
+    if (entries.length > maxEntries) {
+      throw new PassportError(
+        `${base}/log holds more than ${maxEntries} entries, which is this monitor's limit: raise maxLogEntries to read it`,
+      );
+    }
+    if (body.more !== true) break;
+    if (body.entries.length === 0) throw new PassportError(`${base}/log said there was more and returned nothing`);
+    from = entries.length;
+  }
+  if (head === null) throw new PassportError(`${base}/log did not answer with a head and entries`);
+  const body = { head, entries };
 
   const headVerdict = await verifyTreeHead({
     head: body.head,
