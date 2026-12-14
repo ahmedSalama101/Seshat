@@ -546,6 +546,10 @@ evidence — from their passports, or from the registry, which is where this bec
 * It does not move money, hold funds or settle anything. There is no payment rail here.
 * It does not make a loop impossible. It makes a loop worthless once the verifier can see it,
   and says so when it cannot (§12.4).
+* It does not count work that belongs to another DID. An attestation counts only where its `sub`
+  is the passport's own subject; one about a different DID fails its own check
+  (`about-this-passport`) and does not appear in the work record. Attaching it is refused too,
+  but the verifier does not rely on the presenter having used the attaching route.
 * It does not make an unattested worker look worse: an empty work record is reported as
   "no completion attestations on record", not as a failure.
 

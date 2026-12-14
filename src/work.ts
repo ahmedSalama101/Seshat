@@ -604,6 +604,15 @@ export interface VerifyAttestationOptions {
   ctx: WorkKeyContext;
   now?: Date;
   clockSkewSeconds?: number;
+  /**
+   * The DID whose passport this attestation is being counted for.
+   *
+   * `attachAttestation` refuses to put an attestation about someone else into a passport, but that
+   * is a route, not a rule: a presenter can assemble the envelope themselves. The verifier has to
+   * make the same comparison, or work one DID did is counted in another DID's record
+   * (SECURITY-REVIEW-ECONOMIC 1).
+   */
+  expectedSubject?: string | null;
 }
 
 /**
@@ -668,6 +677,18 @@ export async function verifyCompletionAttestation(
     return verdict;
   }
   pass("identities", `issuer ${payload.iss}, subject ${payload.sub}`);
+
+  // Whose work record is this? An attestation is about the DID in its `sub`, so it counts only
+  // where that is the passport's own subject. Without this, a work record is a list of the
+  // attestations the presenter happened to hold.
+  if (options.expectedSubject && payload.sub !== options.expectedSubject) {
+    fail(
+      "about-this-passport",
+      `the attestation is about ${payload.sub}, but this passport belongs to ${options.expectedSubject}: another DID's work is not this DID's record`,
+    );
+  } else if (options.expectedSubject) {
+    pass("about-this-passport", `about this passport's subject, ${payload.sub}`);
+  }
 
   // The one rule that makes self-attestation impossible at the protocol level.
   if (payload.iss === payload.sub) {
