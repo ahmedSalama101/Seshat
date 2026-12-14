@@ -871,7 +871,7 @@ test("a passport with no home registry cannot pick its own revocation authority"
  * source that serves a stale copy: a file source, a mirror, or a cache in front of the
  * registry.
  */
-test("poc: an old DID document replays a deactivation away", async () => {
+test("a resolver refuses a DID document older than the one it already accepted", async () => {
   const subject = generateAgentIdentity();
   const c1 = sampleC1(subject, SAMPLE_SCRIBE, NOW);
   const { didDocumentFromC1 } = await import("../src/index.js");
@@ -889,12 +889,19 @@ test("poc: an old DID document replays a deactivation away", async () => {
   );
   assert.equal(current.didDocumentMetadata.deactivated, true, "the current document says deactivated");
 
-  const replayed = await new PangeaResolver({ sources: [new MemoryDidSource({ [subject.did]: before })] }).resolve(
-    subject.did,
-  );
-  assert.equal(replayed.didResolutionMetadata.error, undefined, "the older document is accepted");
-  assert.equal(replayed.didDocumentMetadata.deactivated, undefined, "and reports nothing about the deactivation");
-  assert.equal((await verifyDidDocument(before)).valid, true, "because it verifies on its own terms");
+  // A source that serves the older copy after the newer one has been seen is refused. The document
+  // itself still verifies on its own terms - its proof covers the document in front of it - so the
+  // resolver is where "older" has to be caught, by remembering the newest it accepted.
+  const source = new MemoryDidSource({ [subject.did]: after });
+  const resolver = new PangeaResolver({ sources: [source] });
+  const first = await resolver.resolve(subject.did);
+  assert.equal(first.didDocumentMetadata.deactivated, true);
+  source.set(subject.did, before);
+  const replayed = await resolver.resolve(subject.did);
+  assert.equal(replayed.didResolutionMetadata.error, "invalidDocument");
+  assert.match(String(replayed.didResolutionMetadata.errorMessage), /older than the .* this resolver already accepted/);
+  assert.equal(replayed.didDocumentMetadata.deactivated, undefined);
+  assert.equal((await verifyDidDocument(before)).valid, true, "the old document is internally consistent, and still refused");
 });
 
 // ---------------------------------------------------------------------------
