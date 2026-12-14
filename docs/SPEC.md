@@ -683,7 +683,8 @@ costs, which the next section states.
 | `POST /verify` | verify a passport online (§14.3), optionally with equivocation evidence (§16.4) |
 | `POST /revoke` | revoke a DID; requires the admin token from the store directory |
 | `POST /deactivate` | take a DID out of circulation for good; requires the admin token (§14.6) |
-| `POST /status/reserve` | assign this DID its bit in the status list, before there is a passport to register |
+| `POST /status/reserve` | assign this DID its bit in the status list, before there is a passport to register. The reservation lives 15 minutes by default (`reservationTtlSeconds`) |
+| `POST /status/release` | clear a reservation that never became a record; requires the admin token |
 | `POST /vouch` | record a signed issuer vouch from a registered DID (§14.5) |
 | `POST /vouch/anchor` | the registry vouches for an issuer itself; requires the admin token |
 | `GET /vouches/<did>` | every vouch for a subject, with each voucher's strikes and whether it counts |
@@ -762,6 +763,13 @@ binding, and is reported as `subject_bound: false` rather than assumed to match.
   authorisation is the admin token rather than a caller. The admin token is a bearer token in a
   file with mode 0600; it is not a user system, and there is one of them. The per-client rate
   limit (§14.7) is a guard against a runaway script, not a defence against a distributed one.
+* **A reservation is not free, and the store still rewrites.** A reservation expires after
+  fifteen minutes by default, so filling the list is a temporary denial rather than a permanent
+  one, and an operator can clear one by hand. What remains is the cost of the write: the JSON
+  store replaces the whole file on every reservation, so filling the list is quadratic in bytes
+  written (about 700 GiB at the published capacity, measured by SECURITY-REVIEW-PRIVACY-DOS 4's
+  second PoC, which still passes). The fix is an append-only store, not a policy, and it is
+  outstanding.
 * **No replication.** One process, one JSON file, one list. Federation (§16) lets several
   registries hold different DIDs and lets a verifier walk from one it trusts to the one that
   speaks for a DID; it does not copy records between them, and there is no aggregate view.

@@ -422,11 +422,11 @@ test("the log answers in bounded work and bounded pages, whatever its size", asy
 // Reserving every status bit
 // ---------------------------------------------------------------------------
 
-test("poc: a stranger reserves every status bit and the registry can never register anyone again", async () => {
-  // Correct behaviour: a reservation is either authenticated, or expiring, or released when the
-  // DID never registers, so filling the list is not a permanent, unauthenticated outcome. The
-  // final assertion then becomes `assert.equal(status, 200)`.
-  const home = await registry({ maxRegistrations: 32 });
+test("a stranger cannot close the registry to new DIDs by reserving every status bit", async () => {
+  // A reservation has to be open: the bit must exist before the passport that names it. It must not
+  // be permanent, or 131 072 unauthenticated requests close a registry for good.
+  let now = new Date(NOW.getTime());
+  const home = await registry({ maxRegistrations: 32, clock: () => now });
   const client = new RegistryClient(home.url);
 
   for (let i = 0; i < 32; i += 1) {
@@ -435,22 +435,45 @@ test("poc: a stranger reserves every status bit and the registry can never regis
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   }
   const refused = await client.reserve(`did:pangea:${"f".repeat(64)}`);
-  assert.equal(refused.status, 507);
+  assert.equal(refused.status, 507, "a full list says so, cleanly");
 
-  // A real DID, with a real passport and a real proof of possession, can no longer register here.
+  // Within the reservation's life the list really is full, and a real DID cannot get a bit.
   const victim = generateAgentIdentity();
-  const reserved = await client.reserve(victim.did);
-  assert.equal(reserved.status, 507);
-  const passport = await passportFor(victim, { listId: home.listId, index: 0 }, home.registryDid);
-  const document = await didDocumentForRegistration(passport, victim, NOW);
-  const registered = await client.register({ passport, didDocument: document, identity: victim });
-  assert.equal(registered.status, 422);
-  assert.match(String(registered.body.error), /no reserved status entry/);
+  assert.equal((await client.reserve(victim.did)).status, 507);
 
-  // There is no route that releases a reservation, so this is permanent: the store has no such
-  // method and the server has no such route.
-  const health = await client.health();
-  assert.equal(health.ok, true, "the registry still looks healthy while refusing every new DID");
+  // Past it, the reservations nobody came back for are released, and the same DID gets a bit and
+  // registers. Fifteen minutes is the default; the registry's clock is what moves.
+  now = new Date(NOW.getTime() + 901 * 1000);
+  const later = await client.reserve(victim.did);
+  assert.equal(later.status, 200, JSON.stringify(later.body));
+  const index = (later.body as { status_list_index: number }).status_list_index;
+  const passport = await passportFor(victim, { listId: home.listId, index }, home.registryDid);
+  const document = await didDocumentForRegistration(passport, victim, now);
+  const registered = await client.register({ passport, didDocument: document, identity: victim });
+  assert.equal(registered.status, 201, JSON.stringify(registered.body));
+});
+
+test("an operator can release a reservation that never became a record", async () => {
+  const home = await registry({ maxRegistrations: 4 });
+  const client = new RegistryClient(home.url);
+  const squatter = `did:pangea:${"a".repeat(64)}`;
+  assert.equal((await client.reserve(squatter)).status, 200);
+
+  // Without the admin token nothing is released.
+  assert.equal((await client.releaseReservation(squatter, "not-the-token")).status, 401);
+  const released = await client.releaseReservation(squatter, home.store.adminToken);
+  assert.equal(released.status, 200, JSON.stringify(released.body));
+  assert.equal((released.body as { released: boolean }).released, true);
+  // And releasing it twice says so rather than pretending.
+  assert.equal((await client.releaseReservation(squatter, home.store.adminToken)).status, 404);
+  // A record is not a reservation: a registered DID cannot be released out of the list.
+  const identity = generateAgentIdentity();
+  const reserved = await client.reserve(identity.did);
+  const index = (reserved.body as { status_list_index: number }).status_list_index;
+  const passport = await passportFor(identity, { listId: home.listId, index }, home.registryDid);
+  const document = await didDocumentForRegistration(passport, identity, NOW);
+  assert.equal((await client.register({ passport, didDocument: document, identity })).status, 201);
+  assert.equal((await client.releaseReservation(identity.did, home.store.adminToken)).status, 404);
 });
 
 test("poc: every reservation rewrites the whole registry file, so filling the list is quadratic work", async () => {
