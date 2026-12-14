@@ -69,8 +69,31 @@ export interface RegistryState {
   updated_at: string;
 }
 
+/**
+ * What the server needs from a store. The JSON-file store and the SQLite store both implement
+ * it, so the server never knows which one it has.
+ */
+export interface RegistryBackend {
+  readonly dir: string;
+  readonly registryDid: string;
+  readonly identity: AgentIdentity;
+  readonly adminToken: string;
+  get(did: string): RegistryRecord | null;
+  all(): RegistryRecord[];
+  register(input: {
+    did: string;
+    kind: RegistryKind;
+    issuerRole?: IssuerRole | null;
+    passportHash: string;
+    c1Credential: string;
+    didDocument: DidDocument;
+    now?: Date;
+  }): RegistryRecord;
+  revoke(did: string, reason: string, now?: Date): RegistryRecord;
+}
+
 /** A tiny persistent store: one JSON file, replaced atomically. */
-export class RegistryStore {
+export class RegistryStore implements RegistryBackend {
   readonly dir: string;
   private state: RegistryState;
 
@@ -168,7 +191,7 @@ export class RegistryStore {
   }
 }
 
-function loadOrCreateRegistryIdentity(dir: string): AgentIdentity {
+export function loadOrCreateRegistryIdentity(dir: string): AgentIdentity {
   const path = join(dir, REGISTRY_KEYS_FILE);
   if (existsSync(path)) {
     return identityFromFile(JSON.parse(readFileSync(path, "utf8")) as AgentKeyFile);
@@ -179,7 +202,7 @@ function loadOrCreateRegistryIdentity(dir: string): AgentIdentity {
   return identity;
 }
 
-function loadOrCreateAdminToken(dir: string): string {
+export function loadOrCreateAdminToken(dir: string): string {
   const path = join(dir, REGISTRY_ADMIN_FILE);
   if (existsSync(path)) return readFileSync(path, "utf8").trim();
   const token = randomBytes(24).toString("base64url");
@@ -190,6 +213,8 @@ function loadOrCreateAdminToken(dir: string): string {
 
 export interface RegistryServerOptions {
   dir: string;
+  /** Defaults to the JSON-file store. Pass a SqliteRegistryStore for the database backend. */
+  store?: RegistryBackend;
   port?: number;
   host?: string;
   /** Base URL the registry publishes in its identifiers. Derived from the port when omitted. */
@@ -201,7 +226,7 @@ export interface RunningRegistry {
   url: string;
   registryDid: string;
   listId: string;
-  store: RegistryStore;
+  store: RegistryBackend;
   close(): Promise<void>;
 }
 
@@ -217,6 +242,56 @@ function json(reply: ServerResponse, result: Reply): void {
     "cache-control": "no-store",
   });
   reply.end(body);
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function html(response: ServerResponse, status: number, title: string, body: string): void {
+  response.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+  response.end(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)} — Pangea registry</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #8884; vertical-align: top; }
+  td { font-family: ui-monospace, monospace; font-size: .85rem; word-break: break-all; }
+  textarea { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; }
+  button { margin-top: .5rem; padding: .5rem 1rem; }
+  .verdict { font-weight: 600; }
+  .verdict.good { color: #157f3b; }
+  .verdict.bad { color: #b3261e; }
+  .meta { font-family: ui-monospace, monospace; font-size: .85rem; word-break: break-all; }
+  pre { overflow: auto; background: #8881; padding: 1rem; }
+</style>
+</head>
+<body>
+${body}
+</body>
+</html>`);
+}
+
+async function readText(request: IncomingMessage, limit = 2 * 1024 * 1024): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = chunk as Buffer;
+    size += buffer.length;
+    if (size > limit) throw new PassportError("request body is too large");
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Promise<unknown> {
@@ -244,7 +319,7 @@ async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Prom
  * framework was chosen.
  */
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
-  const store = new RegistryStore({ dir: options.dir });
+  const store: RegistryBackend = options.store ?? new RegistryStore({ dir: options.dir });
   const identity = store.identity;
   const clock = options.now ?? (() => new Date());
   let publicBaseUrl = options.publicBaseUrl ?? "";
@@ -430,6 +505,102 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           });
         }
 
+
+        // --- the browser surface -------------------------------------------
+        // Plain server-rendered HTML, no framework and no client JavaScript: the point of
+        // this phase is that none of the above needs a terminal.
+        if (method === "GET" && (path === "/" || path === "/ui")) {
+          const records = store.all();
+          const rows = records
+            .map(
+              (record) => `<tr>
+        <td><a href="/ui/agent/${encodeURIComponent(record.did)}">${escapeHtml(record.did)}</a></td>
+        <td>${escapeHtml(record.kind)}${record.issuer_role ? ` (${escapeHtml(record.issuer_role)})` : ""}</td>
+        <td>${record.status_list_index}</td>
+        <td>${record.revoked ? `<strong>revoked</strong> — ${escapeHtml(record.revoked_reason ?? "")}` : "active"}</td>
+        <td>${escapeHtml(record.registered_at)}</td>
+      </tr>`,
+            )
+            .join("\n");
+          return html(
+            response,
+            200,
+            "Pangea registry",
+            `<h1>Pangea registry</h1>
+      <p class="meta">${escapeHtml(store.registryDid)}</p>
+      <p>${records.length} record(s): ${records.filter((record) => record.kind === "agent").length} agent(s),
+         ${records.filter((record) => record.kind === "issuer").length} issuer(s),
+         ${records.filter((record) => record.revoked).length} revoked.</p>
+      <p>Status list: <a href="/statuslist">${escapeHtml(listId())}</a> · <a href="/registry">JSON</a></p>
+      <table>
+        <thead><tr><th>DID</th><th>Kind</th><th>Index</th><th>State</th><th>Registered</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="5">nothing registered yet</td></tr>'}</tbody>
+      </table>
+      <h2>Verify a passport</h2>
+      <form method="post" action="/ui/verify">
+        <textarea name="passport" rows="12" placeholder="paste a passport JSON file here"></textarea>
+        <button type="submit">Verify against this registry</button>
+      </form>`,
+          );
+        }
+
+        if (method === "POST" && path === "/ui/verify") {
+          const form = new URLSearchParams(await readText(request));
+          const raw = form.get("passport") ?? "";
+          let body: string;
+          try {
+            const parsed = JSON.parse(raw) as PassportEnvelope;
+            const result = await verifyOnline(store, fetcher, parsed, clock(), registryCard);
+            const layerRows = result.offline.layers
+              .filter((layer) => layer.present)
+              .map(
+                (layer) => `<tr><td>${escapeHtml(layer.layer)}</td><td>${escapeHtml(layer.issuer ?? "?")}</td>
+          <td>${escapeHtml(layer.trust ?? "unknown")}</td><td>${layer.valid ? "ok" : "<strong>failed</strong>"}</td></tr>`,
+              )
+              .join("\n");
+            const issuerRows = result.registry.issuers
+              .map(
+                (issuer) => `<li>${escapeHtml(issuer.did)} — ${issuer.registered ? (issuer.revoked ? "registered, revoked" : "registered") : "unknown to this registry"}${issuer.role ? `, ${escapeHtml(issuer.role)}` : ""}</li>`,
+              )
+              .join("\n");
+            body = `<h1>${result.valid ? "Valid" : "Not valid"} online</h1>
+      <p class="verdict ${result.valid ? "good" : "bad"}">${escapeHtml(result.offline.headline)} (${escapeHtml(result.offline.status)})</p>
+      <h2>What the registry knows</h2>
+      <ul>
+        <li>subject registered: ${result.registry.subject_registered}${result.registry.subject_revoked ? " (revoked)" : ""}</li>
+        <li>issuer cards supplied by the registry: ${result.registry.cards_added.length}</li>
+        <li>unknown issuers: ${result.registry.unknown_issuers.length === 0 ? "none" : escapeHtml(result.registry.unknown_issuers.join(", "))}</li>
+      </ul>
+      <ul>${issuerRows}</ul>
+      <h2>Layers</h2>
+      <table><thead><tr><th>Layer</th><th>Issuer</th><th>Trust</th><th>State</th></tr></thead><tbody>${layerRows}</tbody></table>
+      ${result.offline.errors.length > 0 ? `<h2>What failed</h2><ul>${result.offline.errors.map((error) => `<li>${escapeHtml(error)}</li>`).join("")}</ul>` : ""}
+      <p><a href="/ui">back</a></p>`;
+          } catch (error) {
+            body = `<h1>That is not a passport</h1><p class="verdict bad">${escapeHtml(error instanceof Error ? error.message : "unreadable input")}</p><p><a href="/ui">back</a></p>`;
+          }
+          return html(response, 200, "Verification", body);
+        }
+
+        if (method === "GET" && path.startsWith("/ui/agent/")) {
+          const did = decodeURIComponent(path.slice("/ui/agent/".length));
+          const record = store.get(did);
+          if (!record) return html(response, 404, "Not found", "<h1>Not registered here</h1><p><a href=\"/ui\">back</a></p>");
+          return html(
+            response,
+            200,
+            "Agent",
+            `<h1>${escapeHtml(record.did)}</h1>
+      <p>${escapeHtml(record.kind)}${record.issuer_role ? ` (${escapeHtml(record.issuer_role)})` : ""} ·
+         index ${record.status_list_index} ·
+         ${record.revoked ? `<strong>revoked</strong> — ${escapeHtml(record.revoked_reason ?? "")}` : "active"}</p>
+      <p>registered ${escapeHtml(record.registered_at)}<br>passport hash ${escapeHtml(record.passport_hash)}</p>
+      <h2>DID document</h2>
+      <pre>${escapeHtml(JSON.stringify(record.did_document, null, 2))}</pre>
+      <p><a href="/did/pangea/${escapeHtml(record.did.slice("did:pangea:".length))}">raw document</a> · <a href="/ui">back</a></p>`,
+          );
+        }
+
         return json(response, { status: 404, body: { error: "no such route", path, method } });
       } catch (error) {
         return json(response, {
@@ -467,7 +638,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
  * here.
  */
 export async function verifyOnline(
-  store: RegistryStore,
+  store: RegistryBackend,
   fetcher: StatusListFetcher,
   passport: PassportEnvelope,
   now: Date,

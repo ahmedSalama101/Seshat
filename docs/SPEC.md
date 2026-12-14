@@ -579,3 +579,38 @@ which part failed: the cryptography, or the registry's knowledge.
   behind the same interface; nothing here is designed for concurrent writers.
 * **It is not a trust anchor.** A verifier that trusts this registry trusts the operator's
   decision to accept registrations, which is exactly as strong as that operator.
+
+## 16. Storage and the browser surface
+
+### 16.1 Two backends, one interface
+
+`RegistryBackend` is what the server needs: `get`, `all`, `register`, `revoke`, plus the
+registry's own identity and admin token. Two implementations ship:
+
+| Backend | Where | What it is for |
+| --- | --- | --- |
+| `RegistryStore` | `registry.json` | the default: one file, replaced atomically on every write, readable with `cat` |
+| `SqliteRegistryStore` | `registry.sqlite` | transactional writes, so two registrations at once cannot lose each other |
+
+`oap registry serve --dir <dir> --db sqlite` selects the second. It uses `node:sqlite`, which
+ships with Node 22 and is flagged experimental there — no dependency, and the caveat is
+stated rather than buried. There is no migration path between the two: pick one when you
+start. Neither is designed for more than one writer process.
+
+### 16.2 The browser surface
+
+The registry serves plain HTML at `/ui`, with no framework and no client-side JavaScript:
+
+* a list of every registered DID with its kind, index and state;
+* a page per agent showing its record and its DID document;
+* a form that takes a passport and returns the online verdict: valid or not, the offline
+  headline, what the registry knows about the subject and the issuers, the per-layer table,
+  and what failed.
+
+Everything rendered from user data is HTML-escaped, and a test registers an agent whose name
+is `<script>alert(1)</script>` to prove the page shows the text and does not run it.
+
+What the UI is not: an account system. There is no login, no session, no way to register or
+revoke from the browser. Registration and revocation stay on the command line and behind the
+admin token, because a browser form that anyone can reach would be an open door into a
+service that is supposed to record signed statements.

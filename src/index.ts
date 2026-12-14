@@ -168,12 +168,14 @@ export {
   shortHash,
   startRegistryServer,
   verifyOnline,
+  type RegistryBackend,
   type RegistryKind,
   type RegistryRecord,
   type RegistryServerOptions,
   type RegistryState,
   type RunningRegistry,
 } from "./registry.js";
+export { SqliteRegistryStore } from "./registry-db.js";
 export {
   clientCommitment,
   decodeTierCredential,

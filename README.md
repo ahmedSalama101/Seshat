@@ -41,7 +41,9 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
 9. A registry that runs: `oap registry serve` registers agents and issuers, serves DID
    documents at `/did/pangea/<id>`, publishes a status list, and verifies passports online,
    filling in issuer cards the presenter did not ship.
-10. A written DID method and a resolver: `docs/DID-METHOD-PANGEA.md` specifies `did:pangea`
+10. A browser surface at `/ui`: registered DIDs, a page per agent, and a form that takes a
+   passport and shows the online verdict, with no framework and no client-side JavaScript.
+11. A written DID method and a resolver: `docs/DID-METHOD-PANGEA.md` specifies `did:pangea`
    end to end, and `PangeaResolver` turns an identifier into a signed DID document from a
    file or an HTTPS source, refusing any document that does not prove itself.
 
@@ -49,7 +51,7 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 106 tests: library, resolver, status lists, disclosure, registry and CLI
+npm test           # 109 tests: library, resolver, status lists, disclosure, registry, UI and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
 npm run demo:work  # the work loop: agreement, attestation, passport update
 ```
@@ -276,13 +278,14 @@ src/work.ts        work agreements, completion attestations, the work record
 src/didresolver.ts did:pangea DID documents, proofs, file and HTTPS sources, resolution
 src/statuslist.ts  revocation status lists, fail-closed checks, file and HTTPS fetchers
 src/disclosure.ts  tier credentials: a client commitment an authority signs
-src/registry.ts    the registry service: store, routes, online verification, client
+src/registry.ts    the registry service: store, routes, online verification, client, HTML
+src/registry-db.ts the same registry on SQLite (node:sqlite), behind the same interface
 src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo | work | did
                    | statuslist | tier | registry
 src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
-test/              106 tests
+test/              109 tests
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```

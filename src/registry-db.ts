@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * A SQLite backend for the registry (OAP v0.4, Phase 6).
+ *
+ * Same interface as the JSON-file store, so the server does not know which one it has. It
+ * uses `node:sqlite`, which ships with Node 22 and is flagged experimental there: no
+ * dependency, and the caveat is stated rather than hidden.
+ *
+ * What it buys over the file: writes are transactional, so two registrations arriving at once
+ * cannot lose each other, and the registry survives a crash mid-write instead of leaving a
+ * half-written JSON file. What it does not buy: any concurrency beyond SQLite's own locking,
+ * and no migration story beyond "create the table if it is not there".
+ */
+
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { PassportError } from "./issue.js";
+import {
+  loadOrCreateAdminToken,
+  loadOrCreateRegistryIdentity,
+  type RegistryBackend,
+  type RegistryKind,
+  type RegistryRecord,
+} from "./registry.js";
+import type { AgentIdentity, IssuerRole } from "./types.js";
+import type { DidDocument } from "./didresolver.js";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS records (
+  did               TEXT PRIMARY KEY,
+  kind              TEXT NOT NULL,
+  issuer_role       TEXT,
+  registered_at     TEXT NOT NULL,
+  passport_hash     TEXT NOT NULL,
+  c1_credential     TEXT NOT NULL,
+  did_document      TEXT NOT NULL,
+  status_list_index INTEGER NOT NULL UNIQUE,
+  revoked           INTEGER NOT NULL DEFAULT 0,
+  revoked_at        TEXT,
+  revoked_reason    TEXT
+);
+`;
+
+interface RecordRow {
+  did: string;
+  kind: string;
+  issuer_role: string | null;
+  registered_at: string;
+  passport_hash: string;
+  c1_credential: string;
+  did_document: string;
+  status_list_index: number;
+  revoked: number;
+  revoked_at: string | null;
+  revoked_reason: string | null;
+}
+
+function toRecord(row: RecordRow): RegistryRecord {
+  return {
+    did: row.did,
+    kind: row.kind as RegistryKind,
+    issuer_role: (row.issuer_role as IssuerRole | null) ?? null,
+    registered_at: row.registered_at,
+    passport_hash: row.passport_hash,
+    c1_credential: row.c1_credential,
+    did_document: JSON.parse(row.did_document) as DidDocument,
+    status_list_index: row.status_list_index,
+    revoked: row.revoked === 1,
+    revoked_at: row.revoked_at,
+    revoked_reason: row.revoked_reason,
+  };
+}
+
+export class SqliteRegistryStore implements RegistryBackend {
+  readonly dir: string;
+  private readonly db: DatabaseSync;
+
+  constructor(options: { dir: string }) {
+    this.dir = options.dir;
+    mkdirSync(this.dir, { recursive: true });
+    this.db = new DatabaseSync(join(this.dir, "registry.sqlite"));
+    this.db.exec(SCHEMA);
+    const identity = loadOrCreateRegistryIdentity(this.dir);
+    const existing = this.meta("registry_did");
+    if (!existing) this.setMeta("registry_did", identity.did);
+    if (!this.meta("next_index")) this.setMeta("next_index", "0");
+    loadOrCreateAdminToken(this.dir);
+  }
+
+  private meta(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  private setMeta(key: string, value: string): void {
+    this.db.prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  get identity(): AgentIdentity {
+    return loadOrCreateRegistryIdentity(this.dir);
+  }
+
+  get registryDid(): string {
+    return this.meta("registry_did") ?? this.identity.did;
+  }
+
+  get adminToken(): string {
+    return loadOrCreateAdminToken(this.dir);
+  }
+
+  get(did: string): RegistryRecord | null {
+    const row = this.db.prepare("SELECT * FROM records WHERE did = ?").get(did) as RecordRow | undefined;
+    return row ? toRecord(row) : null;
+  }
+
+  all(): RegistryRecord[] {
+    const rows = this.db.prepare("SELECT * FROM records ORDER BY status_list_index").all() as unknown as RecordRow[];
+    return rows.map(toRecord);
+  }
+
+  register(input: {
+    did: string;
+    kind: RegistryKind;
+    issuerRole?: IssuerRole | null;
+    passportHash: string;
+    c1Credential: string;
+    didDocument: DidDocument;
+    now?: Date;
+  }): RegistryRecord {
+    const existing = this.get(input.did);
+    let index: number;
+    if (existing) {
+      index = existing.status_list_index;
+    } else {
+      index = Number(this.meta("next_index") ?? "0");
+      this.setMeta("next_index", String(index + 1));
+    }
+    this.db
+      .prepare(
+        `INSERT INTO records(did, kind, issuer_role, registered_at, passport_hash, c1_credential,
+                             did_document, status_list_index, revoked, revoked_at, revoked_reason)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(did) DO UPDATE SET
+           kind = excluded.kind,
+           issuer_role = excluded.issuer_role,
+           registered_at = excluded.registered_at,
+           passport_hash = excluded.passport_hash,
+           c1_credential = excluded.c1_credential,
+           did_document = excluded.did_document`,
+      )
+      .run(
+        input.did,
+        input.kind,
+        input.issuerRole ?? existing?.issuer_role ?? null,
+        (input.now ?? new Date()).toISOString(),
+        input.passportHash,
+        input.c1Credential,
+        JSON.stringify(input.didDocument),
+        index,
+        existing?.revoked ? 1 : 0,
+        existing?.revoked_at ?? null,
+        existing?.revoked_reason ?? null,
+      );
+    return this.get(input.did) as RegistryRecord;
+  }
+
+  revoke(did: string, reason: string, now: Date = new Date()): RegistryRecord {
+    const existing = this.get(did);
+    if (!existing) throw new PassportError(`${did} is not registered`);
+    this.db
+      .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ? WHERE did = ?")
+      .run(now.toISOString(), reason, did);
+    return this.get(did) as RegistryRecord;
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

@@ -26,6 +26,7 @@ import {
   assemblePassport,
   didDocumentForRegistration,
   RegistryClient,
+  SqliteRegistryStore,
   startRegistryServer,
   decodeTierCredential,
   describeTierVerdict,
@@ -115,7 +116,9 @@ const USAGE = `oap — Open Agent Passport v0.3
                                                    vouch for a client's tier without naming it
   oap tier verify --credential <f> --authority <passport> [--worker <passport>]
                  [--tier gold]                     check a tier credential, offline
-  oap registry serve --dir <dir> [--port 8080]     run the registry
+  oap registry serve --dir <dir> [--port 8080] [--db sqlite]
+                                                   run the registry, with the browser surface
+                                                   at /ui
   oap registry register --url <u> --passport <p> --keys <id> [--kind issuer] [--role guild]
                                                    register an agent or an issuer
   oap registry revoke --url <u> --dir <dir> --did <did> [--reason <text>]
@@ -598,14 +601,16 @@ async function cmdDidResolve(args: Args): Promise<number> {
 async function cmdRegistryServe(args: Args): Promise<number> {
   const dir = requireFlag(args, "dir");
   const portFlag = flagString(args, "port");
+  const useSqlite = flagString(args, "db") === "sqlite";
   const registry = await startRegistryServer({
     dir,
+    ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
     ...(portFlag ? { port: Number(portFlag) } : {}),
   });
   process.stdout.write(`registry listening on ${registry.url}\n`);
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
   process.stdout.write(`status list      ${registry.listId}\n`);
-  process.stdout.write(`store            ${dir}\n`);
+  process.stdout.write(`store            ${dir} (${useSqlite ? "sqlite" : "json file"})\n`);
   process.stdout.write("routes: GET /health /did/pangea/<id> /statuslist /registry /registry/<did>\n");
   process.stdout.write("        POST /register /verify /revoke (admin token)\n");
   await new Promise<void>((resolve) => {
