@@ -2012,10 +2012,21 @@ export async function verifyOnline(
   const { enriched, cardsAdded } = enrichWithKnownCards(store, passport, registryCard);
   // The cards this registry holds are trusted input: they came from a record, not from the
   // passport, so a layer one of them attests can be worth "role-attested" here.
+  // A card the registry itself holds is trusted input, and it stays trusted whether the passport
+  // carried it or the registry added it. Keying this on `cardsAdded` alone made shipping a genuine
+  // issuer card cost the presenter its standing: the passport that stripped its issuers got the
+  // card added back by the registry and came out strong, while the honest one stayed weak
+  // (SECURITY-REVIEW-ECONOMIC 4).
   const trustedCards: Record<string, string> = {};
-  for (const issuer of new Set(cardsAdded)) {
+  const presentedIssuers = enriched.issuers ?? {};
+  for (const issuer of new Set([...cardsAdded, ...Object.keys(presentedIssuers)])) {
     const record = store.get(issuer);
-    if (record) trustedCards[issuer] = record.c1_credential;
+    if (!record) continue;
+    // A registered DID's card is only trusted when it is the card the registry recorded. A
+    // different card under the same DID is the presenter's own claim and stays untrusted.
+    const presented = presentedIssuers[issuer];
+    if (presented !== undefined && presented !== record.c1_credential) continue;
+    trustedCards[issuer] = record.c1_credential;
   }
   if (registryCard) trustedCards[store.registryDid] = registryCard;
 
