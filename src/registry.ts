@@ -1005,6 +1005,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         const path = url.pathname;
         const method = request.method ?? "GET";
 
+        // HEAD is GET without a body, per HTTP: a probe should not get a 404.
+        if (method === "HEAD" && (path === "/health" || path === "/ready")) {
+          response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+          return response.end();
+        }
+
         if (method === "GET" && path === "/health") {
           return json(response, {
             status: 200,
