@@ -729,3 +729,8 @@ designed to be the smallest thing that works without one.
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Quote it, implement from it
   and build on it, including commercially, with attribution. That is deliberate: a
   standard is only useful if people can implement it without asking.
+
+## Architecture decisions
+
+`docs/adr/` holds one record per architectural decision: what was decided, what was rejected
+and why, what it costs, and what would make us revisit it.
