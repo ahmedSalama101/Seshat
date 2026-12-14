@@ -596,6 +596,20 @@ binding, the tier against the verifier's requirement, the commitment's shape, th
 attestation binding, and the validity window. It has no parameter for a client DID, because it
 has no use for one.
 
+**Who the authority is comes from the card's source, not from the card** (the same rule as
+§7.1). The card proves the key; it cannot say whether the party holding that key is a client
+of any size. So the verdict carries `authorityLevel`:
+
+| Where the verifier got the authority's card | `authorityLevel` | `requiredTier` |
+| --- | --- | --- |
+| the credential's own `ctx.cards` | `peer-attested` | fails: the claim rests on the presenter's card |
+| the verifier's `trustedCards`, and it is the card presented | `role-attested` | checked normally |
+
+`oap tier verify` takes the same split: `--authority` is where the key is resolved from, and
+`--trusted-authority` is the verifier's own copy of that card. Without the second, a verifier
+with two DIDs a moment old can mint itself a `platinum` and be believed, because a card for a
+DID the presenter owns verifies perfectly.
+
 ### 13.2 Why not BBS+ or an SD-JWT
 
 BBS+ would let the holder disclose arbitrary fields of a credential without revealing the
@@ -613,7 +627,10 @@ costs, which the next section states.
 
 * **The authority is trusted absolutely.** It knows which client is behind the commitment and
   can lie about the tier. A verifier is trusting that party, not cryptography, when it accepts
-  a tier credential. This is the same trust the registry will carry.
+  a tier credential. This is the same trust the registry will carry. The one thing the
+  protocol now does is make the verifier name that party: an authority whose card came with
+  the credential is `peer-attested` and satisfies no tier requirement, so "the authority lied"
+  and "there is no authority" are different answers.
 * **The commitment links a client to a worker.** Two attestations from the same client to the
   same worker share a commitment, deliberately: that is how repeat clients are counted. The
   same client across different workers is not linkable.
