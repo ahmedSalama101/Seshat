@@ -82,6 +82,14 @@ export interface DidDocument {
     agent_version?: string;
     /** Every key id in the archive, retired ones included. */
     key_archive: string[];
+    /**
+     * The key ids in the archive that are retired. A retired key verifies what it signed and
+     * authorises nothing new, so a document that lists one under `authentication`,
+     * `assertionMethod` or `keyAgreement` is refused: the subject signs this list, so without it
+     * a subject could put its own retired key back into circulation
+     * (SECURITY-REVIEW-CRYPTO-STATE 9, DID-METHOD §3 requirement 3).
+     */
+    retired_keys?: string[];
     deactivated?: boolean;
     /**
      * The registry that speaks for this DID, signed by the subject like the rest of the
@@ -182,6 +190,7 @@ export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promi
       ...(c1.agent_name ? { agent_name: c1.agent_name } : {}),
       ...(c1.agent_version ? { agent_version: c1.agent_version } : {}),
       key_archive: c1.key_archive.map((record) => record.key_id),
+      retired_keys: c1.key_archive.filter((record) => record.active_until !== null).map((record) => record.key_id),
       ...(options.deactivated ? { deactivated: true } : {}),
       ...(options.homeRegistry ? { home_registry: options.homeRegistry } : {}),
       ...(options.passportHash ? { passport_hash: options.passportHash } : {}),
@@ -259,6 +268,33 @@ async function verifyDidDocumentUnguarded(value: unknown): Promise<DidDocumentVe
     // A document that names another DID's key id is a shape a consumer will believe and this
     // verifier cannot vouch for (SECURITY-REVIEW 8).
     errors.push(`proof key ${named.id} is not a key of ${document.id}`);
+  }
+
+  // A retired key authorises nothing new (DID-METHOD §3 requirement 3). The document is signed by
+  // its subject, so a subject can put a retired key back into assertionMethod, authentication or
+  // keyAgreement and a verifier that only checks the proof would believe it: the key archive in
+  // the same document is what says which keys are current, and it is signed too.
+  const archive = new Map(
+    (Array.isArray(document.oap?.key_archive) ? document.oap.key_archive : []).map((entry) => [entry, entry]),
+  );
+  const retired = new Set(Array.isArray(document.oap?.retired_keys) ? document.oap.retired_keys : []);
+  for (const [purpose, list] of [
+    ["authentication", document.authentication],
+    ["assertionMethod", document.assertionMethod],
+    ["keyAgreement", document.keyAgreement],
+  ] as const) {
+    for (const id of Array.isArray(list) ? list : []) {
+      const keyId = String(id).split("#")[1] ?? "";
+      if (retired.has(keyId)) {
+        errors.push(
+          `${purpose} names ${keyId}, which is a retired key of ${document.id}: a retired key verifies what it signed and authorises nothing new`,
+        );
+      } else if (archive.size > 0 && !archive.has(keyId)) {
+        errors.push(
+          `${purpose} names ${keyId}, which is not a key of ${document.id}'s archive: a key that is not in the archive is one this document cannot speak for`,
+        );
+      }
+    }
   }
 
   if (errors.length === 0 && named) {

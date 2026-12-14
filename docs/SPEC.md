@@ -421,6 +421,18 @@ in the open that it will take the presenter's word (`allowPresenterChosenStatusL
 records the check as `skipped` rather than `pass`. The consequence is deliberate: passports that
 used to verify offline because their list came with them now do not, because what they were relying
 on was a claim nobody could check.
+**A retired key authorises nothing, and the document says which keys are retired.** The document
+carries `oap.retired_keys`, signed like the rest of it, and a verifier refuses a document that lists
+a retired key under `authentication`, `assertionMethod` or `keyAgreement`. Before this, a subject
+could sign a document that put its own retired key back into `assertionMethod` and the proof still
+covered it: the document is the subject's own statement, so only its own list of retired keys can
+contradict it (SECURITY-REVIEW-CRYPTO-STATE 9).
+
+**A DID document has no freshness of its own.** It carries `proof.created` and nothing that orders
+two versions of it, so a source that serves an older copy makes a deactivated DID resolve as live.
+The registry answers with `cache-control: no-store`, which stops a compliant cache and nothing else.
+A resolver must fetch the document live; a serial that a resolver refuses to go backwards on is the
+fix, and it is not made yet.
 
 **A verifier does not fetch what a passport tells it to.** A status list is read only from an
 origin the trust walk actually reached. Otherwise a submitted credential is a request-forgery
