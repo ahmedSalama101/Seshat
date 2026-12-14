@@ -6,9 +6,32 @@ import { newKeyPair } from "./keys.js";
 import { PassportError } from "./issue.js";
 import type { AgentKeyPair, C1CoreIdentity, KeyRecord, KeyRole } from "./types.js";
 
-/** Find a key by id in the archive, current or retired. */
-export function findKey(c1: C1CoreIdentity, keyId: string): KeyRecord | null {
-  return c1.key_archive.find((entry) => entry.key_id === keyId) ?? null;
+/**
+ * Find a key by id in the archive, current or retired.
+ *
+ * `includeRetired` is false by default, and that is the point: a key whose `active_until` has
+ * passed is not a key this DID still speaks with, so nothing that resolves a key for a signature,
+ * a proof or a DID document may use it. Retirement is written by `rotateKey` and read here, which
+ * is the one place every verifier goes through (SECURITY-REVIEW-CRYPTO-STATE 1).
+ *
+ * `at` is the moment the caller is judging from; the default is now.
+ */
+export function findKey(
+  c1: C1CoreIdentity,
+  keyId: string,
+  options: { includeRetired?: boolean; at?: Date } = {},
+): KeyRecord | null {
+  const record = c1.key_archive.find((entry) => entry.key_id === keyId) ?? null;
+  if (record === null) return null;
+  if (options.includeRetired) return record;
+  // A record with no `active_until` is current. Absent and null mean the same thing here, and a
+  // card written by another implementation may simply omit the field: treating a missing field as
+  // "retired at an unreadable time" would refuse every key in it.
+  if (record.active_until === null || record.active_until === undefined) return record;
+  const retiredAt = Date.parse(record.active_until);
+  if (Number.isNaN(retiredAt)) return null;
+  const at = (options.at ?? new Date()).getTime();
+  return retiredAt <= at ? null : record;
 }
 
 /** The key of a role that is current (no active_until). */
