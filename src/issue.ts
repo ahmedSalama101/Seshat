@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 import { CompactSign } from "jose";
-import { hashOf } from "./canonical.js";
+import { duplicateMemberName, hashOf } from "./canonical.js";
 import { keyIdFor } from "./didpangea.js";
 import { signingKey } from "./keys.js";
 import { validateLayers } from "./schema.js";
@@ -394,10 +394,17 @@ export function decodeLayerCredential(credential: string): LayerCredentialPayloa
     throw new PassportError("credential is not a compact JWS (expected three dot-separated parts)");
   }
   let payload: unknown;
+  const text = Buffer.from(parts[1] as string, "base64url").toString("utf8");
   try {
-    payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8"));
+    payload = JSON.parse(text);
   } catch {
     throw new PassportError("credential payload is not valid base64url JSON");
+  }
+  const repeated = duplicateMemberName(text);
+  if (repeated !== null) {
+    throw new PassportError(
+      `credential payload names the member ${JSON.stringify(repeated).slice(0, 60)} twice: RFC 8785 forbids it, and two parsers would read two different credentials from these bytes`,
+    );
   }
   if (payload === null || typeof payload !== "object") {
     throw new PassportError("credential payload is not a JSON object");

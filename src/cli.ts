@@ -19,6 +19,7 @@
  *   oap registry serve|register|revoke|verify    the running registry
  */
 
+import { isoText } from "./time.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -1340,7 +1341,7 @@ async function cmdStatuslistCreate(args: Args): Promise<number> {
     `serial    ${typeof payload.credentialSubject.serial === "number" ? payload.credentialSubject.serial : "none (a verifier cannot tell this list from an older one)"}\n`,
   );
   process.stdout.write(`issuer    ${payload.iss}\n`);
-  process.stdout.write(`expires   ${new Date(payload.exp * 1000).toISOString()}\n`);
+  process.stdout.write(`expires   ${isoText(payload.exp)}\n`);
   return 0;
 }
 
@@ -1371,7 +1372,7 @@ async function cmdStatuslistShow(args: Args): Promise<number> {
   });
   process.stdout.write(`list id   ${payload.jti}\n`);
   process.stdout.write(`issuer    ${payload.iss}\n`);
-  process.stdout.write(`expires   ${new Date(payload.exp * 1000).toISOString()}\n`);
+  process.stdout.write(`expires   ${isoText(payload.exp)}\n`);
   const ageSeconds = Math.floor(Date.now() / 1000) - payload.iat;
   process.stdout.write(`age       ${ageSeconds}s (a verifier with a freshness policy decides whether that is too old)\n`);
   process.stdout.write(`verified  ${verdict.valid ? "yes" : "no (no issuer card supplied; this is a decode, not a check)"}\n`);
@@ -1383,8 +1384,8 @@ async function cmdStatuslistShow(args: Args): Promise<number> {
     serial: typeof payload.credentialSubject.serial === "number" ? payload.credentialSubject.serial : null,
     size: bits.length * 8,
     bits,
-    issuedAt: new Date(payload.iat * 1000).toISOString(),
-    expiresAt: new Date(payload.exp * 1000).toISOString(),
+    issuedAt: isoText(payload.iat),
+    expiresAt: isoText(payload.exp),
     ageSeconds,
   });
   process.stdout.write(`revoked   ${revoked.length === 0 ? "none" : revoked.join(", ")}\n`);
