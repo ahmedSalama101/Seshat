@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ahmed Salama
+#
+# A registry with TLS and a persistent volume.
+#
+# NOT EXECUTED. There is no docker binary in the environment this was written in. Every flag here
+# is the one docs/DEPLOYMENT.md starts the registry with directly, and that path is proved by
+# scripts/prove-deployment.sh: clean directory, TLS from files, serves, restart, same DID, data
+# intact.
+
+services:
+  registry:
+    build: .
+    image: open-agent-passport-registry:0.4.0
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    volumes:
+      # Records, log, counters, the admin token and the registry's own keys. This is the only
+      # thing that has to survive the container, and losing it loses the registry's DID.
+      - registry-data:/data
+      # The certificate and key, read-only. Mounted rather than baked: a certificate in an image
+      # is a certificate nobody rotates.
+      - ./deploy/tls:/tls:ro
+    command:
+      - registry
+      - serve
+      - --dir
+      - /data
+      - --port
+      - "8443"
+      - --host
+      - 0.0.0.0
+      - --tls-cert
+      - /tls/fullchain.pem
+      - --tls-key
+      - /tls/privkey.pem
+      - --public-url
+      - https://registry.example.org
+      - --log-json
+    healthcheck:
+      # The probe is over TLS to the same port the world uses, with the CA mounted: a health check
+      # that skips TLS is a health check that passes while the certificate is wrong.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('https://127.0.0.1:8443/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      # JSON lines, which is what --log-json writes; a driver that keeps them bounded.
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  registry-data:

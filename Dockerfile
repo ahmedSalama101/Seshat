@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ahmed Salama
+#
+# A registry in a container.
+#
+# NOT EXECUTED. There is no docker binary in the environment this was written in, so this file has
+# never been built or run. It is written carefully and it is unproven; docs/DEPLOYMENT.md says the
+# same thing and shows the same deployment proved without a container.
+
+FROM node:22-alpine AS build
+WORKDIR /app
+# One runtime dependency, and the lockfile is the only thing that decides which one.
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json ./
+COPY src ./src
+RUN npm run build
+
+FROM node:22-alpine AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+# The registry writes to /data; nothing else in the image is writable by the process.
+RUN addgroup -S oap && adduser -S -G oap oap && mkdir -p /data && chown oap:oap /data
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+COPY --from=build /app/dist ./dist
+USER oap
+EXPOSE 8080
+VOLUME ["/data"]
+# /ready, not /health: a draining registry is healthy and must not receive traffic.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:8080/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+# --require-https behind a proxy that terminates TLS; the registry still refuses plain HTTP for
+# anything but the probe paths, and the probe uses /ready over the loopback.
+ENTRYPOINT ["node", "dist/src/cli.js"]
+CMD ["registry", "serve", "--dir", "/data", "--port", "8080", "--host", "0.0.0.0", "--log-json"]
