@@ -1015,6 +1015,26 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     tlsCert && tlsKey
       ? { cert: readFileSync(tlsCert, "utf8"), key: readFileSync(tlsKey, "utf8") }
       : undefined;
+  // Signals are handled from before the server starts, not after it is listening. Between the
+  // listen and the handler being installed there was a window where a SIGTERM killed the process
+  // outright: exit code null, no drain, no "closed" line. An operator or an init system signalling
+  // a registry that is still starting gets the same clean drain as one that is already serving.
+  let stopRequested: NodeJS.Signals | null = null;
+  let releaseStop: (() => void) | null = null;
+  let stopping = false;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (stopping) {
+      process.stderr.write(`${signal} again: leaving without waiting for in-flight requests\n`);
+      process.exit(1);
+    }
+    stopping = true;
+    process.stdout.write(`${signal}: draining (in-flight requests finish, /ready answers 503)\n`);
+    stopRequested = signal;
+    releaseStop?.();
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+
   const registry = await startRegistryServer({
     dir,
     ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
@@ -1048,24 +1068,9 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   );
   process.stdout.write("        POST /register /verify /revoke /deactivate (the last two need the admin token)\n");
   // Graceful shutdown: stop taking new work, finish what is in flight, then leave. A second
-  // signal does not wait - an operator asking twice means it.
-  await new Promise<void>((resolve) => {
-    let stopping = false;
-    const stop = (signal: NodeJS.Signals) => {
-      if (stopping) {
-        process.stderr.write(`${signal} again: leaving without waiting for in-flight requests\n`);
-        process.exit(1);
-      }
-      stopping = true;
-      process.stdout.write(`${signal}: draining (in-flight requests finish, /ready answers 503)\n`);
-      resolve();
-    };
-    // `on`, not `once`: after a first signal the handler has to stay in place to catch a second
-    // one, otherwise the second falls through to the default action and the operator gets a
-    // signal death instead of the exit code this promises.
-    process.on("SIGINT", () => stop("SIGINT"));
-    process.on("SIGTERM", () => stop("SIGTERM"));
-  });
+  // signal does not wait - an operator asking twice means it. If the signal already arrived while
+  // the server was starting, this does not wait for another one.
+  if (stopRequested === null) await new Promise<void>((resolve) => { releaseStop = resolve; });
   const drainTimeout = Number(flagString(args, "drain-timeout") ?? 10) * 1000;
   const drainDelay = Number(flagString(args, "drain-delay") ?? 0) * 1000;
   await registry.close({
