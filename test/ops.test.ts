@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -28,6 +29,16 @@ import {
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+/** The SQLite store needs `node:sqlite`, which ships with Node 22.5 and later. */
+const sqliteUnavailable = (() => {
+  try {
+    createRequire(import.meta.url)("node:sqlite");
+    return false;
+  } catch {
+    return "the sqlite backend needs node:sqlite, which ships with Node 22.5 and later";
+  }
+})();
 const DID = `did:pangea:${"a".repeat(64)}`;
 
 async function serve(dir: string, extra: Record<string, unknown> = {}): Promise<RunningRegistry> {
@@ -68,7 +79,7 @@ test("a JSON registry backs up and restores, and the restored one serves the sam
   }
 });
 
-test("a SQLite registry backs up and restores, and the restored one serves the same DID", async () => {
+test("a SQLite registry backs up and restores, and the restored one serves the same DID", { skip: sqliteUnavailable }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-backup-sqlite-"));
   const restoredDir = mkdtempSync(join(tmpdir(), "oap-restore-sqlite-"));
   const first = await serve(dir, { store: new SqliteRegistryStore({ dir }) });
@@ -165,6 +176,7 @@ test("a store written by an older build is upgraded rather than refused", async 
     rmSync(dir, { recursive: true, force: true });
   }
 
+  if (sqliteUnavailable) return;
   // The SQLite store, as an older build wrote it: no reserved_at column on reservations.
   const sqliteDir = mkdtempSync(join(tmpdir(), "oap-upgrade-sqlite-"));
   const sqlite = await serve(sqliteDir, { store: new SqliteRegistryStore({ dir: sqliteDir }) });
