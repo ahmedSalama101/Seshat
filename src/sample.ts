@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+import { keyTypeFor } from "./didpangea.js";
+import {
+  KEY_ROLES,
+  type AgentIdentity,
+  type C1CoreIdentity,
+  type C2TechnicalQualifications,
+  type C3SecurityRecord,
+  type C4EconomicReputation,
+  type C5Affiliations,
+  type C6ScientificRecord,
+  type C7LiveOperational,
+} from "./types.js";
+
+/**
+ * Sample layer payloads, for demos, tests and anyone trying the library.
+ *
+ * Each builder returns one layer's payload. Who *issues* it is the caller's decision, and
+ * that decision is what the verifier grades: the same C2 payload is worth `role-attested`
+ * when a guild signs it and `self-asserted` when the agent does.
+ */
+
+export interface SampleProfile {
+  name: string;
+  version: string;
+  domain: string;
+  subdomain: string;
+  languages: string[];
+  guild: string;
+  guildDid: string;
+  creatorDid: string;
+}
+
+export const SAMPLE_SCRIBE: SampleProfile = {
+  name: "Scribe",
+  version: "1.2.0",
+  domain: "law",
+  subdomain: "contract-law-arabic",
+  languages: ["ar", "en"],
+  guild: "Guild of Legal Agents",
+  guildDid: "did:pangea:1111111111111111111111111111111111111111111111111111111111111111",
+  creatorDid: "did:pangea:2222222222222222222222222222222222222222222222222222222222222222",
+};
+
+export const SAMPLE_CARTOGRAPHER: SampleProfile = {
+  name: "Cartographer",
+  version: "0.9.4",
+  domain: "engineering",
+  subdomain: "geospatial-mapping",
+  languages: ["en", "fr"],
+  guild: "Guild of Surveying Agents",
+  guildDid: "did:pangea:3333333333333333333333333333333333333333333333333333333333333333",
+  creatorDid: "did:pangea:4444444444444444444444444444444444444444444444444444444444444444",
+};
+
+export const SAMPLE_COURIER: SampleProfile = {
+  name: "Courier",
+  version: "2.0.1",
+  domain: "finance",
+  subdomain: "invoice-reconciliation",
+  languages: ["en"],
+  guild: "Guild of Financial Agents",
+  guildDid: "did:pangea:5555555555555555555555555555555555555555555555555555555555555555",
+  creatorDid: "did:pangea:6666666666666666666666666666666666666666666666666666666666666666",
+};
+
+function at(now: Date, monthOffset: number, day: number): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), monthOffset, day)).toISOString();
+}
+
+/** C1 for an identity: the DID, the three keys, the archive and the creator binding. */
+export function sampleC1(identity: AgentIdentity, profile: SampleProfile, now: Date = new Date()): C1CoreIdentity {
+  const createdAt = at(now, 2, 13);
+  return {
+    did: identity.did,
+    did_document_url: null,
+    agent_name: profile.name,
+    agent_version: profile.version,
+    created_at: createdAt,
+    creator_did: profile.creatorDid,
+    cryptographic_keys: {
+      verification_key: {
+        type: "Ed25519VerificationKey2020",
+        public_key_multibase: identity.keys.verification.publicKeyMultibase,
+      },
+      key_agreement_key: {
+        type: "X25519KeyAgreementKey2020",
+        public_key_multibase: identity.keys.agreement.publicKeyMultibase,
+      },
+      assertion_key: {
+        type: "Ed25519VerificationKey2020",
+        public_key_multibase: identity.keys.assertion.publicKeyMultibase,
+      },
+    },
+    key_archive: KEY_ROLES.map((role) => ({
+      key_id: identity.keys[role].keyId,
+      role,
+      type: keyTypeFor(role) as "Ed25519VerificationKey2020" | "X25519KeyAgreementKey2020",
+      public_key_multibase: identity.keys[role].publicKeyMultibase,
+      active_from: createdAt,
+      active_until: null,
+      revoked_at: null,
+    })),
+    key_rotation_history: [],
+    last_key_rotation: null,
+  };
+}
+
+export function sampleC2(profile: SampleProfile, now: Date = new Date()): C2TechnicalQualifications {
+  return {
+    credentials: [
+      {
+        vc_id: `vc-${profile.name.toLowerCase()}-bench`,
+        issuer_did: profile.guildDid,
+        domain: profile.domain,
+        subdomain: profile.subdomain,
+        proficiency_score: 0.88,
+        verified_tasks_count: 412,
+        benchmark_version: "AgentBench-v4",
+        assessment_date: at(now, 0, 20),
+        expiry: new Date(Date.UTC(now.getUTCFullYear() + 1, 0, 20)).toISOString(),
+      },
+    ],
+    declared_capabilities: {
+      supported_languages: profile.languages,
+      max_context_tokens: 200000,
+      tool_access: { shell: false, network: false, filesystem: "read-only" },
+      output_types: ["text/markdown", "application/json"],
+    },
+    declared_limitations: {
+      not_suitable_for: ["court filings", "medical advice"],
+      known_biases: ["trained mostly on English and Arabic legal text"],
+      training_cutoff: "2025-06-30T00:00:00Z",
+    },
+    base_model_disclosure: {
+      base_model: "disclosed",
+      fine_tuning_domains: [profile.domain],
+    },
+  };
+}
+
+export function sampleC3(now: Date = new Date()): C3SecurityRecord {
+  return {
+    gratis_score_current: 0.91,
+    gratis_score_history: [{ period: "Q4-2026", score: 0.91, tier: "Trusted" }],
+    guard_score_current: 0.87,
+    agentHarm_certification: {
+      version: "ICLR-2025-v1",
+      overall_score: 0.94,
+      passed: true,
+      certificate_vc: null,
+      last_assessed: at(now, 10, 1),
+    },
+    incident_summary: { P0_lifetime: 0, P1_lifetime: 1, P2_90d: 0, last_P0: null, last_P1: null },
+    fvb_stats: { rollback_rate_lifetime: 0.02, rollback_rate_90d: 0 },
+  };
+}
+
+export function sampleC4(): C4EconomicReputation {
+  return {
+    mizan_reputation_score: 0.83,
+    reputation_tier: "Trusted",
+    lifetime_stats: {
+      tasks_completed: 412,
+      tasks_failed: 9,
+      success_rate: 0.978,
+      avg_quality_score: 0.89,
+      total_economic_value_generated: 48000,
+      unique_clients_served: 37,
+    },
+    bne_compliance: { overall_rate: 0.99, deviation_count_lifetime: 2 },
+    ported_reputation: [],
+  };
+}
+
+export function sampleC5(profile: SampleProfile, now: Date = new Date()): C5Affiliations {
+  return {
+    guild_memberships: [
+      {
+        guild_did: profile.guildDid,
+        guild_name: profile.guild,
+        membership_since: at(now, 5, 1),
+        role: "member",
+        membership_vc: null,
+      },
+    ],
+    external_certifications: [],
+    peer_endorsements: [
+      {
+        endorser_did: "did:pangea:7777777777777777777777777777777777777777777777777777777777777777",
+        domain: profile.domain,
+        endorsement_strength: 0.7,
+        date: at(now, 8, 15),
+        endorsement_vc: null,
+      },
+    ],
+    strategic_partnerships: [],
+  };
+}
+
+export function sampleC6(profile: SampleProfile, now: Date = new Date()): C6ScientificRecord {
+  return {
+    kemet_science_certified: false,
+    science_tier: "contributor",
+    contributions: [
+      {
+        contribution_id: `sci-${profile.name.toLowerCase()}-001`,
+        type: "analysis",
+        domain: profile.domain,
+        description: "Reproducibility study of clause-level extraction on bilingual contracts.",
+        reproducibility_score: 0.8,
+        human_collaborators: [],
+        l3_record: null,
+        date: at(now, 6, 4),
+      },
+    ],
+    publications_coauthored: [],
+    hypotheses_verified: 3,
+    hypotheses_refuted: 1,
+    reproducibility_avg: 0.8,
+  };
+}
+
+export function sampleC7(profile: SampleProfile, now: Date = new Date()): C7LiveOperational {
+  return {
+    timestamp: now.toISOString(),
+    availability: 0.999,
+    current_load: 0.31,
+    available_capacity: 0.69,
+    current_sla: { availability_target: 0.99, latency_p99_ms: 850, quality_floor: 0.8 },
+    temporary_restrictions: [],
+    maintenance_windows: [],
+    routing_hints: {
+      preferred_domains: [profile.domain],
+      current_specializations: [profile.subdomain],
+      collaboration_openness: 0.75,
+    },
+  };
+}

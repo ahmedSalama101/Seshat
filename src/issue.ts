@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+import { CompactSign } from "jose";
+import { hashOf } from "./canonical.js";
+import { keyIdFor } from "./didpangea.js";
+import { signingKey } from "./keys.js";
+import { validateLayers } from "./schema.js";
+import {
+  CREDENTIAL_TYPE,
+  LAYER_KEYS,
+  OAP_SCHEMA_ID,
+  OAP_VERSION,
+  PASSPORT_FILE_VERSION,
+  VC_CONTEXT,
+  type AgentIdentity,
+  type AgentKeyPair,
+  type C1CoreIdentity,
+  type IssuerRole,
+  type LayerCredentialPayload,
+  type LayerKey,
+  type LayerPayload,
+  type PassportEnvelope,
+  type PassportMeta,
+  type Sha3Hash,
+} from "./types.js";
+
+/** The paper's default passport lifetime: a rolling 90 days (R-012). */
+export const DEFAULT_VALIDITY_SECONDS = 90 * 24 * 60 * 60;
+
+export class PassportError extends Error {
+  constructor(
+    message: string,
+    readonly details: string[] = [],
+  ) {
+    super(message);
+    this.name = "PassportError";
+  }
+}
+
+export interface IssueLayerOptions {
+  layer: LayerKey;
+  payload: LayerPayload;
+  /** The agent the layer is about. */
+  subjectDid: string;
+  /** Who signs. Equal to subjectDid for a self-issued layer. */
+  issuerDid: string;
+  issuerRole: IssuerRole;
+  /** The issuer's verification key; it must belong to issuerDid. */
+  issuerKey: AgentKeyPair;
+  now?: Date;
+  validForSeconds?: number;
+  credentialId?: string;
+  derivedFrom?: { issuer: string; vc_id: string; layer_hash: Sha3Hash } | null;
+}
+
+/**
+ * Issue one layer as its own credential.
+ *
+ * The layer's hash is inside the credential, so the payload cannot be swapped for another
+ * one with the same shape, and `iss` records who actually signed: the trust level a
+ * verifier derives comes from that field, not from anything the payload says.
+ */
+export async function issueLayerCredential(options: IssueLayerOptions): Promise<string> {
+  const now = options.now ?? new Date();
+  const validity = options.validForSeconds ?? DEFAULT_VALIDITY_SECONDS;
+  if (!Number.isInteger(validity) || validity <= 0) {
+    throw new PassportError("validForSeconds must be a positive integer");
+  }
+  if (options.issuerKey.role !== "verification") {
+    throw new PassportError(
+      `layer credentials must be signed with a verification key, got a ${options.issuerKey.role} key`,
+    );
+  }
+
+  const layerHash = hashOf(options.payload);
+  const iatMs = Math.floor(now.getTime() / 1000) * 1000;
+  const expMs = iatMs + validity * 1000;
+
+  const payload: LayerCredentialPayload = {
+    iss: options.issuerDid,
+    sub: options.subjectDid,
+    jti: options.credentialId ?? `urn:uuid:${crypto.randomUUID()}`,
+    nbf: Math.floor(iatMs / 1000),
+    iat: Math.floor(iatMs / 1000),
+    exp: Math.floor(expMs / 1000),
+    oap: {
+      layer: options.layer,
+      issuer_role: options.issuerRole,
+      layer_hash: layerHash,
+      type: ["VerifiableCredential", CREDENTIAL_TYPE],
+      context: [VC_CONTEXT],
+      derived_from: options.derivedFrom ?? null,
+    },
+    layer: options.payload,
+  };
+
+  const key = await signingKey(options.issuerKey);
+  return await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(options.issuerDid, options.issuerKey.keyId),
+    })
+    .sign(key);
+}
+
+export interface LayerInput {
+  layer: LayerKey;
+  payload: LayerPayload;
+  issuerDid: string;
+  issuerRole: IssuerRole;
+  issuerKey: AgentKeyPair;
+  derivedFrom?: { issuer: string; vc_id: string; layer_hash: Sha3Hash } | null;
+  validForSeconds?: number;
+}
+
+export interface AssembleOptions {
+  subjectDid: string;
+  layers: LayerInput[];
+  /** Issuer DID -> that issuer's own C1 credential, so its keys resolve offline. */
+  issuerCards?: Record<string, string>;
+  now?: Date;
+  validForSeconds?: number;
+  /** The passport this one supersedes. Sets previous_version_hash and demands a proof. */
+  previous?: PassportEnvelope | null;
+  /** The subject's assertion key. Required when `previous` is set (R-033). */
+  assertionKey?: AgentKeyPair;
+  creatorAttestation?: string | null;
+  revocationRegistry?: string | null;
+}
+
+/** SHA3-256 over the map of layer -> layer hash: the passport's own fingerprint. */
+export function passportHashFrom(layerHashes: Partial<Record<LayerKey, Sha3Hash>>): Sha3Hash {
+  return hashOf(layerHashes);
+}
+
+/**
+ * Assemble layer credentials into the passport file the agent holds.
+ *
+ * `passport_meta` is derived here and re-derived by every verifier: it is a summary, not
+ * evidence. The evidence is the credentials.
+ */
+export async function assemblePassport(options: AssembleOptions): Promise<PassportEnvelope> {
+  const now = options.now ?? new Date();
+  const validity = options.validForSeconds ?? DEFAULT_VALIDITY_SECONDS;
+
+  const payloads: Partial<Record<LayerKey, unknown>> = {};
+  for (const input of options.layers) {
+    if (payloads[input.layer] !== undefined) {
+      throw new PassportError(`layer ${input.layer} was supplied twice`);
+    }
+    payloads[input.layer] = input.payload;
+  }
+  if (payloads.C1_core_identity === undefined) {
+    throw new PassportError("a passport needs C1_core_identity");
+  }
+
+  const validation = validateLayers(payloads);
+  if (!validation.ok) {
+    throw new PassportError(
+      "passport is invalid",
+      validation.issues.map((i) => `${i.path}: ${i.message}`),
+    );
+  }
+
+  const ordered = LAYER_KEYS.map((key) => options.layers.find((l) => l.layer === key)).filter(
+    (input): input is LayerInput => input !== undefined,
+  );
+
+  const credentials: Partial<Record<LayerKey, string>> = {};
+  const layerHashes: Partial<Record<LayerKey, Sha3Hash>> = {};
+  const issued: number[] = [];
+  const expiries: number[] = [];
+
+  for (const input of ordered) {
+    const credential = await issueLayerCredential({
+      layer: input.layer,
+      payload: input.payload,
+      subjectDid: options.subjectDid,
+      issuerDid: input.issuerDid,
+      issuerRole: input.issuerRole,
+      issuerKey: input.issuerKey,
+      now,
+      validForSeconds: input.validForSeconds ?? validity,
+      ...(input.derivedFrom ? { derivedFrom: input.derivedFrom } : {}),
+    });
+    credentials[input.layer] = credential;
+    const decoded = decodeLayerCredential(credential);
+    layerHashes[input.layer] = decoded.oap.layer_hash;
+    issued.push(decoded.iat * 1000);
+    expiries.push(decoded.exp * 1000);
+  }
+
+  const passportHash = passportHashFrom(layerHashes);
+  const previousHash = options.previous
+    ? options.previous.passport_meta.passport_hash
+    : null;
+
+  let updateProof: string | null = null;
+  if (previousHash !== null) {
+    if (!options.assertionKey) {
+      throw new PassportError(
+        "an update must be authenticated with the assertion key (R-033); pass assertionKey",
+      );
+    }
+    updateProof = await signUpdateProof({
+      subjectDid: options.subjectDid,
+      assertionKey: options.assertionKey,
+      previousHash,
+      nextHash: passportHash,
+      now,
+    });
+  }
+
+  const meta: PassportMeta = {
+    oap_version: OAP_VERSION,
+    schema_did: OAP_SCHEMA_ID,
+    issued_at: new Date(Math.min(...issued)).toISOString(),
+    last_updated: new Date(Math.max(...issued)).toISOString(),
+    valid_until: new Date(Math.min(...expiries)).toISOString(),
+    issuing_registry: null,
+    passport_hash: passportHash,
+    previous_version_hash: previousHash,
+    revocation_status: "active",
+    revocation_registry: options.revocationRegistry ?? null,
+  };
+
+  return {
+    oap_passport_version: PASSPORT_FILE_VERSION,
+    passport_meta: meta,
+    credentials,
+    issuers: options.issuerCards ?? {},
+    update_proof: updateProof,
+    creator_attestation: options.creatorAttestation ?? null,
+  };
+}
+
+export interface UpdateProofOptions {
+  subjectDid: string;
+  assertionKey: AgentKeyPair;
+  previousHash: Sha3Hash;
+  nextHash: Sha3Hash;
+  now?: Date;
+  validForSeconds?: number;
+}
+
+/**
+ * R-033: an update is authenticated with the assertion key, not the verification key, so
+ * the key that signs passports and the key that authorises their history stay separate.
+ */
+export async function signUpdateProof(options: UpdateProofOptions): Promise<string> {
+  if (options.assertionKey.role !== "assertion") {
+    throw new PassportError(
+      `an update proof must be signed with an assertion key, got a ${options.assertionKey.role} key`,
+    );
+  }
+  const now = options.now ?? new Date();
+  const iat = Math.floor(now.getTime() / 1000);
+  const payload = {
+    iss: options.subjectDid,
+    typ: "oap-update-proof",
+    prev: options.previousHash,
+    next: options.nextHash,
+    iat,
+    exp: iat + (options.validForSeconds ?? DEFAULT_VALIDITY_SECONDS),
+  };
+  const key = await signingKey(options.assertionKey);
+  return await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(options.subjectDid, options.assertionKey.keyId),
+    })
+    .sign(key);
+}
+
+export interface CreatorAttestationOptions {
+  creatorDid: string;
+  creatorKey: AgentKeyPair;
+  agentDid: string;
+  role?: string;
+  now?: Date;
+}
+
+/**
+ * R-006: an optional attestation from the creator that this agent is theirs. It is a
+ * claim by the creator's key; without the registry nothing proves the creator DID belongs
+ * to a licensed professional (docs/SPEC.md §10).
+ */
+export async function signCreatorAttestation(options: CreatorAttestationOptions): Promise<string> {
+  if (options.creatorKey.role !== "verification") {
+    throw new PassportError("a creator attestation must be signed with a verification key");
+  }
+  const now = options.now ?? new Date();
+  const payload = {
+    iss: options.creatorDid,
+    sub: options.agentDid,
+    typ: "oap-creator-attestation",
+    role: options.role ?? "creator",
+    iat: Math.floor(now.getTime() / 1000),
+  };
+  const key = await signingKey(options.creatorKey);
+  return await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(options.creatorDid, options.creatorKey.keyId),
+    })
+    .sign(key);
+}
+
+/**
+ * Read a credential without verifying it. Everything returned is untrusted until
+ * `verifyPassport` has passed.
+ */
+export function decodeLayerCredential(credential: string): LayerCredentialPayload {
+  const parts = credential.split(".");
+  if (parts.length !== 3) {
+    throw new PassportError("credential is not a compact JWS (expected three dot-separated parts)");
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8"));
+  } catch {
+    throw new PassportError("credential payload is not valid base64url JSON");
+  }
+  if (payload === null || typeof payload !== "object") {
+    throw new PassportError("credential payload is not a JSON object");
+  }
+  return payload as LayerCredentialPayload;
+}
+
+export function decodeCredentialHeader(credential: string): Record<string, unknown> {
+  const parts = credential.split(".");
+  if (parts.length !== 3) {
+    throw new PassportError("credential is not a compact JWS (expected three dot-separated parts)");
+  }
+  try {
+    const header = JSON.parse(Buffer.from(parts[0] as string, "base64url").toString("utf8"));
+    if (header === null || typeof header !== "object") throw new Error("not an object");
+    return header as Record<string, unknown>;
+  } catch {
+    throw new PassportError("credential header is not valid base64url JSON");
+  }
+}
+
+export interface RenewOptions {
+  previous: PassportEnvelope;
+  /** The new C1 payload: rotated keys, or just a fresh issue date. */
+  c1: C1CoreIdentity;
+  identity: AgentIdentity;
+  now?: Date;
+  validForSeconds?: number;
+  revocationRegistry?: string | null;
+}
+
+/**
+ * Renew a passport: re-issue C1 and leave every other layer credential exactly as its
+ * issuer signed it. Renewing must never re-sign a guild's attestation, or the renewal
+ * would quietly turn attested layers into self-asserted ones.
+ */
+export async function renewPassport(options: RenewOptions): Promise<PassportEnvelope> {
+  const now = options.now ?? new Date();
+  const validity = options.validForSeconds ?? DEFAULT_VALIDITY_SECONDS;
+
+  if (options.c1.did !== options.identity.did) {
+    throw new PassportError(
+      `C1 names ${options.c1.did} but the identity is ${options.identity.did}`,
+    );
+  }
+  const validation = validateLayers({ C1_core_identity: options.c1 });
+  if (!validation.ok) {
+    throw new PassportError(
+      "C1 is invalid",
+      validation.issues.map((i) => `${i.path}: ${i.message}`),
+    );
+  }
+
+  const c1Credential = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: options.c1,
+    subjectDid: options.identity.did,
+    issuerDid: options.identity.did,
+    issuerRole: "agent",
+    issuerKey: options.identity.keys.verification,
+    now,
+    validForSeconds: validity,
+  });
+
+  const credentials: Partial<Record<LayerKey, string>> = {
+    ...options.previous.credentials,
+    C1_core_identity: c1Credential,
+  };
+
+  const layerHashes: Partial<Record<LayerKey, Sha3Hash>> = {};
+  const issued: number[] = [];
+  const expiries: number[] = [];
+  for (const layer of LAYER_KEYS) {
+    const credential = credentials[layer];
+    if (typeof credential !== "string") continue;
+    const decoded = decodeLayerCredential(credential);
+    layerHashes[layer] = decoded.oap.layer_hash;
+    issued.push(decoded.iat * 1000);
+    expiries.push(decoded.exp * 1000);
+  }
+
+  const passportHash = passportHashFrom(layerHashes);
+  const updateProof = await signUpdateProof({
+    subjectDid: options.identity.did,
+    assertionKey: options.identity.keys.assertion,
+    previousHash: options.previous.passport_meta.passport_hash,
+    nextHash: passportHash,
+    now,
+  });
+
+  return {
+    oap_passport_version: PASSPORT_FILE_VERSION,
+    passport_meta: {
+      oap_version: OAP_VERSION,
+      schema_did: OAP_SCHEMA_ID,
+      issued_at: new Date(Math.min(...issued)).toISOString(),
+      last_updated: new Date(Math.max(...issued)).toISOString(),
+      valid_until: new Date(Math.min(...expiries)).toISOString(),
+      issuing_registry: null,
+      passport_hash: passportHash,
+      previous_version_hash: options.previous.passport_meta.passport_hash,
+      revocation_status: "active",
+      revocation_registry: options.revocationRegistry ?? options.previous.passport_meta.revocation_registry,
+    },
+    credentials,
+    issuers: options.previous.issuers ?? {},
+    update_proof: updateProof,
+    creator_attestation: options.previous.creator_attestation ?? null,
+  };
+}

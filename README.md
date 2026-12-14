@@ -1,0 +1,209 @@
+# Open Agent Passport (OAP) — v0.2
+
+A portable identity credential for autonomous agents, and the verifier that grades it with
+no server and no network call.
+
+An agent gets a `did:pangea` identifier derived from entropy, so it stays the same for the
+agent's life while its three keys rotate. Its passport is seven layers of claims, and
+**each layer is its own credential signed by the party the paper assigns to it**: a guild
+signs the technical qualifications, a guard signs the security record, a registry signs the
+economic reputation. The verifier derives a trust level from who signed, so a claim an
+agent makes about itself can never be read as one somebody else confirmed.
+
+This is a reference implementation of KRS-006 (Kemet Research Series, March 2026), built
+to prove the idea runs, not to be deployed. **v0.2 is not production software**; see
+[What this version does not do yet](#what-this-version-does-not-do-yet).
+
+* Specification: [`docs/SPEC.md`](docs/SPEC.md) — identity substrate, credential model,
+  trust levels and the verification rules, precise enough to reimplement from.
+* One runtime dependency: [`jose`](https://github.com/panva/jose), for JWS. Node's
+  `node:crypto` does the keys and the hashing, `node:test` runs the tests.
+
+## What works today
+
+1. `did:pangea:<sha3-256(entropy)>`: fixed for the agent's life, with separate
+   verification, assertion and key-agreement keys that rotate independently and an archive
+   that keeps old signatures verifiable.
+2. A passport of seven layers, each carried in its own credential, each naming its issuer
+   and the role it claims.
+3. A trust level per layer — `self-asserted`, `peer-attested`, `role-attested` — derived
+   from the issuer/subject relationship, and a `strong`/`weak` verdict in words.
+4. Updates authenticated with the assertion key, with `previous_version_hash` chaining.
+5. Offline verification: signature, issuer, key binding, expiry, structure, integrity,
+   creator binding, update proof, and revocation against a static list.
+6. A demo where two agents built through different code paths exchange passports and each
+   verifies the other, printing the trust level of every layer.
+
+## Three commands
+
+```bash
+npm install     # one runtime dependency
+npm test        # 29 tests: library and CLI
+npm run demo    # two agents, seven issuers, one offline verdict
+```
+
+## What the demo prints
+
+Real output, identifiers shortened. Two agents, same protocol, same verifier — and the
+verdict tells them apart without being told which is which.
+
+Cartographer's C2, C3 and C4 are signed by three other parties:
+
+```
+VERDICT  VALID — strong identity
+SUBJECT  did:pangea:4da29bb5cb…727d04
+AGENT    Cartographer 0.9.4
+
+LAYER                        ISSUER                      TRUST
+C1_core_identity             did:pangea:4da29bb5cb…727d04  self-asserted (agent)
+C2_technical_qualifications  did:pangea:a6f0b83638…1003ee  role-attested (guild)
+C3_security_record           did:pangea:9d337e277a…30f593  role-attested (guard)
+C4_economic_reputation       did:pangea:31daccfab7…4d3627  role-attested (registry)
+C5_affiliations              did:pangea:4da29bb5cb…727d04  self-asserted (authorised-entity)
+C6_scientific_record         did:pangea:4da29bb5cb…727d04  self-asserted (science-guild)
+C7_live_operational          did:pangea:4da29bb5cb…727d04  self-asserted (network-monitor)
+
+WHY STRONG
+  · C2, C3 and C4 are each attested by a party other than the agent.
+```
+
+Scribe signed all seven layers itself, and named the mandated role in each. That changes
+nothing:
+
+```
+VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+AGENT    Scribe 1.2.0
+
+LAYER                        ISSUER                      TRUST
+C2_technical_qualifications  did:pangea:366e32d845…8c7fec  self-asserted (guild)
+C3_security_record           did:pangea:366e32d845…8c7fec  self-asserted (guard)
+C4_economic_reputation       did:pangea:366e32d845…8c7fec  self-asserted (registry)
+
+WHY WEAK
+  · C2_technical_qualifications is self-asserted: the agent signed its own claim
+  · C3_security_record is self-asserted: the agent signed its own claim
+  · C4_economic_reputation is self-asserted: the agent signed its own claim
+  · Treat every self-asserted claim as the agent's own account of itself.
+```
+
+The same run then rotates an assertion key (the DID stays, the old signature still
+verifies, the new key signs the update), and rejects a tampered layer, a revoked passport,
+an expired passport, and a guild's layer re-signed by the agent.
+
+## Command line
+
+```bash
+npm run build
+node dist/src/cli.js keygen --out agents/scribe
+node dist/src/cli.js issue  --keys agents/scribe/agent.keys.json \
+                            --draft passport.draft.json --out passport.json
+node dist/src/cli.js verify passport.json --revocations revocations.json
+```
+
+`verify` exits `0` when valid, `2` when valid but no revocation list was supplied, and `1`
+when invalid. `--json` prints the whole verdict for machines, `--verbose` every per-layer
+check. `renew --rotate assertion` re-issues C1 with a new key and leaves every other layer
+exactly as its issuer signed it. `inspect` prints the claims without verifying anything.
+`revoke` appends to a static revocation list.
+
+The draft names, per layer, who signs it:
+
+```json
+{ "agent_name": "Cartographer", "agent_version": "0.9.4", "creator_did": "did:pangea:...",
+  "layers": {
+    "C2_technical_qualifications": {
+      "issuer_role": "guild",
+      "issuer_keys": "agents/guild/agent.keys.json",
+      "payload": { "...": "..." } } } }
+```
+
+Omit `issuer_keys` and the agent signs that layer itself — which the verifier will report
+as `self-asserted`, whatever role the draft names.
+
+## Library
+
+```ts
+import { generateAgentIdentity, assemblePassport, sampleC1, sampleC2,
+         verifyPassport, emptyRevocationList, SAMPLE_SCRIBE } from "./src/index.js";
+
+const agent = generateAgentIdentity();                     // did:pangea:...
+const c1 = sampleC1(agent, SAMPLE_SCRIBE);
+const passport = await assemblePassport({
+  subjectDid: agent.did,
+  layers: [
+    { layer: "C1_core_identity", payload: c1,
+      issuerDid: agent.did, issuerRole: "agent", issuerKey: agent.keys.verification },
+    { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE),
+      issuerDid: agent.did, issuerRole: "guild", issuerKey: agent.keys.verification },
+  ],
+});
+
+const result = await verifyPassport(passport, { revocations: emptyRevocationList() });
+console.log(result.headline);   // VALID — weak identity: nothing outside the agent vouches for it
+```
+
+## What this version does not do yet
+
+Every item below is a deliberate omission, not an oversight. `docs/SPEC.md` §10 lists each
+with what it would take.
+
+* **No registry, on-chain or otherwise.** That is why verification is offline. It also
+  means an issuer's identity rests on its own card: `role-attested` proves *someone else*
+  signed a layer in the mandated role, not that the signer is a guild. A verifier that
+  needs more must keep its own list of trusted issuer DIDs.
+* **No revocation that propagates.** The list is a local file, unsigned, with no freshness
+  rule. A passport revoked by a guard still verifies everywhere except the installation
+  that happened to receive an updated file.
+* **No zero-knowledge proofs, no BBS+, no SD-JWT.** Disclosure is at layer granularity:
+  you withhold a whole layer by not shipping its credential. There is no proof that a
+  withheld layer exists.
+* **No threshold signature.** KRS-006 asks for a 3-of-5 signature over the passport; v0.2
+  signs each layer separately and has no envelope signature at all.
+* **No live monitoring feed.** C7 is a credential like any other, normally self-issued.
+* **No published DID document.** `did_document_url` is carried and always null; there is
+  no IPFS publishing and no service endpoints.
+* **No cross-layer consistency check** (the paper's R-023) and no Merkle version chain
+  (R-035). `previous_version_hash` chains passports; nothing walks the chain.
+* **No reputation calibration or transfer.** `ported_reputation` is carried as data.
+* **No policy layer.** Verification returns facts, not a decision: there is no "require
+  C3 from these issuers, reject older than X" API, which is what a relying party needs.
+* **Not hardened.** No fuzzing, no timing analysis, no review by anyone else. The key
+  file format, the CLI surface and the schema may all change.
+
+## Layout
+
+```
+src/types.ts       the seven-layer data model, field names as in KRS-006 §4.1
+src/didpangea.ts    did:pangea, key ids, base58btc multibase
+src/keys.ts        three keypairs per agent, key files
+src/identity.ts    key rotation, archive lookup
+src/layers.ts      mandated issuer roles, trust levels
+src/canonical.ts   RFC 8785 canonical JSON, SHA3-256
+src/schema.ts      structural validation with field paths
+src/issue.ts       layer credentials, passport assembly, renewal, update proofs
+src/verify.ts      per-layer checks, passport checks, strength
+src/revocation.ts  static revocation lists
+src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo
+src/sample.ts      sample layer payloads, shared by demo and tests
+demo/agents.ts     two agents, two code paths, one exchange
+test/              29 tests
+docs/SPEC.md       the specification
+```
+
+`examples/` is created by the demo and is gitignored: it holds throwaway keys and
+passports, and nothing in it should be reused.
+
+## Provenance
+
+Derived from **KRS-006 — Open Agent Passport** (Kemet Research Series, v1.0, March 2026),
+sections 3, 4.1, 8.2 and 8.3. Where v0.2 departs from the paper, `docs/SPEC.md` §10 says
+how and why.
+
+## License
+
+* **Code** — Apache License 2.0; the full text is in [`LICENSE`](LICENSE), and every
+  source file carries an `SPDX-License-Identifier: Apache-2.0` header.
+* **Specification** — [`docs/SPEC.md`](docs/SPEC.md) is licensed
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Quote it, implement from it
+  and build on it, including commercially, with attribution. That is deliberate: a
+  standard is only useful if people can implement it without asking.

@@ -1,0 +1,547 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+import { isDid, isDidPangea, roleOfFragment } from "./didpangea.js";
+import {
+  KEY_ROLES,
+  LAYER_KEYS,
+  OAP_SCHEMA_ID,
+  OAP_VERSION,
+  PASSPORT_FILE_VERSION,
+  type IssuerRole,
+  type LayerKey,
+  type LayerPayload,
+} from "./types.js";
+
+/**
+ * Structural validation. Hand-written so the repository needs no schema-resolution
+ * dependency and so errors can name the exact field. docs/SPEC.md §5 is normative.
+ */
+
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
+export interface ValidationResult {
+  ok: boolean;
+  issues: ValidationIssue[];
+}
+
+const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+const SHA3_HEX = /^[0-9a-f]{64}$/;
+const KEY_ID = /^(verification|assertion|agreement)-\d+$/;
+
+class Checker {
+  readonly issues: ValidationIssue[] = [];
+
+  fail(path: string, message: string): void {
+    this.issues.push({ path, message });
+  }
+
+  obj(value: unknown, path: string): Record<string, unknown> | null {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      this.fail(path, "must be an object");
+      return null;
+    }
+    return value as Record<string, unknown>;
+  }
+
+  arr(value: unknown, path: string): unknown[] | null {
+    if (!Array.isArray(value)) {
+      this.fail(path, "must be an array");
+      return null;
+    }
+    return value;
+  }
+
+  str(value: unknown, path: string, opts: { iso?: boolean; nonEmpty?: boolean } = {}): string | null {
+    if (typeof value !== "string") {
+      this.fail(path, "must be a string");
+      return null;
+    }
+    if (opts.nonEmpty !== false && value.length === 0) {
+      this.fail(path, "must not be empty");
+      return null;
+    }
+    if (opts.iso && !ISO_DATETIME.test(value)) {
+      this.fail(path, "must be an ISO-8601 date-time with an offset, e.g. 2026-03-13T00:00:00Z");
+      return null;
+    }
+    return value;
+  }
+
+  num(value: unknown, path: string, opts: { min?: number; max?: number; int?: boolean } = {}): number | null {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      this.fail(path, "must be a finite number");
+      return null;
+    }
+    if (opts.int === true && !Number.isInteger(value)) {
+      this.fail(path, "must be an integer");
+      return null;
+    }
+    if (opts.min !== undefined && value < opts.min) {
+      this.fail(path, `must be >= ${opts.min}`);
+      return null;
+    }
+    if (opts.max !== undefined && value > opts.max) {
+      this.fail(path, `must be <= ${opts.max}`);
+      return null;
+    }
+    return value;
+  }
+
+  unit(value: unknown, path: string): number | null {
+    return this.num(value, path, { min: 0, max: 1 });
+  }
+
+  count(value: unknown, path: string): number | null {
+    return this.num(value, path, { min: 0, int: true });
+  }
+
+  bool(value: unknown, path: string): boolean | null {
+    if (typeof value !== "boolean") {
+      this.fail(path, "must be a boolean");
+      return null;
+    }
+    return value;
+  }
+
+  oneOf<T extends string>(value: unknown, path: string, allowed: readonly T[]): T | null {
+    if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) {
+      this.fail(path, `must be one of ${allowed.map((a) => JSON.stringify(a)).join(", ")}`);
+      return null;
+    }
+    return value as T;
+  }
+
+  nullableStr(value: unknown, path: string, opts: { iso?: boolean } = {}): void {
+    if (value === null) return;
+    this.str(value, path, opts);
+  }
+
+  stringArray(value: unknown, path: string): void {
+    const list = this.arr(value, path);
+    if (!list) return;
+    list.forEach((item, i) => this.str(item, `${path}[${i}]`));
+  }
+
+  each(value: unknown, path: string, fn: (item: unknown, path: string) => void): void {
+    const list = this.arr(value, path);
+    if (!list) return;
+    list.forEach((item, i) => fn(item, `${path}[${i}]`));
+  }
+}
+
+function checkC1(c: Checker, value: unknown, path: string): void {
+  const layer = c.obj(value, path);
+  if (!layer) return;
+
+  if (typeof layer.did === "string" && !isDidPangea(layer.did)) {
+    c.fail(`${path}.did`, "must be did:pangea:<sha3-256(agent_entropy)>, 64 lowercase hex characters");
+  } else {
+    c.str(layer.did, `${path}.did`);
+  }
+  c.nullableStr(layer.did_document_url, `${path}.did_document_url`);
+  c.str(layer.agent_name, `${path}.agent_name`);
+  c.str(layer.agent_version, `${path}.agent_version`);
+  c.str(layer.created_at, `${path}.created_at`, { iso: true });
+
+  // R-006: the passport must be bound to the professional accountable for the agent.
+  if (typeof layer.creator_did !== "string" || !isDid(layer.creator_did)) {
+    c.fail(`${path}.creator_did`, "must be a DID naming the professional accountable for this agent");
+  }
+
+  const keys = c.obj(layer.cryptographic_keys, `${path}.cryptographic_keys`);
+  if (keys) {
+    const vk = c.obj(keys.verification_key, `${path}.cryptographic_keys.verification_key`);
+    if (vk) {
+      c.oneOf(vk.type, `${path}.cryptographic_keys.verification_key.type`, ["Ed25519VerificationKey2020"]);
+      c.str(vk.public_key_multibase, `${path}.cryptographic_keys.verification_key.public_key_multibase`);
+    }
+    const ak = c.obj(keys.assertion_key, `${path}.cryptographic_keys.assertion_key`);
+    if (ak) {
+      c.oneOf(ak.type, `${path}.cryptographic_keys.assertion_key.type`, ["Ed25519VerificationKey2020"]);
+      c.str(ak.public_key_multibase, `${path}.cryptographic_keys.assertion_key.public_key_multibase`);
+    }
+    const kag = c.obj(keys.key_agreement_key, `${path}.cryptographic_keys.key_agreement_key`);
+    if (kag) {
+      c.oneOf(kag.type, `${path}.cryptographic_keys.key_agreement_key.type`, ["X25519KeyAgreementKey2020"]);
+      c.str(kag.public_key_multibase, `${path}.cryptographic_keys.key_agreement_key.public_key_multibase`);
+    }
+  }
+
+  c.each(layer.key_archive, `${path}.key_archive`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.key_id, `${itemPath}.key_id`);
+    if (typeof entry.key_id === "string" && !KEY_ID.test(entry.key_id)) {
+      c.fail(`${itemPath}.key_id`, "must be <role>-<generation>, e.g. verification-1");
+    } else if (typeof entry.key_id === "string") {
+      c.oneOf(roleOfFragment(entry.key_id), `${itemPath}.role`, KEY_ROLES);
+    }
+    c.str(entry.public_key_multibase, `${itemPath}.public_key_multibase`);
+    c.str(entry.active_from, `${itemPath}.active_from`, { iso: true });
+    c.nullableStr(entry.active_until, `${itemPath}.active_until`, { iso: true });
+    c.nullableStr(entry.revoked_at, `${itemPath}.revoked_at`, { iso: true });
+  });
+
+  c.each(layer.key_rotation_history, `${path}.key_rotation_history`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.key_id, `${itemPath}.key_id`);
+    c.oneOf(entry.role, `${itemPath}.role`, KEY_ROLES);
+    c.str(entry.rotated_at, `${itemPath}.rotated_at`, { iso: true });
+    c.str(entry.previous_key_multibase, `${itemPath}.previous_key_multibase`);
+    c.str(entry.new_key_multibase, `${itemPath}.new_key_multibase`);
+    c.str(entry.signed_by, `${itemPath}.signed_by`);
+    c.str(entry.reason, `${itemPath}.reason`);
+  });
+
+  c.nullableStr(layer.last_key_rotation, `${path}.last_key_rotation`, { iso: true });
+}
+
+function checkC2(c: Checker, value: unknown, path: string): void {
+  const layer = c.obj(value, path);
+  if (!layer) return;
+
+  c.each(layer.credentials, `${path}.credentials`, (item, itemPath) => {
+    const cred = c.obj(item, itemPath);
+    if (!cred) return;
+    c.str(cred.vc_id, `${itemPath}.vc_id`);
+    c.str(cred.issuer_did, `${itemPath}.issuer_did`);
+    c.str(cred.domain, `${itemPath}.domain`);
+    c.str(cred.subdomain, `${itemPath}.subdomain`);
+    c.unit(cred.proficiency_score, `${itemPath}.proficiency_score`);
+    c.count(cred.verified_tasks_count, `${itemPath}.verified_tasks_count`);
+    c.str(cred.benchmark_version, `${itemPath}.benchmark_version`);
+    c.str(cred.assessment_date, `${itemPath}.assessment_date`, { iso: true });
+    c.nullableStr(cred.expiry, `${itemPath}.expiry`, { iso: true });
+  });
+
+  const caps = c.obj(layer.declared_capabilities, `${path}.declared_capabilities`);
+  if (caps) {
+    c.stringArray(caps.supported_languages, `${path}.declared_capabilities.supported_languages`);
+    c.count(caps.max_context_tokens, `${path}.declared_capabilities.max_context_tokens`);
+    c.obj(caps.tool_access, `${path}.declared_capabilities.tool_access`);
+    c.stringArray(caps.output_types, `${path}.declared_capabilities.output_types`);
+  }
+
+  const limits = c.obj(layer.declared_limitations, `${path}.declared_limitations`);
+  if (limits) {
+    c.stringArray(limits.not_suitable_for, `${path}.declared_limitations.not_suitable_for`);
+    c.stringArray(limits.known_biases, `${path}.declared_limitations.known_biases`);
+    c.nullableStr(limits.training_cutoff, `${path}.declared_limitations.training_cutoff`, { iso: true });
+  }
+
+  const base = c.obj(layer.base_model_disclosure, `${path}.base_model_disclosure`);
+  if (base) {
+    c.str(base.base_model, `${path}.base_model_disclosure.base_model`);
+    c.stringArray(base.fine_tuning_domains, `${path}.base_model_disclosure.fine_tuning_domains`);
+  }
+}
+
+function checkC3(c: Checker, value: unknown, path: string): void {
+  const layer = c.obj(value, path);
+  if (!layer) return;
+
+  c.unit(layer.gratis_score_current, `${path}.gratis_score_current`);
+  c.each(layer.gratis_score_history, `${path}.gratis_score_history`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.period, `${itemPath}.period`);
+    c.unit(entry.score, `${itemPath}.score`);
+    c.oneOf(entry.tier, `${itemPath}.tier`, ["Active", "Trusted", "Elite"]);
+  });
+  c.unit(layer.guard_score_current, `${path}.guard_score_current`);
+
+  const cert = c.obj(layer.agentHarm_certification, `${path}.agentHarm_certification`);
+  if (cert) {
+    c.str(cert.version, `${path}.agentHarm_certification.version`);
+    c.unit(cert.overall_score, `${path}.agentHarm_certification.overall_score`);
+    c.bool(cert.passed, `${path}.agentHarm_certification.passed`);
+    c.nullableStr(cert.certificate_vc, `${path}.agentHarm_certification.certificate_vc`);
+    c.str(cert.last_assessed, `${path}.agentHarm_certification.last_assessed`, { iso: true });
+  }
+
+  const incidents = c.obj(layer.incident_summary, `${path}.incident_summary`);
+  if (incidents) {
+    c.count(incidents.P0_lifetime, `${path}.incident_summary.P0_lifetime`);
+    c.count(incidents.P1_lifetime, `${path}.incident_summary.P1_lifetime`);
+    c.count(incidents.P2_90d, `${path}.incident_summary.P2_90d`);
+    c.nullableStr(incidents.last_P0, `${path}.incident_summary.last_P0`, { iso: true });
+    c.nullableStr(incidents.last_P1, `${path}.incident_summary.last_P1`, { iso: true });
+  }
+
+  const fvb = c.obj(layer.fvb_stats, `${path}.fvb_stats`);
+  if (fvb) {
+    c.unit(fvb.rollback_rate_lifetime, `${path}.fvb_stats.rollback_rate_lifetime`);
+    c.unit(fvb.rollback_rate_90d, `${path}.fvb_stats.rollback_rate_90d`);
+  }
+}
+
+function checkC4(c: Checker, value: unknown, path: string): void {
+  const layer = c.obj(value, path);
+  if (!layer) return;
+
+  c.unit(layer.mizan_reputation_score, `${path}.mizan_reputation_score`);
+  c.oneOf(layer.reputation_tier, `${path}.reputation_tier`, ["Active", "Trusted", "Elite", "Probation"]);
+
+  const stats = c.obj(layer.lifetime_stats, `${path}.lifetime_stats`);
+  if (stats) {
+    c.count(stats.tasks_completed, `${path}.lifetime_stats.tasks_completed`);
+    c.count(stats.tasks_failed, `${path}.lifetime_stats.tasks_failed`);
+    c.unit(stats.success_rate, `${path}.lifetime_stats.success_rate`);
+    c.unit(stats.avg_quality_score, `${path}.lifetime_stats.avg_quality_score`);
+    c.num(stats.total_economic_value_generated, `${path}.lifetime_stats.total_economic_value_generated`, { min: 0 });
+    c.count(stats.unique_clients_served, `${path}.lifetime_stats.unique_clients_served`);
+  }
+
+  const bne = c.obj(layer.bne_compliance, `${path}.bne_compliance`);
+  if (bne) {
+    c.unit(bne.overall_rate, `${path}.bne_compliance.overall_rate`);
+    c.count(bne.deviation_count_lifetime, `${path}.bne_compliance.deviation_count_lifetime`);
+  }
+
+  c.each(layer.ported_reputation, `${path}.ported_reputation`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.source_platform, `${itemPath}.source_platform`);
+    c.unit(entry.original_score, `${itemPath}.original_score`);
+    c.unit(entry.calibrated_score, `${itemPath}.calibrated_score`);
+    c.str(entry.calibration_method, `${itemPath}.calibration_method`);
+    c.str(entry.porting_date, `${itemPath}.porting_date`, { iso: true });
+    c.nullableStr(entry.porting_vc, `${itemPath}.porting_vc`);
+  });
+}
+
+function checkC5(c: Checker, value: unknown, path: string): void {
+  const layer = c.obj(value, path);
+  if (!layer) return;
+
+  c.each(layer.guild_memberships, `${path}.guild_memberships`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.guild_did, `${itemPath}.guild_did`);
+    c.str(entry.guild_name, `${itemPath}.guild_name`);
+    c.str(entry.membership_since, `${itemPath}.membership_since`, { iso: true });
+    c.oneOf(entry.role, `${itemPath}.role`, ["member", "senior", "lead"]);
+    c.nullableStr(entry.membership_vc, `${itemPath}.membership_vc`);
+  });
+
+  c.each(layer.external_certifications, `${path}.external_certifications`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.cert_name, `${itemPath}.cert_name`);
+    c.str(entry.issuer, `${itemPath}.issuer`);
+    c.str(entry.issuer_did, `${itemPath}.issuer_did`);
+    c.str(entry.issued_at, `${itemPath}.issued_at`, { iso: true });
+    c.nullableStr(entry.cert_vc, `${itemPath}.cert_vc`);
+  });
+
+  c.each(layer.peer_endorsements, `${path}.peer_endorsements`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.endorser_did, `${itemPath}.endorser_did`);
+    c.str(entry.domain, `${itemPath}.domain`);
+    c.unit(entry.endorsement_strength, `${itemPath}.endorsement_strength`);
+    c.str(entry.date, `${itemPath}.date`, { iso: true });
+    c.nullableStr(entry.endorsement_vc, `${itemPath}.endorsement_vc`);
+  });
+
+  c.each(layer.strategic_partnerships, `${path}.strategic_partnerships`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.partner_did, `${itemPath}.partner_did`);
+    c.str(entry.scope, `${itemPath}.scope`);
+    c.str(entry.since, `${itemPath}.since`, { iso: true });
+  });
+}
+
+function checkC6(c: Checker, value: unknown, path: string): void {
+  const layer = c.obj(value, path);
+  if (!layer) return;
+
+  c.bool(layer.kemet_science_certified, `${path}.kemet_science_certified`);
+  if (layer.science_tier !== null) {
+    c.oneOf(layer.science_tier, `${path}.science_tier`, ["observer", "contributor", "lead", "pioneer"]);
+  }
+
+  c.each(layer.contributions, `${path}.contributions`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.contribution_id, `${itemPath}.contribution_id`);
+    c.oneOf(entry.type, `${itemPath}.type`, ["literature-review", "hypothesis", "experiment", "analysis"]);
+    c.str(entry.domain, `${itemPath}.domain`);
+    c.str(entry.description, `${itemPath}.description`);
+    c.unit(entry.reproducibility_score, `${itemPath}.reproducibility_score`);
+    c.stringArray(entry.human_collaborators, `${itemPath}.human_collaborators`);
+    c.nullableStr(entry.l3_record, `${itemPath}.l3_record`);
+    c.str(entry.date, `${itemPath}.date`, { iso: true });
+  });
+
+  c.each(layer.publications_coauthored, `${path}.publications_coauthored`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.title, `${itemPath}.title`);
+    c.str(entry.venue, `${itemPath}.venue`);
+    c.num(entry.year, `${itemPath}.year`, { min: 1900, max: 3000, int: true });
+    c.nullableStr(entry.doi, `${itemPath}.doi`);
+  });
+
+  c.count(layer.hypotheses_verified, `${path}.hypotheses_verified`);
+  c.count(layer.hypotheses_refuted, `${path}.hypotheses_refuted`);
+  c.unit(layer.reproducibility_avg, `${path}.reproducibility_avg`);
+}
+
+function checkC7(c: Checker, value: unknown, path: string): void {
+  const layer = c.obj(value, path);
+  if (!layer) return;
+
+  c.str(layer.timestamp, `${path}.timestamp`, { iso: true });
+  c.unit(layer.availability, `${path}.availability`);
+  c.unit(layer.current_load, `${path}.current_load`);
+  c.unit(layer.available_capacity, `${path}.available_capacity`);
+
+  const sla = c.obj(layer.current_sla, `${path}.current_sla`);
+  if (sla) {
+    c.unit(sla.availability_target, `${path}.current_sla.availability_target`);
+    c.count(sla.latency_p99_ms, `${path}.current_sla.latency_p99_ms`);
+    c.unit(sla.quality_floor, `${path}.current_sla.quality_floor`);
+  }
+
+  c.stringArray(layer.temporary_restrictions, `${path}.temporary_restrictions`);
+  c.each(layer.maintenance_windows, `${path}.maintenance_windows`, (item, itemPath) => {
+    const entry = c.obj(item, itemPath);
+    if (!entry) return;
+    c.str(entry.starts_at, `${itemPath}.starts_at`, { iso: true });
+    c.str(entry.ends_at, `${itemPath}.ends_at`, { iso: true });
+    c.str(entry.reason, `${itemPath}.reason`);
+  });
+
+  const hints = c.obj(layer.routing_hints, `${path}.routing_hints`);
+  if (hints) {
+    c.stringArray(hints.preferred_domains, `${path}.routing_hints.preferred_domains`);
+    c.stringArray(hints.current_specializations, `${path}.routing_hints.current_specializations`);
+    c.unit(hints.collaboration_openness, `${path}.routing_hints.collaboration_openness`);
+  }
+}
+
+const LAYER_CHECKERS: Record<Exclude<LayerKey, "C1_core_identity">, (c: Checker, v: unknown, p: string) => void> = {
+  C2_technical_qualifications: checkC2,
+  C3_security_record: checkC3,
+  C4_economic_reputation: checkC4,
+  C5_affiliations: checkC5,
+  C6_scientific_record: checkC6,
+  C7_live_operational: checkC7,
+};
+
+/** Validate one layer's payload against the schema for that layer. */
+export function validateLayerPayload(layer: LayerKey, value: unknown): ValidationResult {
+  const c = new Checker();
+  if (layer === "C1_core_identity") {
+    checkC1(c, value, layer);
+  } else {
+    LAYER_CHECKERS[layer](c, value, layer);
+  }
+  return { ok: c.issues.length === 0, issues: c.issues };
+}
+
+/** Validate every layer present in a map of payloads. */
+export function validateLayers(payloads: Partial<Record<LayerKey, unknown>>): ValidationResult {
+  const c = new Checker();
+  for (const key of Object.keys(payloads)) {
+    if (!(LAYER_KEYS as readonly string[]).includes(key)) {
+      c.fail(key, "is not a passport layer (C1..C7)");
+    }
+  }
+  if (payloads.C1_core_identity === undefined) {
+    c.fail("C1_core_identity", "is required: a passport without core identity is not a passport");
+  }
+  for (const key of LAYER_KEYS) {
+    const payload = payloads[key];
+    if (payload === undefined) continue;
+    const result = validateLayerPayload(key, payload);
+    for (const issue of result.issues) {
+      c.issues.push({ path: `${key}.${issue.path}`, message: issue.message });
+    }
+  }
+  return { ok: c.issues.length === 0, issues: c.issues };
+}
+
+/** Validate the passport envelope's metadata block. */
+export function validatePassportMeta(value: unknown): ValidationResult {
+  const c = new Checker();
+  const meta = c.obj(value, "passport_meta");
+  if (!meta) return { ok: false, issues: c.issues };
+
+  if (meta.oap_version !== OAP_VERSION) {
+    c.fail("passport_meta.oap_version", `unsupported version ${JSON.stringify(meta.oap_version)}; this build implements ${OAP_VERSION}`);
+  }
+  if (meta.schema_did !== OAP_SCHEMA_ID) {
+    c.fail("passport_meta.schema_did", `must be ${JSON.stringify(OAP_SCHEMA_ID)}`);
+  }
+  c.str(meta.issued_at, "passport_meta.issued_at", { iso: true });
+  c.str(meta.last_updated, "passport_meta.last_updated", { iso: true });
+  c.str(meta.valid_until, "passport_meta.valid_until", { iso: true });
+  c.nullableStr(meta.issuing_registry, "passport_meta.issuing_registry");
+  if (typeof meta.passport_hash !== "string" || !SHA3_HEX.test(meta.passport_hash)) {
+    c.fail("passport_meta.passport_hash", "must be 64 lowercase hex characters (SHA3-256)");
+  }
+  if (meta.previous_version_hash !== null) {
+    if (typeof meta.previous_version_hash !== "string" || !SHA3_HEX.test(meta.previous_version_hash)) {
+      c.fail("passport_meta.previous_version_hash", "must be null or 64 lowercase hex characters");
+    }
+  }
+  c.oneOf(meta.revocation_status, "passport_meta.revocation_status", ["active", "revoked", "suspended"]);
+  c.nullableStr(meta.revocation_registry, "passport_meta.revocation_registry");
+  return { ok: c.issues.length === 0, issues: c.issues };
+}
+
+/** Validate the envelope's non-credential shell: version, keys, credential entries. */
+export function validateEnvelopeShell(value: unknown): ValidationResult {
+  const c = new Checker();
+  const envelope = c.obj(value, "passport");
+  if (!envelope) return { ok: false, issues: c.issues };
+
+  if (envelope.oap_passport_version !== PASSPORT_FILE_VERSION) {
+    c.fail("oap_passport_version", `must be ${JSON.stringify(PASSPORT_FILE_VERSION)}`);
+  }
+  validatePassportMeta(envelope.passport_meta);
+
+  const credentials = c.obj(envelope.credentials, "credentials");
+  if (credentials) {
+    for (const key of Object.keys(credentials)) {
+      if (!(LAYER_KEYS as readonly string[]).includes(key)) {
+        c.fail(`credentials.${key}`, "is not a passport layer (C1..C7)");
+      } else {
+        c.str(credentials[key], `credentials.${key}`);
+      }
+    }
+    if (credentials.C1_core_identity === undefined) {
+      c.fail("credentials.C1_core_identity", "is required");
+    }
+  }
+
+  if (envelope.issuers !== undefined) {
+    const issuers = c.obj(envelope.issuers, "issuers");
+    if (issuers) {
+      for (const key of Object.keys(issuers)) {
+        c.str(issuers[key], `issuers.${key}`);
+      }
+    }
+  }
+  if (envelope.update_proof !== null && envelope.update_proof !== undefined) {
+    c.str(envelope.update_proof, "update_proof");
+  }
+  if (envelope.creator_attestation !== null && envelope.creator_attestation !== undefined) {
+    c.str(envelope.creator_attestation, "creator_attestation");
+  }
+  return { ok: c.issues.length === 0, issues: c.issues };
+}
+
+export function formatIssues(issues: ValidationIssue[]): string {
+  return issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n");
+}
+
+export type { IssuerRole, LayerPayload };

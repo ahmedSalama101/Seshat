@@ -1,0 +1,608 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+import { compactVerify } from "jose";
+import { hashOf } from "./canonical.js";
+import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
+import { findKey } from "./identity.js";
+import { MANDATED_ROLES, STRONG_LAYERS, trustLevelFor } from "./layers.js";
+import { checkRevocation, type RevocationList } from "./revocation.js";
+import { formatIssues, validateEnvelopeShell, validateLayerPayload, validatePassportMeta } from "./schema.js";
+import {
+  CREDENTIAL_TYPE,
+  ISSUER_ROLES,
+  LAYER_KEYS,
+  VC_CONTEXT,
+  type C1CoreIdentity,
+  type C7LiveOperational,
+  type IssuerRole,
+  type LayerCredentialPayload,
+  type LayerKey,
+  type PassportEnvelope,
+  type TrustLevel,
+} from "./types.js";
+
+export type CheckStatus = "pass" | "fail" | "skipped";
+
+export interface CheckResult {
+  id: string;
+  status: CheckStatus;
+  detail: string;
+}
+
+export type VerifyStatus = "valid" | "valid-unchecked" | "invalid";
+export type Strength = "strong" | "weak";
+
+export interface LayerVerdict {
+  layer: LayerKey;
+  present: boolean;
+  valid: boolean;
+  issuer: string | null;
+  issuerRole: IssuerRole | null;
+  /** Derived from who signed, never from what the credential says about itself. */
+  trust: TrustLevel | null;
+  credentialId: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  checks: CheckResult[];
+  errors: string[];
+}
+
+export interface VerifyResult {
+  status: VerifyStatus;
+  valid: boolean;
+  strength: Strength;
+  /** One line a person can read: what the passport is worth and why. */
+  headline: string;
+  /** Why the passport is strong or weak, in plain words. */
+  strengthReasons: string[];
+  checks: CheckResult[];
+  errors: string[];
+  subject: {
+    did: string;
+    agent_name: string | null;
+    agent_version: string | null;
+    creator_did: string | null;
+  } | null;
+  layers: LayerVerdict[];
+  passportHash: string | null;
+  issuedAt: string | null;
+  validUntil: string | null;
+}
+
+export interface VerifyOptions {
+  revocations?: RevocationList | null;
+  now?: Date;
+  clockSkewSeconds?: number;
+  requireFreshLive?: boolean;
+}
+
+export const LIVE_FRESHNESS_SECONDS = 5 * 60;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function humanDuration(seconds: number): string {
+  const abs = Math.abs(seconds);
+  if (abs < 90) return `${Math.round(abs)}s`;
+  if (abs < 90 * 60) return `${Math.round(abs / 60)}m`;
+  if (abs < 48 * 3600) return `${Math.round(abs / 3600)}h`;
+  return `${Math.round(abs / 86400)}d`;
+}
+
+interface LayerContext {
+  subjectC1: C1CoreIdentity | null;
+  issuerCards: Record<string, string>;
+}
+
+/** Resolve the public key a credential's kid names: the subject's own archive, or an issuer card's. */
+function resolveSignerKey(
+  ctx: LayerContext,
+  kid: string,
+  issuerDid: string,
+): { publicKeyMultibase: string; keyId: string } | { error: string } {
+  let did: string;
+  let fragment: string;
+  try {
+    ({ did, fragment } = parseKeyId(kid));
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "kid is malformed" };
+  }
+  if (did !== issuerDid) {
+    return { error: `kid names ${did} but iss is ${issuerDid}` };
+  }
+
+  let card: C1CoreIdentity | null = null;
+  if (did === ctx.subjectC1?.did) {
+    card = ctx.subjectC1;
+  } else {
+    const cardCredential = ctx.issuerCards[did];
+    if (!cardCredential) {
+      return { error: `no issuer card for ${did}, so its key cannot be resolved offline` };
+    }
+    try {
+      const payload = decodeLayerCredential(cardCredential);
+      const c1 = payload.layer as C1CoreIdentity;
+      if (payload.oap.layer !== "C1_core_identity" || payload.iss !== did || payload.sub !== did) {
+        return { error: `issuer card for ${did} is not that DID's own C1 credential` };
+      }
+      card = c1;
+    } catch {
+      return { error: `issuer card for ${did} is unreadable` };
+    }
+  }
+
+  const record = findKey(card, fragment);
+  if (!record) {
+    return { error: `key ${fragment} is not in ${did}'s key archive` };
+  }
+  return { publicKeyMultibase: record.public_key_multibase, keyId: record.key_id };
+}
+
+async function verifyLayerCredential(
+  ctx: LayerContext,
+  layer: LayerKey,
+  credential: string,
+  subjectDid: string,
+  options: { now: Date; skew: number },
+): Promise<LayerVerdict> {
+  const verdict: LayerVerdict = {
+    layer,
+    present: true,
+    valid: false,
+    issuer: null,
+    issuerRole: null,
+    trust: null,
+    credentialId: null,
+    issuedAt: null,
+    expiresAt: null,
+    checks: [],
+    errors: [],
+  };
+  const pass = (id: string, detail: string) => verdict.checks.push({ id, status: "pass", detail });
+  const fail = (id: string, detail: string) => {
+    verdict.checks.push({ id, status: "fail", detail });
+    verdict.errors.push(`${id}: ${detail}`);
+  };
+  const skip = (id: string, detail: string) => verdict.checks.push({ id, status: "skipped", detail });
+
+  let header: Record<string, unknown>;
+  let payload: LayerCredentialPayload;
+  try {
+    header = decodeCredentialHeader(credential);
+    payload = decodeLayerCredential(credential);
+  } catch (error) {
+    fail("format", error instanceof PassportError ? error.message : "unreadable credential");
+    return verdict;
+  }
+
+  verdict.issuer = typeof payload.iss === "string" ? payload.iss : null;
+  verdict.credentialId = typeof payload.jti === "string" ? payload.jti : null;
+  verdict.issuedAt = typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null;
+  verdict.expiresAt = typeof payload.exp === "number" ? new Date(payload.exp * 1000).toISOString() : null;
+  verdict.issuerRole =
+    typeof payload.oap?.issuer_role === "string" && (ISSUER_ROLES as readonly string[]).includes(payload.oap.issuer_role)
+      ? payload.oap.issuer_role
+      : null;
+
+  if (header.alg !== "EdDSA") {
+    fail("format", `header alg is ${JSON.stringify(header.alg)}; only EdDSA is accepted`);
+    return verdict;
+  }
+  if (typeof header.kid !== "string") {
+    fail("format", "header has no kid");
+    return verdict;
+  }
+  if (payload.oap?.layer !== layer) {
+    fail("layer-match", `credential is for ${JSON.stringify(payload.oap?.layer)}, stored as ${layer}`);
+    return verdict;
+  }
+  pass("format", "compact JWS, alg=EdDSA");
+
+  if (typeof payload.iss !== "string" || !isDidPangea(payload.iss)) {
+    fail("issuer", "iss must be a did:pangea identifier");
+    return verdict;
+  }
+  if (verdict.issuerRole === null) {
+    fail("issuer-role", `oap.issuer_role must be one of ${ISSUER_ROLES.join(", ")}`);
+  } else {
+    const mandated = MANDATED_ROLES[layer];
+    pass(
+      "issuer-role",
+      `claims role "${verdict.issuerRole}"; this layer is mandated to ${mandated.join(" or ")}`,
+    );
+  }
+
+  const resolved = resolveSignerKey(ctx, header.kid, payload.iss);
+  if ("error" in resolved) {
+    fail("issuer-key", resolved.error);
+    return verdict;
+  }
+  pass("issuer-key", `signed by ${payload.iss}#${resolved.keyId}`);
+
+  try {
+    await compactVerify(credential, publicJwkFromMultibase(resolved.publicKeyMultibase));
+    pass("signature", "signature verifies against the archived key");
+  } catch {
+    fail("signature", "signature does not verify against the key named by kid");
+    return verdict;
+  }
+
+  if (payload.sub !== subjectDid) {
+    fail("subject-binding", `sub is ${JSON.stringify(payload.sub)} but the passport subject is ${subjectDid}`);
+  } else {
+    pass("subject-binding", "sub matches the passport subject");
+  }
+
+  const recomputed = hashOf(payload.layer);
+  if (payload.oap.layer_hash !== recomputed) {
+    fail("layer-hash", `layer_hash ${String(payload.oap.layer_hash)} does not match the payload (${recomputed})`);
+  } else {
+    pass("layer-hash", `layer_hash ${recomputed.slice(0, 16)}… matches the payload`);
+  }
+
+  // R-034: nobody may re-sign someone else's attestation and keep its standing.
+  const derived = payload.oap.derived_from;
+  if (derived && derived.issuer !== payload.iss) {
+    fail(
+      "derived-from",
+      `credential re-signs content attested by ${derived.issuer}; only that issuer may carry it`,
+    );
+  } else if (derived) {
+    if (derived.layer_hash !== recomputed) {
+      fail("derived-from", "derived_from.layer_hash does not match the payload");
+    } else {
+      pass("derived-from", `re-issued by its own issuer ${derived.issuer}`);
+    }
+  }
+
+  const schema = validateLayerPayload(layer, payload.layer);
+  if (!schema.ok) {
+    fail("schema", `layer does not match the schema:\n${formatIssues(schema.issues)}`);
+  } else {
+    pass("schema", "matches the layer schema");
+  }
+
+  const nowSeconds = Math.floor(options.now.getTime() / 1000);
+  if (typeof payload.exp !== "number" || typeof payload.nbf !== "number") {
+    fail("validity-window", "credential has no exp/nbf claims");
+  } else if (nowSeconds > payload.exp + options.skew) {
+    fail("validity-window", `expired ${humanDuration(nowSeconds - payload.exp)} ago at ${verdict.expiresAt}`);
+  } else if (payload.nbf > nowSeconds + options.skew) {
+    fail("validity-window", `not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+  } else {
+    pass("validity-window", `expires ${verdict.expiresAt}`);
+  }
+
+  const types = Array.isArray(payload.oap.type) ? payload.oap.type : [];
+  const context = Array.isArray(payload.oap.context) ? payload.oap.context : [];
+  if (!types.includes("VerifiableCredential") || !types.includes(CREDENTIAL_TYPE) || !context.includes(VC_CONTEXT)) {
+    fail("credential-type", `oap.type must include VerifiableCredential and ${CREDENTIAL_TYPE}, and oap.context the VC context`);
+  } else {
+    pass("credential-type", types.join(", "));
+  }
+
+  verdict.trust = trustLevelFor({
+    layer,
+    issuerDid: payload.iss,
+    subjectDid,
+    issuerRole: verdict.issuerRole ?? "agent",
+  });
+  verdict.valid = verdict.checks.every((check) => check.status !== "fail");
+  return verdict;
+}
+
+/**
+ * Verify a passport from the file alone: no network, no registry, no issuer callback.
+ * Every layer is checked against its own issuer, and the passport's strength is derived
+ * from which layers were attested by someone other than the agent.
+ */
+export async function verifyPassport(
+  envelope: PassportEnvelope | string,
+  options: VerifyOptions = {},
+): Promise<VerifyResult> {
+  const now = options.now ?? new Date();
+  const skew = options.clockSkewSeconds ?? 60;
+  const checks: CheckResult[] = [];
+  const errors: string[] = [];
+  const pass = (id: string, detail: string) => checks.push({ id, status: "pass", detail });
+  const fail = (id: string, detail: string) => {
+    checks.push({ id, status: "fail", detail });
+    errors.push(`${id}: ${detail}`);
+  };
+  const skip = (id: string, detail: string) => checks.push({ id, status: "skipped", detail });
+
+  const result: VerifyResult = {
+    status: "invalid",
+    valid: false,
+    strength: "weak",
+    headline: "INVALID",
+    strengthReasons: [],
+    checks,
+    errors,
+    subject: null,
+    layers: [],
+    passportHash: null,
+    issuedAt: null,
+    validUntil: null,
+  };
+
+  let doc: PassportEnvelope;
+  if (typeof envelope === "string") {
+    try {
+      doc = JSON.parse(envelope) as PassportEnvelope;
+    } catch {
+      fail("envelope-format", "passport is not valid JSON");
+      return result;
+    }
+  } else {
+    doc = envelope;
+  }
+
+  const shell = validateEnvelopeShell(doc);
+  if (!shell.ok) {
+    fail("envelope-format", `passport file is malformed:\n${formatIssues(shell.issues)}`);
+    return result;
+  }
+  const metaCheck = validatePassportMeta(doc.passport_meta);
+  if (!metaCheck.ok) {
+    fail("passport-meta", `passport_meta is malformed:\n${formatIssues(metaCheck.issues)}`);
+    return result;
+  }
+  pass("envelope-format", `OAP ${doc.passport_meta.oap_version} passport file`);
+
+  const c1Credential = doc.credentials.C1_core_identity;
+  if (typeof c1Credential !== "string") {
+    fail("envelope-format", "passport has no C1_core_identity credential");
+    return result;
+  }
+  let subjectC1: C1CoreIdentity;
+  try {
+    const payload = decodeLayerCredential(c1Credential);
+    subjectC1 = payload.layer as C1CoreIdentity;
+  } catch {
+    fail("envelope-format", "C1 credential is unreadable");
+    return result;
+  }
+  if (!isDidPangea(subjectC1.did)) {
+    fail("envelope-format", "C1 does not name a did:pangea subject");
+    return result;
+  }
+
+  const subjectDid = subjectC1.did;
+  result.subject = {
+    did: subjectDid,
+    agent_name: subjectC1.agent_name ?? null,
+    agent_version: subjectC1.agent_version ?? null,
+    creator_did: subjectC1.creator_did ?? null,
+  };
+  result.passportHash = doc.passport_meta.passport_hash;
+  result.issuedAt = doc.passport_meta.issued_at;
+  result.validUntil = doc.passport_meta.valid_until;
+
+  const ctx: LayerContext = { subjectC1, issuerCards: doc.issuers ?? {} };
+
+  // --- per layer -----------------------------------------------------------
+  const layerHashes: Partial<Record<LayerKey, string>> = {};
+  for (const layer of LAYER_KEYS) {
+    const credential = doc.credentials[layer];
+    if (typeof credential !== "string") {
+      result.layers.push({
+        layer,
+        present: false,
+        valid: false,
+        issuer: null,
+        issuerRole: null,
+        trust: null,
+        credentialId: null,
+        issuedAt: null,
+        expiresAt: null,
+        checks: [],
+        errors: [],
+      });
+      continue;
+    }
+    const verdict = await verifyLayerCredential(ctx, layer, credential, subjectDid, { now, skew });
+    result.layers.push(verdict);
+    if (verdict.checks.find((c) => c.id === "layer-hash")?.status === "pass") {
+      layerHashes[layer] = hashOf(decodeLayerCredential(credential).layer);
+    }
+  }
+
+  const brokenLayers = result.layers.filter((l) => l.present && !l.valid);
+  if (brokenLayers.length > 0) {
+    fail(
+      "layer-credentials",
+      `${brokenLayers.length} layer credential(s) failed: ${brokenLayers.map((l) => l.layer).join(", ")}`,
+    );
+  } else {
+    pass("layer-credentials", `${result.layers.filter((l) => l.present).length} layer credential(s) verified`);
+  }
+
+  // --- passport-level ------------------------------------------------------
+  const recomputedHash = passportHashFrom(layerHashes);
+  if (recomputedHash !== doc.passport_meta.passport_hash) {
+    fail(
+      "passport-hash",
+      `passport_hash ${doc.passport_meta.passport_hash} does not match the layer hashes (${recomputedHash})`,
+    );
+  } else {
+    pass("passport-hash", `passport_hash ${recomputedHash.slice(0, 16)}… matches the layer credentials`);
+  }
+
+  const issued = result.layers.filter((l) => l.present && l.issuedAt).map((l) => Date.parse(l.issuedAt as string));
+  const expiries = result.layers.filter((l) => l.present && l.expiresAt).map((l) => Date.parse(l.expiresAt as string));
+  const expectedIssued = new Date(Math.min(...issued)).toISOString();
+  const expectedUpdated = new Date(Math.max(...issued)).toISOString();
+  const expectedValidUntil = new Date(Math.min(...expiries)).toISOString();
+  if (
+    doc.passport_meta.issued_at !== expectedIssued ||
+    doc.passport_meta.last_updated !== expectedUpdated ||
+    doc.passport_meta.valid_until !== expectedValidUntil
+  ) {
+    fail(
+      "meta-consistency",
+      `passport_meta dates do not match the layer credentials (expected ${expectedIssued} / ${expectedUpdated} / ${expectedValidUntil})`,
+    );
+  } else {
+    pass("meta-consistency", `valid until ${expectedValidUntil}`);
+  }
+
+  if (Date.parse(doc.passport_meta.valid_until) + skew * 1000 < now.getTime()) {
+    fail("passport-expiry", `passport expired at ${doc.passport_meta.valid_until}`);
+  } else {
+    pass("passport-expiry", `passport valid until ${doc.passport_meta.valid_until}`);
+  }
+
+  // --- creator binding (R-006) ---------------------------------------------
+  if (typeof subjectC1.creator_did !== "string" || !isDid(subjectC1.creator_did)) {
+    fail("creator-binding", "C1 names no creator DID");
+  } else if (doc.creator_attestation) {
+    try {
+      const payload = decodeLayerCredential(doc.creator_attestation);
+      const proof = JSON.parse(
+        Buffer.from(doc.creator_attestation.split(".")[1] as string, "base64url").toString("utf8"),
+      ) as Record<string, unknown>;
+      if (payload.iss !== subjectC1.creator_did || payload.sub !== subjectDid) {
+        fail("creator-binding", "creator attestation is not about this agent and creator");
+      } else if (proof.typ !== "oap-creator-attestation") {
+        fail("creator-binding", "creator attestation has the wrong type");
+      } else {
+        const header = decodeCredentialHeader(doc.creator_attestation);
+        const kid = typeof header.kid === "string" ? header.kid : "";
+        const card = doc.issuers?.[subjectC1.creator_did];
+        if (!card) {
+          skip("creator-binding", "creator attestation present but no creator card to resolve its key");
+        } else {
+          const cardPayload = decodeLayerCredential(card);
+          const record = findKey(cardPayload.layer as C1CoreIdentity, parseKeyId(kid).fragment);
+          if (!record) {
+            fail("creator-binding", "creator attestation names a key that is not in the creator's archive");
+          } else {
+            await compactVerify(doc.creator_attestation, publicJwkFromMultibase(record.public_key_multibase));
+            pass("creator-binding", `creator ${subjectC1.creator_did} attests this agent`);
+          }
+        }
+      }
+    } catch (error) {
+      fail("creator-binding", `creator attestation does not verify: ${error instanceof Error ? error.message : "?"}`);
+    }
+  } else {
+    pass("creator-binding", `creator DID ${subjectC1.creator_did} recorded, no attestation supplied`);
+  }
+
+  // --- update proof (R-033) ------------------------------------------------
+  if (doc.passport_meta.previous_version_hash === null) {
+    skip("update-proof", "first issue: nothing to chain from");
+  } else if (!doc.update_proof) {
+    fail("update-proof", "passport supersedes an earlier one but carries no assertion-key proof");
+  } else {
+    try {
+      const proof = JSON.parse(
+        Buffer.from(doc.update_proof.split(".")[1] as string, "base64url").toString("utf8"),
+      ) as Record<string, unknown>;
+      const header = decodeCredentialHeader(doc.update_proof);
+      const kid = typeof header.kid === "string" ? header.kid : "";
+      const { fragment } = parseKeyId(kid);
+      if (proof.typ !== "oap-update-proof") {
+        fail("update-proof", "update proof has the wrong type");
+      } else if (proof.iss !== subjectDid) {
+        fail("update-proof", "update proof is not issued by the passport subject");
+      } else if (proof.prev !== doc.passport_meta.previous_version_hash) {
+        fail("update-proof", "update proof does not chain from previous_version_hash");
+      } else if (proof.next !== doc.passport_meta.passport_hash) {
+        fail("update-proof", "update proof does not name this passport's hash");
+      } else {
+        const record = findKey(subjectC1, fragment);
+        if (!record || record.role !== "assertion") {
+          fail("update-proof", `update proof was signed by ${fragment}, which is not an assertion key`);
+        } else {
+          await compactVerify(doc.update_proof, publicJwkFromMultibase(record.public_key_multibase));
+          pass("update-proof", `authenticated with assertion key ${fragment}`);
+        }
+      }
+    } catch (error) {
+      fail("update-proof", `update proof does not verify: ${error instanceof Error ? error.message : "?"}`);
+    }
+  }
+
+  // --- revocation ----------------------------------------------------------
+  const list = options.revocations ?? null;
+  if (list === null) {
+    skip("revocation", "no revocation list supplied; revocation was not checked");
+  } else {
+    const ids = result.layers.map((l) => l.credentialId).filter((id): id is string => typeof id === "string");
+    const hit = ids
+      .map((id) => ({ id, verdict: checkRevocation(list, { credentialId: id, did: "" }) }))
+      .find((entry) => entry.verdict.revoked);
+    const didVerdict = checkRevocation(list, { credentialId: "", did: subjectDid });
+    if (hit) {
+      const reason = hit.verdict.entry?.reason ?? "no reason given";
+      fail("revocation", `layer credential ${hit.id} is revoked (${reason})`);
+    } else if (didVerdict.revoked) {
+      fail("revocation", `subject is revoked: ${didVerdict.detail}`);
+    } else {
+      const n = list.entries.length;
+      pass("revocation", `checked ${ids.length} credential id(s) and the subject against ${list.id} (${n} ${n === 1 ? "entry" : "entries"})`);
+    }
+  }
+
+  // --- C7 freshness (opt-in) ----------------------------------------------
+  const live = result.layers.find((l) => l.layer === "C7_live_operational");
+  if (!options.requireFreshLive) {
+    skip("live-freshness", "C7 freshness not required by this verifier");
+  } else if (!live?.present) {
+    skip("live-freshness", "passport carries no C7 layer");
+  } else {
+    const credential = doc.credentials.C7_live_operational as string;
+    const live7 = decodeLayerCredential(credential).layer as C7LiveOperational;
+    const ts = Date.parse(live7.timestamp ?? "");
+    const ageSeconds = (now.getTime() - ts) / 1000;
+    if (Number.isNaN(ts)) {
+      fail("live-freshness", "C7 timestamp is not a date");
+    } else if (ageSeconds > LIVE_FRESHNESS_SECONDS) {
+      fail("live-freshness", `C7 data is ${humanDuration(ageSeconds)} old; the paper requires <= 5m`);
+    } else {
+      pass("live-freshness", `C7 data is ${humanDuration(ageSeconds)} old`);
+    }
+  }
+
+  // --- strength (R-024, R-025) --------------------------------------------
+  const reasons: string[] = [];
+  let strong = true;
+  for (const layer of STRONG_LAYERS) {
+    const verdict = result.layers.find((l) => l.layer === layer);
+    if (!verdict?.present) {
+      strong = false;
+      reasons.push(`${layer} is not present`);
+    } else if (verdict.trust === "self-asserted") {
+      strong = false;
+      reasons.push(`${layer} is self-asserted: the agent signed its own claim`);
+    } else if (!verdict.valid) {
+      strong = false;
+      reasons.push(`${layer} is attested but did not verify`);
+    }
+  }
+  result.strength = strong ? "strong" : "weak";
+  result.strengthReasons = strong
+    ? ["C2, C3 and C4 are each attested by a party other than the agent."]
+    : [...reasons, "Treat every self-asserted claim as the agent's own account of itself."];
+
+  const anyFail = checks.some((c) => c.status === "fail") || brokenLayers.length > 0;
+  const revocationSkipped = checks.find((c) => c.id === "revocation")?.status === "skipped";
+  result.valid = !anyFail;
+  result.status = anyFail ? "invalid" : revocationSkipped ? "valid-unchecked" : "valid";
+
+  if (result.status === "invalid") {
+    result.headline = "INVALID";
+  } else if (strong) {
+    result.headline = "VALID — strong identity";
+  } else {
+    result.headline = "VALID — weak identity: nothing outside the agent vouches for it";
+  }
+  return result;
+}

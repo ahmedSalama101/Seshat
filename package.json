@@ -1,0 +1,43 @@
+{
+  "name": "open-agent-passport",
+  "version": "0.2.0",
+  "description": "Reference implementation of the Open Agent Passport (OAP v0.2): per-layer credentials with derived trust levels, a did:pangea identity with rotating keys, and offline verification.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "bin": {
+    "oap": "./dist/src/cli.js"
+  },
+  "files": [
+    "dist/src",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/test/*.test.js\"",
+    "demo": "npm run build && node dist/demo/agents.js"
+  },
+  "keywords": [
+    "agent-identity",
+    "verifiable-credentials",
+    "did",
+    "ed25519",
+    "decentralized-identity",
+    "did:pangea",
+    "trust-levels"
+  ],
+  "dependencies": {
+    "jose": "^6.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}
