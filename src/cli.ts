@@ -88,6 +88,7 @@ const USAGE = `oap — Open Agent Passport v0.3
 
   oap keygen  --out <dir>                          create an agent: did:pangea + three keys
   oap issue   --keys <identity> --draft <draft>    issue a passport
+              --status <entry | <list-id>#<index>>  where this DID's status lives (required)
               --out <passport.json> [--days N]
   oap renew   --keys <identity> --passport <p>     re-issue C1 (keeps other layers as signed)
               --out <p2> [--rotate verification|assertion|agreement] [--out-keys <f>]
@@ -123,8 +124,12 @@ const USAGE = `oap — Open Agent Passport v0.3
   oap tier verify --credential <f> --authority <passport> [--worker <passport>]
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--db sqlite]
+              [--rate-limit <requests-per-minute> | --no-rate-limit]
                                                    run the registry, with the browser surface
                                                    at /ui
+  oap registry status-entry --url <u> (--did <did> | --keys <key file>) [--out <f>]
+                                                   reserve this DID's bit, and print the status
+                                                   entry a passport must declare
   oap registry register --url <u> --passport <p> --keys <id> [--kind issuer] [--role guild]
               [--status-entry-out <f>]             register an agent or an issuer
   oap registry revoke --url <u> --dir <dir> --did <did> [--reason <text>]
@@ -286,6 +291,8 @@ async function cmdIssue(args: Args): Promise<number> {
   const days = flagString(args, "days");
 
   const identity = loadIdentity(keysPath);
+  const statusValue = requireFlag(args, "status");
+  const credentialStatus = parseStatusEntry(statusValue);
   const draft = readJson(draftPath) as Draft;
   if (typeof draft.agent_name !== "string" || typeof draft.creator_did !== "string") {
     throw new Error("draft needs agent_name and creator_did");
@@ -320,6 +327,7 @@ async function cmdIssue(args: Args): Promise<number> {
       issuerDid: identity.did,
       issuerRole: "agent",
       issuerKey: identity.keys.verification,
+      credentialStatus,
     },
   ];
   const issuerCards: Record<string, string> = {};
@@ -383,6 +391,7 @@ async function cmdIssue(args: Args): Promise<number> {
   process.stdout.write(`subject  ${identity.did}\n`);
   process.stdout.write(`layers   ${Object.keys(passport.credentials).length} credential(s)\n`);
   process.stdout.write(`hash     ${passport.passport_meta.passport_hash}\n`);
+  process.stdout.write(`status   ${credentialStatus.statusListCredential}#${credentialStatus.statusListIndex}\n`);
   return 0;
 }
 
@@ -681,15 +690,31 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   const dir = requireFlag(args, "dir");
   const portFlag = flagString(args, "port");
   const useSqlite = flagString(args, "db") === "sqlite";
+  const rateFlag = flagString(args, "rate-limit");
+  const noRateLimit = flagBool(args, "no-rate-limit");
+  let rateLimit: { windowMs: number; max: number } | false | undefined;
+  if (noRateLimit) {
+    rateLimit = false;
+  } else if (rateFlag) {
+    const max = Number(rateFlag);
+    if (!Number.isInteger(max) || max <= 0) {
+      throw new Error(`--rate-limit must be a positive number of requests per minute, got ${rateFlag}`);
+    }
+    rateLimit = { windowMs: 60_000, max };
+  }
   const registry = await startRegistryServer({
     dir,
     ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
     ...(portFlag ? { port: Number(portFlag) } : {}),
+    ...(rateLimit !== undefined ? { rateLimit } : {}),
   });
   process.stdout.write(`registry listening on ${registry.url}\n`);
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
   process.stdout.write(`status list      ${registry.listId}\n`);
   process.stdout.write(`store            ${dir} (${useSqlite ? "sqlite" : "json file"})\n`);
+  process.stdout.write(
+    `rate limit       ${rateLimit === false ? "off" : `${(rateLimit ?? { max: 120 }).max} requests/minute per client`}\n`,
+  );
   process.stdout.write("routes: GET /health /did/pangea/<id> /statuslist /card /registry /registry/<did> /ui\n");
   process.stdout.write("        POST /register /verify /revoke /deactivate (the last two need the admin token)\n");
   await new Promise<void>((resolve) => {
@@ -727,6 +752,32 @@ async function cmdRegistryRegister(args: Args): Promise<number> {
   return result.status === 201 ? 0 : 1;
 }
 
+async function cmdRegistryStatusEntry(args: Args): Promise<number> {
+  const url = requireFlag(args, "url");
+  const keysPath = flagString(args, "keys");
+  const did = flagString(args, "did") ?? (keysPath ? loadIdentity(keysPath).did : null);
+  if (!did) throw new Error("status-entry needs --did <did> or --keys <key file>");
+  const result = await new RegistryClient(url).reserve(did);
+  const body = result.body as {
+    status_list_index?: number;
+    status_entry?: unknown;
+    status_list?: string;
+    error?: string;
+  };
+  if (result.status !== 200 || !body.status_entry) {
+    process.stderr.write(`${body.error ?? JSON.stringify(body)}\n`);
+    return 1;
+  }
+  const out = flagString(args, "out");
+  if (out) writeOut(out, JSON.stringify(body.status_entry, null, 2));
+  process.stdout.write(`did      ${did}\n`);
+  process.stdout.write(`index    ${body.status_list_index}\n`);
+  process.stdout.write(`list     ${body.status_list}\n`);
+  if (out) process.stdout.write(`wrote ${out}\n`);
+  process.stdout.write(`issue with --status ${out ?? "<the entry>"}: a passport must declare where its status lives\n`);
+  return 0;
+}
+
 async function cmdRegistryDeactivate(args: Args): Promise<number> {
   const url = requireFlag(args, "url");
   const dir = requireFlag(args, "dir");
@@ -757,6 +808,8 @@ async function cmdRegistryVerify(args: Args): Promise<number> {
       subject_registered: boolean;
       subject_revoked: boolean;
       subject_deactivated: boolean;
+      subject_bound: boolean;
+      credentials_match: boolean;
       unknown_issuers: string[];
       cards_added: string[];
       issuers: { did: string; registered: boolean; revoked: boolean; role: string | null }[];
@@ -766,6 +819,15 @@ async function cmdRegistryVerify(args: Args): Promise<number> {
   process.stdout.write(`offline   ${body.offline.headline} (${body.offline.status})\n`);
   process.stdout.write(
     `subject   registered=${body.registry.subject_registered} revoked=${body.registry.subject_revoked} deactivated=${body.registry.subject_deactivated}\n`,
+  );
+  process.stdout.write(
+    `binding   ${
+      body.registry.credentials_match
+        ? "the passport presented is the one registered"
+        : body.registry.subject_bound
+          ? "NOT the passport registered for this DID: register this one, or present the registered one"
+          : "this record was registered before the registry bound passports: register again"
+    }\n`,
   );
   for (const issuer of body.registry.issuers) {
     process.stdout.write(`issuer    ${issuer.did} registered=${issuer.registered} revoked=${issuer.revoked} role=${issuer.role ?? "-"}\n`);
@@ -792,6 +854,8 @@ async function cmdRegistry(args: Args): Promise<number> {
       return await cmdRegistryRevoke(rest);
     case "deactivate":
       return await cmdRegistryDeactivate(rest);
+    case "status-entry":
+      return await cmdRegistryStatusEntry(rest);
     case "verify":
       return await cmdRegistryVerify(rest);
     default:

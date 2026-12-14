@@ -55,11 +55,15 @@ interface Registered {
   passport: PassportEnvelope;
   document: DidDocument;
   did: string;
+  index: number;
 }
 
-/** A passport whose own C1 declares where its status lives: index 0 of the registry's list. */
+/** Reserve this DID's bit, then build a passport whose own C1 declares it. */
 async function passportAt(registry: RunningRegistry): Promise<Registered> {
   const identity = generateAgentIdentity();
+  const reserved = await new RegistryClient(registry.url).reserve(identity.did);
+  assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+  const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
     subjectDid: identity.did,
     now: NOW,
@@ -70,12 +74,12 @@ async function passportAt(registry: RunningRegistry): Promise<Registered> {
         issuerDid: identity.did,
         issuerRole: "agent",
         issuerKey: identity.keys.verification,
-        credentialStatus: statusEntry(registry.listId, 0),
+        credentialStatus: statusEntry(registry.listId, index),
       },
     ],
   });
   const document = await didDocumentForRegistration(passport, identity, NOW);
-  return { passport, document, did: identity.did };
+  return { passport, document, did: identity.did, index };
 }
 
 async function register(
@@ -105,7 +109,7 @@ test("deactivation takes an agent out of circulation, and nothing still says yes
     const entry = await passportAt(registry);
     const registered = await register(registry, entry);
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
-    assert.equal(registered.body.status_list_index, 0);
+    assert.equal(registered.body.status_list_index, entry.index);
 
     // Before: the registry says yes, and so does an independent verifier with the list.
     const before = (await client.verify(entry.passport)) as { valid: boolean };
@@ -128,8 +132,8 @@ test("deactivation takes an agent out of circulation, and nothing still says yes
     assert.equal(deactivated.status, 200, JSON.stringify(deactivated.body));
     const body = deactivated.body as { deactivated: boolean; status_list_index: number; status_entry: { statusListIndex: string } };
     assert.equal(body.deactivated, true);
-    assert.equal(body.status_list_index, 0);
-    assert.equal(body.status_entry.statusListIndex, "0");
+    assert.equal(body.status_list_index, entry.index);
+    assert.equal(body.status_entry.statusListIndex, String(entry.index));
 
     // 1. The registry's own online verdict says no, and says why.
     const after = (await client.verify(entry.passport)) as {
@@ -150,7 +154,7 @@ test("deactivation takes an agent out of circulation, and nothing still says yes
     assert.equal(offlineAfter.valid, false);
     const layerErrors = offlineAfter.layers.flatMap((layer) => layer.errors);
     assert.ok(
-      layerErrors.some((error) => /status-list: revoked: bit 0/.test(error)),
+      layerErrors.some((error) => new RegExp(`status-list: revoked: bit ${entry.index}`).test(error)),
       layerErrors.join("\n"),
     );
 
@@ -173,6 +177,7 @@ test("deactivation takes an agent out of circulation, and nothing still says yes
           did: entry.did,
           kind: "agent",
           passportHash: "0".repeat(64),
+          credentialsHash: "0".repeat(64),
           c1Credential: entry.passport.credentials.C1_core_identity as string,
           didDocument: entry.document,
         }),
@@ -230,7 +235,7 @@ test("the registry republishes its list when it changes, not on every request", 
       credentialSubject: { encodedList: string };
     };
     const { decodeBitstring, bitAt } = await import("../src/index.js");
-    assert.equal(bitAt(decodeBitstring(payload.credentialSubject.encodedList), 0), true);
+    assert.equal(bitAt(decodeBitstring(payload.credentialSubject.encodedList), entry.index), true);
   });
 });
 

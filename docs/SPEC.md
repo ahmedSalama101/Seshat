@@ -555,9 +555,18 @@ costs, which the next section states.
 | `POST /verify` | verify a passport online (§15.3) |
 | `POST /revoke` | revoke a DID; requires the admin token from the store directory |
 | `POST /deactivate` | take a DID out of circulation for good; requires the admin token (§15.5) |
+| `POST /status/reserve` | assign this DID its bit in the status list, before there is a passport to register |
 
-Registration is open. A record holds the DID, its kind, its claimed issuer role, the passport
-hash, its C1 credential, its signed DID document and the bit it owns in the status list.
+Registration is open, and it requires a passport that declares a status entry naming this
+registry's list at the bit this registry reserved for the DID. That is what makes the entry
+mean something: a passport whose status lives somewhere else could be revoked by nobody here,
+and the registry would be vouching for a credential it cannot take out of circulation. The
+bit is reserved first (`POST /status/reserve`), because the passport must declare it when it
+is issued, before there is anything to register.
+
+A record holds the DID, its kind, its claimed issuer role, the passport hash, the hash over
+the credentials it was registered with, its C1 credential, its signed DID document and the bit
+it owns in the status list.
 Re-registering the same DID replaces the record and keeps its index, so a revoked DID stays
 revoked until an operator clears it.
 
@@ -586,10 +595,20 @@ can:
 The response carries the offline verdict alongside the registry's facts, so a caller can see
 which part failed: the cryptography, or the registry's knowledge.
 
+The registry also verifies **the passport it was given**, not merely any passport from that
+DID. `passport_meta.passport_hash` cannot do that: it is derived from the layer payloads, so
+it does not move when a credential is re-signed, and two passports that differ only in their
+status entry share it. Registration therefore stores a hash over the credential JWTs
+themselves (`credentials_hash`), and verification recomputes it and reports
+`credentials_match`. A mismatch makes the passport invalid online, and the remedy is to
+register the passport you intend to present. A record written before this existed carries no
+binding, and is reported as `subject_bound: false` rather than assumed to match.
+
 ### 15.4 What it does not do
 
-* **No TLS and no rate limiting.** Run it behind a proxy. The admin token is a bearer token in
-  a file with mode 0600; it is not a user system, and there is one of them.
+* **No TLS.** Run it behind a proxy. There is a per-client rate limit (§15.4), and it is not
+  a defence against a distributed client. The admin token is a bearer token in a file with
+  mode 0600; it is not a user system, and there is one of them.
 * **No federation and no replication.** One process, one JSON file, one list. Two registries
   do not know about each other.
 * **No revocation of registrations by anyone but the operator**, and no appeal, no expiry, no
@@ -622,6 +641,15 @@ surface 2, so it stays verifiable offline after deactivation. Making it reachabl
 reissuing it with the entry — `oap registry register --status-entry-out` gives the entry, and
 `oap renew --status` puts it in C1, which the agent signs itself. The quickstart in the README
 walks through it.
+
+### 15.4 Rate limiting
+
+`POST` and `GET` are both counted, per source address, in a fixed one-minute window:
+120 requests a minute by default, `--rate-limit <n>` to change it, `--no-rate-limit` to remove
+it. A client over the limit gets `429` with a `retry-after` header and a body naming the limit.
+Two honest limits: the count is per source address, so behind a proxy every client looks like
+the proxy, and a fixed window lets a client spend a full window's budget twice in a row across
+a boundary. It is a guard against a runaway script, not a defence against a distributed one.
 
 ## 16. Storage and the browser surface
 

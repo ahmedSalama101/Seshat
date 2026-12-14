@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import {
   assemblePassport,
   decodeLayerCredential,
+  issueLayerCredential,
+  issueStatusListCredential,
   emptyRevocationList,
   generateAgentIdentity,
   keyFileFromIdentity,
@@ -18,6 +20,7 @@ import {
   sampleC1,
   sampleC2,
   sampleC4,
+  statusListFileName,
   type PassportEnvelope,
 } from "../src/index.js";
 
@@ -32,6 +35,42 @@ interface Run {
 function oap(args: string[], cwd?: string): Run {
   const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", ...(cwd ? { cwd } : {}) });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/**
+ * A status list published to disk, the way a registry publishes one, plus the issuer's card.
+ * A passport must declare where its status lives, so every issued passport needs one.
+ */
+async function publishedList(
+  dir: string,
+): Promise<{ entry: string; listDir: string; card: string; issuerDid: string }> {
+  const issuer = generateAgentIdentity();
+  const listId = "urn:oap:test:statuslist";
+  const credential = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+  });
+  const listDir = join(dir, "statuslists");
+  mkdirSync(listDir, { recursive: true });
+  writeFileSync(join(listDir, statusListFileName(listId)), credential);
+  const card = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: sampleC1(issuer, SAMPLE_SCRIBE),
+    subjectDid: issuer.did,
+    issuerDid: issuer.did,
+    issuerRole: "agent",
+    issuerKey: issuer.keys.verification,
+  });
+  return { entry: `${listId}#1`, listDir, card, issuerDid: issuer.did };
+}
+
+/** Put the list issuer's card into a passport, so its status list can be checked offline. */
+function attachCard(passportPath: string, issuerDid: string, card: string): void {
+  const passport = JSON.parse(readFileSync(passportPath, "utf8")) as PassportEnvelope;
+  passport.issuers = { ...(passport.issuers ?? {}), [issuerDid]: card };
+  writeFileSync(passportPath, JSON.stringify(passport, null, 2));
 }
 
 function workspace(): string {
@@ -91,12 +130,13 @@ test("keygen writes a private identity file and prints the DID with three keys",
   }
 });
 
-test("issue then verify from the terminal, with all three exit codes", () => {
+test("issue then verify from the terminal, with all three exit codes", async () => {
   const dir = workspace();
   try {
     assert.equal(oap(["keygen", "--out", dir]).status, 0);
     const { draft } = writeDraft(dir, { withGuild: true });
     const passportPath = join(dir, "passport.json");
+    const list = await publishedList(dir);
 
     const issued = oap([
       "issue",
@@ -104,6 +144,8 @@ test("issue then verify from the terminal, with all three exit codes", () => {
       join(dir, "agent.keys.json"),
       "--draft",
       draft,
+      "--status",
+      list.entry,
       "--out",
       passportPath,
     ]);
@@ -118,14 +160,21 @@ test("issue then verify from the terminal, with all three exit codes", () => {
 
     const listPath = join(dir, "revocations.json");
     writeFileSync(listPath, JSON.stringify(emptyRevocationList(), null, 2));
+    attachCard(passportPath, list.issuerDid, list.card);
 
-    const verified = oap(["verify", passportPath, "--revocations", listPath]);
+    const verified = oap(["verify", passportPath, "--revocations", listPath, "--status-lists", list.listDir]);
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     assert.match(verified.stdout, /VERDICT {2}VALID — weak identity/);
     assert.match(verified.stdout, /C2_technical_qualifications .*role-attested \(guild\)/);
+    assert.match(verified.stdout, /PASS  status-lists/);
 
-    const unchecked = oap(["verify", passportPath]);
-    assert.equal(unchecked.status, 2, "valid with no revocation list exits 2");
+    // The passport declares a list, and a verifier with no way to reach it must fail closed.
+    const unreachable = oap(["verify", passportPath]);
+    assert.equal(unreachable.status, 1, "a declared list that cannot be reached is not a clean passport");
+    assert.match(unreachable.stdout, /INVALID/);
+
+    const unchecked = oap(["verify", passportPath, "--allow-unchecked-revocation"]);
+    assert.equal(unchecked.status, 2, "explicitly not checking exits 2");
 
     // Tamper with a claim inside C2 and leave the signature alone.
     const [header, payload, signature] = (passport.credentials.C2_technical_qualifications as string).split(".");
@@ -160,13 +209,17 @@ test("issue then verify from the terminal, with all three exit codes", () => {
   }
 });
 
-test("renew rotates a key and keeps the DID", () => {
+test("renew rotates a key and keeps the DID", async () => {
   const dir = workspace();
   try {
     assert.equal(oap(["keygen", "--out", dir]).status, 0);
     const { draft } = writeDraft(dir);
     const passportPath = join(dir, "passport.json");
-    assert.equal(oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--out", passportPath]).status, 0);
+    const list = await publishedList(dir);
+    assert.equal(
+      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", list.entry, "--out", passportPath]).status,
+      0,
+    );
 
     const before = JSON.parse(readFileSync(passportPath, "utf8")) as PassportEnvelope;
     const beforeC1 = decodeLayerCredential(before.credentials.C1_core_identity as string).layer as { did: string };
@@ -225,7 +278,13 @@ test("an invalid draft names the field and writes no passport", () => {
     );
 
     const out = join(dir, "passport.json");
-    const run = oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draftPath, "--out", out]);
+    const run = oap([
+      "issue",
+      "--keys", join(dir, "agent.keys.json"),
+      "--draft", draftPath,
+      "--status", "urn:oap:test:statuslist#1",
+      "--out", out,
+    ]);
     assert.equal(run.status, 1);
     assert.match(run.stderr, /C2_technical_qualifications\.credentials\[0\]\.proficiency_score/);
     assert.throws(() => statSync(out));
@@ -350,7 +409,7 @@ test("renew --status puts a status entry into C1, which is what makes a DID revo
     const { draft } = writeDraft(dir);
     const passportPath = join(dir, "passport.json");
     assert.equal(
-      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--out", passportPath]).status,
+      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", "urn:oap:first:list#1", "--out", passportPath]).status,
       0,
     );
 
@@ -388,7 +447,7 @@ test("verify --max-status-list-age refuses a value it cannot read, instead of ig
     const { draft } = writeDraft(dir);
     const passportPath = join(dir, "passport.json");
     assert.equal(
-      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--out", passportPath]).status,
+      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", "urn:oap:test:list#1", "--out", passportPath]).status,
       0,
     );
 
@@ -397,7 +456,7 @@ test("verify --max-status-list-age refuses a value it cannot read, instead of ig
     assert.match(bad.stderr, /must be a number of seconds or a duration such as 30m or 2h/);
 
     // A duration a person would actually type is accepted.
-    const good = oap(["verify", passportPath, "--max-status-list-age", "10m"]);
+    const good = oap(["verify", passportPath, "--max-status-list-age", "10m", "--allow-unchecked-revocation"]);
     assert.equal(good.status, 2, good.stdout + good.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });

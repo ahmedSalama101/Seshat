@@ -33,11 +33,20 @@ import {
   type DidDocument,
 } from "./didresolver.js";
 import { decodeLayerCredential, issueLayerCredential, PassportError } from "./issue.js";
+import { hashOf } from "./canonical.js";
+import { isDidPangea } from "./didpangea.js";
 import { SAMPLE_SCRIBE, sampleC1 } from "./sample.js";
 import { issueStatusListCredential, statusEntry, type StatusListFetcher } from "./statuslist.js";
 import { generateAgentIdentity, identityFromFile, keyFileFromIdentity, type AgentKeyFile } from "./keys.js";
 import { verifyPassport, type VerifyResult } from "./verify.js";
-import type { AgentIdentity, C1CoreIdentity, IssuerRole, PassportEnvelope } from "./types.js";
+import {
+  LAYER_KEYS,
+  type AgentIdentity,
+  type C1CoreIdentity,
+  type CredentialStatus,
+  type IssuerRole,
+  type PassportEnvelope,
+} from "./types.js";
 
 export const REGISTRY_FILE = "registry.json";
 export const REGISTRY_KEYS_FILE = "registry.keys.json";
@@ -52,6 +61,12 @@ export interface RegistryRecord {
   issuer_role: IssuerRole | null;
   registered_at: string;
   passport_hash: string;
+  /**
+   * A hash over the credential JWTs as presented, which is what makes the registry verify
+   * *this* passport rather than any passport from this DID. `passport_hash` is derived from
+   * the layer payloads, so it does not change when a credential is re-signed; this does.
+   */
+  credentials_hash: string;
   /** The agent's own C1 credential, so a verifier can resolve its key without being shipped it. */
   c1_credential: string;
   did_document: DidDocument;
@@ -75,6 +90,8 @@ export interface RegistryState {
   registry_did: string;
   next_index: number;
   records: Record<string, RegistryRecord>;
+  /** DID -> the bit it asked for before it had a passport to register. */
+  reservations: Record<string, number>;
   updated_at: string;
 }
 
@@ -94,6 +111,7 @@ export interface RegistryBackend {
     kind: RegistryKind;
     issuerRole?: IssuerRole | null;
     passportHash: string;
+    credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
     now?: Date;
@@ -101,6 +119,14 @@ export interface RegistryBackend {
   revoke(did: string, reason: string, now?: Date): RegistryRecord;
   /** Take a DID out of circulation for good. Refuses an unknown DID. */
   deactivate(did: string, reason: string, now?: Date): RegistryRecord;
+  /**
+   * The bit this DID owns, assigning one if it has neither a record nor a reservation. A
+   * passport must declare its status entry when it is issued, which is before it can be
+   * registered, so the slot has to be reservable first.
+   */
+  reserve(did: string): number;
+  /** The bit this DID would get, without assigning one. Null when nothing is reserved. */
+  reservedIndex(did: string): number | null;
 }
 
 /** A tiny persistent store: one JSON file, replaced atomically. */
@@ -120,6 +146,7 @@ export class RegistryStore implements RegistryBackend {
         registry_did: identity.did,
         next_index: 0,
         records: {},
+        reservations: {},
         updated_at: new Date().toISOString(),
       };
       this.persist();
@@ -154,6 +181,7 @@ export class RegistryStore implements RegistryBackend {
     kind: RegistryKind;
     issuerRole?: IssuerRole | null;
     passportHash: string;
+    credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
     now?: Date;
@@ -164,14 +192,14 @@ export class RegistryStore implements RegistryBackend {
         `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
       );
     }
-    const index = existing ? existing.status_list_index : this.state.next_index;
-    if (!existing) this.state.next_index += 1;
+    const index = this.reserve(input.did);
     const record: RegistryRecord = {
       did: input.did,
       kind: input.kind,
       issuer_role: input.issuerRole ?? existing?.issuer_role ?? null,
       registered_at: (input.now ?? new Date()).toISOString(),
       passport_hash: input.passportHash,
+      credentials_hash: input.credentialsHash,
       c1_credential: input.c1Credential,
       did_document: input.didDocument,
       status_list_index: index,
@@ -207,6 +235,24 @@ export class RegistryStore implements RegistryBackend {
       this.touch();
     }
     return record;
+  }
+
+  reserve(did: string): number {
+    const record = this.state.records[did];
+    if (record) return record.status_list_index;
+    const held = this.state.reservations[did];
+    if (held !== undefined) return held;
+    const index = this.state.next_index;
+    this.state.next_index += 1;
+    this.state.reservations[did] = index;
+    this.touch();
+    return index;
+  }
+
+  reservedIndex(did: string): number | null {
+    const record = this.state.records[did];
+    if (record) return record.status_list_index;
+    return this.state.reservations[did] ?? null;
   }
 
   private touch(): void {
@@ -262,6 +308,8 @@ export interface RegistryServerOptions {
    * was published rather than when it was asked for. Default 60.
    */
   statusListRefreshSeconds?: number;
+  /** Per-client request limit. Pass `false` to turn it off. Default 120 a minute. */
+  rateLimit?: RateLimitOptions | false;
   now?: () => Date;
 }
 
@@ -276,6 +324,48 @@ export interface RunningRegistry {
 interface Reply {
   status: number;
   body: unknown;
+}
+
+export interface RateLimitOptions {
+  /** Length of the counting window in milliseconds. */
+  windowMs: number;
+  /** Requests one client may make inside one window. */
+  max: number;
+}
+
+/**
+ * 120 requests a minute per client, which is generous for a person and not for a script.
+ * The limit is per source address: behind a proxy every client looks like the proxy, which
+ * the docs say rather than hide.
+ */
+export const DEFAULT_RATE_LIMIT: RateLimitOptions = { windowMs: 60_000, max: 120 };
+
+/** A fixed-window counter per client. Small on purpose: no dependency, no background timer. */
+class RateLimiter {
+  private readonly hits = new Map<string, { count: number; resetAt: number }>();
+
+  constructor(private readonly options: RateLimitOptions) {}
+
+  /** Null when the request may proceed, otherwise the seconds to wait. */
+  check(key: string, nowMs: number): number | null {
+    const entry = this.hits.get(key);
+    if (!entry || nowMs >= entry.resetAt) {
+      this.hits.set(key, { count: 1, resetAt: nowMs + this.options.windowMs });
+      if (this.hits.size > 4096) this.prune(nowMs);
+      return null;
+    }
+    if (entry.count >= this.options.max) {
+      return Math.max(1, Math.ceil((entry.resetAt - nowMs) / 1000));
+    }
+    entry.count += 1;
+    return null;
+  }
+
+  private prune(nowMs: number): void {
+    for (const [key, entry] of this.hits) {
+      if (nowMs >= entry.resetAt) this.hits.delete(key);
+    }
+  }
 }
 
 function json(reply: ServerResponse, result: Reply): void {
@@ -355,6 +445,59 @@ async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Prom
 }
 
 /**
+ * A hash over the credential JWTs as presented.
+ *
+ * `passport_meta.passport_hash` is derived from the layer payloads, so it does not move when
+ * a credential is re-signed: two passports that differ only in their status entry or their
+ * issue time share it. This hash covers the credentials themselves, which is what lets the
+ * registry verify the passport it was given rather than any passport from that DID.
+ */
+export function credentialsHash(passport: PassportEnvelope): string {
+  const credentials: Record<string, string> = {};
+  for (const layer of LAYER_KEYS) {
+    const credential = passport.credentials[layer];
+    if (typeof credential === "string") credentials[layer] = credential;
+  }
+  return hashOf(credentials);
+}
+
+/**
+ * Fill in every issuer card the passport does not carry but this registry knows.
+ *
+ * Used at registration as well as at verification: a passport whose guild is registered
+ * here should not be refused because the presenter did not ship the guild's card, which is
+ * the whole reason a registry exists.
+ */
+function enrichWithKnownCards(
+  store: RegistryBackend,
+  passport: PassportEnvelope,
+  registryCard?: string,
+): { enriched: PassportEnvelope; cardsAdded: string[] } {
+  const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}) } };
+  const cardsAdded: string[] = [];
+  if (registryCard && enriched.issuers[store.registryDid] === undefined) {
+    enriched.issuers[store.registryDid] = registryCard;
+  }
+  for (const credential of Object.values(passport.credentials)) {
+    if (typeof credential !== "string") continue;
+    let issuer: string | null = null;
+    try {
+      issuer = decodeLayerCredential(credential).iss;
+    } catch {
+      continue;
+    }
+    if (typeof issuer !== "string") continue;
+    if (enriched.issuers[issuer] !== undefined) continue;
+    const record = store.get(issuer);
+    if (record) {
+      enriched.issuers[issuer] = record.c1_credential;
+      cardsAdded.push(issuer);
+    }
+  }
+  return { enriched, cardsAdded };
+}
+
+/**
  * Start the registry. Returns once it is listening, with the URL it can be reached at.
  *
  * Nothing here is behind a framework: a `node:http` server, a switch on method and path, and
@@ -363,6 +506,7 @@ async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Prom
  */
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
   const store: RegistryBackend = options.store ?? new RegistryStore({ dir: options.dir });
+  const limiter = options.rateLimit === false ? null : new RateLimiter(options.rateLimit ?? DEFAULT_RATE_LIMIT);
   const identity = store.identity;
   const clock = options.now ?? (() => new Date());
   let publicBaseUrl = options.publicBaseUrl ?? "";
@@ -426,6 +570,22 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   const server: Server = createServer((request, response) => {
     void (async () => {
       try {
+        if (limiter) {
+          // Wall-clock time, not the registry's data clock: this is about how fast someone is
+          // knocking, and a frozen clock would freeze the window with it.
+          const client = request.socket.remoteAddress ?? "unknown";
+          const wait = limiter.check(client, Date.now());
+          if (wait !== null) {
+            const limit = (options.rateLimit === false ? DEFAULT_RATE_LIMIT : options.rateLimit ?? DEFAULT_RATE_LIMIT).max;
+            response.writeHead(429, {
+              "content-type": "application/json; charset=utf-8",
+              "retry-after": String(wait),
+              "cache-control": "no-store",
+            });
+            response.end(JSON.stringify({ error: "too many requests", retry_after_seconds: wait, limit }, null, 2));
+            return;
+          }
+        }
         const url = new URL(request.url ?? "/", publicBaseUrl || "http://localhost");
         const path = url.pathname;
         const method = request.method ?? "GET";
@@ -484,6 +644,33 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           return response.end(await statusListCredential());
         }
 
+        // A passport must declare its status entry when it is issued, and the bit is assigned
+        // here, so the slot has to be reservable before there is a passport to register.
+        if (method === "POST" && path === "/status/reserve") {
+          const body = (await readBody(request)) as { did?: string } | null;
+          const did = body?.did;
+          if (typeof did !== "string" || !isDidPangea(did)) {
+            return json(response, { status: 400, body: { error: "did must be a did:pangea identifier" } });
+          }
+          const record = store.get(did);
+          if (record?.deactivated) {
+            return json(response, {
+              status: 409,
+              body: { error: `${did} is deactivated: deactivation is final, so it cannot reserve a bit again` },
+            });
+          }
+          const index = store.reserve(did);
+          return json(response, {
+            status: 200,
+            body: {
+              did,
+              status_list_index: index,
+              status_entry: statusEntry(listId(), index),
+              status_list: listId(),
+            },
+          });
+        }
+
         // The registry's own C1 credential. A status list is signed by whoever maintains it,
         // so a verifier that has the list and not this card cannot check the signature and
         // must fail closed. Publishing the card is what makes the list checkable offline.
@@ -534,20 +721,27 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             return json(response, { status: 400, body: { error: "passport and did_document are required" } });
           }
           const kind: RegistryKind = body.kind === "issuer" ? "issuer" : "agent";
-
-          // The passport must verify on its own terms first. Revocation is not checked here:
-          // the registry is the thing that publishes the list, so it cannot require it yet.
-          const verdict = await verifyPassport(body.passport, { now: clock(), allowUncheckedRevocation: true });
-          if (!verdict.valid) {
+          const c1 = body.passport.credentials.C1_core_identity;
+          if (typeof c1 !== "string") {
+            return json(response, { status: 422, body: { error: "passport has no C1_core_identity" } });
+          }
+          let c1Payload: C1CoreIdentity;
+          let declaredStatus: CredentialStatus | null = null;
+          try {
+            const decoded = decodeLayerCredential(c1);
+            c1Payload = decoded.layer as C1CoreIdentity;
+            // The status entry sits beside `layer` in the credential, not inside it: it is a
+            // property of the credential, not of the claims the layer makes.
+            declaredStatus = (decoded.credentialStatus as CredentialStatus | undefined) ?? null;
+          } catch (error) {
             return json(response, {
               status: 422,
-              body: { error: "passport does not verify", errors: verdict.errors },
+              body: { error: `C1 is not readable: ${error instanceof Error ? error.message : "?"}` },
             });
           }
-          const subject = verdict.subject?.did;
-          const c1 = body.passport.credentials.C1_core_identity;
-          if (!subject || typeof c1 !== "string") {
-            return json(response, { status: 422, body: { error: "passport has no subject" } });
+          const subject = c1Payload.did;
+          if (typeof subject !== "string" || !isDidPangea(subject)) {
+            return json(response, { status: 422, body: { error: "C1 does not name a did:pangea subject" } });
           }
           if (body.did_document.id !== subject) {
             return json(response, {
@@ -571,11 +765,69 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               },
             });
           }
+
+          // A passport this registry accepts must say where its status lives, and it must be
+          // here: a status entry pointing somewhere else leaves this registry unable to take
+          // the DID out of circulation, which is the whole point of the entry.
+          const index = store.reservedIndex(subject);
+          if (index === null) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: `${subject} has no reserved status entry: reserve its bit first (POST /status/reserve), then issue the passport with that entry`,
+              },
+            });
+          }
+          const declared = declaredStatus;
+          if (!declared) {
+            return json(response, {
+              status: 422,
+              body: {
+                error:
+                  "the passport declares no status entry: a credential this registry accepts must say where its status can be checked, or it can never be revoked",
+              },
+            });
+          }
+          if (declared.statusListCredential !== listId()) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: `the passport's status entry names ${declared.statusListCredential}, but this registry publishes ${listId()}`,
+              },
+            });
+          }
+          if (declared.statusListIndex !== String(index)) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: `the passport's status entry names index ${declared.statusListIndex}, but this DID's bit is ${index}`,
+              },
+            });
+          }
+
+          // The passport must verify, with the registry's own cards filled in and its own
+          // list checked: a passport whose bit is already set does not get to register.
+          const { enriched } = enrichWithKnownCards(store, body.passport, registryCard);
+          const verdict = await verifyPassport(enriched, { statusLists: fetcher, now: clock() });
+          if (!verdict.valid) {
+            return json(response, {
+              status: 422,
+              body: { error: "passport does not verify", errors: verdict.errors },
+            });
+          }
+          if (verdict.subject?.did !== subject) {
+            return json(response, {
+              status: 422,
+              body: { error: `the passport verifies as ${verdict.subject?.did ?? "nothing"}, not ${subject}` },
+            });
+          }
+
           const record = store.register({
             did: subject,
             kind,
             issuerRole: body.issuer_role ?? null,
             passportHash: body.passport.passport_meta.passport_hash,
+            credentialsHash: credentialsHash(body.passport),
             c1Credential: c1,
             didDocument: body.did_document,
             now: clock(),
@@ -588,6 +840,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               kind: record.kind,
               status_list_index: record.status_list_index,
               status_entry: statusEntry(listId(), record.status_list_index),
+              credentials_hash: record.credentials_hash,
               document_url: `${publicBaseUrl}/did/pangea/${record.did.slice("did:pangea:".length)}`,
             },
           });
@@ -800,35 +1053,16 @@ export async function verifyOnline(
     subject_registered: boolean;
     subject_revoked: boolean;
     subject_deactivated: boolean;
+    /** Whether this registry holds a binding for the subject's passport at all. */
+    subject_bound: boolean;
+    /** Whether the passport presented is the one registered, not merely one from that DID. */
+    credentials_match: boolean;
     issuers: { did: string; registered: boolean; revoked: boolean; role: IssuerRole | null }[];
     unknown_issuers: string[];
     cards_added: string[];
   };
 }> {
-  // Fill in any issuer card the passport does not carry, from the registry's own records.
-  const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}) } };
-  const cardsAdded: string[] = [];
-
-  // The registry's own card, so its status list can be checked.
-  if (registryCard && enriched.issuers[store.registryDid] === undefined) {
-    enriched.issuers[store.registryDid] = registryCard;
-  }
-  for (const credential of Object.values(passport.credentials)) {
-    if (typeof credential !== "string") continue;
-    let issuer: string | null = null;
-    try {
-      issuer = decodeLayerCredential(credential).iss;
-    } catch {
-      continue;
-    }
-    if (typeof issuer !== "string") continue;
-    if (enriched.issuers[issuer] !== undefined) continue;
-    const record = store.get(issuer);
-    if (record) {
-      enriched.issuers[issuer] = record.c1_credential;
-      cardsAdded.push(issuer);
-    }
-  }
+  const { enriched, cardsAdded } = enrichWithKnownCards(store, passport, registryCard);
 
   const offline = await verifyPassport(enriched, {
     statusLists: fetcher,
@@ -841,6 +1075,11 @@ export async function verifyOnline(
   // The subject's own card is resolved from C1, so it is not a card the registry supplied.
   const added = cardsAdded.filter((did) => did !== subjectDid);
   const subjectRecord = subjectDid ? store.get(subjectDid) : null;
+  // The registry verifies the passport it was given. `passport_hash` cannot tell two
+  // passports from one DID apart, because it is derived from the payloads; the credentials
+  // hash can.
+  const subjectBound = typeof subjectRecord?.credentials_hash === "string" && subjectRecord.credentials_hash !== "";
+  const credentialsMatch = subjectBound && subjectRecord?.credentials_hash === credentialsHash(passport);
 
   const issuers = offline.layers
     .filter((layer) => layer.present && typeof layer.issuer === "string")
@@ -857,6 +1096,7 @@ export async function verifyOnline(
     subjectRecord !== null &&
     !subjectRecord.revoked &&
     !subjectRecord.deactivated &&
+    credentialsMatch &&
     unknown.length === 0 &&
     !issuers.some((issuer) => issuer.revoked);
 
@@ -867,6 +1107,8 @@ export async function verifyOnline(
       subject_registered: subjectRecord !== null,
       subject_revoked: subjectRecord?.revoked ?? false,
       subject_deactivated: subjectRecord?.deactivated ?? false,
+      subject_bound: subjectBound,
+      credentials_match: credentialsMatch,
       issuers,
       unknown_issuers: unknown,
       cards_added: added,
@@ -918,6 +1160,11 @@ export class RegistryClient {
 
   async verify(passport: PassportEnvelope): Promise<Record<string, unknown>> {
     return (await this.call("POST", "/verify", { passport })).body as Record<string, unknown>;
+  }
+
+  async reserve(did: string): Promise<{ status: number; body: Record<string, unknown> }> {
+    const result = await this.call("POST", "/status/reserve", { did });
+    return { status: result.status, body: result.body as Record<string, unknown> };
   }
 
   async revoke(did: string, token: string, reason?: string): Promise<{ status: number; body: unknown }> {
