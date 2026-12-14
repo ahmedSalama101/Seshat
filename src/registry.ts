@@ -904,6 +904,10 @@ function json(reply: ServerResponse, result: Reply): void {
 
 function escapeHtml(value: unknown): string {
   return String(value)
+    // A bidi override or a control character survives HTML escaping and then lies to the reader:
+    // it reverses the tail of a name in the page the project offers to a person. Printed as its
+    // code point, it says what it is.
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()}`)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

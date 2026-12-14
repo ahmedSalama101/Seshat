@@ -256,6 +256,27 @@ export async function verifyTreeHead(options: {
   now?: Date;
   clockSkewSeconds?: number;
 }): Promise<TreeHeadVerdict> {
+  try {
+    return await verifyTreeHeadUnguarded(options);
+  } catch (error) {
+    return {
+      valid: false,
+      issuer: null,
+      treeSize: null,
+      root: null,
+      issuedAt: null,
+      errors: [`the verifier could not read this tree head (${error instanceof Error ? error.name : "error"})`],
+    };
+  }
+}
+
+async function verifyTreeHeadUnguarded(options: {
+  head: string;
+  issuerCard: string;
+  expectedIssuer?: string;
+  now?: Date;
+  clockSkewSeconds?: number;
+}): Promise<TreeHeadVerdict> {
   const now = options.now ?? new Date();
   const skew = options.clockSkewSeconds ?? 60;
   const empty: TreeHeadVerdict = { valid: false, issuer: null, treeSize: null, root: null, issuedAt: null, errors: [] };

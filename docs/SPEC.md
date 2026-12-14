@@ -421,6 +421,14 @@ in the open that it will take the presenter's word (`allowPresenterChosenStatusL
 records the check as `skipped` rather than `pass`. The consequence is deliberate: passports that
 used to verify offline because their list came with them now do not, because what they were relying
 on was a claim nobody could check.
+**A name is bytes to a hash and a picture to a person.** `agent_name` and `agent_version` must be
+plain text: control characters, bidi overrides and isolates, zero-width marks and lone surrogates
+are refused, because they make a name read as a different name in the surfaces a person uses - the
+registry's page for a DID, a terminal, a log. Two spellings that render the same (`Scribé` and
+`Scribé`) are still two different names and two different agents: a verifier compares names by
+bytes, because a hash is over bytes, and the DID is what identifies an agent. A reader that wants to
+compare what it sees normalises to NFC itself; the protocol does not do it for them.
+
 **A retired key authorises nothing, and the document says which keys are retired.** The document
 carries `oap.retired_keys`, signed like the rest of it, and a verifier refuses a document that lists
 a retired key under `authentication`, `assertionMethod` or `keyAgreement`. Before this, a subject

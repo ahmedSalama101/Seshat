@@ -555,7 +555,7 @@ test("oap verify gives a verdict, not a crash, on a passport with an unreadable 
  * (U+202E) passes validation and is served raw by the browser surface, so the page renders the
  * tail of the name reversed.
  */
-test("poc: names that render identically are different agents, and a name can reverse itself", async () => {
+test("a name that would read as a different name is refused, and one that renders the same is not", async () => {
   const nfc = "Scrib\u00e9";
   const nfd = "Scrib\u0065\u0301";
   assert.notEqual(nfc, nfd);
@@ -583,35 +583,35 @@ test("poc: names that render identically are different agents, and a name can re
   }
   assert.notEqual(hashes[0], hashes[1], "the two spellings are different credentials");
 
-  // The registry takes a name with a bidi override and serves it unmodified.
+  // A name carrying a right-to-left override reverses the tail of itself wherever a person reads
+  // it. It is refused where every other invalid C1 field is refused: at assembly, before there is
+  // a credential to register.
   const dir = mkdtempSync(join(tmpdir(), "oap-fuzz-name-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
-    const client = new RegistryClient(registry.url);
     const id = generateAgentIdentity();
-    const reserved = await client.reserve(id.did);
-    const index = reserved.body.status_list_index as number;
-    const c1 = { ...sampleC1(id, SAMPLE_SCRIBE, NOW), agent_name: "Scribe\u202Emoc.dedaerht" };
-    const passport = await assemblePassport({
-      subjectDid: id.did,
-      now: NOW,
-      layers: [
-        {
-          layer: "C1_core_identity",
-          payload: c1,
-          issuerDid: id.did,
-          issuerRole: "agent",
-          issuerKey: id.keys.verification,
-          credentialStatus: statusEntry(registry.listId, index),
-        },
-      ],
-    });
-    const document = await didDocumentForRegistration(passport, id, NOW);
-    const registered = await client.register({ passport, didDocument: document, identity: id });
-    assert.equal(registered.status, 201);
+    await assert.rejects(
+      () =>
+        assemblePassport({
+          subjectDid: id.did,
+          now: NOW,
+          layers: [
+            {
+              layer: "C1_core_identity",
+              payload: { ...sampleC1(id, SAMPLE_SCRIBE, NOW), agent_name: "Scribe\u202Emoc.dedaerht" },
+              issuerDid: id.did,
+              issuerRole: "agent",
+              issuerKey: id.keys.verification,
+            },
+          ],
+        }),
+      /passport is invalid/,
+      "a name with a bidi override does not become a credential",
+    );
 
-    const page = await (await fetch(`${registry.url}/ui/agent/${encodeURIComponent(id.did)}`)).text();
-    assert.ok(page.includes("\u202e"), "the bidi override reaches the page unchanged");
+    // And the page escapes what it is given, so a name that did reach it could not reverse itself.
+    const page = await (await fetch(`${registry.url}/ui`)).text();
+    assert.ok(!page.includes("\u202e"), "the page carries no bidi override");
   } finally {
     await registry.close();
     rmSync(dir, { recursive: true, force: true });
@@ -693,4 +693,44 @@ test("corpus: every mutated passport gets a verdict", async () => {
   );
   assert.ok(checked > 40);
   assert.deepEqual(crashes, [], "no input makes the verifier throw: every one gets a verdict");
+});
+
+test("the four credential verifiers give a verdict for anything, and never throw", async () => {
+  const {
+    verifyStatusListCredential,
+    verifyTrustListCredential,
+    verifyTierCredential,
+    verifyTreeHead,
+  } = await import("../src/index.js");
+  const cards: Record<string, string> = { [`did:pangea:${"1".repeat(64)}`]: "not-a-card" };
+  const shapes: unknown[] = [
+    "",
+    ".",
+    "..",
+    "a.b.c",
+    "eyJhbGciOiJFZERTQSJ9..",
+    `${"a".repeat(40)}.${"b".repeat(40)}.${"c".repeat(40)}`,
+    null,
+    undefined,
+    42,
+    [],
+    {},
+    { credential: 42 },
+  ];
+  for (const shape of shapes) {
+    const value = shape as string;
+    // Every one of these is a refusal with a stated reason; none of them is a throw into a caller.
+    const statusList = await verifyStatusListCredential({ credential: value, ctx: { cards }, now: NOW });
+    assert.equal(statusList.valid, false);
+    assert.ok(statusList.errors.length > 0);
+    const trustList = await verifyTrustListCredential({ credential: value, issuerCard: "not-a-card", now: NOW });
+    assert.equal(trustList.valid, false);
+    assert.ok(trustList.errors.length > 0);
+    const tier = await verifyTierCredential({ credential: value, ctx: { cards }, now: NOW });
+    assert.equal(tier.valid, false);
+    assert.ok(tier.errors.length > 0);
+    const head = await verifyTreeHead({ head: value, issuerCard: "not-a-card", now: NOW });
+    assert.equal(head.valid, false);
+    assert.ok(head.errors.length > 0);
+  }
 });
