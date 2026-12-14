@@ -490,6 +490,17 @@ export interface ResolverOptions {
  */
 export class PangeaResolver {
   private readonly sources: DidSource[];
+  /**
+   * The newest document this resolver has accepted, per DID, by the time its proof was created.
+   *
+   * A document carries no serial and no expiry, so a source that serves an older copy - a file, a
+   * mirror, a cache, an attacker in front of the registry - replays a deactivation away and the
+   * document verifies, because its proof covers the document in front of it. Keeping the newest
+   * `proof.created` seen per DID is what turns "older" into something this resolver can refuse
+   * (SECURITY-REVIEW-CRYPTO-STATE 9). It is memory, not a stored history: a fresh process starts
+   * with nothing, and two documents signed at the same instant are indistinguishable.
+   */
+  private readonly newest: Map<string, string> = new Map();
 
   constructor(options: ResolverOptions) {
     if (!options.sources || options.sources.length === 0) {
@@ -575,6 +586,22 @@ export class PangeaResolver {
           didDocumentMetadata: {},
         };
       }
+      // Refuse a document older than one this resolver already accepted for this DID.
+      const created = typeof document.proof?.created === "string" ? document.proof.created : null;
+      const previous = this.newest.get(did);
+      if (created !== null && previous !== undefined && created < previous) {
+        return {
+          didResolutionMetadata: {
+            contentType: CONTENT_TYPE,
+            error: "invalidDocument",
+            errorMessage: `${source.name} returned a document created ${created}, older than the ${previous} this resolver already accepted for ${did}: a document has no serial, so a resolver refuses one that goes backwards`,
+          },
+          didDocument: null,
+          didDocumentMetadata: {},
+        };
+      }
+      if (created !== null && (previous === undefined || created > previous)) this.newest.set(did, created);
+
       const resolvedMetadata: DidDocumentMetadata = { ...metadata };
       if (!resolvedMetadata.created && document.proof?.created) resolvedMetadata.created = document.proof.created;
       // The document's own member, or the metadata the source published beside it: a

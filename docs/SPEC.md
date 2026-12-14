@@ -436,11 +436,16 @@ could sign a document that put its own retired key back into `assertionMethod` a
 covered it: the document is the subject's own statement, so only its own list of retired keys can
 contradict it (SECURITY-REVIEW-CRYPTO-STATE 9).
 
-**A DID document has no freshness of its own.** It carries `proof.created` and nothing that orders
-two versions of it, so a source that serves an older copy makes a deactivated DID resolve as live.
-The registry answers with `cache-control: no-store`, which stops a compliant cache and nothing else.
-A resolver must fetch the document live; a serial that a resolver refuses to go backwards on is the
-fix, and it is not made yet.
+**A DID document has no serial, so the resolver keeps the newest it has seen.** A document carries
+`proof.created` and nothing that orders two versions of it, so a source that serves an older copy
+makes a deactivated DID resolve as live, and the document still verifies on its own terms because
+its proof covers the document in front of it. `PangeaResolver` now remembers the newest
+`proof.created` it accepted per DID and refuses a document older than that. What this does not
+give: it is memory, not a stored history, so a fresh process starts with nothing and the first
+answer it gets is taken; two documents signed at the same instant are indistinguishable; and a
+verifier that never asked before cannot tell an old document from a current one. The registry
+answers with `cache-control: no-store`, which stops a compliant cache and nothing else. A serial in
+the document, refused when it goes backwards, is the complete fix and is not built.
 
 **A verifier does not fetch what a passport tells it to.** A status list is read only from an
 origin the trust walk actually reached. Otherwise a submitted credential is a request-forgery
