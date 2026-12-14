@@ -184,6 +184,16 @@ export {
 export { SqliteRegistryStore } from "./registry-db.js";
 export { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
 export {
+  registrationPossession,
+  verifyRegistrationPossession,
+  didDocumentHash,
+  POSSESSION_WINDOW_SECONDS,
+  POSSESSION_CLOCK_SKEW_SECONDS,
+  REGISTRATION_POSSESSION_TYPE,
+  type PossessionStatement,
+  type PossessionVerdict,
+} from "./registration.js";
+export {
   auditPath,
   checkEquivocationEvidence,
   EQUIVOCATION_PROOF_TYPE,

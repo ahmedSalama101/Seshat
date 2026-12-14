@@ -252,6 +252,9 @@ test("evidence about another DID does not refuse this one, and a forged proof is
 
     const other = await verifyFederatedPassport(innocent, {
       anchors: [endpointOf(a)],
+      // Both registries have to be ones this verifier accepts, or the proof is a stranger's word
+      // (SECURITY-REVIEW-2 1). Here the verifier watches both, which is what a monitor's client does.
+      trustedRegistries: [endpointOf(a).did, endpointOf(b).did],
       equivocationProofs: [proof],
       now: NOW,
     });
@@ -381,8 +384,10 @@ test("a log that does not hash to its own signed head is an error, not a finding
 test("the registry itself refuses a passport whose DID has two homes", async () => {
   const fed = federation();
   try {
-    const a = await fed.start();
+    // B first, so A can be started with B on its trust list: a proof only counts from a registry
+    // the verifier accepts (SECURITY-REVIEW-2 1).
     const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
     const identity = generateAgentIdentity();
     const atA = await registerHere(a, identity);
     await registerHere(b, identity);
@@ -399,7 +404,7 @@ test("the registry itself refuses a passport whose DID has two homes", async () 
       valid: boolean;
       evidence: { refused: boolean; checks: { id: string; status: string; detail: string }[] };
     };
-    assert.equal(withEvidence.valid, false);
+    assert.equal(withEvidence.valid, false, JSON.stringify(withEvidence.evidence.checks));
     assert.equal(withEvidence.evidence.refused, true);
     assert.match(withEvidence.evidence.checks[0]?.detail ?? "", /more than one registry/);
   } finally {

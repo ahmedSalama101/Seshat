@@ -122,7 +122,11 @@ async function registerAt(
   identity: AgentIdentity,
   extra: { kind?: "agent" | "issuer"; issuerRole?: string } = {},
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const didDocument = await didDocumentForRegistration(passport, identity, NOW);
+  // The proof of possession names the role, so the document has to be built with the same one.
+  const didDocument = await didDocumentForRegistration(passport, identity, NOW, {
+    ...(extra.kind ? { kind: extra.kind } : {}),
+    ...(extra.issuerRole ? { issuerRole: extra.issuerRole } : {}),
+  });
   return await new RegistryClient(registry.url).register({
     passport,
     didDocument,

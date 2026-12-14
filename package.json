@@ -24,7 +24,8 @@
     "test": "npm run build && node --test dist/test/*.test.js",
     "demo": "npm run build && node dist/demo/agents.js",
     "demo:work": "npm run build && node dist/demo/work.js",
-    "conformance": "node conformance/generate.mjs && node conformance/run.mjs"
+    "conformance": "npm run build && node conformance/run.mjs",
+    "conformance:update": "npm run build && node conformance/generate.mjs"
   },
   "keywords": [
     "agent-identity",
