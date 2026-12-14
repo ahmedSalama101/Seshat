@@ -374,7 +374,12 @@ test("a log that does not hash to its own signed head is an error, not a finding
       assert.equal(broken.checked.length, 0);
       assert.match(broken.errors.join(" "), /does not hash to its own signed head/);
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+      // Idle keep-alive sockets keep `close` from calling back, and on Node 20 that hung the whole
+      // file's cleanup: the tests passed and the process never exited.
+      server.closeAllConnections();
+      server.close(() => resolve());
+    });
     }
   } finally {
     await fed.close();

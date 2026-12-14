@@ -52,7 +52,12 @@ async function withListServer<T>(status: number, body: string, run: (url: string
   try {
     return await run(`http://127.0.0.1:${port}/statuslist`);
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      // Idle keep-alive sockets keep `close` from calling back, and on Node 20 that hung the whole
+      // file's cleanup: the tests passed and the process never exited.
+      server.closeAllConnections();
+      server.close(() => resolve());
+    });
   }
 }
 
