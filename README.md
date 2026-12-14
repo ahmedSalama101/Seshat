@@ -30,49 +30,8 @@ npm ci                 # or: npm install
 npm run build
 ```
 
-**1. An agent, and its passport.** Two commands: keys, then a passport built from the
-quickstart draft in this repository. Identifiers are shortened to `…` below; the tool prints
-them in full.
-
-```bash
-node dist/src/cli.js keygen --out agents/quickstart
-node dist/src/cli.js issue --keys agents/quickstart/agent.keys.json \
-     --draft quickstart/passport.draft.json \
-     --out agents/quickstart/passport.json
-```
-
-```
-wrote agents/quickstart/agent.keys.json (mode 0600, keep it private)
-did            did:pangea:8e90f11fdb9ba00ff5d1773583af0060f1aee8014b58d133a6391b59fe2da7db
-key verification did:pangea:8e90f11fd…2da7db#verification-1
-…
-wrote agents/quickstart/passport.json
-subject  did:pangea:8e90f11fd…2da7db
-layers   1 credential(s)
-```
-
-**2. Verify it, with no server and no network call.**
-
-```bash
-node dist/src/cli.js verify agents/quickstart/passport.json
-```
-
-```
-VERDICT  VALID — weak identity: nothing outside the agent vouches for it
-         (revocation was not checked: no list supplied)
-AGENT    Quickstart Agent 1.0.0
-LAYER             ISSUER                      TRUST
-C1_core_identity  did:pangea:8e90f11fd…2da7db  self-asserted (agent)
-WHY WEAK
-  · C2_technical_qualifications is not present
-  · Treat every self-asserted claim as the agent's own account of itself.
-```
-
-It exits **2**, not 0, and that is the point: the passport is valid, and revocation was not
-checked because nothing was supplied to check it against. Exit 0 means valid with revocation
-checked, 1 means invalid. The next two steps are what give it a status anyone can check.
-
-**3. A registry, in one command.** Leave it running in its own terminal.
+**1. A registry, in one command.** Leave it running in its own terminal. It is first because a
+passport has to say where its status lives, and only a registry can hand out that bit.
 
 ```bash
 node dist/src/cli.js registry serve --dir registry-data --port 8080
@@ -80,19 +39,68 @@ node dist/src/cli.js registry serve --dir registry-data --port 8080
 
 ```
 registry listening on http://127.0.0.1:8080
-registry did     did:pangea:532f5f7a71ab…
+registry did     did:pangea:61918a9fc759…
 status list      http://127.0.0.1:8080/statuslist
 store            registry-data (json file)
+rate limit       120 requests/minute per client
 ```
 
-**4. Register, then verify against it.** Registration returns the bit this DID owns in the
-registry's status list; `--status-entry-out` saves it, because the next step needs it.
+**2. An agent, its bit, and its passport.** Identifiers are shortened to `…` below; the tool
+prints them in full.
+
+```bash
+node dist/src/cli.js keygen --out agents/quickstart
+node dist/src/cli.js registry status-entry --url http://127.0.0.1:8080 \
+     --keys agents/quickstart/agent.keys.json \
+     --out agents/quickstart/status.json
+node dist/src/cli.js issue --keys agents/quickstart/agent.keys.json \
+     --draft quickstart/passport.draft.json \
+     --status agents/quickstart/status.json \
+     --out agents/quickstart/passport.json
+```
+
+```
+did      did:pangea:c78d435bae…
+index    0
+list     http://127.0.0.1:8080/statuslist
+wrote agents/quickstart/status.json
+…
+wrote agents/quickstart/passport.json
+subject  did:pangea:c78d435bae…
+layers   1 credential(s)
+status   http://127.0.0.1:8080/statuslist#0
+```
+
+**3. Verify it, against the list it points at.**
+
+```bash
+node dist/src/cli.js verify agents/quickstart/passport.json \
+     --status-list-url http://127.0.0.1:8080
+```
+
+```
+VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+AGENT    Quickstart Agent 1.0.0
+LAYER             ISSUER                      TRUST
+C1_core_identity  did:pangea:c78d435bae…      self-asserted (agent)
+WHY WEAK
+  · C2_technical_qualifications is not present
+  · Treat every self-asserted claim as the agent's own account of itself.
+PASS  status-lists       1 credential(s) checked against 1 status list(s)
+```
+
+Exit `0` means valid with revocation checked, `1` invalid, `2` valid but revocation was not
+checked — and `2` only happens when a passport declares no status entry at all, which this
+one cannot, because `oap issue` requires one and the registry refuses to register a passport
+without one. Leave off `--status-list-url` and the same passport exits `1`: a declared list a
+verifier cannot reach is not a clean passport.
+
+**4. Register, then verify against the registry.**
 
 ```bash
 node dist/src/cli.js registry register --url http://127.0.0.1:8080 \
      --passport agents/quickstart/passport.json \
-     --keys agents/quickstart/agent.keys.json \
-     --status-entry-out agents/quickstart/status.json
+     --keys agents/quickstart/agent.keys.json
 
 node dist/src/cli.js registry verify --url http://127.0.0.1:8080 \
      --passport agents/quickstart/passport.json
@@ -100,35 +108,23 @@ node dist/src/cli.js registry verify --url http://127.0.0.1:8080 \
 
 ```
 VERDICT   VALID online
-offline   VALID — weak identity: nothing outside the agent vouches for it (valid-unchecked)
+offline   VALID — weak identity: nothing outside the agent vouches for it (valid)
 subject   registered=true revoked=false deactivated=false
+binding   the passport presented is the one registered
 ```
 
-Five minutes, and you have an agent with an identifier, a passport a stranger can verify, and
-a registry that knows the DID. Open <http://127.0.0.1:8080/ui> for the same thing in a
+Five minutes, and you have an agent with an identifier, a passport a stranger can verify, a
+status bit that can be set, and a registry that knows the DID — and verifies *this* passport,
+not merely any passport from that DID. Open <http://127.0.0.1:8080/ui> for the same thing in a
 browser, including a form that takes a pasted passport and shows the verdict.
 
-### Making it revocable, and taking it out of circulation
+### Taking it out of circulation
 
-A credential can only be revoked if it says where its status lives. Only the agent can put
-that in its own identity credential, so it takes one more step: register, renew with the
-entry the registry handed back, register again.
-
-```bash
-node dist/src/cli.js renew --keys agents/quickstart/agent.keys.json \
-     --passport agents/quickstart/passport.json \
-     --status agents/quickstart/status.json \
-     --out agents/quickstart/passport.json
-node dist/src/cli.js registry register --url http://127.0.0.1:8080 \
-     --passport agents/quickstart/passport.json --keys agents/quickstart/agent.keys.json
-```
-
-Now the status list is checked at verification time — the offline verdict reads `valid`, not
-`valid-unchecked`. Deactivate the DID (the admin token is in `registry-data/admin.token`):
+Deactivate the DID (the admin token is in `registry-data/admin.token`):
 
 ```bash
 node dist/src/cli.js registry deactivate --url http://127.0.0.1:8080 \
-     --dir registry-data --did did:pangea:8e90f11fd…2da7db --reason "key compromised"
+     --dir registry-data --did did:pangea:c78d435bae… --reason "key compromised"
 
 node dist/src/cli.js registry verify --url http://127.0.0.1:8080 \
      --passport agents/quickstart/passport.json
@@ -141,8 +137,32 @@ subject   registered=true revoked=false deactivated=true
 offline   status-lists: 1 credential(s) are revoked or could not be checked: C1_core_identity
 ```
 
+The same passport fails offline too, because the bit is set:
+
+```
+$ node dist/src/cli.js verify agents/quickstart/passport.json --status-list-url http://127.0.0.1:8080
+VERDICT  INVALID
+FAIL  status-lists       1 credential(s) are revoked or could not be checked: C1_core_identity
+    status-list: revoked: bit 0 of http://127.0.0.1:8080/statuslist is set
+```
+
 Deactivation is final: registering the same DID again answers 409, and the DID's document
 still resolves so a caller can tell "deactivated" from "never existed".
+
+### Changing where your status lives
+
+A credential declares one list, and only its issuer can change that, so moving to another
+registry means reissuing C1 with the new entry:
+
+```bash
+node dist/src/cli.js renew --keys agents/quickstart/agent.keys.json \
+     --passport agents/quickstart/passport.json \
+     --status http://other-registry.example/statuslist#4 \
+     --out agents/quickstart/passport.json
+```
+
+Then register again — the registry verifies the passport it was given, so a new one has to be
+registered before it passes.
 
 ### Checking that a status list is current
 
@@ -153,23 +173,12 @@ node dist/src/cli.js verify agents/quickstart/passport.json \
      --status-list-url http://127.0.0.1:8080 --max-status-list-age 10m
 ```
 
-```
-VERDICT  VALID — weak identity: nothing outside the agent vouches for it
-PASS  status-lists       1 credential(s) checked against 1 status list(s)
-```
-
 `--max-status-list-age` is the verifier's own policy, not the issuer's: a list issued longer
-ago than that is refused even if the list has not expired, and the refusal is fail-closed
-like any other. Against a registry that is answering right now the list is seconds old, so
-the policy passes; it bites on the copy a verifier is holding — a cached list, a mirror, a
-file. `test/freshness.test.ts` proves that with a list published two hours ago and still
-inside its own 24-hour window: no policy, it verifies; a ten-minute policy, it is refused as
-stale.
-
-`--status-list-url` is what lets a verifier that has never spoken to this registry check its
-list: the list is signed, so the verifier also fetches the registry's own card from `/card`
-to check the signature. Without that card the check fails closed, which is correct and
-useless, so the registry publishes it.
+ago than that is refused even if the list has not expired, and the refusal is fail-closed like
+any other. Against a registry that is answering right now the list is seconds old, so the
+policy passes; it bites on the copy a verifier is holding — a cached list, a mirror, a file.
+`test/freshness.test.ts` proves that with a list published two hours ago and still inside its
+own 24-hour window: no policy, it verifies; a ten-minute policy, it is refused as stale.
 
 ## What works today
 
@@ -203,7 +212,8 @@ useless, so the registry publishes it.
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 120 tests: library, resolver, status lists, freshness, deactivation,
+npm test           # 125 tests: library, resolver, status lists, freshness, deactivation,
+                   # binding, rate limiting,
                    # disclosure, registry, UI and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
 npm run demo:work  # the work loop: agreement, attestation, passport update
@@ -378,8 +388,7 @@ Every item below is a deliberate omission, not an oversight. `docs/SPEC.md` §10
 with what it would take.
 
 * **The registry is single-node and open.** It runs, and it makes issuer cards and revocation
-  reachable, but it has no TLS, no rate limiting, no federation, and registration is open by
-  design: "registered" means "known here", not "vetted". An issuer's identity still rests on
+  reachable, but it has no TLS, no federation, and registration is open by design: "registered" means "known here", not "vetted". An issuer's identity still rests on
   its own card unless a verifier decides to trust this particular registry.
 * **Revocation is checked, and freshness is the verifier's to demand, but nothing pushes.**
   A credential can carry a status list entry, the verifier fetches the signed list at
@@ -452,7 +461,7 @@ src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
 quickstart/passport.draft.json  the three-line draft the quickstart uses
-test/              120 tests, including deactivation and revocation freshness
+test/              125 tests, including deactivation, freshness, binding and rate limiting
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```

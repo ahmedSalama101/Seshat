@@ -65,7 +65,12 @@ CREATE TABLE IF NOT EXISTS records (
   revoked_reason    TEXT,
   deactivated       INTEGER NOT NULL DEFAULT 0,
   deactivated_at    TEXT,
-  deactivated_reason TEXT
+  deactivated_reason TEXT,
+  credentials_hash  TEXT
+);
+CREATE TABLE IF NOT EXISTS reservations (
+  did               TEXT PRIMARY KEY,
+  status_list_index INTEGER NOT NULL UNIQUE
 );
 `;
 
@@ -78,6 +83,7 @@ const ADDED_COLUMNS: { name: string; declaration: string }[] = [
   { name: "deactivated", declaration: "INTEGER NOT NULL DEFAULT 0" },
   { name: "deactivated_at", declaration: "TEXT" },
   { name: "deactivated_reason", declaration: "TEXT" },
+  { name: "credentials_hash", declaration: "TEXT" },
 ];
 
 interface RecordRow {
@@ -95,6 +101,7 @@ interface RecordRow {
   deactivated: number;
   deactivated_at: string | null;
   deactivated_reason: string | null;
+  credentials_hash: string | null;
 }
 
 function toRecord(row: RecordRow): RegistryRecord {
@@ -104,6 +111,9 @@ function toRecord(row: RecordRow): RegistryRecord {
     issuer_role: (row.issuer_role as IssuerRole | null) ?? null,
     registered_at: row.registered_at,
     passport_hash: row.passport_hash,
+    // A record written before passports were bound carries null: the registry says so
+    // rather than pretending the passport matches.
+    credentials_hash: row.credentials_hash ?? "",
     c1_credential: row.c1_credential,
     did_document: JSON.parse(row.did_document) as DidDocument,
     status_list_index: row.status_list_index,
@@ -180,6 +190,7 @@ export class SqliteRegistryStore implements RegistryBackend {
     kind: RegistryKind;
     issuerRole?: IssuerRole | null;
     passportHash: string;
+    credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
     now?: Date;
@@ -190,26 +201,21 @@ export class SqliteRegistryStore implements RegistryBackend {
         `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
       );
     }
-    let index: number;
-    if (existing) {
-      index = existing.status_list_index;
-    } else {
-      index = Number(this.meta("next_index") ?? "0");
-      this.setMeta("next_index", String(index + 1));
-    }
+    const index = this.reserve(input.did);
     this.db
       .prepare(
         `INSERT INTO records(did, kind, issuer_role, registered_at, passport_hash, c1_credential,
                              did_document, status_list_index, revoked, revoked_at, revoked_reason,
-                             deactivated, deactivated_at, deactivated_reason)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             deactivated, deactivated_at, deactivated_reason, credentials_hash)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(did) DO UPDATE SET
            kind = excluded.kind,
            issuer_role = excluded.issuer_role,
            registered_at = excluded.registered_at,
            passport_hash = excluded.passport_hash,
            c1_credential = excluded.c1_credential,
-           did_document = excluded.did_document`,
+           did_document = excluded.did_document,
+           credentials_hash = excluded.credentials_hash`,
       )
       .run(
         input.did,
@@ -226,6 +232,7 @@ export class SqliteRegistryStore implements RegistryBackend {
         existing?.deactivated ? 1 : 0,
         existing?.deactivated_at ?? null,
         existing?.deactivated_reason ?? null,
+        input.credentialsHash,
       );
     return this.get(input.did) as RegistryRecord;
   }
@@ -237,6 +244,30 @@ export class SqliteRegistryStore implements RegistryBackend {
       .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ? WHERE did = ?")
       .run(now.toISOString(), reason, did);
     return this.get(did) as RegistryRecord;
+  }
+
+  reserve(did: string): number {
+    const existing = this.get(did);
+    if (existing) return existing.status_list_index;
+    const held = this.db
+      .prepare("SELECT status_list_index FROM reservations WHERE did = ?")
+      .get(did) as { status_list_index: number } | undefined;
+    if (held) return held.status_list_index;
+    const index = Number(this.meta("next_index") ?? "0");
+    this.setMeta("next_index", String(index + 1));
+    this.db
+      .prepare("INSERT INTO reservations(did, status_list_index) VALUES(?, ?)")
+      .run(did, index);
+    return index;
+  }
+
+  reservedIndex(did: string): number | null {
+    const existing = this.get(did);
+    if (existing) return existing.status_list_index;
+    const held = this.db
+      .prepare("SELECT status_list_index FROM reservations WHERE did = ?")
+      .get(did) as { status_list_index: number } | undefined;
+    return held?.status_list_index ?? null;
   }
 
   deactivate(did: string, reason: string, now: Date = new Date()): RegistryRecord {
