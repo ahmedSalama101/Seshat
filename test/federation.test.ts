@@ -1,0 +1,609 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Federation, with two registries that really are two.
+ *
+ * Every test here starts registries from separate directories, so each has its own keys, its
+ * own admin token and its own status list. Nothing is shared through the process, because a
+ * federation that only works in one address space is not a federation.
+ *
+ * The questions these tests ask, in the order the design answers them:
+ *
+ *   1. does a passport homed at a registry the verifier's anchor accepts pass, with the chain
+ *      it walked named in the answer?
+ *   2. does a passport homed at a registry no trust list names get refused, with a reason that
+ *      names the registry and says why?
+ *   3. does a DID resolve at its home and nowhere else?
+ *   4. does a registry that claims a DID it does not host get refused?
+ *   5. can a DID be registered in two places at once? (No: registration refuses a foreign home.)
+ *   6. is a second passport from the same DID refused at its home?
+ *   7. does deactivation at the home reach a verifier that holds no registry connection?
+ *   8. does `max_path_length` stop a registry being used as a bridge it did not agree to be?
+ *   9. is a rolled-back trust list refused, and a repeated identical one accepted?
+ *  10. is a tampered trust list refused?
+ *  11. does the registry itself, as a verifier, reach the same answers?
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  assemblePassport,
+  credentialsHash,
+  decodeTrustListCredential,
+  didDocumentForRegistration,
+  generateAgentIdentity,
+  RegistryClient,
+  registryEndpoint,
+  sampleC1,
+  SAMPLE_SCRIBE,
+  startRegistryServer,
+  statusEntry,
+  verifyFederatedPassport,
+  verifyTrustListCredential,
+  type AgentIdentity,
+  type DidDocument,
+  type PassportEnvelope,
+  type RegistryEndpoint,
+  type RunningRegistry,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+interface Federation {
+  start(trust?: RegistryEndpoint[]): Promise<RunningRegistry>;
+  close(): Promise<void>;
+}
+
+/** Registries started from separate directories: separate keys, separate admin tokens. */
+function federation(): Federation {
+  const dirs: string[] = [];
+  const registries: RunningRegistry[] = [];
+  return {
+    async start(trust: RegistryEndpoint[] = []): Promise<RunningRegistry> {
+      const dir = mkdtempSync(join(tmpdir(), "oap-federation-"));
+      dirs.push(dir);
+      const registry = await startRegistryServer({
+        dir,
+        port: 0,
+        now: () => NOW,
+        ...(trust.length > 0 ? { trust } : {}),
+      });
+      registries.push(registry);
+      return registry;
+    },
+    async close(): Promise<void> {
+      for (const registry of registries) await registry.close();
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function endpointOf(registry: RunningRegistry, maxPathLength?: number): RegistryEndpoint {
+  return registryEndpoint(registry.registryDid, registry.url, maxPathLength);
+}
+
+interface Homed {
+  identity: AgentIdentity;
+  passport: PassportEnvelope;
+  document: DidDocument;
+  index: number;
+}
+
+/**
+ * A passport whose own C1 names `home` as the registry that speaks for it, and whose status
+ * entry is the bit that registry reserved. That is the whole single-home claim: the subject
+ * signs it, and registration refuses anything else.
+ */
+async function passportHomedAt(
+  home: RunningRegistry,
+  options: { identity?: AgentIdentity; name?: string } = {},
+): Promise<Homed> {
+  const identity = options.identity ?? generateAgentIdentity();
+  const reserved = await new RegistryClient(home.url).reserve(identity.did);
+  assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+  assert.equal(reserved.body.registry_did, home.registryDid);
+  const index = reserved.body.status_list_index as number;
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    homeRegistry: home.registryDid,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, options.name ? { ...SAMPLE_SCRIBE, name: options.name } : SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+        credentialStatus: statusEntry(home.listId, index),
+      },
+    ],
+  });
+  const document = await didDocumentForRegistration(passport, identity, NOW);
+  return { identity, passport, document, index };
+}
+
+async function registerAt(home: RunningRegistry, homed: Homed): Promise<{ status: number; body: Record<string, unknown> }> {
+  return await new RegistryClient(home.url).register({ passport: homed.passport, didDocument: homed.document });
+}
+
+function adminToken(dir: string): string {
+  return readFileSync(join(dir, "admin.token"), "utf8").trim();
+}
+
+function checkDetail(result: { checks: { id: string; status: string; detail: string }[] }, id: string): string {
+  const check = result.checks.find((entry) => entry.id === id);
+  assert.ok(check, `expected a ${id} check, got ${result.checks.map((c) => c.id).join(", ")}`);
+  return check.detail;
+}
+
+function checkStatus(result: { checks: { id: string; status: string }[] }, id: string): string {
+  const check = result.checks.find((entry) => entry.id === id);
+  assert.ok(check, `expected a ${id} check, got ${result.checks.map((c) => c.id).join(", ")}`);
+  return check.status;
+}
+
+test("a passport homed at a registry the anchor accepts passes, and the answer names the chain", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const homed = await passportHomedAt(b);
+    const registered = await registerAt(b, homed);
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+
+    const result = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(a)], now: NOW });
+
+    assert.equal(result.valid, true, result.errors.join("; "));
+    assert.equal(result.home_registry, b.registryDid);
+    assert.equal(result.home_url, b.url);
+    assert.deepEqual(result.chain, [a.registryDid, b.registryDid]);
+    assert.equal(result.offline.valid, true);
+    assert.equal(result.registry?.credentials_match, true);
+    assert.equal(result.registry?.status_list, b.listId);
+    for (const id of ["home-registry", "registry-chain", "home-registry-identity", "home-resolution", "home-binding", "status-home"]) {
+      assert.equal(checkStatus(result, id), "pass", `${id}: ${checkDetail(result, id)}`);
+    }
+    // Two registries, two keys, two admin tokens: nothing about B's identity is A's.
+    assert.notEqual(a.registryDid, b.registryDid);
+    assert.notEqual(adminToken(a.store.dir), adminToken(b.store.dir));
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a passport homed at a registry no trust list names is refused, and the refusal names it", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const c = await fed.start();
+    const homed = await passportHomedAt(c);
+    assert.equal((await registerAt(c, homed)).status, 201);
+
+    const result = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(a)], now: NOW });
+
+    assert.equal(result.valid, false);
+    assert.equal(checkStatus(result, "registry-chain"), "fail");
+    const detail = checkDetail(result, "registry-chain");
+    assert.match(detail, new RegExp(c.registryDid));
+    assert.match(detail, /no trust list this verifier accepts names/);
+    // And it says so rather than pretending the passport itself is broken. Both failures below
+    // are the same one: the status list lives at the registry this verifier does not trust, so
+    // it could not be checked, and a credential that cannot be checked does not pass.
+    const failing = result.offline.checks.filter((check) => check.status === "fail").map((check) => check.id);
+    assert.deepEqual(failing, ["layer-credentials", "status-lists"]);
+    assert.ok(result.offline.checks.find((check) => check.id === "passport-hash")?.status === "pass");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a DID resolves at its home and nowhere else", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const homed = await passportHomedAt(b);
+    assert.equal((await registerAt(b, homed)).status, 201);
+    const id = homed.identity.did.slice("did:pangea:".length);
+
+    const atHome = await fetch(`${b.url}/did/pangea/${id}`, { headers: { accept: "application/did+json" } });
+    assert.equal(atHome.status, 200);
+    const document = (await atHome.json()) as { id: string; oap?: { home_registry?: string } };
+    assert.equal(document.id, homed.identity.did);
+    assert.equal(document.oap?.home_registry, b.registryDid);
+
+    const elsewhere = await fetch(`${a.url}/did/pangea/${id}`, { headers: { accept: "application/did+json" } });
+    assert.equal(elsewhere.status, 404);
+
+    // And a verifier that asks the wrong registry is told the DID is not there.
+    const wrongHome = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(a)], now: NOW, maxChainDepth: 0 });
+    assert.equal(wrongHome.valid, false);
+    assert.equal(checkStatus(wrongHome, "registry-chain"), "fail");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a registry claiming a DID it does not host is refused", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    // The passport names A as its home, and A is an anchor, so the chain is trivially fine.
+    // What is not fine is that A has never heard of this DID.
+    const homed = await passportHomedAt(a);
+
+    const result = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(a)], now: NOW });
+
+    assert.equal(result.valid, false);
+    assert.equal(checkStatus(result, "home-resolution"), "fail");
+    assert.match(checkDetail(result, "home-resolution"), /does not host/);
+    assert.equal(checkStatus(result, "home-binding"), "fail");
+    assert.match(checkDetail(result, "home-binding"), /holds no registration record/);
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a DID cannot be registered in two places: a foreign home is refused", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const homed = await passportHomedAt(b);
+    assert.equal((await registerAt(b, homed)).status, 201);
+
+    // The same passport offered to A: A is not this DID's home, so A refuses to speak for it.
+    const foreign = await registerAt(a, homed);
+    assert.equal(foreign.status, 409, JSON.stringify(foreign.body));
+    assert.match(String(foreign.body.error), /names .* as its home registry, but this registry is/);
+    assert.equal(await new RegistryClient(a.url).document(homed.identity.did), null);
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a DID document that names another registry as its home is refused at registration", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const homed = await passportHomedAt(b);
+    // A correctly signed document, but one that says the DID lives at B while the passport
+    // says B too — then flip the document's home to prove the two are compared.
+    const forged: DidDocument = {
+      ...homed.document,
+      oap: {
+        creator_did: homed.document.oap?.creator_did ?? null,
+        key_archive: homed.document.oap?.key_archive ?? [],
+        home_registry: homed.identity.did,
+      },
+    };
+    const result = await new RegistryClient(b.url).register({ passport: homed.passport, didDocument: forged });
+    // The document no longer verifies, which is the first line of defence; either way it does
+    // not register.
+    assert.equal(result.status, 422);
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a second passport from the same DID is refused at its home", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const first = await passportHomedAt(b);
+    assert.equal((await registerAt(b, first)).status, 201);
+    // Same identity, same home, same bit: a different passport, because it was issued later.
+    const second = await passportHomedAt(b, { identity: first.identity });
+    // `passport_hash` is derived from the layer payloads, so it does not move when a
+    // credential is re-signed; the hash over the credentials themselves does. That is exactly
+    // why the binding uses the second one.
+    assert.equal(second.passport.passport_meta.passport_hash, first.passport.passport_meta.passport_hash);
+    assert.notEqual(credentialsHash(second.passport), credentialsHash(first.passport));
+    assert.equal((await registerAt(b, second)).status, 201);
+
+    // The first passport is no longer the one its home holds.
+    const stale = await verifyFederatedPassport(first.passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(stale.valid, false);
+    assert.equal(checkStatus(stale, "home-binding"), "fail");
+    assert.match(checkDetail(stale, "home-binding"), /not the one registered at/);
+
+    const current = await verifyFederatedPassport(second.passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(current.valid, true, current.errors.join("; "));
+  } finally {
+    await fed.close();
+  }
+});
+
+test("deactivation at the home reaches a verifier that holds no registry connection", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const homed = await passportHomedAt(b);
+    assert.equal((await registerAt(b, homed)).status, 201);
+    const before = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(before.valid, true);
+
+    // The admin token lives in B's own store directory; A's cannot deactivate B's DIDs.
+    const token = adminToken(b.store.dir);
+    assert.notEqual(token, adminToken(a.store.dir));
+    const deactivated = await new RegistryClient(b.url).deactivate(homed.identity.did, token, "key compromised");
+    assert.equal(deactivated.status, 200, JSON.stringify(deactivated.body));
+
+    const after = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(after.valid, false);
+    assert.equal(after.offline.valid, false);
+    assert.match(after.offline.errors.join(" "), /revoked|status-list/i);
+  } finally {
+    await fed.close();
+  }
+});
+
+test("max_path_length stops a registry being used as a bridge it did not agree to be", async () => {
+  const fed = federation();
+  try {
+    const c = await fed.start();
+    const b = await fed.start([endpointOf(c)]);
+    // A trusts B, but gives B no path length: B's word covers B, not whoever B names.
+    const strict = await fed.start([endpointOf(b)]);
+    // The same shape, with A allowing B one more level.
+    const permissive = await fed.start([endpointOf(b, 1)]);
+    const homed = await passportHomedAt(c);
+    assert.equal((await registerAt(c, homed)).status, 201);
+
+    const refused = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(strict)], now: NOW });
+    assert.equal(refused.valid, false);
+    assert.match(checkDetail(refused, "registry-chain"), /allows it no path length/);
+
+    const accepted = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(permissive)], now: NOW });
+    assert.equal(accepted.valid, true, accepted.errors.join("; "));
+    assert.deepEqual(accepted.chain, [permissive.registryDid, b.registryDid, c.registryDid]);
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a rolled-back trust list is refused, and reading the same list twice is not a rollback", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const cardResponse = await fetch(`${b.url}/card`);
+    const card = (await cardResponse.json()) as { did: string; c1_credential: string };
+    const client = new RegistryClient(b.url);
+
+    const first = await client.trustList();
+    assert.ok(first);
+    const second = await client.trustList();
+    assert.ok(second);
+    assert.equal(first, second, "the same list is served until it is refreshed");
+
+    const verdict = await verifyTrustListCredential({
+      credential: second,
+      issuerCard: card.c1_credential,
+      expectedIssuer: b.registryDid,
+      now: NOW,
+    });
+    assert.equal(verdict.valid, true, verdict.errors.join("; "));
+    assert.equal(verdict.serial, 1);
+
+    // A verifier that has already seen a newer list refuses an older one.
+    const rollback = await verifyTrustListCredential({
+      credential: second,
+      issuerCard: card.c1_credential,
+      expectedIssuer: b.registryDid,
+      lastSeenSerial: 2,
+      now: NOW,
+    });
+    assert.equal(rollback.valid, false);
+    assert.equal(rollback.entries.length, 0);
+    assert.match(rollback.errors.join(" "), /older than the 2 this verifier already saw/);
+
+    // Re-reading the same serial is not a rollback.
+    const again = await verifyTrustListCredential({
+      credential: second,
+      issuerCard: card.c1_credential,
+      expectedIssuer: b.registryDid,
+      lastSeenSerial: 1,
+      now: NOW,
+    });
+    assert.equal(again.valid, true, again.errors.join("; "));
+  } finally {
+    await fed.close();
+  }
+});
+
+test("the trust list serial survives a restart, so a restart cannot look like a rollback", async () => {
+  const fed = federation();
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "oap-federation-restart-"));
+    try {
+      const first = await startRegistryServer({ dir, port: 0, now: () => NOW });
+      const firstList = await new RegistryClient(first.url).trustList();
+      assert.ok(firstList);
+      assert.equal(decodeTrustListCredential(firstList).credentialSubject.serial, 1);
+      await first.close();
+
+      const second = await startRegistryServer({ dir, port: 0, now: () => NOW });
+      const secondList = await new RegistryClient(second.url).trustList();
+      assert.ok(secondList);
+      assert.equal(decodeTrustListCredential(secondList).credentialSubject.serial, 2);
+      await second.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a tampered trust list does not verify", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const cardResponse = await fetch(`${a.url}/card`);
+    const card = (await cardResponse.json()) as { did: string; c1_credential: string };
+    const list = await new RegistryClient(a.url).trustList();
+    assert.ok(list);
+
+    const [header, payload, signature] = list.split(".");
+    const decoded = JSON.parse(Buffer.from(payload as string, "base64url").toString("utf8")) as {
+      credentialSubject: { registries: { did: string; url: string }[] };
+    };
+    // Add a registry the list did not name, and re-encode the payload without re-signing.
+    decoded.credentialSubject.registries.push({ did: b.registryDid, url: "http://attacker.invalid" });
+    const forged = [header, Buffer.from(JSON.stringify(decoded)).toString("base64url"), signature].join(".");
+
+    const verdict = await verifyTrustListCredential({
+      credential: forged,
+      issuerCard: card.c1_credential,
+      expectedIssuer: a.registryDid,
+      now: NOW,
+    });
+    assert.equal(verdict.valid, false);
+    assert.match(verdict.errors.join(" "), /signature does not verify/);
+  } finally {
+    await fed.close();
+  }
+});
+
+test("an empty trust list is honest: this registry accepts its own registrations only", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start();
+    const homed = await passportHomedAt(b);
+    assert.equal((await registerAt(b, homed)).status, 201);
+
+    const verdict = await verifyTrustListCredential({
+      credential: (await new RegistryClient(a.url).trustList()) as string,
+      issuerCard: ((await (await fetch(`${a.url}/card`)).json()) as { c1_credential: string }).c1_credential,
+      expectedIssuer: a.registryDid,
+      now: NOW,
+    });
+    assert.equal(verdict.valid, true, verdict.errors.join("; "));
+    assert.deepEqual(verdict.entries, []);
+
+    const result = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(result.valid, false);
+    assert.equal(checkStatus(result, "registry-chain"), "fail");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("the registry itself, asked to verify a passport homed elsewhere, walks the same chain", async () => {
+  const fed = federation();
+  try {
+    const c = await fed.start();
+    const b = await fed.start([endpointOf(c)]);
+    const a = await fed.start([endpointOf(b, 1)]);
+    const trusted = await passportHomedAt(c);
+    assert.equal((await registerAt(c, trusted)).status, 201);
+
+    const accepted = (await new RegistryClient(a.url).verify(trusted.passport)) as {
+      valid: boolean;
+      registry: { home_registry: string; subject_registered: boolean; credentials_match: boolean };
+      federation: { chain: string[] } | null;
+    };
+    assert.equal(accepted.valid, true, JSON.stringify(accepted));
+    assert.equal(accepted.registry.home_registry, c.registryDid);
+    assert.equal(accepted.registry.subject_registered, true);
+    assert.equal(accepted.registry.credentials_match, true);
+    assert.deepEqual(accepted.federation?.chain, [a.registryDid, b.registryDid, c.registryDid]);
+
+    // A registry outside the chain is refused by the same call, with a reason.
+    const untrusted = await fed.start();
+    const stranger = await passportHomedAt(untrusted);
+    assert.equal((await registerAt(untrusted, stranger)).status, 201);
+    const refused = (await new RegistryClient(a.url).verify(stranger.passport)) as {
+      valid: boolean;
+      federation: { errors: string[] } | null;
+    };
+    assert.equal(refused.valid, false);
+    assert.match((refused.federation?.errors ?? []).join(" "), /no trust list this verifier accepts names/);
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a passport that names no home registry is refused by federated verification, and says why", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const identity = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(identity.did);
+    const index = reserved.body.status_list_index as number;
+    // No `homeRegistry`: a single-registry passport, which is what every passport issued
+    // before this phase looks like.
+    const passport = await assemblePassport({
+      subjectDid: identity.did,
+      now: NOW,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+          issuerDid: identity.did,
+          issuerRole: "agent",
+          issuerKey: identity.keys.verification,
+          credentialStatus: statusEntry(b.listId, index),
+        },
+      ],
+    });
+    assert.equal(passport.passport_meta.issuing_registry, null);
+
+    const result = await verifyFederatedPassport(passport, { anchors: [endpointOf(b)], now: NOW });
+    assert.equal(result.valid, false);
+    assert.equal(checkStatus(result, "home-registry"), "fail");
+    assert.match(checkDetail(result, "home-registry"), /names no home registry/);
+    // Offline, the only thing that failed is the revocation lookup: with no home named there is
+    // no registry whose card would make the declared list checkable. Every cryptographic check
+    // passed.
+    const failing = result.offline.checks.filter((check) => check.status === "fail").map((check) => check.id);
+    assert.deepEqual(failing, ["layer-credentials", "status-lists"]);
+    assert.ok(result.offline.checks.find((check) => check.id === "passport-hash")?.status === "pass");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a status entry that names another registry's list is refused, because a revocation there would be invisible", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const other = await fed.start();
+    const identity = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(identity.did);
+    const index = reserved.body.status_list_index as number;
+    // Homed at B, but its status entry points at `other`'s list: B could never revoke it.
+    const passport = await assemblePassport({
+      subjectDid: identity.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+          issuerDid: identity.did,
+          issuerRole: "agent",
+          issuerKey: identity.keys.verification,
+          credentialStatus: statusEntry(other.listId, index),
+        },
+      ],
+    });
+
+    const result = await verifyFederatedPassport(passport, { anchors: [endpointOf(b)], now: NOW });
+    assert.equal(result.valid, false);
+    assert.equal(checkStatus(result, "status-home"), "fail");
+    assert.match(checkDetail(result, "status-home"), /a revocation recorded at the home would never be seen/);
+  } finally {
+    await fed.close();
+  }
+});

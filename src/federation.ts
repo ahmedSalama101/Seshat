@@ -1,0 +1,1019 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Federation (OAP v0.4, Phase 7): more than one registry, without two of them disagreeing.
+ *
+ * A single registry is easy to trust and impossible to scale: whoever runs it decides
+ * everything. Several registries are the obvious answer and the obvious problem — if two of
+ * them hold a record for the same `did:pangea`, which one is right?
+ *
+ * ## The model, and where it comes from
+ *
+ * The trust mechanics are OpenID Federation 1.0 (Final, 17 February 2026): a relying party
+ * picks the **trust anchors** it accepts, an anchor issues a **signed statement about a
+ * subordinate** (there, a Subordinate Statement; here, a row in a signed trust list), each
+ * statement may carry **constraints** that bound what the subordinate may delegate
+ * (`max_path_length` there, `max_path_length` here), and the relying party **resolves and
+ * verifies the chain itself** rather than asking anyone whether it is good. That model is
+ * what makes a verifier's decision local: no central authority is consulted, and the answer
+ * is a proof it checked.
+ *
+ * Two things are borrowed from elsewhere and one thing is OAP's own:
+ *
+ *   - the **shape** of the statement is eIDAS's List of Trusted Lists: one signed document
+ *     that points at the lists it trusts, rather than one statement per subordinate. (The
+ *     LOTL itself is rejected as a model: it is published by a single authority, so every
+ *     verifier follows the same root. See docs/SPEC.md §18.2.)
+ *   - the **serial number** is Certificate Transparency's lesson (RFC 9162): an append-only
+ *     log makes misbehaviour detectable because a verifier can tell that it is being shown an
+ *     older state. OAP has no log and no monitors, so it takes the cheap half — a monotonic
+ *     `serial` on every trust list, so a registry that rolls its own trust list back to hide a
+ *     newly trusted registry is caught by any verifier that remembers the last serial it saw.
+ *   - the **single home** is OAP's, and it is the one property OpenID Federation deliberately
+ *     does not have: there, an entity may belong to several federations with several
+ *     superiors, and two of them may hold different statements about it without either being
+ *     wrong. OAP needs exactly one authority per DID, so a passport names its home registry in
+ *     its own signed C1 credential, a registry refuses to register a passport that names
+ *     another registry, and a verifier refuses a document whose home differs from the
+ *     passport's. That is what makes resolution deterministic.
+ *
+ * ## What this does not give you
+ *
+ * Stated here, and in docs/SPEC.md §18.4, rather than buried:
+ *
+ *   - **The trust list is a policy, and each operator sets their own.** Nothing here makes two
+ *     operators agree, and nothing makes a trust list correct. It makes each verifier's
+ *     decision explicit and signed.
+ *   - **A malicious home registry can lie about its own registrations.** It can serve a
+ *     document, a record and a status list that are internally consistent and still false.
+ *   - **A registry's identity rests on its own card.** A registry DID is a `did:pangea` like
+ *     any other, so its card is self-signed; the chain binds a URL to that DID, and TLS to the
+ *     host. There is no root above the anchors, because a root is the central authority this
+ *     design exists to avoid.
+ *   - **A DID's holder can equivocate.** Nothing stops one agent from signing two passports
+ *     that name two different homes and registering each at its home. Each registry then holds
+ *     a true record, and only a verifier that compares the two answers can see the fork. KERI
+ *     solves this with one key-event log per identifier and duplicity evidence; `did:pangea`
+ *     commits to entropy rather than to key state, so it has no log to be unique, and OAP has
+ *     no monitors and no gossip. This is the honest residual, and it is the same gap
+ *     Certificate Transparency closes with logs.
+ *   - **Nothing is cached or gossiped.** A verifier reads the home registry live. An outage is
+ *     a refusal (fail closed), not a stale answer.
+ */
+
+import { CompactSign, compactVerify } from "jose";
+import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { HttpDidSource, PangeaResolver, type DidResolutionResult } from "./didresolver.js";
+import { findKey } from "./identity.js";
+import { credentialsHash, decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
+import { signingKey } from "./keys.js";
+import { HttpStatusListFetcher, type StatusListFetcher } from "./statuslist.js";
+import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
+import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStatus, type PassportEnvelope } from "./types.js";
+
+export const TRUST_LIST_TYPE = "OAPRegistryTrustListCredential";
+export const TRUST_LIST_SUBJECT_TYPE = "OAPRegistryTrustList";
+
+/** How long a published trust list stays valid. A stale trust list is a stale policy. */
+export const DEFAULT_TRUST_LIST_VALIDITY_SECONDS = 24 * 60 * 60;
+
+/** How many trust-list hops a verifier follows from one of its anchors by default. */
+export const DEFAULT_MAX_CHAIN_DEPTH = 3;
+
+/**
+ * One registry as another registry's trust list names it.
+ *
+ * `max_path_length` is OpenID Federation's constraint, applied per entry: how many further
+ * levels *below* this registry the listing registry is willing to stand behind. The default,
+ * 0, means "I vouch for this registry, and not for whoever it names" — the safest reading, and
+ * the one a registry gets by simply listing someone.
+ */
+export interface RegistryEndpoint {
+  did: string;
+  url: string;
+  max_path_length?: number;
+}
+
+/** Build a registry endpoint, refusing anything that is not a DID plus an HTTP(S) URL. */
+export function registryEndpoint(did: string, url: string, maxPathLength?: number): RegistryEndpoint {
+  if (!isDidPangea(did)) {
+    throw new PassportError(`a registry endpoint needs a did:pangea identifier, got ${JSON.stringify(did)}`);
+  }
+  if (typeof url !== "string" || !/^https?:\/\//.test(url)) {
+    throw new PassportError(`registry ${did} needs an http(s) URL, got ${JSON.stringify(url)}`);
+  }
+  const endpoint: RegistryEndpoint = { did, url: url.replace(/\/+$/, "") };
+  if (maxPathLength !== undefined) {
+    if (!Number.isInteger(maxPathLength) || maxPathLength < 0) {
+      throw new PassportError(`max_path_length must be a non-negative integer, got ${String(maxPathLength)}`);
+    }
+    endpoint.max_path_length = maxPathLength;
+  }
+  return endpoint;
+}
+
+/** How far below a listed registry the listing registry allows a verifier to go. */
+export function pathLengthAllowance(endpoint: RegistryEndpoint): number {
+  return endpoint.max_path_length ?? 0;
+}
+
+/** `did:pangea:<id>@http://host:port` — the form the command line takes. */
+export function parseRegistryEndpoint(spec: string): RegistryEndpoint {
+  const at = spec.lastIndexOf("@");
+  if (at <= 0) {
+    throw new PassportError(
+      `a registry is written <did>@<url>, for example did:pangea:...@http://127.0.0.1:8080, got ${JSON.stringify(spec)}`,
+    );
+  }
+  return registryEndpoint(spec.slice(0, at).trim(), spec.slice(at + 1).trim());
+}
+
+export function parseRegistryEndpoints(specs: string[]): RegistryEndpoint[] {
+  const seen = new Set<string>();
+  const out: RegistryEndpoint[] = [];
+  for (const spec of specs) {
+    for (const part of spec.split(",")) {
+      const trimmed = part.trim();
+      if (trimmed === "") continue;
+      const endpoint = parseRegistryEndpoint(trimmed);
+      if (seen.has(endpoint.did)) continue;
+      seen.add(endpoint.did);
+      out.push(endpoint);
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Trust list credentials
+// ---------------------------------------------------------------------------
+
+export interface TrustListPayload {
+  iss: string;
+  jti: string;
+  nbf: number;
+  iat: number;
+  exp: number;
+  oap: {
+    type: string[];
+    context: string[];
+  };
+  credentialSubject: {
+    id: string;
+    type: typeof TRUST_LIST_SUBJECT_TYPE;
+    /**
+     * Monotonic per registry: every list a registry publishes has a higher serial than the one
+     * before it. A verifier that remembers the last serial it saw can refuse a rollback.
+     */
+    serial: number;
+    /** The registries whose registrations this registry accepts, and where they answer. */
+    registries: RegistryEndpoint[];
+  };
+}
+
+export interface IssueTrustListOptions {
+  /** The registry publishing the list. */
+  issuerDid: string;
+  /** Its verification key: a trust list is a claim about others, not about itself. */
+  issuerKey: AgentKeyPair;
+  /** Identifier of the list, conventionally `<registry-url>/trustlist`. */
+  id: string;
+  /** Strictly greater than every serial this registry has published before. */
+  serial: number;
+  registries: RegistryEndpoint[];
+  now?: Date;
+  validForSeconds?: number;
+}
+
+/**
+ * Issue a registry's trust list.
+ *
+ * A credential like any other: signed by the registry's verification key, short-lived, and
+ * verified by the reader before a single entry is believed. An empty list is meaningful — it
+ * says this registry accepts nobody else's registrations, which is the honest default for a
+ * registry that has not been asked to trust anyone.
+ */
+export async function issueTrustListCredential(options: IssueTrustListOptions): Promise<string> {
+  if (options.issuerKey.role !== "verification") {
+    throw new PassportError(`a trust list must be signed with a verification key, got a ${options.issuerKey.role} key`);
+  }
+  if (!isDidPangea(options.issuerDid)) {
+    throw new PassportError("a trust list issuer must be a did:pangea identifier");
+  }
+  if (!Number.isInteger(options.serial) || options.serial < 1) {
+    throw new PassportError(`a trust list serial must be a positive integer, got ${String(options.serial)}`);
+  }
+  const registries: RegistryEndpoint[] = [];
+  const seen = new Set<string>();
+  for (const entry of options.registries) {
+    const endpoint = registryEndpoint(entry.did, entry.url, entry.max_path_length);
+    if (endpoint.did === options.issuerDid) continue;
+    if (seen.has(endpoint.did)) continue;
+    seen.add(endpoint.did);
+    registries.push(endpoint);
+  }
+
+  const now = options.now ?? new Date();
+  const iat = Math.floor(now.getTime() / 1000);
+  const payload: TrustListPayload = {
+    iss: options.issuerDid,
+    jti: options.id,
+    nbf: iat,
+    iat,
+    exp: iat + (options.validForSeconds ?? DEFAULT_TRUST_LIST_VALIDITY_SECONDS),
+    oap: {
+      type: ["VerifiableCredential", TRUST_LIST_TYPE],
+      context: [VC_CONTEXT],
+    },
+    credentialSubject: {
+      id: `${options.id}#list`,
+      type: TRUST_LIST_SUBJECT_TYPE,
+      serial: options.serial,
+      registries,
+    },
+  };
+  const key = await signingKey(options.issuerKey);
+  return await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(options.issuerDid, options.issuerKey.keyId),
+    })
+    .sign(key);
+}
+
+/** Read a trust list without verifying it. Nothing here is trustworthy until verified. */
+export function decodeTrustListCredential(credential: string): TrustListPayload {
+  const parts = credential.split(".");
+  if (parts.length !== 3) throw new PassportError("trust list is not a compact JWS");
+  let payload: unknown;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8"));
+  } catch {
+    throw new PassportError("trust list payload is not valid base64url JSON");
+  }
+  if (payload === null || typeof payload !== "object") throw new PassportError("trust list payload is not an object");
+  return payload as TrustListPayload;
+}
+
+export interface RegistryCard {
+  did: string;
+  /** The registry's own C1 credential, which is what its list signatures are checked against. */
+  c1_credential: string;
+  payload: C1CoreIdentity;
+}
+
+/**
+ * Verify a registry's card on its own terms: it is a C1 credential a DID issued to itself, and
+ * its signature checks out against a key in its own archive.
+ *
+ * That is all a `did:pangea` card can prove — that the holder of the key listed in it produced
+ * it. Binding the DID to a host is the chain's job, not the card's.
+ */
+export async function verifyRegistryCard(
+  credential: string,
+  expectedDid?: string,
+): Promise<{ valid: boolean; errors: string[]; card: RegistryCard | null }> {
+  const errors: string[] = [];
+  let payload: ReturnType<typeof decodeLayerCredential>;
+  let header: Record<string, unknown>;
+  try {
+    payload = decodeLayerCredential(credential);
+    header = decodeCredentialHeader(credential);
+  } catch (error) {
+    return { valid: false, errors: [error instanceof Error ? error.message : "unreadable card"], card: null };
+  }
+  if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
+    errors.push("a registry card must be a compact JWS with alg=EdDSA and a kid");
+  }
+  if (payload.oap?.layer !== "C1_core_identity") errors.push("a registry card must be a C1_core_identity credential");
+  if (payload.iss !== payload.sub) errors.push("a registry card must be issued by the DID it describes");
+  if (!isDidPangea(payload.iss)) errors.push("a registry card must name a did:pangea identifier");
+  if (expectedDid !== undefined && payload.iss !== expectedDid) {
+    errors.push(`this card is for ${payload.iss}, not ${expectedDid}`);
+  }
+
+  const c1 = payload.layer as C1CoreIdentity;
+  if (errors.length === 0 && typeof header.kid === "string") {
+    try {
+      const { did, fragment } = parseKeyId(header.kid);
+      if (did !== payload.iss) errors.push(`kid names ${did} but the card is issued by ${payload.iss}`);
+      const record = findKey(c1, fragment);
+      if (!record) {
+        errors.push(`key ${fragment} is not in ${payload.iss}'s archive`);
+      } else {
+        await compactVerify(credential, publicJwkFromMultibase(record.public_key_multibase));
+      }
+    } catch (error) {
+      errors.push(`card signature does not verify: ${error instanceof Error ? error.message : "?"}`);
+    }
+  }
+
+  if (errors.length > 0) return { valid: false, errors, card: null };
+  return { valid: true, errors: [], card: { did: payload.iss, c1_credential: credential, payload: c1 } };
+}
+
+export interface TrustListVerdict {
+  valid: boolean;
+  issuer: string | null;
+  id: string | null;
+  serial: number | null;
+  entries: RegistryEndpoint[];
+  errors: string[];
+  issuedAt: string | null;
+  expiresAt: string | null;
+}
+
+/**
+ * Verify a trust list credential against the card of the registry that published it.
+ *
+ * Every way of not getting a trustworthy list — a bad signature, a list that is not a list, an
+ * expired one, one whose serial went backwards — returns `valid: false` with the entries
+ * dropped, so a caller that fails closed needs only to ask whether it is valid.
+ */
+export async function verifyTrustListCredential(options: {
+  credential: string;
+  issuerCard: string;
+  /** The registry this list is supposed to come from. */
+  expectedIssuer?: string;
+  /**
+   * The highest serial this verifier has already seen from this registry. A list at or below
+   * it is a rollback: the registry is showing an older policy than the one it published.
+   */
+  lastSeenSerial?: number;
+  now?: Date;
+  clockSkewSeconds?: number;
+}): Promise<TrustListVerdict> {
+  const now = options.now ?? new Date();
+  const skew = options.clockSkewSeconds ?? 60;
+  const empty: TrustListVerdict = {
+    valid: false,
+    issuer: null,
+    id: null,
+    serial: null,
+    entries: [],
+    errors: [],
+    issuedAt: null,
+    expiresAt: null,
+  };
+
+  let payload: TrustListPayload;
+  let header: Record<string, unknown>;
+  try {
+    payload = decodeTrustListCredential(options.credential);
+    header = decodeCredentialHeader(options.credential);
+  } catch (error) {
+    return { ...empty, errors: [error instanceof Error ? error.message : "unreadable trust list"] };
+  }
+
+  const errors: string[] = [];
+  const issuer = typeof payload.iss === "string" ? payload.iss : null;
+  const id = typeof payload.jti === "string" ? payload.jti : null;
+  const serial = typeof payload.credentialSubject?.serial === "number" ? payload.credentialSubject.serial : null;
+
+  if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
+    errors.push("a trust list must be a compact JWS with alg=EdDSA and a kid");
+  }
+  const types = Array.isArray(payload.oap?.type) ? payload.oap.type : [];
+  if (!types.includes(TRUST_LIST_TYPE)) errors.push(`oap.type must include ${TRUST_LIST_TYPE}`);
+  if (issuer === null || !isDidPangea(issuer)) errors.push("the trust list names no did:pangea issuer");
+  if (options.expectedIssuer !== undefined && issuer !== options.expectedIssuer) {
+    errors.push(`this trust list is issued by ${String(issuer)}, not ${options.expectedIssuer}`);
+  }
+  if (payload.credentialSubject?.type !== TRUST_LIST_SUBJECT_TYPE) {
+    errors.push(`credentialSubject.type must be ${TRUST_LIST_SUBJECT_TYPE}`);
+  }
+  if (serial === null || !Number.isInteger(serial) || serial < 1) {
+    errors.push("the trust list has no serial, so a rollback could not be detected");
+  } else if (options.lastSeenSerial !== undefined && serial < options.lastSeenSerial) {
+    // Same serial is the same policy, and a verifier may read the same list twice. A *lower*
+    // serial is the registry showing an older state than the one it already published.
+    errors.push(
+      `the trust list serial ${serial} is older than the ${options.lastSeenSerial} this verifier already saw from ${String(issuer)}: a rolled-back trust list is refused`,
+    );
+  }
+
+  // The entries are the whole point, so a malformed one is an error rather than a skip: a
+  // trust list a verifier cannot read is not a list that trusts nobody.
+  const entries: RegistryEndpoint[] = [];
+  const raw = payload.credentialSubject?.registries;
+  if (!Array.isArray(raw)) {
+    errors.push("credentialSubject.registries must be an array");
+  } else {
+    raw.forEach((entry, index) => {
+      if (entry === null || typeof entry !== "object") {
+        errors.push(`registries[${index}] is not an object`);
+        return;
+      }
+      try {
+        entries.push(registryEndpoint(entry.did, entry.url, entry.max_path_length));
+      } catch (error) {
+        errors.push(`registries[${index}]: ${error instanceof Error ? error.message : "?"}`);
+      }
+    });
+  }
+
+  const nowSeconds = Math.floor(now.getTime() / 1000);
+  if (typeof payload.exp !== "number") {
+    errors.push("the trust list has no exp");
+  } else if (nowSeconds > payload.exp + skew) {
+    errors.push(`the trust list expired at ${new Date(payload.exp * 1000).toISOString()}`);
+  }
+  if (typeof payload.nbf === "number" && payload.nbf > nowSeconds + skew) {
+    errors.push(`the trust list is not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+  }
+
+  if (errors.length === 0 && typeof header.kid === "string" && issuer !== null) {
+    try {
+      const card = decodeLayerCredential(options.issuerCard);
+      if (card.oap?.layer !== "C1_core_identity" || card.iss !== issuer || card.sub !== issuer) {
+        errors.push(`the card supplied for ${issuer} is not that DID's own C1 credential`);
+      } else {
+        const { did, fragment } = parseKeyId(header.kid);
+        if (did !== issuer) errors.push(`kid names ${did} but the list is issued by ${issuer}`);
+        const record = findKey(card.layer as C1CoreIdentity, fragment);
+        if (!record) {
+          errors.push(`key ${fragment} is not in ${issuer}'s archive`);
+        } else {
+          await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase));
+        }
+      }
+    } catch (error) {
+      errors.push(`the trust list signature does not verify: ${error instanceof Error ? error.message : "?"}`);
+    }
+  }
+
+  const issuedAt = typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null;
+  const expiresAt = typeof payload.exp === "number" ? new Date(payload.exp * 1000).toISOString() : null;
+  if (errors.length > 0) return { ...empty, issuer, id, serial, errors, issuedAt, expiresAt };
+  return { valid: true, issuer, id, serial, entries, errors: [], issuedAt, expiresAt };
+}
+
+// ---------------------------------------------------------------------------
+// Reaching registries
+// ---------------------------------------------------------------------------
+
+export interface FederationFetchOptions {
+  fetchImpl?: typeof fetch;
+  /** Milliseconds before a request is abandoned. Default 5000. */
+  timeoutMs?: number;
+}
+
+interface RawResponse {
+  status: number;
+  text: string;
+}
+
+async function request(url: string, accept: string, options: FederationFetchOptions): Promise<RawResponse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 5000);
+  try {
+    const response = await (options.fetchImpl ?? fetch)(url, {
+      headers: { accept },
+      signal: controller.signal,
+    });
+    return { status: response.status, text: await response.text() };
+  } catch (error) {
+    throw new PassportError(`could not reach ${url}: ${error instanceof Error ? error.message : "?"}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface RegistryHealth {
+  registry_did: string;
+  list_id: string;
+  trust_list: string | null;
+}
+
+export interface LocatedRegistry {
+  found: boolean;
+  endpoint: RegistryEndpoint | null;
+  /** Registry DIDs from an anchor to the target, inclusive. */
+  chain: RegistryEndpoint[];
+  errors: string[];
+}
+
+/**
+ * A verifier's view of a set of registries: their cards, their trust lists, their records and
+ * the documents they serve.
+ *
+ * Every method fails loudly on transport and protocol errors and leaves "this registry says no"
+ * to the caller, because the two are different answers: an outage must never be read as a
+ * negative fact about a DID.
+ */
+export class RegistryDirectory {
+  private readonly anchors: RegistryEndpoint[];
+  private readonly maxChainDepth: number;
+  private readonly fetchOptions: FederationFetchOptions;
+  private readonly now: () => Date;
+  /** Highest trust-list serial seen per registry DID, when the caller wants rollback checks. */
+  private readonly seenSerials: Map<string, number> | null;
+
+  constructor(options: {
+    /** The registries this verifier trusts directly, and where it reaches each one. */
+    anchors: RegistryEndpoint[];
+    maxChainDepth?: number;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    now?: () => Date;
+    /**
+     * Where to remember the newest trust-list serial per registry. Pass a map to keep it across
+     * verifications (a long-running verifier); leave it out and every verification starts fresh.
+     */
+    seenSerials?: Map<string, number>;
+  }) {
+    if (!Array.isArray(options.anchors) || options.anchors.length === 0) {
+      throw new PassportError("federated verification needs at least one registry to trust");
+    }
+    this.anchors = options.anchors.map((anchor) => registryEndpoint(anchor.did, anchor.url, anchor.max_path_length));
+    this.maxChainDepth = options.maxChainDepth ?? DEFAULT_MAX_CHAIN_DEPTH;
+    if (!Number.isInteger(this.maxChainDepth) || this.maxChainDepth < 0) {
+      throw new PassportError("maxChainDepth must be a non-negative integer");
+    }
+    this.fetchOptions = {
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    };
+    this.now = options.now ?? (() => new Date());
+    this.seenSerials = options.seenSerials ?? null;
+  }
+
+  /** What a registry says about itself: its DID, its status list and its trust list. */
+  async health(endpoint: RegistryEndpoint): Promise<RegistryHealth> {
+    const response = await request(`${endpoint.url}/health`, "application/json", this.fetchOptions);
+    if (response.status !== 200) {
+      throw new PassportError(`${endpoint.url}/health answered ${response.status}`);
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = JSON.parse(response.text) as Record<string, unknown>;
+    } catch {
+      throw new PassportError(`${endpoint.url}/health did not answer with JSON`);
+    }
+    if (typeof body.registry_did !== "string" || !isDidPangea(body.registry_did)) {
+      throw new PassportError(`${endpoint.url}/health did not name a registry DID`);
+    }
+    return {
+      registry_did: body.registry_did,
+      list_id: typeof body.list_id === "string" ? body.list_id : "",
+      trust_list: typeof body.trust_list === "string" ? body.trust_list : null,
+    };
+  }
+
+  /** The registry's card, verified against its own signature. */
+  async card(endpoint: RegistryEndpoint): Promise<RegistryCard> {
+    const response = await request(`${endpoint.url}/card`, "application/json", this.fetchOptions);
+    if (response.status !== 200) throw new PassportError(`${endpoint.url}/card answered ${response.status}`);
+    let body: { did?: unknown; c1_credential?: unknown };
+    try {
+      body = JSON.parse(response.text) as { did?: unknown; c1_credential?: unknown };
+    } catch {
+      throw new PassportError(`${endpoint.url}/card did not answer with JSON`);
+    }
+    if (typeof body.c1_credential !== "string") {
+      throw new PassportError(`${endpoint.url}/card returned no C1 credential`);
+    }
+    if (typeof body.did === "string" && body.did !== endpoint.did) {
+      throw new PassportError(`${endpoint.url}/card belongs to ${body.did}, not ${endpoint.did}`);
+    }
+    const verdict = await verifyRegistryCard(body.c1_credential, endpoint.did);
+    if (!verdict.valid || !verdict.card) {
+      throw new PassportError(`${endpoint.url}/card does not verify: ${verdict.errors.join("; ")}`);
+    }
+    return verdict.card;
+  }
+
+  /** The registry's trust list, verified against its card and checked against any serial already seen. */
+  async trustList(endpoint: RegistryEndpoint, card?: RegistryCard): Promise<TrustListVerdict> {
+    const [credential, ownCard] = await Promise.all([this.trustListCredential(endpoint), card ?? this.card(endpoint)]);
+    if (credential === null) {
+      return {
+        valid: false,
+        issuer: endpoint.did,
+        id: null,
+        serial: null,
+        entries: [],
+        errors: [`${endpoint.url}/trustlist holds no list`],
+        issuedAt: null,
+        expiresAt: null,
+      };
+    }
+    const lastSeen = this.seenSerials?.get(endpoint.did);
+    const verdict = await verifyTrustListCredential({
+      credential,
+      issuerCard: ownCard.c1_credential,
+      expectedIssuer: endpoint.did,
+      ...(lastSeen !== undefined ? { lastSeenSerial: lastSeen } : {}),
+      now: this.now(),
+    });
+    if (verdict.valid && verdict.serial !== null && this.seenSerials) {
+      this.seenSerials.set(endpoint.did, verdict.serial);
+    }
+    return verdict;
+  }
+
+  private async trustListCredential(endpoint: RegistryEndpoint): Promise<string | null> {
+    const response = await request(
+      `${endpoint.url}/trustlist`,
+      "application/vc+jwt, text/plain, application/json",
+      this.fetchOptions,
+    );
+    if (response.status === 404) return null;
+    if (response.status !== 200) throw new PassportError(`${endpoint.url}/trustlist answered ${response.status}`);
+    const text = response.text.trim();
+    return text === "" ? null : text;
+  }
+
+  /** A registration record as the registry publishes it, or null when it does not hold one. */
+  async record(endpoint: RegistryEndpoint, did: string): Promise<Record<string, unknown> | null> {
+    const response = await request(
+      `${endpoint.url}/registry/${encodeURIComponent(did)}`,
+      "application/json",
+      this.fetchOptions,
+    );
+    if (response.status === 404) return null;
+    if (response.status !== 200) throw new PassportError(`${endpoint.url}/registry/${did} answered ${response.status}`);
+    try {
+      return JSON.parse(response.text) as Record<string, unknown>;
+    } catch {
+      throw new PassportError(`${endpoint.url}/registry/${did} did not answer with JSON`);
+    }
+  }
+
+  /** Resolve a DID at one registry, through the same resolver every other caller uses. */
+  async resolveAt(endpoint: RegistryEndpoint, did: string): Promise<DidResolutionResult> {
+    const resolver = new PangeaResolver({
+      sources: [
+        new HttpDidSource(endpoint.url, {
+          ...(this.fetchOptions.fetchImpl ? { fetchImpl: this.fetchOptions.fetchImpl } : {}),
+          ...(this.fetchOptions.timeoutMs !== undefined ? { timeoutMs: this.fetchOptions.timeoutMs } : {}),
+        }),
+      ],
+    });
+    return await resolver.resolve(did);
+  }
+
+  /**
+   * Find the registry that speaks for a DID, and the chain of trust lists that leads to it.
+   *
+   * The walk starts at this verifier's anchors and follows each anchor's signed trust list,
+   * breadth first. It never asks a passport where to look, so a hostile passport cannot make a
+   * verifier fetch anything: the only registries contacted are the ones a trusted registry
+   * named, down to `maxChainDepth`. Each hop also spends the listing registry's
+   * `max_path_length`, which is how a registry that vouches for one subordinate refuses to be
+   * used as a bridge to whoever that subordinate vouches for.
+   */
+  async locate(did: string): Promise<LocatedRegistry> {
+    const errors: string[] = [];
+    const visited = new Set<string>();
+    const queue: { endpoint: RegistryEndpoint; chain: RegistryEndpoint[]; allowance: number }[] =
+      this.anchors.map((endpoint) => ({ endpoint, chain: [endpoint], allowance: this.maxChainDepth }));
+
+    while (queue.length > 0) {
+      const node = queue.shift();
+      if (!node) break;
+      if (visited.has(node.endpoint.did)) continue;
+      visited.add(node.endpoint.did);
+
+      if (node.endpoint.did === did) {
+        return { found: true, endpoint: node.endpoint, chain: node.chain, errors };
+      }
+      if (node.allowance <= 0) continue;
+
+      let list: TrustListVerdict;
+      try {
+        list = await this.trustList(node.endpoint);
+      } catch (error) {
+        errors.push(`${node.endpoint.did}: ${error instanceof Error ? error.message : "?"}`);
+        continue;
+      }
+      if (!list.valid) {
+        errors.push(`${node.endpoint.did}: its trust list did not verify: ${list.errors.join("; ")}`);
+        continue;
+      }
+      for (const entry of list.entries) {
+        if (entry.did === did) {
+          return { found: true, endpoint: entry, chain: [...node.chain, entry], errors };
+        }
+        if (visited.has(entry.did)) continue;
+        if (node.allowance - 1 <= 0) continue;
+        if (pathLengthAllowance(entry) <= 0) {
+          errors.push(
+            `${node.endpoint.did} vouches for ${entry.did} but allows it no path length, so a chain through it stops there`,
+          );
+          continue;
+        }
+        queue.push({ endpoint: entry, chain: [...node.chain, entry], allowance: Math.min(node.allowance - 1, pathLengthAllowance(entry)) });
+      }
+    }
+
+    return { found: false, endpoint: null, chain: [], errors };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Federated verification
+// ---------------------------------------------------------------------------
+
+export interface FederatedVerifyOptions extends FederationFetchOptions {
+  /** The registries this verifier trusts directly. */
+  anchors: RegistryEndpoint[];
+  maxChainDepth?: number;
+  now?: Date;
+  clockSkewSeconds?: number;
+  /** Where status lists are fetched from. Defaults to HTTP, which is where a declared list lives. */
+  statusLists?: StatusListFetcher | null;
+  maxStatusListAgeSeconds?: number;
+  /** Extra issuer cards, on top of the home registry's own. */
+  issuerCards?: Record<string, string>;
+  /** Keep this across verifications to catch a registry rolling its trust list back. */
+  seenSerials?: Map<string, number>;
+}
+
+export interface FederatedVerifyResult {
+  valid: boolean;
+  /** The registry the passport names as the DID's home, and where it was found. */
+  home_registry: string | null;
+  home_url: string | null;
+  /** Registry DIDs from an anchor to the home registry, inclusive. */
+  chain: string[];
+  checks: CheckResult[];
+  errors: string[];
+  offline: VerifyResult;
+  registry: {
+    subject_registered_at_home: boolean;
+    credentials_match: boolean;
+    deactivated: boolean;
+    revoked: boolean;
+    status_list: string | null;
+  } | null;
+}
+
+/** The status entry the passport's own C1 credential declares, if any. */
+export function declaredStatusEntry(passport: PassportEnvelope): CredentialStatus | null {
+  const credential = passport.credentials.C1_core_identity;
+  if (typeof credential !== "string") return null;
+  try {
+    return (decodeLayerCredential(credential).credentialStatus as CredentialStatus | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The home registry a passport's own C1 credential names, signed by the subject. */
+export function signedHomeRegistry(passport: PassportEnvelope): string | null {
+  const credential = passport.credentials.C1_core_identity;
+  if (typeof credential !== "string") return null;
+  try {
+    const decoded = decodeLayerCredential(credential);
+    const home = (decoded.oap as { home_registry?: unknown }).home_registry;
+    return typeof home === "string" ? home : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verify a passport the way a stranger has to: offline first, then against the registry that
+ * speaks for its DID, reached through a chain of trust lists the verifier accepts.
+ *
+ * The offline verdict is not softened by the federation checks, and the federation checks are
+ * not softened by it: a passport needs both, and each failure is reported separately.
+ */
+export async function verifyFederatedPassport(
+  passport: PassportEnvelope,
+  options: FederatedVerifyOptions,
+): Promise<FederatedVerifyResult> {
+  const now = options.now ?? new Date();
+  const checks: CheckResult[] = [];
+  const errors: string[] = [];
+  const pass = (id: string, detail: string) => checks.push({ id, status: "pass", detail });
+  const fail = (id: string, detail: string) => {
+    checks.push({ id, status: "fail", detail });
+    errors.push(detail);
+  };
+  const skip = (id: string, detail: string) => checks.push({ id, status: "skipped", detail });
+
+  const directory = new RegistryDirectory({
+    anchors: options.anchors,
+    ...(options.maxChainDepth !== undefined ? { maxChainDepth: options.maxChainDepth } : {}),
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    ...(options.seenSerials ? { seenSerials: options.seenSerials } : {}),
+    now: () => now,
+  });
+
+  const subjectDid = (() => {
+    const credential = passport.credentials.C1_core_identity;
+    if (typeof credential !== "string") return "";
+    try {
+      return decodeLayerCredential(credential).sub;
+    } catch {
+      return "";
+    }
+  })();
+
+  const declaredHome = passport.passport_meta?.issuing_registry ?? null;
+  const signedHome = signedHomeRegistry(passport);
+  let home: string | null = null;
+  let homeUrl: string | null = null;
+  let chain: string[] = [];
+  let homeCard: RegistryCard | null = null;
+  let health: RegistryHealth | null = null;
+  let record: Record<string, unknown> | null = null;
+
+  // 1. The passport has to name its home, and the claim has to be the one its C1 signed.
+  if (declaredHome === null) {
+    fail(
+      "home-registry",
+      "the passport names no home registry, so no registry speaks for this DID: it is a single-registry passport and cannot be checked against a chain",
+    );
+  } else if (!isDidPangea(declaredHome)) {
+    fail("home-registry", `the passport's home registry ${JSON.stringify(declaredHome)} is not a did:pangea identifier`);
+  } else if (signedHome !== declaredHome) {
+    fail(
+      "home-registry",
+      `passport_meta names ${declaredHome} as the home registry, but the passport's own C1 credential names ${signedHome ?? "none"}`,
+    );
+  } else {
+    home = declaredHome;
+    pass("home-registry", `home registry ${home}, named by the passport and signed by its own C1`);
+  }
+
+  // 2. Reach it through a chain of trust lists this verifier accepts.
+  if (home !== null) {
+    const located = await directory.locate(home);
+    if (!located.found || !located.endpoint) {
+      const why = located.errors.length > 0 ? ` (${located.errors.join("; ")})` : "";
+      fail(
+        "registry-chain",
+        `no trust list this verifier accepts names ${home}${why}: it is not one of the verifier's registries and no registry on the chain vouches for it`,
+      );
+    } else {
+      homeUrl = located.endpoint.url;
+      chain = located.chain.map((entry) => entry.did);
+      pass(
+        "registry-chain",
+        `chain ${chain.map((did) => shortDid(did)).join(" → ")}: ${shortDid(home)} is accepted by ${shortDid(chain[0] as string)}`,
+      );
+    }
+  } else {
+    skip("registry-chain", "no home registry to reach");
+  }
+
+  // 3. The registry at that URL has to be the registry that was named.
+  if (home !== null && homeUrl !== null) {
+    try {
+      const endpoint = registryEndpoint(home, homeUrl);
+      health = await directory.health(endpoint);
+      if (health.registry_did !== home) {
+        fail(
+          "home-registry-identity",
+          `${homeUrl} answers as ${health.registry_did}, not ${home}: the URL and the registry DID do not match`,
+        );
+      } else {
+        homeCard = await directory.card(endpoint);
+        pass("home-registry-identity", `${shortDid(home)} answers at ${homeUrl} and its card verifies`);
+      }
+    } catch (error) {
+      fail("home-registry-identity", error instanceof Error ? error.message : "the home registry could not be reached");
+    }
+  } else {
+    skip("home-registry-identity", "the home registry was not reached");
+  }
+
+  // 4. The DID resolves at its home, and the document it gets there names the same home.
+  if (home !== null && homeUrl !== null) {
+    const endpoint = registryEndpoint(home, homeUrl);
+    let resolved: DidResolutionResult | null = null;
+    try {
+      resolved = await directory.resolveAt(endpoint, subjectDid);
+    } catch (error) {
+      fail("home-resolution", error instanceof Error ? error.message : "resolution at the home registry failed");
+    }
+    if (resolved) {
+      if (!resolved.didDocument) {
+        fail(
+          "home-resolution",
+          `${shortDid(home)} does not host ${shortDid(subjectDid)}: ${resolved.didResolutionMetadata.error ?? "no document"} — ${resolved.didResolutionMetadata.errorMessage ?? ""}`.trim(),
+        );
+      } else if (resolved.didDocument.oap?.home_registry !== home) {
+        fail(
+          "home-resolution",
+          `the document served at ${shortDid(home)} names ${resolved.didDocument.oap?.home_registry ?? "no home registry"}, not ${shortDid(home)}`,
+        );
+      } else if (resolved.didDocumentMetadata.deactivated) {
+        fail("home-resolution", `${shortDid(home)} reports ${shortDid(subjectDid)} as deactivated`);
+      } else {
+        pass("home-resolution", `${shortDid(subjectDid)} resolves at ${shortDid(home)}, and its document names that registry as its home`);
+      }
+    }
+  } else {
+    skip("home-resolution", "the home registry was not reached");
+  }
+
+  // 5. The home registry holds *this* passport, not merely a record for the DID.
+  if (home !== null && homeUrl !== null && subjectDid !== "") {
+    const endpoint = registryEndpoint(home, homeUrl);
+    try {
+      record = await directory.record(endpoint, subjectDid);
+    } catch (error) {
+      fail("home-binding", error instanceof Error ? error.message : "the home registry's record could not be read");
+    }
+    if (record === null) {
+      fail("home-binding", `the home registry ${shortDid(home)} holds no registration record for this DID`);
+    } else {
+      const registeredHash = typeof record.credentials_hash === "string" ? record.credentials_hash : "";
+      const presentedHash = credentialsHash(passport);
+      if (record.deactivated === true) {
+        fail(
+          "home-binding",
+          `${shortDid(subjectDid)} is deactivated at its home registry (${String(record.deactivated_reason ?? "no reason given")})`,
+        );
+      } else if (record.revoked === true) {
+        fail(
+          "home-binding",
+          `${shortDid(subjectDid)} is revoked at its home registry (${String(record.revoked_reason ?? "no reason given")})`,
+        );
+      } else if (registeredHash === "") {
+        fail("home-binding", `the record at ${shortDid(home)} was written before passports were bound, so it does not say which passport it is for`);
+      } else if (registeredHash !== presentedHash) {
+        fail(
+          "home-binding",
+          `the passport presented is not the one registered at ${shortDid(home)}: register this passport at its home, or present the registered one`,
+        );
+      } else {
+        pass("home-binding", `${shortDid(home)} holds this exact passport for ${shortDid(subjectDid)}`);
+      }
+    }
+  } else {
+    skip("home-binding", "the home registry was not reached");
+  }
+
+  // 6. Revocation needs no propagation: the list the passport declares is the home's own.
+  const declaredStatus = declaredStatusEntry(passport);
+  if (home === null || health === null) {
+    skip("status-home", "the home registry was not reached");
+  } else if (!declaredStatus) {
+    fail(
+      "status-home",
+      "the passport declares no status entry, so its home registry cannot take this DID out of circulation and no verifier has a reason to look",
+    );
+  } else if (health.list_id === "") {
+    fail("status-home", `${shortDid(home)} did not publish a status list identifier`);
+  } else if (declaredStatus.statusListCredential !== health.list_id) {
+    fail(
+      "status-home",
+      `the passport's status entry names ${declaredStatus.statusListCredential}, but ${shortDid(home)} publishes ${health.list_id}: a revocation recorded at the home would never be seen`,
+    );
+  } else {
+    pass(
+      "status-home",
+      `status is read from the home registry's own list at ${health.list_id}, so a revocation there needs no propagation`,
+    );
+  }
+
+  // The offline verdict, with the home registry's card so its status list signature resolves.
+  const cards: Record<string, string> = { ...(options.issuerCards ?? {}) };
+  if (homeCard) cards[homeCard.did] = homeCard.c1_credential;
+  const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}), ...cards } };
+  const offline = await verifyPassport(enriched, {
+    statusLists:
+      options.statusLists === undefined
+        ? new HttpStatusListFetcher({ ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}) })
+        : options.statusLists,
+    now,
+    ...(options.clockSkewSeconds !== undefined ? { clockSkewSeconds: options.clockSkewSeconds } : {}),
+    ...(options.maxStatusListAgeSeconds !== undefined
+      ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
+      : {}),
+  });
+
+  const valid = offline.valid && !checks.some((check) => check.status === "fail");
+  return {
+    valid,
+    home_registry: home,
+    home_url: homeUrl,
+    chain,
+    checks,
+    errors,
+    offline,
+    registry:
+      record === null
+        ? null
+        : {
+            subject_registered_at_home: true,
+            credentials_match:
+              typeof record.credentials_hash === "string" && record.credentials_hash === credentialsHash(passport),
+            deactivated: record.deactivated === true,
+            revoked: record.revoked === true,
+            status_list: health?.list_id ?? null,
+          },
+  };
+}
+
+function shortDid(did: string): string {
+  return did.length > 26 ? `${did.slice(0, 17)}…${did.slice(-6)}` : did;
+}

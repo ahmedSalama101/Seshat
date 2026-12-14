@@ -78,6 +78,11 @@ export interface VerifyResult {
   layers: LayerVerdict[];
   /** Derived reading of the completion attestations the passport carries. */
   work: WorkRecordVerdict;
+  /**
+   * The registry this passport names as its DID's home, when its own C1 credential says so.
+   * Offline verification only reads the claim; federation is what checks the registry.
+   */
+  homeRegistry: string | null;
   passportHash: string | null;
   issuedAt: string | null;
   validUntil: string | null;
@@ -402,6 +407,7 @@ export async function verifyPassport(
     subject: null,
     layers: [],
     work: summarizeWorkRecord([]),
+    homeRegistry: null,
     passportHash: null,
     issuedAt: null,
     validUntil: null,
@@ -541,6 +547,37 @@ export async function verifyPassport(
     );
   } else {
     pass("meta-consistency", `valid until ${expectedValidUntil}`);
+  }
+
+  // --- the home registry claim (federation) --------------------------------
+  // Where an identity lives is a claim the subject signs in C1. `passport_meta` is a summary
+  // nobody signs, so the two have to agree, or a bearer could point a passport at a friendlier
+  // registry without touching a credential.
+  const signedHome = (() => {
+    try {
+      const home = (decodeLayerCredential(doc.credentials.C1_core_identity as string).oap as {
+        home_registry?: unknown;
+      }).home_registry;
+      return typeof home === "string" ? home : null;
+    } catch {
+      return null;
+    }
+  })();
+  const declaredHome = doc.passport_meta.issuing_registry ?? null;
+  if (signedHome === null && declaredHome === null) {
+    skip("registry-binding", "the passport names no home registry: it is a single-registry passport, verifiable offline only");
+  } else if (signedHome === null) {
+    fail(
+      "registry-binding",
+      `passport_meta names ${declaredHome} as the home registry, but the passport's own C1 credential names none`,
+    );
+  } else if (declaredHome !== signedHome) {
+    fail(
+      "registry-binding",
+      `passport_meta names ${declaredHome ?? "no registry"} as the home registry, but C1 names ${signedHome}`,
+    );
+  } else {
+    pass("registry-binding", `home registry ${signedHome}, as C1 signs it`);
   }
 
   if (Date.parse(doc.passport_meta.valid_until) + skew * 1000 < now.getTime()) {
@@ -793,6 +830,8 @@ export async function verifyPassport(
   result.strengthReasons = strong
     ? ["C2, C3 and C4 are each attested by a party other than the agent."]
     : [...reasons, "Treat every self-asserted claim as the agent's own account of itself."];
+
+  result.homeRegistry = signedHome;
 
   const anyFail = checks.some((c) => c.status === "fail") || brokenLayers.length > 0;
   const revocationSkipped = checks.find((c) => c.id === "revocation")?.status === "skipped";

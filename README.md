@@ -43,6 +43,7 @@ registry did     did:pangea:61918a9fc759…
 status list      http://127.0.0.1:8080/statuslist
 store            registry-data (json file)
 rate limit       120 requests/minute per client
+trust list       http://127.0.0.1:8080/trustlist (0 registries accepted)
 ```
 
 **2. An agent, its bit, and its passport.** Identifiers are shortened to `…` below; the tool
@@ -63,12 +64,14 @@ node dist/src/cli.js issue --keys agents/quickstart/agent.keys.json \
 did      did:pangea:c78d435bae…
 index    0
 list     http://127.0.0.1:8080/statuslist
+home     did:pangea:61918a9fc759… (the registry that speaks for this DID)
 wrote agents/quickstart/status.json
 …
 wrote agents/quickstart/passport.json
 subject  did:pangea:c78d435bae…
 layers   1 credential(s)
 status   http://127.0.0.1:8080/statuslist#0
+home     did:pangea:61918a9fc759… (the registry that speaks for this DID)
 ```
 
 **3. Verify it, against the list it points at.**
@@ -180,6 +183,103 @@ policy passes; it bites on the copy a verifier is holding — a cached list, a m
 `test/freshness.test.ts` proves that with a list published two hours ago and still inside its
 own 24-hour window: no policy, it verifies; a ten-minute policy, it is refused as stale.
 
+## Two registries
+
+A passport names the registry that speaks for its DID, and that is what makes more than one
+registry possible: a DID has one home, so two registries can never hold two answers for it. The
+registry's own trust list says whose registrations it accepts, and a verifier walks from a
+registry it trusts to the one that speaks for the DID. Leave two registries running in their own
+terminals (identifiers shortened to `…`):
+
+```bash
+# B, which will hold the agent
+node dist/src/cli.js registry serve --dir regB --port 8091
+
+# A, which trusts B: the DID@URL is printed by B's `registry serve` and by GET /health
+node dist/src/cli.js registry serve --dir regA --port 8092 \
+     --trust did:pangea:58859834ed0b…@http://127.0.0.1:8091
+```
+
+What each one publishes about the other is a signed credential, and you can read it:
+
+```bash
+$ node dist/src/cli.js registry trustlist --url http://127.0.0.1:8091
+TRUST LIST  verified
+issuer      did:pangea:58859834ed0b…
+serial      1
+issued      2026-12-14T16:22:03.000Z (expires 2026-12-15T16:22:03.000Z)
+accepts     nothing but its own registrations
+
+$ node dist/src/cli.js registry trustlist --url http://127.0.0.1:8092
+TRUST LIST  verified
+issuer      did:pangea:31df6dd714e8…
+serial      1
+issued      2026-12-14T16:22:03.000Z (expires 2026-12-15T16:22:03.000Z)
+accepts     did:pangea:58859834ed0b… at http://127.0.0.1:8091
+```
+
+An empty trust list is not a broken one: it says "my registrations, nobody else's", which is the
+honest default. Now the agent, at B. `registry status-entry` writes the registry's DID into the
+status file, so `issue` picks the home up without anyone copying a DID by hand:
+
+```bash
+$ node dist/src/cli.js registry status-entry --url http://127.0.0.1:8091 \
+      --keys agent/agent.keys.json --out agent/status.json
+did      did:pangea:3918c3340297…
+index    0
+list     http://127.0.0.1:8091/statuslist
+home     did:pangea:58859834ed0b… (the registry that speaks for this DID)
+
+$ node dist/src/cli.js issue --keys agent/agent.keys.json --draft quickstart/passport.draft.json \
+      --status agent/status.json --out agent/passport.json
+…
+status   http://127.0.0.1:8091/statuslist#0
+home     did:pangea:58859834ed0b… (the registry that speaks for this DID)
+```
+
+Verified by a stranger who trusts A and has never heard of B:
+
+```bash
+$ node dist/src/cli.js verify agent/passport.json --registry did:pangea:31df6dd714e8…@http://127.0.0.1:8092
+VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+…
+FEDERATION  accepted
+HOME        did:pangea:58859834ed0b…
+AT          http://127.0.0.1:8091
+CHAIN       did:pangea:31df6d… → did:pangea:588598…
+PASS  home-registry           home registry did:pangea:58859834ed0b…, named by the passport and signed by its own C1
+PASS  registry-chain          chain did:pangea:31df6d…21eea9 → did:pangea:588598…4d26b1: did:pangea:588598…4d26b1 is accepted by did:pangea:31df6d…21eea9
+PASS  home-registry-identity  did:pangea:588598…4d26b1 answers at http://127.0.0.1:8091 and its card verifies
+PASS  home-resolution         did:pangea:3918c3…d71a04 resolves at did:pangea:588598…4d26b1, and its document names that registry as its home
+PASS  home-binding            did:pangea:588598…4d26b1 holds this exact passport for did:pangea:3918c3…d71a04
+PASS  status-home             status is read from the home registry's own list at http://127.0.0.1:8091/statuslist, so a revocation there needs no propagation
+```
+
+A verifier that trusts a registry which does not accept B gets a refusal that names B:
+
+```bash
+$ node dist/src/cli.js verify agent/passport.json --registry did:pangea:d116572a1f1b…@http://127.0.0.1:8093
+FEDERATION  refused
+FAIL  registry-chain  no trust list this verifier accepts names did:pangea:d116572a…: it is not one of the verifier's registries and no registry on the chain vouches for it
+```
+
+And a DID cannot be registered twice: the same passport offered to a registry that is not its
+home is refused, which is the rule that keeps the answer single.
+
+```bash
+$ node dist/src/cli.js registry register --url http://127.0.0.1:8093 \
+      --passport agent/passport.json --keys agent/agent.keys.json
+{
+  "error": "did:pangea:95b932bb2a7f… names did:pangea:d116572a1f1b… as its home registry, but this
+            registry is did:pangea:4fdbc4be7bf8…: a DID has one home, and this one is not here"
+}
+```
+
+`--max-chain-depth` and each listing registry's `max_path_length` bound how far a chain may run,
+so a registry that vouches for one subordinate is not thereby used as a bridge to whoever that
+subordinate vouches for. `--seen-serials <file>` remembers the trust-list serials a verifier has
+seen, so a registry that rolls its own trust list back is caught on the next run.
+
 ## What works today
 
 1. `did:pangea:<sha3-256(entropy)>`: fixed for the agent's life, with separate
@@ -207,13 +307,18 @@ own 24-hour window: no policy, it verifies; a ten-minute policy, it is refused a
 11. A written DID method and a resolver: `docs/DID-METHOD-PANGEA.md` specifies `did:pangea`
    end to end, and `PangeaResolver` turns an identifier into a signed DID document from a
    file or an HTTPS source, refusing any document that does not prove itself.
+12. Federation between registries: one home per DID, a signed trust list per registry, and a
+   verifier that walks the chain from its own anchors to the registry that speaks for the DID.
+   A passport homed at a registry no list names is refused, with the registry and the reason in
+   the answer. `docs/SPEC.md` §18 says what it does not give, and §18.2 says why this model beat
+   six alternatives.
 
 ## Three commands
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 125 tests: library, resolver, status lists, freshness, deactivation,
-                   # binding, rate limiting,
+npm test           # 143 tests: library, resolver, status lists, freshness, deactivation,
+                   # binding, rate limiting, federation,
                    # disclosure, registry, UI and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
 npm run demo:work  # the work loop: agreement, attestation, passport update
@@ -336,6 +441,13 @@ node dist/src/cli.js issue  --keys agents/scribe/agent.keys.json \
 node dist/src/cli.js verify passport.json --revocations revocations.json
 ```
 
+`verify --registry <did>@<url>` verifies against the DID's home registry, reached through the
+registries named on the command line: it reports the chain it walked and each federation check,
+and exits `1` on a refusal. `issue --home-registry <did>` names the registry that speaks for the
+DID; leave it off and the passport is a single-registry passport, verifiable offline and refused
+by federated verification. `registry serve --trust <did>@<url>` is what a registry publishes as
+its trust list, and `registry trustlist --url <u>` reads one back and checks its signature.
+
 `verify` exits `0` when valid, `2` when valid but revocation was not checked, and `1` when
 invalid. `--json` prints the whole verdict for machines, `--verbose` every per-layer check.
 `--status-list-url <registry>` fetches the status list named in the credential and the
@@ -388,8 +500,15 @@ Every item below is a deliberate omission, not an oversight. `docs/SPEC.md` §10
 with what it would take.
 
 * **The registry is single-node and open.** It runs, and it makes issuer cards and revocation
-  reachable, but it has no TLS, no federation, and registration is open by design: "registered" means "known here", not "vetted". An issuer's identity still rests on
-  its own card unless a verifier decides to trust this particular registry.
+  reachable, but it has no TLS and registration is open by design: "registered" means "known
+  here", not "vetted". An issuer's identity still rests on its own card unless a verifier
+  decides to trust this particular registry.
+* **Federation is a chain of signed statements, and nothing more.** One home per DID, a signed
+  trust list per registry, and a verifier that walks from its own anchors. What it does not give:
+  the trust list is each operator's policy and nothing makes two operators agree; a malicious
+  home registry can still lie about its own registrations; a registry's identity rests on its own
+  card; and a DID's holder can sign two passports naming two homes, which only a monitor
+  comparing answers could see. `docs/SPEC.md` §18.4 lists all of it.
 * **Revocation is checked, and freshness is the verifier's to demand, but nothing pushes.**
   A credential can carry a status list entry, the verifier fetches the signed list at
   verification time, fails closed when it cannot, and can refuse a list older than a maximum
@@ -453,6 +572,7 @@ src/work.ts        work agreements, completion attestations, the work record
 src/didresolver.ts did:pangea DID documents, proofs, file and HTTPS sources, resolution
 src/statuslist.ts  revocation status lists, fail-closed checks, file and HTTPS fetchers
 src/disclosure.ts  tier credentials: a client commitment an authority signs
+src/federation.ts  one home per DID, signed trust lists, trust chains, federated verification
 src/registry.ts    the registry service: store, routes, online verification, client, HTML
 src/registry-db.ts the same registry on SQLite (node:sqlite), behind the same interface
 src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo | work | did
@@ -461,7 +581,8 @@ src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
 quickstart/passport.draft.json  the three-line draft the quickstart uses
-test/              125 tests, including deactivation, freshness, binding and rate limiting
+test/              143 tests, including deactivation, freshness, binding, rate limiting and
+                   two-registry federation
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```

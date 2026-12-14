@@ -24,6 +24,11 @@ import { dirname, join, resolve } from "node:path";
 import {
   addRevocation,
   assemblePassport,
+  parseRegistryEndpoints,
+  registryEndpoint,
+  verifyFederatedPassport,
+  verifyRegistryCard,
+  verifyTrustListCredential,
   didDocumentForRegistration,
   RegistryClient,
   SqliteRegistryStore,
@@ -77,6 +82,8 @@ import {
   type LayerPayload,
   type PassportEnvelope,
   type CompletionOutcome,
+  type FederatedVerifyResult,
+  type RegistryEndpoint,
   type IssuerRole as IssuerRoleType,
   type RevocationList,
   type SampleProfile,
@@ -89,13 +96,22 @@ const USAGE = `oap — Open Agent Passport v0.3
   oap keygen  --out <dir>                          create an agent: did:pangea + three keys
   oap issue   --keys <identity> --draft <draft>    issue a passport
               --status <entry | <list-id>#<index>>  where this DID's status lives (required)
+              [--home-registry <did>]              the registry that speaks for this DID;
+                                                   read from the --status file when it is there
+              [--no-status]                        declare no status entry at all: the passport
+                                                   cannot be revoked, and no registry will take it
               --out <passport.json> [--days N]
   oap renew   --keys <identity> --passport <p>     re-issue C1 (keeps other layers as signed)
               --out <p2> [--rotate verification|assertion|agreement] [--out-keys <f>]
               [--status <entry.json | <list-id>#<index>>]  where this DID's status lives
+              [--home-registry <did>]              keeps the one the previous C1 named unless
+                                                   given
   oap verify  <passport> [--revocations <file>]    verify with no network call
               [--status-lists <dir> | --status-list-url <registry-url>]
               [--max-status-list-age <dur>]
+              [--registry <did@url>[,<did@url>...]] [--max-chain-depth <n>]
+              [--seen-serials <file>]              verify against the DID's home registry,
+                                                   reached through the registries you trust
               [--require-fresh-live] [--verbose] [--json]
   oap inspect <passport>                           print the claims, unverified
   oap revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
@@ -125,8 +141,14 @@ const USAGE = `oap — Open Agent Passport v0.3
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--db sqlite]
               [--rate-limit <requests-per-minute> | --no-rate-limit]
+              [--trust <did@url>[,<did@url>...]]   the registries this one accepts, published
+                                                   as its signed trust list at /trustlist
+              [--max-trust-chain-depth <n>]        how far it follows trust lists when it
+                                                   verifies a passport homed elsewhere
                                                    run the registry, with the browser surface
                                                    at /ui
+  oap registry trustlist --url <u> [--json]        print a registry's trust list, verified
+                                                   against the registry's own card
   oap registry status-entry --url <u> (--did <did> | --keys <key file>) [--out <f>]
                                                    reserve this DID's bit, and print the status
                                                    entry a passport must declare
@@ -207,18 +229,33 @@ function parseSeconds(value: string, flag: string): number {
 }
 
 /**
- * A status entry, from the file `oap registry register --status-entry-out` wrote, from the
- * whole registration response, or inline as `<list-id>#<index>`.
+ * A status entry, from the file `oap registry status-entry --out` wrote, from the whole
+ * registration response, or inline as `<list-id>#<index>` — plus the registry that issued it,
+ * when the file carries one.
+ *
+ * `oap registry status-entry --out` writes `{ registry_did, status_entry }`, so a passport
+ * issued from that file names its home without the operator copying a DID by hand. A plain
+ * entry file, or `<list-id>#<index>`, still works: a passport with no home is a
+ * single-registry passport.
  */
-function parseStatusEntry(value: string): CredentialStatus {
+function parseStatusFile(value: string): { entry: CredentialStatus; homeRegistry: string | null } {
   if (existsSync(value)) {
     const raw = readJson(value) as unknown;
-    const candidate =
-      raw !== null && typeof raw === "object" && "status_entry" in (raw as Record<string, unknown>)
-        ? (raw as Record<string, unknown>).status_entry
-        : raw;
-    if (typeof candidate === "string") return parseStatusEntry(candidate);
-    if (candidate !== null && typeof candidate === "object") return candidate as CredentialStatus;
+    const wrapper = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+    const candidate = wrapper && "status_entry" in wrapper ? wrapper.status_entry : raw;
+    const home =
+      wrapper && typeof wrapper.registry_did === "string"
+        ? wrapper.registry_did
+        : wrapper && typeof wrapper.home_registry === "string"
+          ? wrapper.home_registry
+          : null;
+    if (typeof candidate === "string") {
+      const parsed = parseStatusFile(candidate);
+      return { entry: parsed.entry, homeRegistry: home ?? parsed.homeRegistry };
+    }
+    if (candidate !== null && typeof candidate === "object") {
+      return { entry: candidate as CredentialStatus, homeRegistry: home };
+    }
     throw new Error(`${value} does not contain a status entry`);
   }
   const hash = value.lastIndexOf("#");
@@ -227,7 +264,7 @@ function parseStatusEntry(value: string): CredentialStatus {
     if (!Number.isInteger(index) || index < 0) {
       throw new Error(`--status index must be a non-negative integer, got ${value.slice(hash + 1)}`);
     }
-    return statusEntry(value.slice(0, hash), index);
+    return { entry: statusEntry(value.slice(0, hash), index), homeRegistry: null };
   }
   throw new Error(`--status must be a status entry file or <list-id>#<index>, got ${value}`);
 }
@@ -291,8 +328,20 @@ async function cmdIssue(args: Args): Promise<number> {
   const days = flagString(args, "days");
 
   const identity = loadIdentity(keysPath);
-  const statusValue = requireFlag(args, "status");
-  const credentialStatus = parseStatusEntry(statusValue);
+  const statusValue = flagString(args, "status");
+  const noStatus = flagBool(args, "no-status");
+  if (statusValue === null && !noStatus) {
+    throw new Error(
+      "issue needs --status <entry file | <list-id>#<index>>, which is where a verifier finds out this DID was revoked, or --no-status for a passport that cannot be revoked at all",
+    );
+  }
+  const parsed = statusValue !== null ? parseStatusFile(statusValue) : { entry: null, homeRegistry: null };
+  const credentialStatus = parsed.entry;
+  const homeFromStatus = parsed.homeRegistry;
+  const homeRegistry = flagString(args, "home-registry") ?? homeFromStatus;
+  if (homeRegistry !== null && !/^did:pangea:[0-9a-f]{64}$/.test(homeRegistry)) {
+    throw new Error(`--home-registry must be a did:pangea identifier, got ${homeRegistry}`);
+  }
   const draft = readJson(draftPath) as Draft;
   if (typeof draft.agent_name !== "string" || typeof draft.creator_did !== "string") {
     throw new Error("draft needs agent_name and creator_did");
@@ -327,7 +376,7 @@ async function cmdIssue(args: Args): Promise<number> {
       issuerDid: identity.did,
       issuerRole: "agent",
       issuerKey: identity.keys.verification,
-      credentialStatus,
+      ...(credentialStatus ? { credentialStatus } : {}),
     },
   ];
   const issuerCards: Record<string, string> = {};
@@ -383,6 +432,7 @@ async function cmdIssue(args: Args): Promise<number> {
     subjectDid: identity.did,
     layers,
     issuerCards,
+    ...(homeRegistry ? { homeRegistry } : {}),
     ...(days ? { validForSeconds: Math.round(Number(days) * 86400) } : {}),
   });
 
@@ -391,7 +441,16 @@ async function cmdIssue(args: Args): Promise<number> {
   process.stdout.write(`subject  ${identity.did}\n`);
   process.stdout.write(`layers   ${Object.keys(passport.credentials).length} credential(s)\n`);
   process.stdout.write(`hash     ${passport.passport_meta.passport_hash}\n`);
-  process.stdout.write(`status   ${credentialStatus.statusListCredential}#${credentialStatus.statusListIndex}\n`);
+  process.stdout.write(
+    credentialStatus
+      ? `status   ${credentialStatus.statusListCredential}#${credentialStatus.statusListIndex}\n`
+      : "status   none: this passport declares no status entry, so nobody can revoke it, and a registry will refuse to register it\n",
+  );
+  process.stdout.write(
+    homeRegistry
+      ? `home     ${homeRegistry} (the registry that speaks for this DID)\n`
+      : "home     none: this passport is verifiable offline only, and federated verification will refuse it\n",
+  );
   return 0;
 }
 
@@ -426,12 +485,15 @@ async function cmdRenew(args: Args): Promise<number> {
   }
 
   const statusValue = flagString(args, "status");
-  const credentialStatus = statusValue ? parseStatusEntry(statusValue) : null;
+  const parsedStatus = statusValue ? parseStatusFile(statusValue) : null;
+  const credentialStatus = parsedStatus ? parsedStatus.entry : null;
+  const homeRegistry = flagString(args, "home-registry") ?? parsedStatus?.homeRegistry ?? undefined;
   const renewed = await renewPassport({
     previous,
     c1,
     identity,
     ...(credentialStatus ? { credentialStatus } : {}),
+    ...(homeRegistry !== undefined ? { homeRegistry } : {}),
   });
   writeOut(outPath, JSON.stringify(renewed, null, 2));
   process.stdout.write(`wrote ${outPath}\n`);
@@ -454,6 +516,8 @@ async function cmdVerify(args: Args): Promise<number> {
   const statusUrl = flagString(args, "status-list-url");
   const maxAgeFlag = flagString(args, "max-status-list-age");
   const passport = readPassport(path);
+  const registryFlag = flagString(args, "registry");
+  if (registryFlag) return await verifyFederated(args, passport, registryFlag, maxAgeFlag);
   if (statusUrl) {
     // A list is signed by whoever maintains it, so a verifier that fetches one over HTTP
     // also needs that issuer's card to check the signature. The registry publishes its own
@@ -487,6 +551,66 @@ async function cmdVerify(args: Args): Promise<number> {
   if (result.status === "valid") return 0;
   if (result.status === "valid-unchecked") return 2;
   return 1;
+}
+
+/**
+ * Verify a passport against the registry that speaks for it, reached through the registries
+ * the caller trusts.
+ *
+ * The trust anchors come from the command line and nowhere else: a passport cannot nominate
+ * the registry that will judge it. `--seen-serials` remembers the trust-list serials this
+ * verifier has already seen, so a registry that rolls its own trust list back is caught on the
+ * next run.
+ */
+async function verifyFederated(
+  args: Args,
+  passport: PassportEnvelope,
+  spec: string,
+  maxAgeFlag: string | null,
+): Promise<number> {
+  const anchors = parseRegistryEndpoints([spec]);
+  if (anchors.length === 0) throw new Error("--registry needs at least one <did>@<url>");
+  const depthFlag = flagString(args, "max-chain-depth");
+  if (depthFlag !== null && (!Number.isInteger(Number(depthFlag)) || Number(depthFlag) < 0)) {
+    throw new Error(`--max-chain-depth must be a non-negative integer, got ${depthFlag}`);
+  }
+  const serialsPath = flagString(args, "seen-serials");
+  const seenSerials = new Map<string, number>();
+  if (serialsPath && existsSync(serialsPath)) {
+    const raw = readJson(serialsPath) as Record<string, unknown>;
+    for (const [did, serial] of Object.entries(raw)) {
+      if (typeof serial === "number") seenSerials.set(did, serial);
+    }
+  }
+
+  const result: FederatedVerifyResult = await verifyFederatedPassport(passport, {
+    anchors,
+    seenSerials,
+    ...(depthFlag !== null ? { maxChainDepth: Number(depthFlag) } : {}),
+    ...(maxAgeFlag ? { maxStatusListAgeSeconds: parseSeconds(maxAgeFlag, "max-status-list-age") } : {}),
+  });
+  if (serialsPath) {
+    writeOut(serialsPath, JSON.stringify(Object.fromEntries([...seenSerials.entries()].sort()), null, 2));
+  }
+
+  if (flagBool(args, "json")) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${formatVerifyReport(result.offline, { verbose: flagBool(args, "verbose") })}\n`);
+    process.stdout.write("\n");
+    process.stdout.write(`FEDERATION  ${result.valid ? "accepted" : "refused"}\n`);
+    process.stdout.write(`HOME        ${result.home_registry ?? "none named by this passport"}\n`);
+    if (result.home_url) process.stdout.write(`AT          ${result.home_url}\n`);
+    if (result.chain.length > 0) {
+      process.stdout.write(`CHAIN       ${result.chain.map((did) => did.slice(0, 17) + "…").join(" → ")}\n`);
+    }
+    const width = Math.max(...result.checks.map((check) => check.id.length), 4);
+    for (const check of result.checks) {
+      const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";
+      process.stdout.write(`${mark}  ${check.id.padEnd(width)}  ${check.detail}\n`);
+    }
+  }
+  return result.valid ? 0 : 1;
 }
 
 async function cmdInspect(args: Args): Promise<number> {
@@ -647,10 +771,12 @@ async function cmdDidDocument(args: Args): Promise<number> {
   if (c1.did !== identity.did) {
     throw new Error(`the passport belongs to ${c1.did}, but the key file is for ${identity.did}`);
   }
+  const home = passport.passport_meta.issuing_registry ?? null;
   const document = await didDocumentFromC1({
     c1,
     assertionKey: identity.keys.assertion,
     passportHash: passport.passport_meta.passport_hash,
+    ...(home ? { homeRegistry: home } : {}),
   });
   writeOut(outPath, JSON.stringify(document, null, 2));
   process.stdout.write(`wrote ${outPath}\n`);
@@ -702,11 +828,34 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     }
     rateLimit = { windowMs: 60_000, max };
   }
+  const trustFlag = flagString(args, "trust");
+  const trustFile = flagString(args, "trust-file");
+  let trust: RegistryEndpoint[] = trustFlag ? parseRegistryEndpoints([trustFlag]) : [];
+  if (trustFile) {
+    const raw = readJson(trustFile);
+    if (!Array.isArray(raw)) throw new Error(`${trustFile} must be a JSON array of {did, url} entries`);
+    trust = raw.map((entry) => {
+      const record = entry as { did?: unknown; url?: unknown; max_path_length?: unknown };
+      return registryEndpoint(
+        String(record.did ?? ""),
+        String(record.url ?? ""),
+        typeof record.max_path_length === "number" ? record.max_path_length : undefined,
+      );
+    });
+  }
+  const depthFlag = flagString(args, "max-trust-chain-depth");
+  if (depthFlag !== null && (!Number.isInteger(Number(depthFlag)) || Number(depthFlag) < 0)) {
+    throw new Error(`--max-trust-chain-depth must be a non-negative integer, got ${depthFlag}`);
+  }
+  const trustValidityFlag = flagString(args, "trust-list-validity");
   const registry = await startRegistryServer({
     dir,
     ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
     ...(portFlag ? { port: Number(portFlag) } : {}),
     ...(rateLimit !== undefined ? { rateLimit } : {}),
+    ...(trust.length > 0 ? { trust } : {}),
+    ...(depthFlag !== null ? { maxTrustChainDepth: Number(depthFlag) } : {}),
+    ...(trustValidityFlag ? { trustListValiditySeconds: parseSeconds(trustValidityFlag, "trust-list-validity") } : {}),
   });
   process.stdout.write(`registry listening on ${registry.url}\n`);
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
@@ -715,7 +864,13 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   process.stdout.write(
     `rate limit       ${rateLimit === false ? "off" : `${(rateLimit ?? { max: 120 }).max} requests/minute per client`}\n`,
   );
-  process.stdout.write("routes: GET /health /did/pangea/<id> /statuslist /card /registry /registry/<did> /ui\n");
+  process.stdout.write(`trust list       ${registry.trustListId} (${trust.length} registr${trust.length === 1 ? "y" : "ies"} accepted)\n`);
+  for (const entry of trust) {
+    process.stdout.write(
+      `                 ${entry.did} at ${entry.url}${entry.max_path_length !== undefined ? `, may vouch for ${entry.max_path_length} more level(s)` : ""}\n`,
+    );
+  }
+  process.stdout.write("routes: GET /health /did/pangea/<id> /statuslist /trustlist /card /registry /registry/<did> /ui\n");
   process.stdout.write("        POST /register /verify /revoke /deactivate (the last two need the admin token)\n");
   await new Promise<void>((resolve) => {
     const stop = () => resolve();
@@ -759,6 +914,7 @@ async function cmdRegistryStatusEntry(args: Args): Promise<number> {
   if (!did) throw new Error("status-entry needs --did <did> or --keys <key file>");
   const result = await new RegistryClient(url).reserve(did);
   const body = result.body as {
+    registry_did?: string;
     status_list_index?: number;
     status_entry?: unknown;
     status_list?: string;
@@ -769,13 +925,69 @@ async function cmdRegistryStatusEntry(args: Args): Promise<number> {
     return 1;
   }
   const out = flagString(args, "out");
-  if (out) writeOut(out, JSON.stringify(body.status_entry, null, 2));
+  // The registry DID goes into the file with the entry, so `oap issue --status <file>` names
+  // the DID's home without the operator copying a DID by hand.
+  if (out) {
+    writeOut(
+      out,
+      JSON.stringify({ registry_did: body.registry_did ?? null, status_entry: body.status_entry }, null, 2),
+    );
+  }
   process.stdout.write(`did      ${did}\n`);
   process.stdout.write(`index    ${body.status_list_index}\n`);
   process.stdout.write(`list     ${body.status_list}\n`);
+  process.stdout.write(`home     ${String(body.registry_did ?? "?")} (the registry that speaks for this DID)\n`);
   if (out) process.stdout.write(`wrote ${out}\n`);
   process.stdout.write(`issue with --status ${out ?? "<the entry>"}: a passport must declare where its status lives\n`);
   return 0;
+}
+
+async function cmdRegistryTrustlist(args: Args): Promise<number> {
+  const url = requireFlag(args, "url");
+  const client = new RegistryClient(url);
+  const credential = await client.trustList();
+  if (credential === null) {
+    process.stderr.write(`${url}/trustlist holds no list\n`);
+    return 1;
+  }
+  const cardResponse = await fetch(`${url.replace(/\/+$/, "")}/card`);
+  if (!cardResponse.ok) {
+    process.stderr.write(`${url}/card returned ${cardResponse.status}: the registry's card is needed to check the list\n`);
+    return 1;
+  }
+  const card = (await cardResponse.json()) as { did?: string; c1_credential?: string };
+  if (typeof card.c1_credential !== "string") {
+    process.stderr.write(`${url}/card did not return a C1 credential\n`);
+    return 1;
+  }
+  const cardVerdict = await verifyRegistryCard(card.c1_credential, card.did);
+  if (!cardVerdict.valid) {
+    process.stderr.write(`the registry's own card does not verify: ${cardVerdict.errors.join("; ")}\n`);
+    return 1;
+  }
+  const verdict = await verifyTrustListCredential({
+    credential,
+    issuerCard: card.c1_credential,
+    ...(card.did ? { expectedIssuer: card.did } : {}),
+  });
+  if (flagBool(args, "json")) {
+    process.stdout.write(`${JSON.stringify({ ...verdict, credential }, null, 2)}\n`);
+  } else {
+    process.stdout.write(`TRUST LIST  ${verdict.valid ? "verified" : "NOT verified"}\n`);
+    process.stdout.write(`issuer      ${verdict.issuer ?? "?"}\n`);
+    process.stdout.write(`serial      ${verdict.serial ?? "?"}\n`);
+    process.stdout.write(`issued      ${verdict.issuedAt ?? "?"} (expires ${verdict.expiresAt ?? "?"})\n`);
+    for (const entry of verdict.entries) {
+      process.stdout.write(
+        `accepts     ${entry.did} at ${entry.url}${entry.max_path_length ? `, may vouch for ${entry.max_path_length} more level(s)` : ""}\n`,
+      );
+    }
+    if (verdict.entries.length === 0 && verdict.valid) {
+      process.stdout.write("accepts     nothing but its own registrations\n");
+    }
+    for (const error of verdict.errors) process.stdout.write(`error       ${error}\n`);
+  }
+  return verdict.valid ? 0 : 1;
 }
 
 async function cmdRegistryDeactivate(args: Args): Promise<number> {
@@ -810,10 +1022,18 @@ async function cmdRegistryVerify(args: Args): Promise<number> {
       subject_deactivated: boolean;
       subject_bound: boolean;
       credentials_match: boolean;
+      home_registry?: string;
       unknown_issuers: string[];
       cards_added: string[];
       issuers: { did: string; registered: boolean; revoked: boolean; role: string | null }[];
     };
+    federation?: {
+      home_registry: string | null;
+      home_url: string | null;
+      chain: string[];
+      checks: { id: string; status: string; detail: string }[];
+      errors: string[];
+    } | null;
   };
   process.stdout.write(`VERDICT   ${body.valid ? "VALID online" : "NOT VALID online"}\n`);
   process.stdout.write(`offline   ${body.offline.headline} (${body.offline.status})\n`);
@@ -838,6 +1058,19 @@ async function cmdRegistryVerify(args: Args): Promise<number> {
   if (body.registry.unknown_issuers.length > 0) {
     process.stdout.write(`unknown   ${body.registry.unknown_issuers.join(", ")}\n`);
   }
+  if (body.registry.home_registry) {
+    process.stdout.write(`home      ${body.registry.home_registry}\n`);
+  }
+  if (body.federation) {
+    process.stdout.write(
+      `chain     ${body.federation.chain.length > 0 ? body.federation.chain.map((did) => did.slice(0, 17) + "…").join(" → ") : "none"}\n`,
+    );
+    for (const check of body.federation.checks) {
+      process.stdout.write(
+        `federated ${check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP"} ${check.id}: ${check.detail}\n`,
+      );
+    }
+  }
   for (const error of body.offline.errors) process.stdout.write(`offline   ${error}\n`);
   return body.valid ? 0 : 1;
 }
@@ -856,6 +1089,8 @@ async function cmdRegistry(args: Args): Promise<number> {
       return await cmdRegistryDeactivate(rest);
     case "status-entry":
       return await cmdRegistryStatusEntry(rest);
+    case "trustlist":
+      return await cmdRegistryTrustlist(rest);
     case "verify":
       return await cmdRegistryVerify(rest);
     default:

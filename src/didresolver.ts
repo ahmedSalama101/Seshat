@@ -82,6 +82,14 @@ export interface DidDocument {
     /** Every key id in the archive, retired ones included. */
     key_archive: string[];
     deactivated?: boolean;
+    /**
+     * The registry that speaks for this DID, signed by the subject like the rest of the
+     * document. Federation needs it here as well as in C1: a verifier resolves the DID at its
+     * home and refuses a document that names a different home, so a registry cannot quietly
+     * become the authority for a DID that lives somewhere else.
+     */
+    home_registry?: string | null;
+    passport_hash?: string;
   };
   proof: DidDocumentProof;
 }
@@ -116,6 +124,11 @@ export interface BuildDidDocumentOptions {
   deactivated?: boolean;
   /** Optional: the passport hash this document was built from. */
   passportHash?: string;
+  /**
+   * The registry that speaks for this DID. Copied from the passport's own C1 claim by
+   * `didDocumentForRegistration`, so the document and the passport cannot disagree.
+   */
+  homeRegistry?: string | null;
 }
 
 /**
@@ -169,6 +182,7 @@ export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promi
       ...(c1.agent_version ? { agent_version: c1.agent_version } : {}),
       key_archive: c1.key_archive.map((record) => record.key_id),
       ...(options.deactivated ? { deactivated: true } : {}),
+      ...(options.homeRegistry ? { home_registry: options.homeRegistry } : {}),
       ...(options.passportHash ? { passport_hash: options.passportHash } : {}),
     },
     proof: {

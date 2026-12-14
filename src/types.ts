@@ -421,6 +421,14 @@ export interface LayerCredentialPayload {
     issuer_role: IssuerRole;
     /** SHA3-256 of the canonical layer payload this credential carries. */
     layer_hash: Sha3Hash;
+    /**
+     * The registry that speaks for this DID, when the credential is C1 and the DID has a home.
+     *
+     * This is the claim the single-home rule rests on: the subject signs it, the registry
+     * refuses to register a passport naming another home, and the DID document carries the
+     * same member. Absent on a passport issued before federation, and on every layer but C1.
+     */
+    home_registry?: string | null;
     type: string[];
     context: string[];
     /**

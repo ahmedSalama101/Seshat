@@ -32,15 +32,26 @@ import {
   verifyDidDocument,
   type DidDocument,
 } from "./didresolver.js";
-import { decodeLayerCredential, issueLayerCredential, PassportError } from "./issue.js";
-import { hashOf } from "./canonical.js";
+import { credentialsHash, decodeLayerCredential, issueLayerCredential, PassportError } from "./issue.js";
 import { isDidPangea } from "./didpangea.js";
 import { SAMPLE_SCRIBE, sampleC1 } from "./sample.js";
-import { issueStatusListCredential, statusEntry, type StatusListFetcher } from "./statuslist.js";
-import { generateAgentIdentity, identityFromFile, keyFileFromIdentity, type AgentKeyFile } from "./keys.js";
-import { verifyPassport, type VerifyResult } from "./verify.js";
 import {
-  LAYER_KEYS,
+  ChainStatusListFetcher,
+  HttpStatusListFetcher,
+  issueStatusListCredential,
+  statusEntry,
+  type StatusListFetcher,
+} from "./statuslist.js";
+import {
+  issueTrustListCredential,
+  registryEndpoint,
+  verifyFederatedPassport,
+  type FederatedVerifyResult,
+  type RegistryEndpoint,
+} from "./federation.js";
+import { generateAgentIdentity, identityFromFile, keyFileFromIdentity, type AgentKeyFile } from "./keys.js";
+import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
+import {
   type AgentIdentity,
   type C1CoreIdentity,
   type CredentialStatus,
@@ -72,6 +83,12 @@ export interface RegistryRecord {
   did_document: DidDocument;
   /** The bit this DID owns in the registry's status list. */
   status_list_index: number;
+  /**
+   * The registry that speaks for this DID. It is this one: registration refuses a passport
+   * that names another registry as its home, which is what keeps one DID from having two
+   * homes. Records written before federation are read as homed here.
+   */
+  home_registry: string;
   revoked: boolean;
   revoked_at: string | null;
   revoked_reason: string | null;
@@ -92,6 +109,12 @@ export interface RegistryState {
   records: Record<string, RegistryRecord>;
   /** DID -> the bit it asked for before it had a passport to register. */
   reservations: Record<string, number>;
+  /**
+   * Monotonic counter behind the trust list's `serial`. It is persisted so a restart cannot
+   * reset it: a verifier that remembers the last serial it saw would otherwise read a fresh
+   * process as a rollback.
+   */
+  trust_list_serial?: number;
   updated_at: string;
 }
 
@@ -127,6 +150,8 @@ export interface RegistryBackend {
   reserve(did: string): number;
   /** The bit this DID would get, without assigning one. Null when nothing is reserved. */
   reservedIndex(did: string): number | null;
+  /** The next trust-list serial: always higher than every one this registry has published. */
+  bumpTrustListSerial(): number;
 }
 
 /** A tiny persistent store: one JSON file, replaced atomically. */
@@ -147,6 +172,7 @@ export class RegistryStore implements RegistryBackend {
         next_index: 0,
         records: {},
         reservations: {},
+        trust_list_serial: 0,
         updated_at: new Date().toISOString(),
       };
       this.persist();
@@ -168,11 +194,24 @@ export class RegistryStore implements RegistryBackend {
   }
 
   get(did: string): RegistryRecord | null {
-    return this.state.records[did] ?? null;
+    const record = this.state.records[did];
+    return record ? this.withHome(record) : null;
   }
 
   all(): RegistryRecord[] {
-    return Object.values(this.state.records);
+    return Object.values(this.state.records).map((record) => this.withHome(record));
+  }
+
+  /** A record written before federation is homed at the registry that holds it. */
+  private withHome(record: RegistryRecord): RegistryRecord {
+    return record.home_registry ? record : { ...record, home_registry: this.state.registry_did };
+  }
+
+  bumpTrustListSerial(): number {
+    const next = (this.state.trust_list_serial ?? 0) + 1;
+    this.state.trust_list_serial = next;
+    this.touch();
+    return next;
   }
 
   /** Register a DID, or replace its record when the same DID registers again. */
@@ -203,6 +242,7 @@ export class RegistryStore implements RegistryBackend {
       c1_credential: input.c1Credential,
       did_document: input.didDocument,
       status_list_index: index,
+      home_registry: this.state.registry_did,
       revoked: existing?.revoked ?? false,
       revoked_at: existing?.revoked_at ?? null,
       revoked_reason: existing?.revoked_reason ?? null,
@@ -310,6 +350,21 @@ export interface RegistryServerOptions {
   statusListRefreshSeconds?: number;
   /** Per-client request limit. Pass `false` to turn it off. Default 120 a minute. */
   rateLimit?: RateLimitOptions | false;
+  /**
+   * The registries this one accepts, published as its signed trust list at `/trustlist`.
+   *
+   * This is the registry's whole federation policy, and it is the only thing a verifier needs
+   * to decide whether a passport homed somewhere else is acceptable here. An empty list — the
+   * default — says this registry accepts its own registrations and nobody else's.
+   */
+  trust?: RegistryEndpoint[];
+  /** How long a published trust list stays valid. Default 24 hours. */
+  trustListValiditySeconds?: number;
+  /**
+   * How many trust-list hops this registry follows when it verifies a passport homed at
+   * another registry. Default 3, the same default a standalone verifier uses.
+   */
+  maxTrustChainDepth?: number;
   now?: () => Date;
 }
 
@@ -317,6 +372,7 @@ export interface RunningRegistry {
   url: string;
   registryDid: string;
   listId: string;
+  trustListId: string;
   store: RegistryBackend;
   close(): Promise<void>;
 }
@@ -444,22 +500,8 @@ async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Prom
   }
 }
 
-/**
- * A hash over the credential JWTs as presented.
- *
- * `passport_meta.passport_hash` is derived from the layer payloads, so it does not move when
- * a credential is re-signed: two passports that differ only in their status entry or their
- * issue time share it. This hash covers the credentials themselves, which is what lets the
- * registry verify the passport it was given rather than any passport from that DID.
- */
-export function credentialsHash(passport: PassportEnvelope): string {
-  const credentials: Record<string, string> = {};
-  for (const layer of LAYER_KEYS) {
-    const credential = passport.credentials[layer];
-    if (typeof credential === "string") credentials[layer] = credential;
-  }
-  return hashOf(credentials);
-}
+/** Re-exported so callers that imported it from here keep working; it lives in issue.ts. */
+export { credentialsHash };
 
 /**
  * Fill in every issuer card the passport does not carry but this registry knows.
@@ -512,6 +554,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   let publicBaseUrl = options.publicBaseUrl ?? "";
 
   const listId = (): string => `${publicBaseUrl.replace(/\/+$/, "")}/statuslist`;
+  const trustListId = (): string => `${publicBaseUrl.replace(/\/+$/, "")}/trustlist`;
+
+  // The registries this one accepts. Validated at start-up rather than at request time: a
+  // registry that cannot parse its own trust list should not claim to publish one.
+  const trustedRegistries: RegistryEndpoint[] = (options.trust ?? []).map((entry) =>
+    registryEndpoint(entry.did, entry.url, entry.max_path_length),
+  );
 
   // The registry's own C1 credential, so a verifier can resolve the key that signs its
   // status list. It is published, not secret: it is the registry's public identity.
@@ -560,6 +609,30 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     return credential;
   };
 
+  // The trust list is re-signed when it ages past the refresh window, and every signature
+  // takes the next serial, so a verifier that remembers the last one it saw can tell a
+  // rollback from a republication.
+  let cachedTrustList: { credential: string; issuedAt: number } | null = null;
+  const trustListCredential = async (): Promise<string> => {
+    const now = clock();
+    if (cachedTrustList && now.getTime() - cachedTrustList.issuedAt < refreshMs) {
+      return cachedTrustList.credential;
+    }
+    const credential = await issueTrustListCredential({
+      issuerDid: identity.did,
+      issuerKey: identity.keys.verification,
+      id: trustListId(),
+      serial: store.bumpTrustListSerial(),
+      registries: trustedRegistries,
+      now,
+      ...(options.trustListValiditySeconds !== undefined
+        ? { validForSeconds: options.trustListValiditySeconds }
+        : {}),
+    });
+    cachedTrustList = { credential, issuedAt: now.getTime() };
+    return credential;
+  };
+
   const fetcher: StatusListFetcher = {
     name: "registry",
     async fetch(id: string) {
@@ -597,6 +670,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               ok: true,
               registry_did: store.registryDid,
               list_id: listId(),
+              trust_list: trustListId(),
               agents: store.all().filter((record) => record.kind === "agent").length,
               issuers: store.all().filter((record) => record.kind === "issuer").length,
               revoked: store.all().filter((record) => record.revoked).length,
@@ -644,6 +718,17 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           return response.end(await statusListCredential());
         }
 
+        // This registry's trust list: the registries whose registrations it accepts, signed by
+        // the key its card publishes. Served as the JWS itself, like the status list, because a
+        // fetcher has to verify the bytes and a quoted JWT is not a JWS.
+        if (method === "GET" && path === "/trustlist") {
+          response.writeHead(200, {
+            "content-type": "application/vc+jwt; charset=utf-8",
+            "cache-control": "no-store",
+          });
+          return response.end(await trustListCredential());
+        }
+
         // A passport must declare its status entry when it is issued, and the bit is assigned
         // here, so the slot has to be reservable before there is a passport to register.
         if (method === "POST" && path === "/status/reserve") {
@@ -664,6 +749,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             status: 200,
             body: {
               did,
+              registry_did: store.registryDid,
               status_list_index: index,
               status_entry: statusEntry(listId(), index),
               status_list: listId(),
@@ -727,9 +813,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           }
           let c1Payload: C1CoreIdentity;
           let declaredStatus: CredentialStatus | null = null;
+          let signedHome: string | null = null;
           try {
             const decoded = decodeLayerCredential(c1);
             c1Payload = decoded.layer as C1CoreIdentity;
+            const home = (decoded.oap as { home_registry?: unknown }).home_registry;
+            signedHome = typeof home === "string" ? home : null;
             // The status entry sits beside `layer` in the credential, not inside it: it is a
             // property of the credential, not of the claims the layer makes.
             declaredStatus = (decoded.credentialStatus as CredentialStatus | undefined) ?? null;
@@ -762,6 +851,36 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               status: 409,
               body: {
                 error: `${subject} is deactivated: deactivation is final, so this DID cannot register again`,
+              },
+            });
+          }
+
+          // One home per DID. Accepting a passport that names another registry as its home
+          // would create exactly the disagreement federation exists to prevent, and accepting
+          // one whose metadata and C1 disagree would host a passport no verifier will take.
+          const declaredHome = body.passport.passport_meta?.issuing_registry ?? null;
+          if (declaredHome !== signedHome) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: `passport_meta names ${declaredHome ?? "no registry"} as the home registry, but the passport's own C1 credential names ${signedHome ?? "none"}`,
+              },
+            });
+          }
+          if (declaredHome !== null && declaredHome !== store.registryDid) {
+            return json(response, {
+              status: 409,
+              body: {
+                error: `${subject} names ${declaredHome} as its home registry, but this registry is ${store.registryDid}: a DID has one home, and this one is not here`,
+              },
+            });
+          }
+          const documentHome = body.did_document.oap?.home_registry ?? null;
+          if (documentHome !== declaredHome) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: `the DID document names ${documentHome ?? "no home registry"}, but the passport names ${declaredHome ?? "none"}: the two have to agree, or the document would let a verifier resolve this DID somewhere else`,
               },
             });
           }
@@ -894,11 +1013,24 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           if (!body?.passport) return json(response, { status: 400, body: { error: "passport is required" } });
           return json(response, {
             status: 200,
-            body: await verifyOnline(store, fetcher, body.passport, clock(), registryCard, {
-              ...(options.maxStatusListAgeSeconds !== undefined
-                ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
-                : {}),
-            }),
+            body: await verifyOnline(
+              store,
+              fetcher,
+              body.passport,
+              clock(),
+              registryCard,
+              {
+                ...(options.maxStatusListAgeSeconds !== undefined
+                  ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
+                  : {}),
+              },
+              // This registry is its own trust anchor: a passport homed elsewhere is
+              // acceptable here only if this registry's own trust list names that home.
+              {
+                anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
+                ...(options.maxTrustChainDepth !== undefined ? { maxChainDepth: options.maxTrustChainDepth } : {}),
+              },
+            ),
           });
         }
 
@@ -948,11 +1080,22 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           let body: string;
           try {
             const parsed = JSON.parse(raw) as PassportEnvelope;
-            const result = await verifyOnline(store, fetcher, parsed, clock(), registryCard, {
-              ...(options.maxStatusListAgeSeconds !== undefined
-                ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
-                : {}),
-            });
+            const result = await verifyOnline(
+              store,
+              fetcher,
+              parsed,
+              clock(),
+              registryCard,
+              {
+                ...(options.maxStatusListAgeSeconds !== undefined
+                  ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
+                  : {}),
+              },
+              {
+                anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
+                ...(options.maxTrustChainDepth !== undefined ? { maxChainDepth: options.maxTrustChainDepth } : {}),
+              },
+            );
             const layerRows = result.offline.layers
               .filter((layer) => layer.present)
               .map(
@@ -1027,6 +1170,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     url: publicBaseUrl,
     registryDid: store.registryDid,
     listId: listId(),
+    trustListId: trustListId(),
     store,
     close: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -1034,19 +1178,16 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   };
 }
 
-/**
- * Online verification: everything `verifyPassport` does, plus the two things only a registry
- * can add — the issuer cards the presenter did not ship, and whether the parties are known
- * here.
- */
-export async function verifyOnline(
-  store: RegistryBackend,
-  fetcher: StatusListFetcher,
-  passport: PassportEnvelope,
-  now: Date,
-  registryCard?: string,
-  policy: { maxStatusListAgeSeconds?: number } = {},
-): Promise<{
+/** Where this registry looks for registries it does not host itself. */
+export interface OnlineFederationOptions {
+  /** The registries this verifier trusts directly. For the registry itself, that is itself. */
+  anchors: RegistryEndpoint[];
+  maxChainDepth?: number;
+  /** Kept across verifications to catch a registry rolling its trust list back. */
+  seenSerials?: Map<string, number>;
+}
+
+export interface OnlineVerdict {
   valid: boolean;
   offline: VerifyResult;
   registry: {
@@ -1057,11 +1198,120 @@ export async function verifyOnline(
     subject_bound: boolean;
     /** Whether the passport presented is the one registered, not merely one from that DID. */
     credentials_match: boolean;
+    /** The registry that speaks for this DID: this one, or the one its passport names. */
+    home_registry: string;
     issuers: { did: string; registered: boolean; revoked: boolean; role: IssuerRole | null }[];
     unknown_issuers: string[];
     cards_added: string[];
   };
-}> {
+  /**
+   * Present when the passport is homed at another registry: the chain this registry walked,
+   * and every check it made. Null for a passport this registry hosts itself.
+   */
+  federation: {
+    home_registry: string | null;
+    home_url: string | null;
+    chain: string[];
+    checks: CheckResult[];
+    errors: string[];
+  } | null;
+}
+
+/**
+ * Online verification: everything `verifyPassport` does, plus the two things only a registry
+ * can add — the issuer cards the presenter did not ship, and whether the parties are known
+ * here — and, when the passport is homed at another registry, the federation checks that
+ * decide whether that registry is acceptable here.
+ */
+export async function verifyOnline(
+  store: RegistryBackend,
+  fetcher: StatusListFetcher,
+  passport: PassportEnvelope,
+  now: Date,
+  registryCard?: string,
+  policy: { maxStatusListAgeSeconds?: number } = {},
+  federation?: OnlineFederationOptions,
+): Promise<OnlineVerdict> {
+  const home = passport.passport_meta?.issuing_registry ?? null;
+
+  // A passport homed somewhere else is not this registry's to judge on its own records. Either
+  // its home is reachable through a trust list this registry accepts, or it does not pass.
+  if (home !== null && home !== store.registryDid) {
+    if (!federation) {
+      const offline = await verifyPassport(passport, {
+        statusLists: fetcher,
+        now,
+        ...(policy.maxStatusListAgeSeconds !== undefined
+          ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
+          : {}),
+      });
+      return {
+        valid: false,
+        offline,
+        registry: {
+          subject_registered: false,
+          subject_revoked: false,
+          subject_deactivated: false,
+          subject_bound: false,
+          credentials_match: false,
+          home_registry: home,
+          issuers: [],
+          unknown_issuers: [],
+          cards_added: [],
+        },
+        federation: {
+          home_registry: home,
+          home_url: null,
+          chain: [],
+          checks: [
+            {
+              id: "registry-chain",
+              status: "fail",
+              detail: `${home} speaks for this DID, and this registry was given no registries to trust, so it cannot reach it`,
+            },
+          ],
+          errors: [`${home} speaks for this DID, and this registry was given no registries to trust`],
+        },
+      };
+    }
+
+    const federated: FederatedVerifyResult = await verifyFederatedPassport(passport, {
+      anchors: federation.anchors,
+      ...(federation.maxChainDepth !== undefined ? { maxChainDepth: federation.maxChainDepth } : {}),
+      ...(federation.seenSerials ? { seenSerials: federation.seenSerials } : {}),
+      now,
+      // This registry's own list is answered in process; a list published by the passport's
+      // home registry is fetched over HTTP, which is the only way it can be reached.
+      statusLists: new ChainStatusListFetcher([fetcher, new HttpStatusListFetcher()]),
+      ...(policy.maxStatusListAgeSeconds !== undefined
+        ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
+        : {}),
+    });
+
+    return {
+      valid: federated.valid,
+      offline: federated.offline,
+      registry: {
+        subject_registered: federated.registry?.subject_registered_at_home ?? false,
+        subject_revoked: federated.registry?.revoked ?? false,
+        subject_deactivated: federated.registry?.deactivated ?? false,
+        subject_bound: federated.registry !== null,
+        credentials_match: federated.registry?.credentials_match ?? false,
+        home_registry: federated.home_registry ?? home,
+        issuers: [],
+        unknown_issuers: [],
+        cards_added: [],
+      },
+      federation: {
+        home_registry: federated.home_registry,
+        home_url: federated.home_url,
+        chain: federated.chain,
+        checks: federated.checks,
+        errors: federated.errors,
+      },
+    };
+  }
+
   const { enriched, cardsAdded } = enrichWithKnownCards(store, passport, registryCard);
 
   const offline = await verifyPassport(enriched, {
@@ -1109,10 +1359,12 @@ export async function verifyOnline(
       subject_deactivated: subjectRecord?.deactivated ?? false,
       subject_bound: subjectBound,
       credentials_match: credentialsMatch,
+      home_registry: subjectRecord?.home_registry || store.registryDid,
       issuers,
       unknown_issuers: unknown,
       cards_added: added,
     },
+    federation: null,
   };
 }
 
@@ -1175,6 +1427,17 @@ export class RegistryClient {
     return await this.call("POST", "/deactivate", { did, ...(reason ? { reason } : {}) }, token);
   }
 
+  /** This registry's trust list credential, exactly as it serves it. */
+  async trustList(): Promise<string | null> {
+    const response = await fetch(`${this.baseUrl}/trustlist`, {
+      headers: { accept: "application/vc+jwt, text/plain" },
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new PassportError(`${this.baseUrl}/trustlist returned ${response.status}`);
+    const text = (await response.text()).trim();
+    return text === "" ? null : text;
+  }
+
   async document(did: string): Promise<DidDocument | null> {
     const id = did.slice("did:pangea:".length);
     const result = await this.call("GET", `/did/pangea/${id}`);
@@ -1192,11 +1455,24 @@ export async function didDocumentForRegistration(
   if (c1.did !== identity.did) {
     throw new PassportError(`the passport belongs to ${c1.did}, but the key file is for ${identity.did}`);
   }
+  // The document carries the same home the passport's C1 names: registration refuses the two
+  // disagreeing, and a verifier refuses a document that would resolve the DID somewhere else.
+  const signedHome = (() => {
+    try {
+      const home = (decodeLayerCredential(passport.credentials.C1_core_identity as string).oap as {
+        home_registry?: unknown;
+      }).home_registry;
+      return typeof home === "string" ? home : null;
+    } catch {
+      return null;
+    }
+  })();
   return await didDocumentFromC1({
     c1,
     assertionKey: identity.keys.assertion,
     now,
     passportHash: passport.passport_meta.passport_hash,
+    ...(signedHome ? { homeRegistry: signedHome } : {}),
   });
 }
 
