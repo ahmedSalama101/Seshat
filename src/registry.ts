@@ -85,6 +85,22 @@ import {
   type PassportEnvelope,
 } from "./types.js";
 
+/** Refuse a write whose authorisation was checked against a record that has since changed. */
+export function assertExpectedPrevious(
+  input: { did: string; expectedPrevious?: string | null },
+  existing: { credentials_hash: string } | null,
+): void {
+  if (input.expectedPrevious === undefined) return;
+  const current = existing?.credentials_hash ?? null;
+  if (current !== input.expectedPrevious) {
+    throw new RegistrationConflict(
+      `${input.did} changed while this registration was being checked: it was authorised against a different record than the one now held, so it is refused. Retry against the current record`,
+    );
+  }
+}
+
+export class RegistrationConflict extends PassportError {}
+
 export const REGISTRY_FILE = "registry.json";
 export const REGISTRY_KEYS_FILE = "registry.keys.json";
 export const REGISTRY_ADMIN_FILE = "admin.token";
@@ -172,6 +188,13 @@ export interface RegistryBackend {
     c1Credential: string;
     didDocument: DidDocument;
     now?: Date;
+    /**
+     * The credentials hash of the record this registration was authorised against, or null when
+     * there was none. The write lands only if the record is still that one: a possession check
+     * made against one state must not authorise a write onto another (SECURITY-REVIEW-CRYPTO-STATE 4).
+     * Omitted means unconditional, for trusted in-process callers.
+     */
+    expectedPrevious?: string | null;
   }): RegistryRecord;
   revoke(did: string, reason: string, now?: Date): RegistryRecord;
   /** Take a DID out of circulation for good. Refuses an unknown DID. */
@@ -288,8 +311,16 @@ export class RegistryStore implements RegistryBackend {
     c1Credential: string;
     didDocument: DidDocument;
     now?: Date;
+    /**
+     * The credentials hash of the record this registration was authorised against, or null when
+     * there was none. The write lands only if the record is still that one: a possession check
+     * made against one state must not authorise a write onto another (SECURITY-REVIEW-CRYPTO-STATE 4).
+     * Omitted means unconditional, for trusted in-process callers.
+     */
+    expectedPrevious?: string | null;
   }): RegistryRecord {
     const existing = this.state.records[input.did];
+    assertExpectedPrevious(input, existing ?? null);
     if (existing?.deactivated) {
       throw new PassportError(
         `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
@@ -1447,7 +1478,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             });
           }
 
-          const record = store.register({
+          let record: RegistryRecord;
+          try {
+            record = store.register({
+            expectedPrevious: previous?.credentials_hash ?? null,
             did: subject,
             kind,
             issuerRole: body.issuer_role ?? null,
@@ -1456,7 +1490,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             c1Credential: c1,
             didDocument: body.did_document,
             now: clock(),
-          });
+            });
+          } catch (error) {
+            if (error instanceof RegistrationConflict) {
+              return json(response, { status: 409, body: { error: error.message } });
+            }
+            throw error;
+          }
           return json(response, {
             status: 201,
             body: {
