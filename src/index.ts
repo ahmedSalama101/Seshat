@@ -13,6 +13,15 @@
  */
 
 export * from "./types.js";
+export {
+  backupRegistryDirectory,
+  restoreRegistryBackup,
+  clearRegistryDirectory,
+  BACKUP_FORMAT,
+  type RegistryBackup,
+  type RestoreResult,
+} from "./backup.js";
+
 export { canonicalize, hashOf, sha256Hex, sha3_256Hex } from "./canonical.js";
 export { httpJson, httpRequest, HttpError, type HttpRequestOptions, type HttpResponse, type HttpTransport } from "./http.js";
 export {

@@ -25,7 +25,7 @@
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as net from "node:net";
 import {
   chmodSync,
@@ -627,6 +627,12 @@ export interface RegistryServerOptions {
   host?: string;
   /** Base URL the registry publishes in its identifiers. Derived from the port when omitted. */
   publicBaseUrl?: string;
+  /**
+   * Where a structured record of each request goes. One object per request, with the request id,
+   * the route, the status and how long it took: the shape a log pipeline can index without
+   * parsing prose. Omitted means no request logging, which is what the tests want.
+   */
+  logger?: (record: Record<string, unknown>) => void;
   /**
    * The freshness policy this registry applies to status lists when it verifies a passport
    * online, in seconds. Unset means the registry, like any verifier, accepts a list until the
@@ -1234,7 +1240,65 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     },
   };
 
+  /**
+   * Counters a person can read and a scraper can parse. Deliberately small and monotonic: what
+   * this process has answered since it started, by route and by status class, plus what the store
+   * holds. They are per process, so a restart resets them - a counter that survived a restart
+   * would have to be a record, and a record would be a second source of truth about the store.
+   */
+  const counters = {
+    started_at: new Date().toISOString(),
+    requests: 0,
+    in_flight: 0,
+    by_status: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 } as Record<string, number>,
+    by_route: {} as Record<string, number>,
+    rate_limited: 0,
+  };
+  /** `/register`, not `/registry/<did>`: a counter keyed by an id is a counter nobody can read. */
+  const routeKey = (path: string): string => {
+    if (path.startsWith("/registry/")) return "/registry/<did>";
+    if (path.startsWith("/did/pangea/")) return "/did/pangea/<id>";
+    if (path.startsWith("/log/entry/")) return "/log/entry/<i>";
+    if (path.startsWith("/vouches/")) return "/vouches/<did>";
+    if (path.startsWith("/ui/agent/")) return "/ui/agent/<did>";
+    return path;
+  };
+
   const handler = (request: IncomingMessage, response: ServerResponse): void => {
+    // The request id is taken from the caller when it sent one, so a proxy's id and this
+    // registry's records line up; otherwise it is minted here and returned in the response.
+    const supplied = request.headers["x-request-id"];
+    const requestId = typeof supplied === "string" && supplied.length > 0 && supplied.length <= 200 ? supplied : randomUUID();
+    const startedAt = Date.now();
+    counters.requests += 1;
+    counters.in_flight += 1;
+    let logged = false;
+    const finish = (): void => {
+      if (logged) return;
+      logged = true;
+      counters.in_flight -= 1;
+      const status = response.statusCode;
+      const bucket = `${Math.floor(status / 100)}xx`;
+      counters.by_status[bucket] = (counters.by_status[bucket] ?? 0) + 1;
+      const route = routeKey((request.url ?? "/").split("?")[0] as string);
+      counters.by_route[route] = (counters.by_route[route] ?? 0) + 1;
+      if (status === 429) counters.rate_limited += 1;
+      options.logger?.({
+        ts: new Date().toISOString(),
+        level: status >= 500 ? "error" : status >= 400 ? "warn" : "info",
+        msg: "request",
+        request_id: requestId,
+        method: request.method ?? "GET",
+        route,
+        status,
+        duration_ms: Date.now() - startedAt,
+        registry_did: store.registryDid,
+        ...(typeof request.socket.remoteAddress === "string" ? { remote: request.socket.remoteAddress } : {}),
+      });
+    };
+    response.once("finish", finish);
+    response.once("close", finish);
+    response.setHeader("x-request-id", requestId);
     void (async () => {
       try {
         if (limiter) {
@@ -1290,6 +1354,39 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         if (method === "HEAD" && (path === "/health" || path === "/ready")) {
           response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
           return response.end();
+        }
+
+        // Counters, for a person and for a scraper: JSON, and the same numbers as Prometheus text
+        // when the caller asks for it. Per process, and monotonic until the process restarts.
+        if (method === "GET" && path === "/metrics") {
+          const records = store.all();
+          const body = {
+            ...counters,
+            uptime_seconds: Math.round((Date.now() - new Date(counters.started_at).getTime()) / 1000),
+            registry_did: store.registryDid,
+            store: {
+              records: records.length,
+              agents: records.filter((record) => record.kind === "agent").length,
+              issuers: records.filter((record) => record.kind === "issuer").length,
+              revoked: records.filter((record) => record.revoked).length,
+              deactivated: records.filter((record) => record.deactivated).length,
+              log_entries: store.logEntries().length,
+            },
+          };
+          if (String(request.headers.accept ?? "").includes("text/plain")) {
+            const lines: string[] = [];
+            for (const [key, value] of Object.entries(counters.by_status)) lines.push(`oap_requests_status{status="${key}"} ${value}`);
+            for (const [key, value] of Object.entries(counters.by_route)) lines.push(`oap_requests_route{route="${key}"} ${value}`);
+            lines.push(`oap_requests_total ${counters.requests}`);
+            lines.push(`oap_requests_in_flight ${counters.in_flight}`);
+            lines.push(`oap_rate_limited_total ${counters.rate_limited}`);
+            lines.push(`oap_store_records ${records.length}`);
+            lines.push(`oap_store_revoked ${body.store.revoked}`);
+            lines.push(`oap_log_entries ${body.store.log_entries}`);
+            response.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+            return response.end(`${lines.join("\n")}\n`);
+          }
+          return json(response, { status: 200, body });
         }
 
         if (method === "GET" && path === "/health") {
