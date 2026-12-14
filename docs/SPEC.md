@@ -411,6 +411,17 @@ list its issuer or its home registry publishes; a list the subject signed about 
 because a subject can always clear its own bit. A verifier that is handed a list from somewhere
 else is being told what that somewhere else wants it to believe.
 
+**A subject does not choose who may revoke it.** A subject credential whose status list is signed
+by anyone other than the DID's declared home registry is refused. A passport that declares **no**
+home registry therefore does not verify by default: the list it names is one the presenter chose,
+and a status is checked where the verifier looks, not where the presenter points. Two ways out,
+both of them the verifier's: name the registries it knows (`knownRegistries` in the library,
+`--known-registry <did>` on `oap verify`, its own DID and its trust list inside a registry), or say
+in the open that it will take the presenter's word (`allowPresenterChosenStatusList`), which
+records the check as `skipped` rather than `pass`. The consequence is deliberate: passports that
+used to verify offline because their list came with them now do not, because what they were relying
+on was a claim nobody could check.
+
 **A verifier does not fetch what a passport tells it to.** A status list is read only from an
 origin the trust walk actually reached. Otherwise a submitted credential is a request-forgery
 primitive aimed at whatever the verifier can reach, cloud metadata included. The rule is enforced

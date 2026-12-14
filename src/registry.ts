@@ -1745,7 +1745,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           // The passport must verify, with the registry's own cards filled in and its own
           // list checked: a passport whose bit is already set does not get to register.
           const { enriched } = enrichWithKnownCards(store, body.passport, registryCard);
-          const verdict = await verifyPassport(enriched, { statusLists: fetcher, now: clock() });
+          const verdict = await verifyPassport(enriched, {
+            statusLists: fetcher,
+            now: clock(),
+            // This registry's own list, and the registries on its trust list, are lists a verifier
+            // here can check a home-less passport against (SECURITY-REVIEW-CRYPTO-STATE 8).
+            knownRegistries: [store.registryDid, ...(options.trust ?? []).map((entry) => entry.did)],
+          });
           if (!verdict.valid) {
             return json(response, {
               status: 422,
@@ -2289,6 +2295,8 @@ export async function verifyOnline(
      * root. Empty means nothing is `accepted`, whatever has been vouched for.
      */
     acceptedAttesters?: string[];
+    /** The registries whose status lists this registry will check a home-less passport against. */
+    knownRegistries?: string[];
   } = {},
   federation?: OnlineFederationOptions,
 ): Promise<OnlineVerdict> {
@@ -2301,6 +2309,7 @@ export async function verifyOnline(
       const offline = await verifyPassport(passport, {
         statusLists: fetcher,
         now,
+        knownRegistries: policy.knownRegistries ?? [store.registryDid],
         ...(policy.maxStatusListAgeSeconds !== undefined
           ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
           : {}),
@@ -2469,6 +2478,7 @@ export async function verifyOnline(
     trustedCards,
     statusLists: fetcher,
     now,
+    knownRegistries: policy.knownRegistries ?? [store.registryDid],
     ...(policy.maxStatusListAgeSeconds !== undefined
       ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
       : {}),
