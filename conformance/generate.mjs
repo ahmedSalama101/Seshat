@@ -145,12 +145,40 @@ writeFileSync(
   `${JSON.stringify(
     {
       kind: "tier-commitment",
-      note: "expected is lowercase hex of SHA3-256 over the UTF-8 bytes of `input`, with no JSON canonicalization",
+      note: "DEPRECATED v1, kept so a credential issued under it stays checkable. It binds the client, the worker and the nonce only, so the same triple under two authorities gives the same value. New credentials use tier-commitment-v2. expected is lowercase hex of SHA3-256 over the UTF-8 bytes of `input`, with no JSON canonicalization",
+      deprecated: true,
       client,
       worker,
       nonce,
       input: commitmentInput,
       expected: sha3(commitmentInput),
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+// 4b. The v2 commitment: the authority and the tier are part of the input, so two authorities
+// cannot be joined through one client and worker.
+const authority = "did:pangea:1111111111111111111111111111111111111111111111111111111111111111";
+const tier = "gold";
+// A v2 nonce has to be the shape the scheme requires: 32 random bytes, base64url.
+const nonceV2 = "q3Zk9xPm2Rt7Wv4Yb8Nc1Sd6Fg0Hj5Kl2Mn7Pq4Rs8T";
+const commitmentV2Input = `oap:tier:v2:${authority}:${tier}:${client}:${worker}:${nonceV2}`;
+writeFileSync(
+  join(dir, "tier-commitment-v2.json"),
+  `${JSON.stringify(
+    {
+      kind: "tier-commitment-v2",
+      note: "expected is lowercase hex of SHA3-256 over the UTF-8 bytes of `input`, with no JSON canonicalization",
+      version: "oap-tier-v2",
+      authority,
+      tier,
+      client,
+      worker,
+      nonce: nonceV2,
+      input: commitmentV2Input,
+      expected: sha3(commitmentV2Input),
     },
     null,
     2,
