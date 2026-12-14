@@ -9,12 +9,15 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  assemblePassport,
   decodeLayerCredential,
   emptyRevocationList,
   generateAgentIdentity,
   keyFileFromIdentity,
   SAMPLE_SCRIBE,
+  sampleC1,
   sampleC2,
+  sampleC4,
   type PassportEnvelope,
 } from "../src/index.js";
 
@@ -229,4 +232,113 @@ test("an invalid draft names the field and writes no passport", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the work loop runs through the CLI: agree, attest, attach, verify", async () => {
+  const dir = workspace();
+  const client = generateAgentIdentity();
+  const worker = generateAgentIdentity();
+  const now = new Date("2026-12-14T10:00:00.000Z");
+
+  writeFileSync(join(dir, "client.keys.json"), JSON.stringify(keyFileFromIdentity(client)));
+  writeFileSync(join(dir, "worker.keys.json"), JSON.stringify(keyFileFromIdentity(worker)));
+
+  const passport = async (identity: typeof client): Promise<PassportEnvelope> =>
+    await assemblePassport({
+      subjectDid: identity.did,
+      now,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(identity, SAMPLE_SCRIBE, now),
+          issuerDid: identity.did,
+          issuerRole: "agent",
+          issuerKey: identity.keys.verification,
+        },
+        {
+          layer: "C2_technical_qualifications",
+          payload: sampleC2(SAMPLE_SCRIBE, now),
+          issuerDid: identity.did,
+          issuerRole: "guild",
+          issuerKey: identity.keys.verification,
+        },
+        {
+          layer: "C4_economic_reputation",
+          payload: sampleC4(),
+          issuerDid: identity.did,
+          issuerRole: "registry",
+          issuerKey: identity.keys.verification,
+        },
+      ],
+    });
+
+  writeFileSync(join(dir, "worker.passport.json"), JSON.stringify(await passport(worker), null, 2));
+  writeFileSync(join(dir, "client.passport.json"), JSON.stringify(await passport(client), null, 2));
+  writeFileSync(
+    join(dir, "terms.json"),
+    JSON.stringify({
+      client_did: client.did,
+      worker_did: worker.did,
+      task: { task_id: "task-cli-1", title: "Check a lease", description: "Find the liability clauses." },
+      acceptance_criteria: ["Every clause is quoted"],
+      price: { amount: "900.00", currency: "EUR" },
+      deadline: new Date(now.getTime() + 7 * 86400 * 1000).toISOString(),
+      created_at: now.toISOString(),
+    }),
+  );
+
+  const agreement = join(dir, "agreement.json");
+  const attestation = join(dir, "attestation.jws");
+  const updated = join(dir, "worker.updated.json");
+
+  const workerSigns = oap(["work", "agree", "--terms", join(dir, "terms.json"), "--keys", join(dir, "worker.keys.json"), "--out", agreement], dir);
+  assert.equal(workerSigns.status, 0, workerSigns.stderr);
+  assert.match(workerSigns.stdout, /parties 1\/2 signed/);
+
+  const clientSigns = oap(["work", "agree", "--keys", join(dir, "client.keys.json"), "--out", agreement], dir);
+  assert.equal(clientSigns.status, 0, clientSigns.stderr);
+  assert.match(clientSigns.stdout, /parties 2\/2 signed/);
+
+  const attest = oap(
+    ["work", "attest", "--agreement", agreement, "--keys", join(dir, "client.keys.json"), "--out", attestation],
+    dir,
+  );
+  assert.equal(attest.status, 0, attest.stderr);
+  assert.match(attest.stdout, /task-cli-1/);
+
+  const attach = oap(
+    [
+      "work", "attach",
+      "--passport", join(dir, "worker.passport.json"),
+      "--attestation", attestation,
+      "--client", join(dir, "client.passport.json"),
+      "--out", updated,
+    ],
+    dir,
+  );
+  assert.equal(attach.status, 0, attach.stderr);
+  assert.match(attach.stdout, /1 completion attestation/);
+
+  const verifyWork = oap(
+    ["work", "verify", "--attestation", attestation, "--worker", updated, "--client", join(dir, "client.passport.json")],
+    dir,
+  );
+  assert.equal(verifyWork.status, 0, verifyWork.stderr);
+  assert.match(verifyWork.stdout, /VALID completion attestation/);
+  assert.match(verifyWork.stdout, /peer-attested/);
+
+  const verifyPassport = oap(["verify", updated], dir);
+  assert.equal(verifyPassport.status, 2, verifyPassport.stdout);
+  assert.match(verifyPassport.stdout, /WORK RECORD  1\/1/);
+  assert.match(verifyPassport.stdout, /verified client completion/);
+
+  // The worker's own key cannot produce a valid attestation, and the CLI says so.
+  const selfAttest = oap(
+    ["work", "attest", "--agreement", agreement, "--keys", join(dir, "worker.keys.json"), "--out", join(dir, "bad.jws")],
+    dir,
+  );
+  assert.equal(selfAttest.status, 1);
+  assert.match(selfAttest.stderr, /cannot attest completion/);
+
+  rmSync(dir, { recursive: true, force: true });
 });

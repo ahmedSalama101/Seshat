@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The did:pangea resolver (OAP v0.4).
+ *
+ * A DID document says which keys belong to an identifier right now, and which ones belonged
+ * to it before a rotation. docs/DID-METHOD-PANGEA.md is the normative method specification;
+ * this module implements it.
+ *
+ * The one thing to understand before reading the code: a did:pangea identifier is derived
+ * from entropy, not from a public key, so **the document cannot be recomputed from the
+ * identifier**. Resolution therefore needs a source: a file, an HTTPS well-known endpoint,
+ * or the registry. What the source returns is not trusted on its own: every document must
+ * carry a proof signed by the assertion key it lists, and a document whose proof fails is
+ * rejected rather than used. That proves the document came from the holder of that key; it
+ * does not prove the key belongs to the DID, which is what the registry adds in Phase 5.
+ */
+
+import { CompactSign, compactVerify } from "jose";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { canonicalize } from "./canonical.js";
+import { isDidPangea, keyIdFor, publicJwkFromMultibase } from "./didpangea.js";
+import { signingKey } from "./keys.js";
+import { PassportError } from "./issue.js";
+import type { AgentKeyPair, C1CoreIdentity, IsoDateTime } from "./types.js";
+
+/** JSON-LD contexts a did:pangea document carries. Verifiers MUST NOT dereference them. */
+export const DID_CONTEXTS = [
+  "https://www.w3.org/ns/did/v1",
+  "https://w3id.org/security/suites/ed25519-2020/v1",
+  "https://w3id.org/security/suites/x25519-2020/v1",
+] as const;
+
+/** The DID method name this module resolves. */
+export const DID_METHOD = "pangea";
+
+/** A did:pangea identifier's method-specific part: 64 lowercase hex characters. */
+export const METHOD_SPECIFIC_ID = /^[0-9a-f]{64}$/;
+
+export interface DidVerificationMethod {
+  id: string;
+  type: "Ed25519VerificationKey2020" | "X25519KeyAgreementKey2020";
+  controller: string;
+  publicKeyMultibase: string;
+}
+
+export interface DidService {
+  id: string;
+  type: string;
+  serviceEndpoint: string;
+}
+
+/**
+ * The proof a document carries. `JsonWebSignature2020` over the canonical document with the
+ * `proof` member removed, so the signature covers everything else including the key list.
+ */
+export interface DidDocumentProof {
+  type: "JsonWebSignature2020";
+  created: IsoDateTime;
+  proofPurpose: "assertionMethod";
+  verificationMethod: string;
+  jws: string;
+}
+
+export interface DidDocument {
+  "@context": string[];
+  id: string;
+  controller: string[];
+  alsoKnownAs?: string[];
+  verificationMethod: DidVerificationMethod[];
+  authentication: string[];
+  assertionMethod: string[];
+  keyAgreement: string[];
+  service?: DidService[];
+  /** OAP extension: what the passport says about this agent, for readers that want it. */
+  oap?: {
+    creator_did: string | null;
+    agent_name?: string;
+    agent_version?: string;
+    /** Every key id in the archive, retired ones included. */
+    key_archive: string[];
+    deactivated?: boolean;
+  };
+  proof: DidDocumentProof;
+}
+
+/** The method-specific id of a did:pangea identifier, or a thrown error. */
+export function methodSpecificId(did: string): string {
+  if (typeof did !== "string" || !did.startsWith(`did:${DID_METHOD}:`)) {
+    throw new PassportError(`not a did:${DID_METHOD} identifier: ${JSON.stringify(did)}`);
+  }
+  const id = did.slice(`did:${DID_METHOD}:`.length);
+  if (!METHOD_SPECIFIC_ID.test(id)) {
+    throw new PassportError(
+      `a did:${DID_METHOD} method-specific id is 64 lowercase hex characters, got ${JSON.stringify(id)}`,
+    );
+  }
+  return id;
+}
+
+/** The canonical bytes a document's proof signs: the document without its `proof` member. */
+export function didDocumentSigningInput(document: DidDocument): string {
+  const { proof: _proof, ...rest } = document;
+  return canonicalize(rest);
+}
+
+export interface BuildDidDocumentOptions {
+  c1: C1CoreIdentity;
+  /** The agent's assertion key: the document is a statement about itself. */
+  assertionKey: AgentKeyPair;
+  now?: Date;
+  services?: DidService[];
+  /** Carried into `oap.deactivated` when the agent has been deactivated. */
+  deactivated?: boolean;
+  /** Optional: the passport hash this document was built from. */
+  passportHash?: string;
+}
+
+/**
+ * Build and sign the DID document for a C1 payload.
+ *
+ * Every key in the archive appears as a verification method, retired ones included, because
+ * a signature made by a retired key must still resolve. Only the current key of each role is
+ * referenced from `authentication`, `assertionMethod` and `keyAgreement`: a retired key
+ * verifies what it signed and authorises nothing new.
+ */
+export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promise<DidDocument> {
+  const { c1, assertionKey } = options;
+  methodSpecificId(c1.did);
+  if (assertionKey.role !== "assertion") {
+    throw new PassportError(
+      `a DID document must be signed with an assertion key, got a ${assertionKey.role} key`,
+    );
+  }
+  const now = options.now ?? new Date();
+
+  const verificationMethod: DidVerificationMethod[] = c1.key_archive.map((record) => ({
+    id: `${c1.did}#${record.key_id}`,
+    type: record.type,
+    controller: c1.did,
+    publicKeyMultibase: record.public_key_multibase,
+  }));
+
+  const current = (role: "verification" | "assertion" | "agreement"): string | null => {
+    const record = c1.key_archive.find((entry) => entry.role === role && entry.active_until === null);
+    return record ? `${c1.did}#${record.key_id}` : null;
+  };
+  const authentication = current("verification");
+  const assertionMethod = current("assertion");
+  const keyAgreement = current("agreement");
+  if (!authentication || !assertionMethod) {
+    throw new PassportError("C1 has no current verification or assertion key");
+  }
+
+  const document: DidDocument = {
+    "@context": [...DID_CONTEXTS],
+    id: c1.did,
+    controller: [c1.did],
+    verificationMethod,
+    authentication: [authentication],
+    assertionMethod: [assertionMethod],
+    ...(keyAgreement ? { keyAgreement: [keyAgreement] } : { keyAgreement: [] }),
+    ...(options.services && options.services.length > 0 ? { service: options.services } : {}),
+    oap: {
+      creator_did: c1.creator_did ?? null,
+      ...(c1.agent_name ? { agent_name: c1.agent_name } : {}),
+      ...(c1.agent_version ? { agent_version: c1.agent_version } : {}),
+      key_archive: c1.key_archive.map((record) => record.key_id),
+      ...(options.deactivated ? { deactivated: true } : {}),
+      ...(options.passportHash ? { passport_hash: options.passportHash } : {}),
+    },
+    proof: {
+      type: "JsonWebSignature2020",
+      created: now.toISOString(),
+      proofPurpose: "assertionMethod",
+      verificationMethod: `${c1.did}#${assertionKey.keyId}`,
+      jws: "",
+    },
+  };
+
+  const key = await signingKey(assertionKey);
+  document.proof.jws = await new CompactSign(
+    new TextEncoder().encode(didDocumentSigningInput(document)),
+  )
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "did-document",
+      kid: keyIdFor(c1.did, assertionKey.keyId),
+    })
+    .sign(key);
+
+  return document;
+}
+
+export interface DidDocumentVerdict {
+  valid: boolean;
+  errors: string[];
+}
+
+/**
+ * Check a document on its own terms: the identifier is well formed, the proof verifies
+ * against the key it names, that key is in the document, and it is the current assertion key.
+ */
+export async function verifyDidDocument(value: unknown): Promise<DidDocumentVerdict> {
+  const errors: string[] = [];
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return { valid: false, errors: ["document is not a JSON object"] };
+  }
+  const document = value as DidDocument;
+  if (typeof document.id !== "string" || !isDidPangea(document.id)) {
+    return { valid: false, errors: ["document id is not a did:pangea identifier"] };
+  }
+  if (!Array.isArray(document.verificationMethod) || document.verificationMethod.length === 0) {
+    return { valid: false, errors: ["document has no verificationMethod"] };
+  }
+  if (!document.proof || typeof document.proof.jws !== "string") {
+    return { valid: false, errors: ["document has no proof"] };
+  }
+  if (document.proof.type !== "JsonWebSignature2020") {
+    errors.push(`proof type is ${JSON.stringify(document.proof.type)}, expected JsonWebSignature2020`);
+  }
+
+  const named = document.verificationMethod.find((method) => method.id === document.proof.verificationMethod);
+  if (!named) {
+    errors.push(`proof names ${String(document.proof.verificationMethod)}, which is not in the document`);
+  } else if (named.controller !== document.id) {
+    errors.push(`key ${named.id} is controlled by ${named.controller}, not ${document.id}`);
+  } else if (!(document.assertionMethod ?? []).includes(named.id)) {
+    errors.push(`proof key ${named.id} is not a current assertion key of ${document.id}`);
+  }
+
+  if (errors.length === 0 && named) {
+    // The signature must cover the document in front of us, not merely be a valid JWS: a
+    // compact JWS verifies against its own payload, so compare the payload to the document.
+    const parts = document.proof.jws.split(".");
+    if (parts.length !== 3) {
+      errors.push("the document's proof is not a compact JWS");
+    } else {
+      const signed = Buffer.from(parts[1] as string, "base64url").toString("utf8");
+      if (signed !== didDocumentSigningInput(document)) {
+        errors.push("the document does not match the bytes its proof signed");
+      } else {
+        try {
+          await compactVerify(document.proof.jws, publicJwkFromMultibase(named.publicKeyMultibase));
+        } catch {
+          errors.push("the document's proof does not verify against the key it names");
+        }
+      }
+    }
+  }
+  return { valid: errors.length === 0, errors };
+}
+
+// ---------------------------------------------------------------------------
+// Sources
+// ---------------------------------------------------------------------------
+
+/**
+ * Where a document can come from. A resolver is configured with one or more; the method
+ * specification (§5) describes the three profiles and what each one trusts.
+ */
+export interface DidSource {
+  readonly name: string;
+  /** The raw document, or null when this source does not have it. Throws on transport errors. */
+  get(did: string): Promise<unknown | null>;
+}
+
+/** A source backed by a map, for tests and for an in-process resolver. */
+export class MemoryDidSource implements DidSource {
+  readonly name = "memory";
+  private readonly documents = new Map<string, unknown>();
+
+  constructor(documents: Record<string, unknown> | Map<string, unknown> = {}) {
+    const entries = documents instanceof Map ? documents.entries() : Object.entries(documents);
+    for (const [did, document] of entries) this.documents.set(did, document);
+  }
+
+  set(did: string, document: unknown): void {
+    this.documents.set(did, document);
+  }
+
+  async get(did: string): Promise<unknown | null> {
+    return this.documents.get(did) ?? null;
+  }
+}
+
+/** A source backed by a directory: `<dir>/<method-specific-id>.json`, one document per file. */
+export class FileDidSource implements DidSource {
+  readonly name: string;
+  constructor(private readonly dir: string) {
+    this.name = `file:${dir}`;
+  }
+
+  async get(did: string): Promise<unknown | null> {
+    const id = methodSpecificId(did);
+    try {
+      const text = readFileSync(join(this.dir, `${id}.json`), "utf8");
+      return JSON.parse(text) as unknown;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return null;
+      throw new PassportError(
+        `file source could not read ${did}: ${error instanceof Error ? error.message : "?"}`,
+      );
+    }
+  }
+}
+
+/** The URL a did:pangea document is published at under an HTTPS well-known base. */
+export function didDocumentUrl(baseUrl: string, did: string): string {
+  const id = methodSpecificId(did);
+  return `${baseUrl.replace(/\/+$/, "")}/did/${DID_METHOD}/${id}`;
+}
+
+export interface HttpDidSourceOptions {
+  /** Milliseconds before a fetch is abandoned. Default 5000. */
+  timeoutMs?: number;
+  /** Injected for tests. Defaults to the global fetch. */
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * A source backed by an HTTPS endpoint that serves `{base}/did/pangea/{id}`.
+ *
+ * Transport failures are surfaced, never swallowed: a resolver that treats "the server was
+ * down" as "no such DID" would let an outage turn into a false negative.
+ */
+export class HttpDidSource implements DidSource {
+  readonly name: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    private readonly baseUrl: string,
+    options: HttpDidSourceOptions = {},
+  ) {
+    this.name = `https:${baseUrl}`;
+    this.timeoutMs = options.timeoutMs ?? 5000;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  async get(did: string): Promise<unknown | null> {
+    const url = didDocumentUrl(this.baseUrl, did);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const response = await this.fetchImpl(url, {
+        headers: { accept: "application/did+json, application/json" },
+        signal: controller.signal,
+      });
+      if (response.status === 404) return null;
+      if (!response.ok) {
+        throw new PassportError(`http source returned ${response.status} for ${did}`);
+      }
+      return (await response.json()) as unknown;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Resolution
+// ---------------------------------------------------------------------------
+
+export type DidResolutionError =
+  | "invalidDid"
+  | "methodNotSupported"
+  | "notFound"
+  | "invalidDocument"
+  | "sourceUnavailable";
+
+export interface DidResolutionMetadata {
+  contentType: string;
+  error?: DidResolutionError;
+  errorMessage?: string;
+}
+
+export interface DidDocumentMetadata {
+  created?: string;
+  updated?: string;
+  deactivated?: boolean;
+}
+
+export interface DidResolutionResult {
+  didResolutionMetadata: DidResolutionMetadata;
+  didDocument: DidDocument | null;
+  didDocumentMetadata: DidDocumentMetadata;
+}
+
+const CONTENT_TYPE = "application/did+json";
+
+export interface ResolverOptions {
+  sources: DidSource[];
+}
+
+/**
+ * Resolve did:pangea identifiers against an ordered list of sources.
+ *
+ * Order matters and is the resolver's policy, not the method's: the first source that
+ * answers wins, but an answer that fails verification is an error rather than a miss, so a
+ * tampered document cannot be skipped in favour of a friendlier one further down the list.
+ */
+export class PangeaResolver {
+  private readonly sources: DidSource[];
+
+  constructor(options: ResolverOptions) {
+    if (!options.sources || options.sources.length === 0) {
+      throw new PassportError("a resolver needs at least one document source");
+    }
+    this.sources = [...options.sources];
+  }
+
+  async resolve(did: string): Promise<DidResolutionResult> {
+    if (typeof did !== "string" || !did.startsWith("did:")) {
+      return {
+        didResolutionMetadata: { contentType: CONTENT_TYPE, error: "invalidDid", errorMessage: "not a DID" },
+        didDocument: null,
+        didDocumentMetadata: {},
+      };
+    }
+    if (!did.startsWith(`did:${DID_METHOD}:`)) {
+      return {
+        didResolutionMetadata: {
+          contentType: CONTENT_TYPE,
+          error: "methodNotSupported",
+          errorMessage: `this resolver only resolves did:${DID_METHOD}`,
+        },
+        didDocument: null,
+        didDocumentMetadata: {},
+      };
+    }
+    if (!isDidPangea(did)) {
+      return {
+        didResolutionMetadata: {
+          contentType: CONTENT_TYPE,
+          error: "invalidDid",
+          errorMessage: `a did:${DID_METHOD} identifier is did:${DID_METHOD}: followed by 64 lowercase hex characters`,
+        },
+        didDocument: null,
+        didDocumentMetadata: {},
+      };
+    }
+
+    let lastError: DidResolutionMetadata | null = null;
+    for (const source of this.sources) {
+      let raw: unknown | null;
+      try {
+        raw = await source.get(did);
+      } catch (error) {
+        lastError = {
+          contentType: CONTENT_TYPE,
+          error: "sourceUnavailable",
+          errorMessage: `${source.name}: ${error instanceof Error ? error.message : "?"}`,
+        };
+        continue;
+      }
+      if (raw === null) continue;
+
+      const document = raw as DidDocument;
+      if (document.id !== did) {
+        return {
+          didResolutionMetadata: {
+            contentType: CONTENT_TYPE,
+            error: "invalidDocument",
+            errorMessage: `${source.name} returned a document for ${String(document.id)}`,
+          },
+          didDocument: null,
+          didDocumentMetadata: {},
+        };
+      }
+      const verdict = await verifyDidDocument(document);
+      if (!verdict.valid) {
+        return {
+          didResolutionMetadata: {
+            contentType: CONTENT_TYPE,
+            error: "invalidDocument",
+            errorMessage: `${source.name}: ${verdict.errors.join("; ")}`,
+          },
+          didDocument: null,
+          didDocumentMetadata: {},
+        };
+      }
+      const metadata: DidDocumentMetadata = {};
+      if (document.proof?.created) metadata.created = document.proof.created;
+      if (document.oap?.deactivated) metadata.deactivated = true;
+      return {
+        didResolutionMetadata: { contentType: CONTENT_TYPE },
+        didDocument: document,
+        didDocumentMetadata: metadata,
+      };
+    }
+
+    if (lastError) {
+      return { didResolutionMetadata: lastError, didDocument: null, didDocumentMetadata: {} };
+    }
+    return {
+      didResolutionMetadata: {
+        contentType: CONTENT_TYPE,
+        error: "notFound",
+        errorMessage: `no source holds a document for ${did}`,
+      },
+      didDocument: null,
+      didDocumentMetadata: {},
+    };
+  }
+}
+
+/** The verification method a document publishes for a key id such as `assertion-1`. */
+export function findVerificationMethod(
+  document: DidDocument,
+  keyId: string,
+): DidVerificationMethod | null {
+  const fragment = keyId.includes("#") ? keyId.slice(keyId.indexOf("#") + 1) : keyId;
+  return (
+    document.verificationMethod.find((method) => method.id === `${document.id}#${fragment}`) ?? null
+  );
+}

@@ -3,7 +3,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * oap — command line for Open Agent Passport v0.2.
+ * oap — command line for Open Agent Passport v0.3.
  *
  *   oap keygen  --out <dir>                     create an agent: did:pangea plus three keys
  *   oap issue   --keys <f> --draft <f> --out <f> issue a passport from a draft
@@ -12,6 +12,8 @@
  *   oap inspect <passport>                      print what it claims, unverified
  *   oap revoke  --list <f> --id|--did <v>       add a static revocation entry
  *   oap demo                                    run the two-agent demo
+ *   oap work agree|attest|attach|verify|demo     the two-party work loop
+ *   oap did document|resolve                     did:pangea DID documents
  */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -19,6 +21,15 @@ import { dirname, join, resolve } from "node:path";
 import {
   addRevocation,
   assemblePassport,
+  didDocumentFromC1,
+  FileDidSource,
+  PangeaResolver,
+  attachAttestation,
+  cardsFromPassports,
+  createWorkAgreement,
+  issueCompletionAttestation,
+  signWorkAgreement,
+  verifyCompletionAttestation,
   decodeLayerCredential,
   emptyRevocationList,
   formatIssues,
@@ -44,11 +55,14 @@ import {
   type LayerKey,
   type LayerPayload,
   type PassportEnvelope,
+  type CompletionOutcome,
   type RevocationList,
   type SampleProfile,
+  type WorkAgreement,
+  type WorkTerms,
 } from "./index.js";
 
-const USAGE = `oap — Open Agent Passport v0.2
+const USAGE = `oap — Open Agent Passport v0.3
 
   oap keygen  --out <dir>                          create an agent: did:pangea + three keys
   oap issue   --keys <identity> --draft <draft>    issue a passport
@@ -60,6 +74,19 @@ const USAGE = `oap — Open Agent Passport v0.2
   oap inspect <passport>                           print the claims, unverified
   oap revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
   oap demo                                         run the two-agent demo
+  oap work agree  --terms <f> --keys <id> --out <agreement.json>
+                                                   sign the work agreement as one party
+  oap work attest --agreement <f> --keys <client> [--outcome completed|partial]
+                  [--quality 0.9] --out <attestation.jws>
+                                                   the client attests the work was done
+  oap work attach --passport <p> --attestation <f> [--client <client passport>]
+                  --out <p2>                       put the attestation into the passport
+  oap work verify --attestation <f> [--worker <p>] [--client <p>]
+                                                   verify one attestation, offline
+  oap work demo                                    the whole loop, two identities
+  oap did document --passport <p> --keys <id> --out <doc.json>
+                                                   build and sign the DID document
+  oap did resolve <did> [--source <dir>] [--json]  resolve a DID to its document
 
 Draft format:
   { "agent_name": "Scribe", "agent_version": "1.2.0", "creator_did": "did:pangea:...",
@@ -375,6 +402,209 @@ function loadRevocationList(path: string): RevocationList {
   }
 }
 
+function readText(path: string): string {
+  return readFileSync(path, "utf8").trim();
+}
+
+function readAgreement(path: string): WorkAgreement {
+  const value = readJson(path);
+  if (value === null || typeof value !== "object") throw new Error(`${path} is not a work agreement`);
+  return value as WorkAgreement;
+}
+
+async function cmdWorkAgree(args: Args): Promise<number> {
+  const keysPath = requireFlag(args, "keys");
+  const outPath = requireFlag(args, "out");
+  const termsPath = flagString(args, "terms");
+  const identity = loadIdentity(keysPath);
+
+  // An existing agreement is signed as it stands: both parties must sign the same bytes.
+  const agreement = existsSync(outPath)
+    ? readAgreement(outPath)
+    : createWorkAgreement(readJson(termsPath ?? "") as WorkTerms);
+
+  const signed = await signWorkAgreement({
+    agreement,
+    did: identity.did,
+    key: identity.keys.assertion,
+  });
+  writeOut(outPath, JSON.stringify(signed, null, 2));
+  process.stdout.write(`signed ${signed.agreement_id}\n`);
+  process.stdout.write(`by      ${identity.did} (assertion key)\n`);
+  process.stdout.write(`parties ${signed.signatures.length}/2 signed: ${signed.signatures.map((s) => s.did).join(", ")}\n`);
+  return 0;
+}
+
+async function cmdWorkAttest(args: Args): Promise<number> {
+  const agreementPath = requireFlag(args, "agreement");
+  const keysPath = requireFlag(args, "keys");
+  const outPath = requireFlag(args, "out");
+  const identity = loadIdentity(keysPath);
+  const agreement = readAgreement(agreementPath);
+  const outcome = (flagString(args, "outcome") ?? "completed") as CompletionOutcome;
+  const quality = flagString(args, "quality");
+
+  const attestation = await issueCompletionAttestation({
+    agreement,
+    clientDid: identity.did,
+    clientKey: identity.keys.verification,
+    ...(flagString(args, "worker") ? { workerDid: flagString(args, "worker") as string } : {}),
+    outcome,
+    ...(quality !== null ? { qualityScore: Number(quality) } : {}),
+  });
+  writeOut(outPath, attestation);
+  process.stdout.write(`issued a completion attestation for ${agreement.terms.task.task_id}\n`);
+  process.stdout.write(`issuer  ${agreement.terms.client_did} (the client)\n`);
+  process.stdout.write(`subject ${agreement.terms.worker_did} (the worker)\n`);
+  process.stdout.write(`wrote   ${outPath}\n`);
+  return 0;
+}
+
+async function cmdWorkAttach(args: Args): Promise<number> {
+  const passportPath = requireFlag(args, "passport");
+  const attestationPath = requireFlag(args, "attestation");
+  const outPath = requireFlag(args, "out");
+  const clientPath = flagString(args, "client");
+  const cards = clientPath ? cardsFromPassports(readPassport(clientPath)) : {};
+  const next = attachAttestation(readPassport(passportPath), readText(attestationPath), { cards });
+  writeOut(outPath, JSON.stringify(next, null, 2));
+  process.stdout.write(`passport now carries ${next.attestations?.length ?? 0} completion attestation(s)\n`);
+  if (!clientPath) {
+    process.stderr.write(
+      "warning: no --client passport supplied, so the client's key is not carried and the attestation cannot be checked offline\n",
+    );
+  }
+  return 0;
+}
+
+async function cmdWorkVerify(args: Args): Promise<number> {
+  const attestationPath = requireFlag(args, "attestation");
+  const workerPath = flagString(args, "worker");
+  const clientPath = flagString(args, "client");
+  const passports = [workerPath, clientPath]
+    .filter((path): path is string => typeof path === "string")
+    .map((path) => readPassport(path));
+  const verdict = await verifyCompletionAttestation({
+    attestation: readText(attestationPath),
+    ctx: { cards: cardsFromPassports(...passports) },
+  });
+
+  process.stdout.write(`VERDICT   ${verdict.valid ? "VALID completion attestation" : "INVALID"}\n`);
+  process.stdout.write(`issuer    ${verdict.issuer ?? "?"}\n`);
+  process.stdout.write(`subject   ${verdict.subject ?? "?"}\n`);
+  process.stdout.write(`task      ${verdict.taskId ?? "?"} (${verdict.outcome ?? "?"})\n`);
+  process.stdout.write(`agreement ${verdict.agreementId ?? "?"}\n`);
+  process.stdout.write(`trust     ${verdict.trust ?? "?"} — ${verdict.valid ? "a client vouches for the work, not the registry" : "nothing"}\n`);
+  process.stdout.write("\n");
+  for (const check of verdict.checks) {
+    const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";
+    process.stdout.write(`${mark}  ${check.id.padEnd(28)}${check.detail.split("\n")[0] ?? ""}\n`);
+  }
+  return verdict.valid ? 0 : 1;
+}
+
+function c1FromPassport(passport: PassportEnvelope): C1CoreIdentity {
+  const credential = passport.credentials.C1_core_identity;
+  if (typeof credential !== "string") throw new Error("passport has no C1_core_identity credential");
+  return decodeLayerCredential(credential).layer as C1CoreIdentity;
+}
+
+async function cmdDidDocument(args: Args): Promise<number> {
+  const passportPath = requireFlag(args, "passport");
+  const keysPath = requireFlag(args, "keys");
+  const outPath = requireFlag(args, "out");
+  const identity = loadIdentity(keysPath);
+  const passport = readPassport(passportPath);
+  const c1 = c1FromPassport(passport);
+  if (c1.did !== identity.did) {
+    throw new Error(`the passport belongs to ${c1.did}, but the key file is for ${identity.did}`);
+  }
+  const document = await didDocumentFromC1({
+    c1,
+    assertionKey: identity.keys.assertion,
+    passportHash: passport.passport_meta.passport_hash,
+  });
+  writeOut(outPath, JSON.stringify(document, null, 2));
+  process.stdout.write(`wrote ${outPath}\n`);
+  process.stdout.write(`did            ${document.id}\n`);
+  process.stdout.write(`keys           ${document.verificationMethod.length} published (retired ones included)\n`);
+  process.stdout.write(`authentication ${document.authentication.join(", ")}\n`);
+  process.stdout.write(`assertion      ${document.assertionMethod.join(", ")}\n`);
+  return 0;
+}
+
+async function cmdDidResolve(args: Args): Promise<number> {
+  const did = args.positional[0];
+  if (!did) throw new Error("did resolve needs a did:pangea identifier");
+  const dir = flagString(args, "source") ?? "did-documents";
+  const resolver = new PangeaResolver({ sources: [new FileDidSource(dir)] });
+  const result = await resolver.resolve(did);
+  if (flagBool(args, "json")) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else if (result.didDocument) {
+    const document = result.didDocument;
+    process.stdout.write(`RESOLVED  ${document.id}\n`);
+    process.stdout.write(`created   ${result.didDocumentMetadata.created ?? "?"}\n`);
+    if (result.didDocumentMetadata.deactivated) process.stdout.write("state     DEACTIVATED\n");
+    process.stdout.write("\n");
+    for (const method of document.verificationMethod) {
+      const current = document.authentication.includes(method.id) || document.assertionMethod.includes(method.id) || document.keyAgreement.includes(method.id);
+      process.stdout.write(`${current ? "current  " : "retired  "} ${method.id}\n`);
+      process.stdout.write(`           ${method.type} ${method.publicKeyMultibase.slice(0, 24)}…\n`);
+    }
+  } else {
+    process.stderr.write(`could not resolve ${did}: ${result.didResolutionMetadata.error ?? "?"} — ${result.didResolutionMetadata.errorMessage ?? ""}\n`);
+  }
+  return result.didDocument ? 0 : 1;
+}
+
+async function cmdDid(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  switch (sub) {
+    case "document":
+      return await cmdDidDocument(rest);
+    case "resolve":
+      return await cmdDidResolve(rest);
+    default:
+      process.stderr.write(`unknown did command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
+      return 1;
+  }
+}
+
+async function cmdWorkDemo(): Promise<number> {
+  try {
+    const demo = (await import("../demo/work.js")) as { runWorkDemo: () => Promise<number> };
+    return await demo.runWorkDemo();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("Cannot find module")) {
+      process.stderr.write("the demo is not built; run `npm run build` first\n");
+      return 1;
+    }
+    throw error;
+  }
+}
+
+async function cmdWork(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  switch (sub) {
+    case "agree":
+      return await cmdWorkAgree(rest);
+    case "attest":
+      return await cmdWorkAttest(rest);
+    case "attach":
+      return await cmdWorkAttach(rest);
+    case "verify":
+      return await cmdWorkVerify(rest);
+    case "demo":
+      return await cmdWorkDemo();
+    default:
+      process.stderr.write(`unknown work command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
+      return 1;
+  }
+}
+
 async function cmdDemo(): Promise<number> {
   try {
     const demo = (await import("../demo/agents.js")) as { runDemo: () => Promise<number> };
@@ -406,6 +636,10 @@ async function main(argv: string[]): Promise<number> {
       return await cmdRevoke(args);
     case "demo":
       return await cmdDemo();
+    case "work":
+      return await cmdWork(args);
+    case "did":
+      return await cmdDid(args);
     case "help":
     case "--help":
     case "-h":

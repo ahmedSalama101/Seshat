@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Open Agent Passport — reference implementation (v0.2).
+ * Open Agent Passport — reference implementation (v0.3).
  *
  * A passport is a set of layer credentials: each of the seven identity layers is signed
  * by the party KRS-006 assigns to it, so a verifier can tell a claim the agent makes about
@@ -37,6 +37,34 @@ export {
   newKeyPair,
   type AgentKeyFile,
 } from "./keys.js";
+export {
+  DID_CONTEXTS,
+  DID_METHOD,
+  didDocumentFromC1,
+  didDocumentSigningInput,
+  didDocumentUrl,
+  FileDidSource,
+  findVerificationMethod,
+  HttpDidSource,
+  MemoryDidSource,
+  methodSpecificId,
+  METHOD_SPECIFIC_ID,
+  PangeaResolver,
+  verifyDidDocument,
+  type BuildDidDocumentOptions,
+  type DidDocument,
+  type DidDocumentMetadata,
+  type DidDocumentProof,
+  type DidDocumentVerdict,
+  type DidResolutionError,
+  type DidResolutionMetadata,
+  type DidResolutionResult,
+  type DidService,
+  type DidSource,
+  type DidVerificationMethod,
+  type HttpDidSourceOptions,
+  type ResolverOptions,
+} from "./didresolver.js";
 export {
   describeTrust,
   MANDATED_ROLES,
@@ -93,6 +121,40 @@ export {
   type VerifyResult,
   type VerifyStatus,
 } from "./verify.js";
+export {
+  agreementIdFor,
+  AGREEMENT_ID_PREFIX,
+  attachAttestation,
+  attestationTrust,
+  cardsFromPassports,
+  COMPLETION_ATTESTATION_TYPE,
+  createWorkAgreement,
+  decodeCompletionAttestation,
+  DEFAULT_ATTESTATION_VALIDITY_SECONDS,
+  describeAttestationTrust,
+  issueCompletionAttestation,
+  signWorkAgreement,
+  summarizeWorkRecord,
+  validateWorkTerms,
+  verifyCompletionAttestation,
+  verifyWorkAgreement,
+  WORK_AGREEMENT_TYPE,
+  WORK_VERSION,
+  type AgreementSignature,
+  type AttachAttestationOptions,
+  type AgreementVerdict,
+  type AttestationVerdict,
+  type CompletionAttestationPayload,
+  type CompletionOutcome,
+  type IssueCompletionOptions,
+  type SignAgreementOptions,
+  type VerifyAttestationOptions,
+  type WorkAgreement,
+  type WorkKeyContext,
+  type WorkPrice,
+  type WorkRecordVerdict,
+  type WorkTerms,
+} from "./work.js";
 export { formatVerifyReport, summarize, trustTable } from "./report.js";
 export {
   SAMPLE_CARTOGRAPHER,

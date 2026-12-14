@@ -2,10 +2,10 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Open Agent Passport — data model (OAP v0.2).
+ * Open Agent Passport — data model (OAP v0.3).
  *
  * Field names for the layer payloads follow KRS-006 §4.1 verbatim (snake_case). The
- * credential envelope is new in v0.2: each layer is its own credential, issued by the
+ * credential envelope is new in v0.2 and unchanged in v0.3: each layer is its own credential, issued by the
  * party the paper assigns to that layer, so a verifier can tell a claim the agent makes
  * about itself from a claim someone else attested.
  *
@@ -20,16 +20,16 @@
  */
 
 /** Version of the passport envelope and layer credential shapes. */
-export const OAP_VERSION = "0.2";
+export const OAP_VERSION = "0.3";
 
 /** Opaque schema label. Verifiers MUST NOT dereference it. */
-export const OAP_SCHEMA_ID = "urn:oap:schema:passport:v0.2";
+export const OAP_SCHEMA_ID = "urn:oap:schema:passport:v0.3";
 
 export const VC_CONTEXT = "https://www.w3.org/2018/credentials/v1";
 export const CREDENTIAL_TYPE = "OpenAgentPassportLayerCredential";
 
 /** Version of the on-disk passport file. */
-export const PASSPORT_FILE_VERSION = "0.2";
+export const PASSPORT_FILE_VERSION = "0.3";
 
 export const LAYER_KEYS = [
   "C1_core_identity",
@@ -193,7 +193,7 @@ export interface TechnicalCredential {
   assessment_date: IsoDateTime;
   expiry: IsoDateTime | null;
   /**
-   * Nested issuer signature over this entry. v0.2 carries it and never verifies it: the
+   * Nested issuer signature over this entry. v0.3 carries it and never verifies it: the
    * credential that carries the layer is the signature that counts.
    */
   vc_signature?: string;
@@ -246,7 +246,7 @@ export interface C3SecurityRecord {
     rollback_rate_lifetime: number;
     rollback_rate_90d: number;
   };
-  /** Reserved for ZK proofs. v0.2 neither produces nor verifies this. */
+  /** Reserved for ZK proofs. v0.3 neither produces nor verifies this. */
   zk_security_proof?: string;
 }
 
@@ -277,7 +277,7 @@ export interface C4EconomicReputation {
     porting_date: IsoDateTime;
     porting_vc: string | null;
   }[];
-  /** Reserved for ZK proofs. v0.2 neither produces nor verifies this. */
+  /** Reserved for ZK proofs. v0.3 neither produces nor verifies this. */
   zk_economic_proof?: string;
 }
 
@@ -429,6 +429,12 @@ export interface PassportEnvelope {
   credentials: Partial<Record<LayerKey, string>>;
   /** Issuer DID -> that issuer's own C1 credential, so its keys can be resolved offline. */
   issuers: Record<string, string>;
+  /**
+   * Completion attestations, each exactly as its issuer signed it (compact JWS). They are
+   * carried, never re-signed, and they are deliberately not part of `passport_hash`: a
+   * verifier checks each one against the client's own key instead of trusting the worker.
+   */
+  attestations?: string[];
   /** Required when passport_meta.previous_version_hash is set (R-033). */
   update_proof: string | null;
   /** Optional attestation from the creator that this agent is theirs (R-006). */

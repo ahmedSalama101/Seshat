@@ -127,6 +127,8 @@ export interface AssembleOptions {
   /** The subject's assertion key. Required when `previous` is set (R-033). */
   assertionKey?: AgentKeyPair;
   creatorAttestation?: string | null;
+  /** Completion attestations to carry, each exactly as its issuer signed it. */
+  attestations?: string[];
   revocationRegistry?: string | null;
 }
 
@@ -231,6 +233,7 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
     passport_meta: meta,
     credentials,
     issuers: options.issuerCards ?? {},
+    attestations: options.attestations ?? [],
     update_proof: updateProof,
     creator_attestation: options.creatorAttestation ?? null,
   };
@@ -430,6 +433,7 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     },
     credentials,
     issuers: options.previous.issuers ?? {},
+    attestations: options.previous.attestations ?? [],
     update_proof: updateProof,
     creator_attestation: options.previous.creator_attestation ?? null,
   };

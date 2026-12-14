@@ -53,6 +53,22 @@ export function formatVerifyReport(result: VerifyResult, options: { verbose?: bo
     if (absent.length > 0) lines.push(`ABSENT   ${absent.join(", ")}`);
   }
 
+  if (result.work && result.work.present > 0) {
+    lines.push("");
+    lines.push(`WORK RECORD  ${result.work.valid}/${result.work.present} completion attestation(s) verified`);
+    for (const attestation of result.work.attestations) {
+      const mark = attestation.valid ? "PASS" : "FAIL";
+      const agreement = attestation.agreementId ? attestation.agreementId.replace("urn:oap:agreement:", "").slice(0, 16) : "?";
+      lines.push(
+        `  ${mark}  client ${shortDid(attestation.issuer)}  task ${attestation.taskId ?? "?"}  agreement ${agreement}…  ${attestation.trust ?? "unknown"}`,
+      );
+      if (!attestation.valid) {
+        for (const error of attestation.errors) lines.push(`        ${error}`);
+      }
+    }
+    for (const line of result.work.explanation) lines.push(`  · ${line}`);
+  }
+
   lines.push("");
   lines.push(result.strength === "strong" ? "WHY STRONG" : "WHY WEAK");
   for (const reason of result.strengthReasons) lines.push(`  · ${reason}`);

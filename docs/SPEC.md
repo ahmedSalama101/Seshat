@@ -1,4 +1,4 @@
-# Open Agent Passport — Specification v0.2
+# Open Agent Passport — Specification v0.3
 
 Status: implementation specification for the reference code in this repository.
 Derived from KRS-006 (Kemet Research Series, March 2026), §3 (identity model), §4.1
@@ -18,7 +18,7 @@ Conformance words "MUST", "MUST NOT", "SHOULD" are used in their RFC 2119 sense.
 
 ## 1. Scope
 
-OAP v0.2 defines a portable identity credential for an autonomous agent, usable on its own
+OAP v0.3 defines a portable identity credential for an autonomous agent, usable on its own
 without any other Kemet protocol:
 
 * an **identifier** — `did:pangea`, derived from agent entropy, fixed for the agent's life,
@@ -28,11 +28,13 @@ without any other Kemet protocol:
 * a **trust level** per layer, derived by the verifier from who signed, so a self-asserted
   claim can never be read as an attested one;
 * a **verification procedure** that needs only the passport file and, optionally, a static
-  revocation list. No network access is required or performed.
+  revocation list. No network access is required or performed;
+* a **work loop** (§12): a two-party work agreement, a completion attestation issued by the
+  client, and the effect that attestation has on the worker's passport.
 
-Out of scope for v0.2: the on-chain registry, zero-knowledge proofs, BBS+, field-level
-selective disclosure, reputation calibration, live monitoring feeds, and the other Kemet
-protocols.
+Out of scope for v0.3: the on-chain registry, zero-knowledge proofs, BBS+, field-level
+selective disclosure, reputation calibration, live monitoring feeds, payment or escrow, and
+the other Kemet protocols.
 
 ## 2. Terminology
 
@@ -51,13 +53,18 @@ protocols.
 32 bytes generated at creation. The DID MUST NOT change for the life of the agent. It is
 not derived from a key, so replacing every key leaves the identity intact.
 
-**Open item — the method itself.** `did:pangea` is a new DID method, and a method needs a
-DID document and a resolution path. Neither is specified here yet. Whether `did:pangea`
-becomes a method of its own or layers over one that already implements pre-rotation and a
-self-certifying identifier (did:webvh is the obvious candidate) is undecided, and it is a
-decision, not an implementation detail: it fixes who owns the resolution rules. Until it
-is settled this specification defines identifier *syntax and derivation* only, and claims
-no DID Core conformance.
+**The method.** `did:pangea` is specified as its own DID method in
+[`DID-METHOD-PANGEA.md`](DID-METHOD-PANGEA.md): identifier syntax, the DID document, the
+document proof, resolution sources and the four operations. This specification owns the
+passport; that document owns resolution, and it is normative for it.
+
+The method is honest about its one structural weakness, and so is this specification: a
+`did:pangea` identifier commits to entropy and to nothing else, so it is **not
+self-certifying**. Nothing can be recomputed from the identifier, which means resolution
+needs a source — a file, an HTTPS endpoint, or the registry — and a document proves only
+that its signer holds the key it lists, not that the key belongs to the identifier. That
+binding is what the registry adds. No DID Core conformance is claimed until a resolution
+path exists that an outside implementation can reach.
 
 **Keys.** C1 MUST carry three keys with distinct roles:
 
@@ -65,7 +72,7 @@ no DID Core conformance.
 | --- | --- | --- |
 | `verification` | Ed25519 | signs layer credentials the agent issues |
 | `assertion` | Ed25519 | signs passport updates and rotations |
-| `agreement` | X25519 | key agreement; carried, not used by v0.2 |
+| `agreement` | X25519 | key agreement; carried, not used by v0.3 |
 
 Keys are addressed as `did:pangea:<hash>#<role>-<n>`, for example `#verification-1`.
 
@@ -92,10 +99,11 @@ MUST NOT re-sign any other layer.
 
 ```json
 {
-  "oap_passport_version": "0.2",
+  "oap_passport_version": "0.3",
   "passport_meta": { "...": "derived, see §4.1" },
   "credentials": { "C1_core_identity": "<jws>", "C2_technical_qualifications": "<jws>" },
   "issuers": { "did:pangea:<issuer>": "<that issuer's C1 credential>" },
+  "attestations": ["<completion attestation, exactly as its client signed it>"],
   "update_proof": null,
   "creator_attestation": null
 }
@@ -104,6 +112,12 @@ MUST NOT re-sign any other layer.
 `credentials` MUST contain `C1_core_identity`. Other layers are optional: a passport with
 three layers is a disclosure passport, valid on its own terms. Absence is visible to a
 verifier; whether the agent holds the missing layers is not, and cannot be inferred.
+
+`attestations` is optional and may be absent or empty. Each entry is a completion
+attestation (§12.2) carried byte for byte as its client signed it: it is never re-signed by
+the subject, and it is deliberately not part of `passport_hash`. A verifier checks each one
+against the client's own key, so a worker gains nothing by copying one in, and loses by
+carrying a bad one (§12.3).
 
 ### 4.1 `passport_meta` is derived, not signed
 
@@ -116,8 +130,8 @@ Every field is recomputed by the verifier from the layer credentials and compare
 | `valid_until` | earliest `exp` among the layer credentials |
 | `passport_hash` | SHA3-256 over the canonical map of `layer -> layer_hash` |
 | `previous_version_hash` | hash of the passport this one replaces, or null |
-| `oap_version`, `schema_did` | `"0.2"` and `urn:oap:schema:passport:v0.2` |
-| `issuing_registry` | always null in v0.2: there is no registry |
+| `oap_version`, `schema_did` | `"0.3"` and `urn:oap:schema:passport:v0.3` |
+| `issuing_registry` | always null in v0.3: there is no registry |
 | `revocation_status` | the issuer's own claim; never a revocation check |
 
 A mismatch in any derived field is a failure. The metadata is a summary a reader skims;
@@ -194,7 +208,7 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 
 | # | Check | Rule |
 | --- | --- | --- |
-| 1 | `envelope-format` | file parses; version is `0.2`; `credentials.C1_core_identity` present; C1 names a `did:pangea` |
+| 1 | `envelope-format` | file parses; version is `0.3`; `credentials.C1_core_identity` present; C1 names a `did:pangea` |
 | 2 | `passport-meta` | metadata is structurally valid (§4.1) |
 | 3 | `layer-credentials` | every present layer passes the per-layer checks below |
 | 4 | `passport-hash` | recomputed hash over layer hashes matches `passport_hash` |
@@ -204,6 +218,7 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 | 8 | `update-proof` | if `previous_version_hash` is set, the proof MUST verify under an assertion key in the archive |
 | 9 | `revocation` | no layer `jti` and not the subject DID appear in the supplied list; `skipped` when no list is given |
 | 10 | `live-freshness` | only when requested: C7 timestamp at most 300 s old |
+| 11 | `work-record` | every carried completion attestation passes the checks in §12.2; `skipped` when none are carried |
 
 Per-layer checks: `format`, `layer-match`, `issuer`, `issuer-role`, `issuer-key`,
 `signature`, `subject-binding`, `layer-hash`, `derived-from`, `schema`, `validity-window`,
@@ -228,16 +243,16 @@ A static JSON list the verifier chooses to trust:
 
 An entry revokes a layer credential when its `id` matches that credential's `jti`, and a
 subject when its `did` matches. An entry MUST name at least one. The list is unsigned in
-v0.2 and its authority is entirely the verifier's decision to load it.
+v0.3 and its authority is entirely the verifier's decision to load it.
 `passport_meta.revocation_status` MUST NOT be treated as a revocation check.
 
 ## 10. Departures from KRS-006
 
-| KRS-006 | v0.2 | Why |
+| KRS-006 | v0.3 | Why |
 | --- | --- | --- |
 | `passport_signature` as a 3-of-5 threshold signature | one Ed25519 signature per layer credential | No threshold signer implemented; per-layer signatures replace a single envelope signature. |
 | The identifier is written `did:kemet:{sha3-256(agent_entropy)}` | `did:pangea:{sha3-256(agent_entropy)}` | Same derivation, different namespace: Pangea is the project name that stays. Nothing else about the identifier changes. |
-| A published DID method with a DID document and a resolution path | identifiers are formed, parsed and used; the method is not specified or published | Open item for S5: own method, or layered over did:webvh. No DID Core conformance is claimed until it is settled. |
+| A published DID method with a DID document and a resolution path | method specified in `DID-METHOD-PANGEA.md`, documents built and signed, resolver implemented for file and HTTPS sources | The method is written and runs, but it is not registered with the W3C DID Extensions registry, is not self-certifying, and has no registry-backed source yet (Phase 5). No DID Core conformance is claimed. |
 | `did_document_url` published to IPFS (R-005) | field carried, always null | No IPFS publishing yet. |
 | `issuing_registry`, on-chain revocation | null and an informational URL | No registry (S4/S5). |
 | ZK proofs (`zk_security_proof`, `zk_economic_proof`) | fields accepted, never produced or verified | Out of scope. |
@@ -249,6 +264,7 @@ v0.2 and its authority is entirely the verifier's decision to load it.
 | Reputation calibration and transfer | `ported_reputation` carried as data | Out of scope. |
 | Cross-layer consistency (R-023) | not implemented | S3. |
 | Merkle version chain (R-035) | `previous_version_hash` chains passports, no Merkle root | S5. |
+| Completed work recorded by the registry in C4 | a two-party work agreement and a client-issued completion attestation (§12) | The paper puts completed work in C4 and names the registry as its issuer; no registry exists. Rather than leave the layer empty or let the agent fill it about itself, v0.3 records work as what it actually is: a claim by the client. |
 
 ## 11. Security considerations
 
@@ -257,7 +273,7 @@ subject signed a layer in the mandated role. It does not prove that DID is a gui
 guard or a registry: the issuer card is self-signed, and there is no registry to check it
 against. Until S5, treat `role-attested` as "someone else signed this", not as "an
 authority confirmed it". A verifier that needs more must keep its own list of trusted
-issuer DIDs — which is exactly the policy layer v0.2 does not have.
+issuer DIDs — which is exactly the policy layer v0.3 does not have.
 
 **Self-assertion is not truth.** No check in §8 is about accuracy. A verifier that accepts
 a weak passport learns "this key asserts these claims about itself, unchanged since
@@ -281,3 +297,89 @@ in the sense that any implementation can re-derive it from the same entropy.
 **Layer omission is silent.** A disclosure passport is indistinguishable from one whose
 other layers were never issued. Verifiers that require a layer MUST check that it is
 present, not merely that what is present is valid.
+
+**Work attestations are one party's word.** A completion attestation proves that the DID
+named as client signed a statement that the work was done, about the DID named as worker.
+It does not prove the client is a company, that the work happened, or that anyone paid.
+A client that never attests leaves the worker's record empty, and nothing in the protocol
+can force an attestation out of it. Equally, nothing stops two colluding DIDs from
+attesting each other's work in a circle: the evidence is real, its value is not.
+
+## 12. The work loop (v0.3)
+
+KRS-006 describes the passport, not the transaction around it. The paper records completed
+work in C4, whose mandated issuer is the MIZAN registry, and there is no registry. v0.3 adds
+the smallest object that makes a passport useful before the registry exists: a two-party
+agreement both sides sign, and a completion attestation one of them issues about the other.
+
+It is a new OAP credential type rather than a protocol pulled forward from elsewhere, and it
+is deliberately two-party: no consensus, no escrow, no settlement, no money.
+
+### 12.1 `OAPWorkAgreement`
+
+| Field | Meaning |
+| --- | --- |
+| `oap_work_version` | `"0.1"` — the work objects version separately from the passport |
+| `type` | `"OAPWorkAgreement"` |
+| `agreement_id` | `urn:oap:agreement:` + SHA3-256 of the canonical terms, derived, never assigned |
+| `terms_hash` | SHA3-256 of the canonical `terms` |
+| `terms` | `client_did`, `worker_did`, `task {task_id, title, description}`, `acceptance_criteria[]`, `price {amount, currency}`, `deadline`, `created_at` |
+| `signatures` | one entry per party: `{did, kid, jws}`, where the JWS payload is the canonical terms |
+
+Rules:
+
+* `client_did` and `worker_did` MUST be different DIDs. One party cannot be both sides.
+* `price.amount` is a decimal string, never a float. `price.currency` is a three-letter
+  uppercase code.
+* Each party signs with its **assertion** key: an agreement is a commitment, and R-033
+  already reserves the assertion key for commitments. The verification key signs claims
+  about oneself, which is a different act.
+* An agreement is valid only when both signatures verify. One signature is not a half-signed
+  agreement; it is not an agreement.
+* Each signature verifies against the key its `kid` names in the signer's own C1 archive, so
+  a party that rotated keys after signing still verifies.
+* `agreement_id` MUST equal the id derived from the terms. An id that does not derive from
+  the terms it travels with is a failure, not a warning.
+
+### 12.2 `OAPCompletionAttestation`
+
+A VC-shaped compact JWS: `iss` is the client, `sub` the worker, and `oap` carries
+`agreement_id`, `agreement_hash`, `task_id`, `outcome`, `quality_score`, `attested_at`, and
+the signed agreement itself. Because the agreement travels inside the attestation, one file
+plus the two parties' C1 credentials is enough to verify the whole chain offline.
+
+Rules:
+
+* `iss` MUST be the DID the terms name as client, and MUST NOT equal `sub`. A worker cannot
+  attest its own completion: issuance refuses, and a forged one fails `not-self-issued`.
+* `sub` MUST be the DID the terms name as worker.
+* The embedded agreement MUST verify, both signatures included. An attestation citing an
+  agreement only one side signed is a failure.
+* `agreement_hash` and `agreement_id` MUST match the embedded terms.
+* The attestation is signed with the client's **verification** key: it is a claim, not a
+  commitment.
+
+### 12.3 What a verifier derives
+
+A verified attestation from a party other than the subject is `peer-attested`. It is never
+`role-attested`: C4 economic reputation is mandated to the registry, and a client is not the
+registry. That is the same rule as §7, applied to work.
+
+For the passport, C4's effective trust is the higher of its own credential's trust and the
+best verified attestation. Nothing else moves:
+
+* a self-issued attestation changes nothing and makes the passport invalid, because carrying
+  evidence that fails is worse than carrying none;
+* C2 and C3 are still judged on their own issuers, so a work record can never turn a
+  self-signed identity into a strong one;
+* the passport's `strength` verdict stays a statement about identity layers, and the work
+  record is reported next to it, in its own words.
+
+### 12.4 What this does not do
+
+* It does not prove the client is a real organisation: its DID is self-signed until S5.
+* It does not prove the work was done, or done well. The client's word is the evidence.
+* It does not move money, hold funds or settle anything. There is no payment rail here.
+* It does not prevent two DIDs from attesting each other's work in a circle.
+* It does not make an unattested worker look worse: an empty work record is reported as
+  "no completion attestations on record", not as a failure.

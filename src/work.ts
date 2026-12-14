@@ -1,0 +1,869 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The work loop (OAP v0.3): two parties sign a work agreement, one of them attests that
+ * the work was done, and that attestation lands in the other party's passport as evidence
+ * a verifier can check offline.
+ *
+ * Why this is a new OAP object rather than something lifted from the papers: KRS-006
+ * describes the passport, not the transaction around it. The registry (C4) is meant to be
+ * the party that records completed work, and it does not exist yet. So the smallest honest
+ * object that makes the passport useful today is a two-party agreement plus a two-party
+ * completion attestation, both signed by the parties themselves. It is deliberately not a
+ * consensus protocol, not an escrow, and not a settlement mechanism: nobody but the two
+ * parties is involved, and no money moves in this implementation.
+ *
+ * What the signatures prove, and what they do not:
+ *   - the client's key and the worker's key both signed the same canonical terms, so
+ *     neither can change the price, the deadline or the criteria afterwards;
+ *   - the completion attestation was issued by the DID that was the client on that
+ *     agreement, about the DID that was the worker;
+ *   - the attestation cannot be issued by the worker about itself: the issuer must be the
+ *     agreement's client, and an agreement whose two parties are the same DID is rejected.
+ *
+ * What they do not prove: that the client is a real organisation, that the work was
+ * actually done, or that anyone paid. Those need a registry and a payment rail, and this
+ * module does not pretend to have them (docs/SPEC.md §10, §12).
+ */
+
+import { CompactSign, compactVerify } from "jose";
+import { canonicalize, hashOf } from "./canonical.js";
+import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { signingKey } from "./keys.js";
+import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
+import { findKey } from "./identity.js";
+import { TRUST_RANK } from "./layers.js";
+import {
+  VC_CONTEXT,
+  type AgentKeyPair,
+  type C1CoreIdentity,
+  type IsoDateTime,
+  type PassportEnvelope,
+  type Sha3Hash,
+  type TrustLevel,
+} from "./types.js";
+import type { CheckResult } from "./verify.js";
+
+/** Version of the work objects. Separate from the passport version: they evolve apart. */
+export const WORK_VERSION = "0.1";
+
+export const WORK_AGREEMENT_TYPE = "OAPWorkAgreement";
+export const COMPLETION_ATTESTATION_TYPE = "OAPCompletionAttestation";
+
+/** Agreement ids are derived from the terms, so an id can never point at other terms. */
+export const AGREEMENT_ID_PREFIX = "urn:oap:agreement:";
+
+export type CompletionOutcome = "completed" | "completed-late" | "partial";
+
+/** A price is a decimal string, not a float: money has no business in binary fractions. */
+export interface WorkPrice {
+  amount: string;
+  currency: string;
+}
+
+/** The terms both parties sign. Everything a dispute could turn on lives here. */
+export interface WorkTerms {
+  client_did: string;
+  worker_did: string;
+  task: {
+    task_id: string;
+    title: string;
+    description: string;
+  };
+  acceptance_criteria: string[];
+  price: WorkPrice;
+  deadline: IsoDateTime;
+  created_at: IsoDateTime;
+}
+
+/** One party's signature over the canonical terms. */
+export interface AgreementSignature {
+  did: string;
+  /** `<did>#assertion-1`: the key that signed. */
+  kid: string;
+  /** Compact JWS whose payload is the canonical terms. */
+  jws: string;
+}
+
+/** The signed agreement itself. This is what both parties keep and what the attestation cites. */
+export interface WorkAgreement {
+  oap_work_version: string;
+  type: typeof WORK_AGREEMENT_TYPE;
+  agreement_id: string;
+  terms_hash: Sha3Hash;
+  terms: WorkTerms;
+  signatures: AgreementSignature[];
+}
+
+/** The agreement id for a set of terms: derived, never assigned. */
+export function agreementIdFor(termsHash: Sha3Hash): string {
+  return `${AGREEMENT_ID_PREFIX}${termsHash}`;
+}
+
+const DECIMAL = /^\d+(?:\.\d{1,6})?$/;
+const CURRENCY = /^[A-Z]{3}$/;
+const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function nonEmpty(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/** Structural problems with a set of terms. Empty array means the terms are well formed. */
+export function validateWorkTerms(terms: unknown): string[] {
+  const issues: string[] = [];
+  if (terms === null || typeof terms !== "object" || Array.isArray(terms)) {
+    return ["terms must be an object"];
+  }
+  const t = terms as Record<string, unknown>;
+  if (!isDidPangea(t.client_did)) issues.push("client_did must be a did:pangea identifier");
+  if (!isDidPangea(t.worker_did)) issues.push("worker_did must be a did:pangea identifier");
+  if (isDidPangea(t.client_did) && isDidPangea(t.worker_did) && t.client_did === t.worker_did) {
+    issues.push("client_did and worker_did must be different DIDs: one party cannot be both sides");
+  }
+  const task = t.task as Record<string, unknown> | undefined;
+  if (!task || typeof task !== "object") {
+    issues.push("task must be an object");
+  } else {
+    if (!nonEmpty(task.task_id)) issues.push("task.task_id must be a non-empty string");
+    if (!nonEmpty(task.title)) issues.push("task.title must be a non-empty string");
+    if (typeof task.description !== "string") issues.push("task.description must be a string");
+  }
+  if (!Array.isArray(t.acceptance_criteria) || t.acceptance_criteria.length === 0) {
+    issues.push("acceptance_criteria must be a non-empty array");
+  } else if (!t.acceptance_criteria.every(nonEmpty)) {
+    issues.push("every acceptance criterion must be a non-empty string");
+  }
+  const price = t.price as Record<string, unknown> | undefined;
+  if (!price || typeof price !== "object") {
+    issues.push("price must be an object");
+  } else {
+    if (typeof price.amount !== "string" || !DECIMAL.test(price.amount)) {
+      issues.push("price.amount must be a decimal string such as \"1200.00\"");
+    }
+    if (typeof price.currency !== "string" || !CURRENCY.test(price.currency)) {
+      issues.push("price.currency must be a three-letter uppercase code such as \"EUR\"");
+    }
+  }
+  if (typeof t.deadline !== "string" || !ISO_DATETIME.test(t.deadline)) {
+    issues.push("deadline must be an RFC 3339 timestamp with an offset");
+  }
+  if (typeof t.created_at !== "string" || !ISO_DATETIME.test(t.created_at)) {
+    issues.push("created_at must be an RFC 3339 timestamp with an offset");
+  }
+  if (
+    typeof t.deadline === "string" &&
+    typeof t.created_at === "string" &&
+    ISO_DATETIME.test(t.deadline) &&
+    ISO_DATETIME.test(t.created_at) &&
+    Date.parse(t.deadline) <= Date.parse(t.created_at)
+  ) {
+    issues.push("deadline must be after created_at");
+  }
+  return issues;
+}
+
+/**
+ * Start an agreement: hash the terms, derive the id, no signatures yet. Signing is a
+ * separate step for each party, and each party signs the same bytes.
+ */
+export function createWorkAgreement(terms: WorkTerms): WorkAgreement {
+  const issues = validateWorkTerms(terms);
+  if (issues.length > 0) {
+    throw new PassportError("the work agreement is malformed", issues);
+  }
+  const termsHash = hashOf(terms);
+  return {
+    oap_work_version: WORK_VERSION,
+    type: WORK_AGREEMENT_TYPE,
+    agreement_id: agreementIdFor(termsHash),
+    terms_hash: termsHash,
+    terms,
+    signatures: [],
+  };
+}
+
+export interface SignAgreementOptions {
+  agreement: WorkAgreement;
+  /** The signing party. Must be the client or the worker named in the terms. */
+  did: string;
+  /** The party's assertion key: an agreement is a commitment, not a credential claim. */
+  key: AgentKeyPair;
+}
+
+/**
+ * Sign the agreement as one of its two parties.
+ *
+ * The assertion key signs here, not the verification key: the verification key signs
+ * claims the agent makes about itself, the assertion key authorises commitments. Keeping
+ * the two apart is the same rule R-033 applies to passport updates.
+ */
+export async function signWorkAgreement(options: SignAgreementOptions): Promise<WorkAgreement> {
+  const { agreement } = options;
+  if (options.key.role !== "assertion") {
+    throw new PassportError(
+      `a work agreement must be signed with an assertion key, got a ${options.key.role} key`,
+    );
+  }
+  if (options.did !== agreement.terms.client_did && options.did !== agreement.terms.worker_did) {
+    throw new PassportError(
+      `${options.did} is not a party to this agreement; only its client and worker may sign it`,
+    );
+  }
+  const recomputed = hashOf(agreement.terms);
+  if (recomputed !== agreement.terms_hash || agreement.agreement_id !== agreementIdFor(recomputed)) {
+    throw new PassportError(
+      "the agreement's terms do not match its terms_hash: they were modified after it was drafted",
+    );
+  }
+
+  const key = await signingKey(options.key);
+  const jws = await new CompactSign(new TextEncoder().encode(canonicalize(agreement.terms)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "oap-work-agreement",
+      kid: keyIdFor(options.did, options.key.keyId),
+    })
+    .sign(key);
+
+  const signature: AgreementSignature = {
+    did: options.did,
+    kid: keyIdFor(options.did, options.key.keyId),
+    jws,
+  };
+  // Signing twice replaces the earlier signature rather than stacking two of them.
+  const others = agreement.signatures.filter((entry) => entry.did !== options.did);
+  const signatures = [signature, ...others].sort((a, b) => {
+    if (a.did === agreement.terms.client_did) return -1;
+    if (b.did === agreement.terms.client_did) return 1;
+    return 0;
+  });
+  return { ...agreement, signatures };
+}
+
+/** DID -> that party's own C1 credential, so a key can be resolved with no network call. */
+export interface WorkKeyContext {
+  cards: Record<string, string>;
+}
+
+/** Collect the C1 credential of each passport into a card map for offline key resolution. */
+export function cardsFromPassports(...passports: PassportEnvelope[]): Record<string, string> {
+  const cards: Record<string, string> = {};
+  for (const passport of passports) {
+    for (const [did, credential] of Object.entries(passport.issuers ?? {})) {
+      if (typeof credential === "string") cards[did] = credential;
+    }
+    const c1 = passport.credentials.C1_core_identity;
+    if (typeof c1 === "string") {
+      try {
+        const payload = decodeLayerCredential(c1);
+        const subject = (payload.layer as C1CoreIdentity).did;
+        if (typeof subject === "string") cards[subject] = c1;
+      } catch {
+        // An unreadable C1 is reported by the passport verifier, not here.
+      }
+    }
+  }
+  return cards;
+}
+
+function c1For(ctx: WorkKeyContext, did: string): C1CoreIdentity | null {
+  const card = ctx.cards[did];
+  if (!card) return null;
+  try {
+    const payload = decodeLayerCredential(card);
+    if (payload.oap.layer !== "C1_core_identity" || payload.iss !== did || payload.sub !== did) return null;
+    return payload.layer as C1CoreIdentity;
+  } catch {
+    return null;
+  }
+}
+
+export interface AgreementVerdict {
+  agreementId: string | null;
+  termsHash: string | null;
+  client: string | null;
+  worker: string | null;
+  /** Which parties signed, regardless of whether the signature verified. */
+  signedBy: string[];
+  valid: boolean;
+  checks: CheckResult[];
+  errors: string[];
+}
+
+/**
+ * Verify both signatures over the canonical terms, offline.
+ *
+ * A signature is checked against the key its kid names in the signer's own C1 archive, so
+ * a party that rotated keys after signing still verifies.
+ */
+export async function verifyWorkAgreement(
+  agreement: WorkAgreement,
+  ctx: WorkKeyContext,
+): Promise<AgreementVerdict> {
+  const verdict: AgreementVerdict = {
+    agreementId: null,
+    termsHash: null,
+    client: null,
+    worker: null,
+    signedBy: [],
+    valid: false,
+    checks: [],
+    errors: [],
+  };
+  const pass = (id: string, detail: string) => verdict.checks.push({ id, status: "pass", detail });
+  const fail = (id: string, detail: string) => {
+    verdict.checks.push({ id, status: "fail", detail });
+    verdict.errors.push(`${id}: ${detail}`);
+  };
+
+  if (agreement === null || typeof agreement !== "object" || agreement.type !== WORK_AGREEMENT_TYPE) {
+    fail("format", `agreement must be an object of type ${WORK_AGREEMENT_TYPE}`);
+    return verdict;
+  }
+  const termIssues = validateWorkTerms(agreement.terms);
+  if (termIssues.length > 0) {
+    fail("terms", `terms are malformed:\n${termIssues.join("\n")}`);
+    return verdict;
+  }
+  verdict.client = agreement.terms.client_did;
+  verdict.worker = agreement.terms.worker_did;
+  pass("terms", `task ${agreement.terms.task.task_id}, ${agreement.terms.price.amount} ${agreement.terms.price.currency}, due ${agreement.terms.deadline}`);
+
+  const recomputed = hashOf(agreement.terms);
+  verdict.termsHash = recomputed;
+  if (recomputed !== agreement.terms_hash) {
+    fail("terms-hash", `terms_hash ${String(agreement.terms_hash)} does not match the terms (${recomputed})`);
+  } else {
+    pass("terms-hash", `terms_hash ${recomputed.slice(0, 16)}… matches the terms`);
+  }
+
+  const expectedId = agreementIdFor(recomputed);
+  verdict.agreementId = expectedId;
+  if (agreement.agreement_id !== expectedId) {
+    fail("agreement-id", `agreement_id ${String(agreement.agreement_id)} is not derived from the terms (${expectedId})`);
+  } else {
+    pass("agreement-id", expectedId);
+  }
+
+  if (!Array.isArray(agreement.signatures)) {
+    fail("signatures", "signatures must be an array");
+    return verdict;
+  }
+  verdict.signedBy = agreement.signatures
+    .map((entry) => (entry && typeof entry.did === "string" ? entry.did : ""))
+    .filter((did) => did.length > 0);
+
+  const canonicalTerms = canonicalize(agreement.terms);
+  for (const role of ["client", "worker"] as const) {
+    const did = role === "client" ? verdict.client : verdict.worker;
+    const signature = agreement.signatures.find((entry) => entry?.did === did);
+    if (!signature) {
+      fail(`signature:${role}`, `the ${role} ${did} never signed this agreement`);
+      continue;
+    }
+    if (typeof signature.jws !== "string" || signature.jws.split(".").length !== 3) {
+      fail(`signature:${role}`, `the ${role}'s signature is not a compact JWS`);
+      continue;
+    }
+    const card = c1For(ctx, did);
+    if (!card) {
+      fail(`signature:${role}`, `no C1 credential for ${did}, so its signing key cannot be resolved offline`);
+      continue;
+    }
+    let fragment: string;
+    try {
+      const header = decodeCredentialHeader(signature.jws);
+      if (header.alg !== "EdDSA") {
+        fail(`signature:${role}`, `the ${role}'s signature uses ${JSON.stringify(header.alg)}, not EdDSA`);
+        continue;
+      }
+      const kid = typeof header.kid === "string" ? header.kid : "";
+      const parsed = parseKeyId(kid);
+      if (parsed.did !== did) {
+        fail(`signature:${role}`, `the ${role}'s signature names key ${kid}, which belongs to another DID`);
+        continue;
+      }
+      fragment = parsed.fragment;
+    } catch (error) {
+      fail(`signature:${role}`, `the ${role}'s signature header is unreadable: ${error instanceof Error ? error.message : "?"}`);
+      continue;
+    }
+    const record = findKey(card, fragment);
+    if (!record || record.role !== "assertion") {
+      fail(`signature:${role}`, `${fragment} is not an assertion key of ${did}`);
+      continue;
+    }
+    const signedPayload = signature.jws.split(".")[1] as string;
+    const signedTerms = Buffer.from(signedPayload, "base64url").toString("utf8");
+    if (signedTerms !== canonicalTerms) {
+      fail(`signature:${role}`, `the ${role} signed different terms than the ones in the agreement`);
+      continue;
+    }
+    try {
+      await compactVerify(signature.jws, publicJwkFromMultibase(record.public_key_multibase));
+      pass(`signature:${role}`, `${role} ${did} signed with assertion key ${fragment}`);
+    } catch {
+      fail(`signature:${role}`, `the ${role}'s signature does not verify against ${fragment}`);
+    }
+  }
+
+  verdict.valid = verdict.checks.every((check) => check.status !== "fail");
+  return verdict;
+}
+
+// ---------------------------------------------------------------------------
+// Completion attestations
+// ---------------------------------------------------------------------------
+
+/**
+ * The attestation's payload. It embeds the agreement it refers to, so a verifier holding
+ * only the attestation and the two parties' C1 credentials can check the whole chain with
+ * no network call and no extra file.
+ */
+export interface CompletionAttestationPayload {
+  iss: string;
+  sub: string;
+  jti: string;
+  nbf: number;
+  iat: number;
+  exp: number;
+  oap: {
+    type: string[];
+    context: string[];
+    agreement_id: string;
+    agreement_hash: Sha3Hash;
+    task_id: string;
+    outcome: CompletionOutcome;
+    quality_score: number | null;
+    attested_at: IsoDateTime;
+    /** The signed agreement itself: the evidence the attestation rests on. */
+    agreement: WorkAgreement;
+  };
+}
+
+export interface IssueCompletionOptions {
+  agreement: WorkAgreement;
+  /** The client named in the terms. Anyone else is refused. */
+  clientDid: string;
+  /** The client's verification key: a credential claim is signed with the verification key. */
+  clientKey: AgentKeyPair;
+  /** The worker the attestation is about. Must be the worker in the terms. */
+  workerDid?: string;
+  outcome?: CompletionOutcome;
+  qualityScore?: number | null;
+  now?: Date;
+  validForSeconds?: number;
+  credentialId?: string;
+}
+
+/** How long a completion attestation stays valid. Long: a finished task does not expire. */
+export const DEFAULT_ATTESTATION_VALIDITY_SECONDS = 10 * 365 * 24 * 60 * 60;
+
+/**
+ * Issue a completion attestation. This is the only place a worker could try to vouch for
+ * itself, and it is refused three times over: the issuer must be the DID the terms name as
+ * client, the subject must be the DID the terms name as worker, and the terms themselves
+ * reject an agreement whose two parties are the same DID.
+ */
+export async function issueCompletionAttestation(
+  options: IssueCompletionOptions,
+): Promise<string> {
+  const { agreement } = options;
+  if (options.clientKey.role !== "verification") {
+    throw new PassportError(
+      `a completion attestation must be signed with a verification key, got a ${options.clientKey.role} key`,
+    );
+  }
+  const termIssues = validateWorkTerms(agreement?.terms);
+  if (termIssues.length > 0) {
+    throw new PassportError("the agreement is malformed", termIssues);
+  }
+  const client = agreement.terms.client_did;
+  const worker = agreement.terms.worker_did;
+
+  if (options.clientDid !== client) {
+    throw new PassportError(
+      `${options.clientDid} cannot attest completion of this agreement: the client named in it is ${client}`,
+    );
+  }
+  if (options.workerDid !== undefined && options.workerDid !== worker) {
+    throw new PassportError(
+      `the agreement's worker is ${worker}, not ${options.workerDid}`,
+    );
+  }
+  if (client === worker) {
+    throw new PassportError("a party cannot attest its own work: the client and worker are the same DID");
+  }
+  if (options.clientDid === options.workerDid) {
+    throw new PassportError("a worker cannot issue a completion attestation about itself");
+  }
+  if (!agreement.signatures.some((entry) => entry?.did === client)) {
+    throw new PassportError("the client has not signed this agreement, so it cannot attest its completion");
+  }
+  if (!agreement.signatures.some((entry) => entry?.did === worker)) {
+    throw new PassportError("the worker has not signed this agreement, so there is no work to attest");
+  }
+  const recomputed = hashOf(agreement.terms);
+  if (recomputed !== agreement.terms_hash || agreement.agreement_id !== agreementIdFor(recomputed)) {
+    throw new PassportError("the agreement's terms do not match its hash: they were modified after signing");
+  }
+
+  const now = options.now ?? new Date();
+  const iatMs = Math.floor(now.getTime() / 1000) * 1000;
+  const validity = options.validForSeconds ?? DEFAULT_ATTESTATION_VALIDITY_SECONDS;
+  const payload: CompletionAttestationPayload = {
+    iss: client,
+    sub: worker,
+    jti: options.credentialId ?? `urn:uuid:${crypto.randomUUID()}`,
+    nbf: Math.floor(iatMs / 1000),
+    iat: Math.floor(iatMs / 1000),
+    exp: Math.floor(iatMs / 1000) + validity,
+    oap: {
+      type: ["VerifiableCredential", COMPLETION_ATTESTATION_TYPE],
+      context: [VC_CONTEXT],
+      agreement_id: agreement.agreement_id,
+      agreement_hash: agreement.terms_hash,
+      task_id: agreement.terms.task.task_id,
+      outcome: options.outcome ?? "completed",
+      quality_score: options.qualityScore ?? null,
+      attested_at: new Date(iatMs).toISOString(),
+      agreement,
+    },
+  };
+
+  const key = await signingKey(options.clientKey);
+  return await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(client, options.clientKey.keyId),
+    })
+    .sign(key);
+}
+
+/** Read an attestation without verifying it. Nothing here is trustworthy until verified. */
+export function decodeCompletionAttestation(attestation: string): CompletionAttestationPayload {
+  const parts = attestation.split(".");
+  if (parts.length !== 3) {
+    throw new PassportError("attestation is not a compact JWS (expected three dot-separated parts)");
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8"));
+  } catch {
+    throw new PassportError("attestation payload is not valid base64url JSON");
+  }
+  if (payload === null || typeof payload !== "object") {
+    throw new PassportError("attestation payload is not a JSON object");
+  }
+  return payload as CompletionAttestationPayload;
+}
+
+export interface AttestationVerdict {
+  credentialId: string | null;
+  issuer: string | null;
+  subject: string | null;
+  agreementId: string | null;
+  taskId: string | null;
+  outcome: string | null;
+  attestedAt: string | null;
+  valid: boolean;
+  /** Derived from who signed, and from whether the agreement's parties signed. */
+  trust: TrustLevel | null;
+  checks: CheckResult[];
+  errors: string[];
+}
+
+/**
+ * A completion attestation from a party other than the subject is `peer-attested`. It is
+ * not `role-attested`: C4 economic reputation is mandated to the registry, and a client is
+ * not the registry. That distinction is the whole point of the trust levels, so it is
+ * stated in the type rather than left to a caller.
+ */
+export function attestationTrust(issuerDid: string | null, subjectDid: string | null): TrustLevel {
+  if (!issuerDid || !subjectDid) return "self-asserted";
+  return issuerDid === subjectDid ? "self-asserted" : "peer-attested";
+}
+
+export function describeAttestationTrust(level: TrustLevel): string {
+  switch (level) {
+    case "self-asserted":
+      return "the agent vouched for itself; this raises nothing";
+    case "peer-attested":
+      return "a client who was party to the work vouches for it (not the registry the paper mandates)";
+    case "role-attested":
+      return "attested by a party in the role this layer requires";
+  }
+}
+
+export interface VerifyAttestationOptions {
+  attestation: string;
+  ctx: WorkKeyContext;
+  now?: Date;
+  clockSkewSeconds?: number;
+}
+
+/**
+ * Verify one completion attestation end to end, offline:
+ * signature, issuer identity, the agreement behind it, and that the issuer was the client.
+ */
+export async function verifyCompletionAttestation(
+  options: VerifyAttestationOptions,
+): Promise<AttestationVerdict> {
+  const now = options.now ?? new Date();
+  const skew = options.clockSkewSeconds ?? 60;
+  const verdict: AttestationVerdict = {
+    credentialId: null,
+    issuer: null,
+    subject: null,
+    agreementId: null,
+    taskId: null,
+    outcome: null,
+    attestedAt: null,
+    valid: false,
+    trust: null,
+    checks: [],
+    errors: [],
+  };
+  const pass = (id: string, detail: string) => verdict.checks.push({ id, status: "pass", detail });
+  const fail = (id: string, detail: string) => {
+    verdict.checks.push({ id, status: "fail", detail });
+    verdict.errors.push(`${id}: ${detail}`);
+  };
+
+  let header: Record<string, unknown>;
+  let payload: CompletionAttestationPayload;
+  try {
+    header = decodeCredentialHeader(options.attestation);
+    payload = decodeCompletionAttestation(options.attestation);
+  } catch (error) {
+    fail("format", error instanceof PassportError ? error.message : "unreadable attestation");
+    return verdict;
+  }
+
+  verdict.credentialId = typeof payload.jti === "string" ? payload.jti : null;
+  verdict.issuer = typeof payload.iss === "string" ? payload.iss : null;
+  verdict.subject = typeof payload.sub === "string" ? payload.sub : null;
+  verdict.agreementId = typeof payload.oap?.agreement_id === "string" ? payload.oap.agreement_id : null;
+  verdict.taskId = typeof payload.oap?.task_id === "string" ? payload.oap.task_id : null;
+  verdict.outcome = typeof payload.oap?.outcome === "string" ? payload.oap.outcome : null;
+  verdict.attestedAt = typeof payload.oap?.attested_at === "string" ? payload.oap.attested_at : null;
+
+  if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
+    fail("format", "attestation must be a compact JWS with alg=EdDSA and a kid");
+    return verdict;
+  }
+  const types = Array.isArray(payload.oap?.type) ? payload.oap.type : [];
+  const context = Array.isArray(payload.oap?.context) ? payload.oap.context : [];
+  if (!types.includes("VerifiableCredential") || !types.includes(COMPLETION_ATTESTATION_TYPE) || !context.includes(VC_CONTEXT)) {
+    fail("credential-type", `oap.type must include VerifiableCredential and ${COMPLETION_ATTESTATION_TYPE}`);
+  } else {
+    pass("credential-type", types.join(", "));
+  }
+  if (!isDidPangea(payload.iss) || !isDidPangea(payload.sub)) {
+    fail("identities", "iss and sub must both be did:pangea identifiers");
+    return verdict;
+  }
+  pass("identities", `issuer ${payload.iss}, subject ${payload.sub}`);
+
+  // The one rule that makes self-attestation impossible at the protocol level.
+  if (payload.iss === payload.sub) {
+    fail(
+      "not-self-issued",
+      `issuer and subject are the same DID (${payload.iss}): a worker cannot attest its own completion`,
+    );
+  } else {
+    pass("not-self-issued", "issued by a party other than the worker");
+  }
+
+  const resolved = resolveAttestationKey(options.ctx, header.kid, payload.iss);
+  if ("error" in resolved) {
+    fail("issuer-key", resolved.error);
+    return verdict;
+  }
+  try {
+    await compactVerify(options.attestation, publicJwkFromMultibase(resolved.publicKeyMultibase));
+    pass("signature", `signed by ${payload.iss}#${resolved.keyId}`);
+  } catch {
+    fail("signature", "the attestation's signature does not verify against the key named by kid");
+    return verdict;
+  }
+
+  const agreement = payload.oap?.agreement;
+  if (!agreement || typeof agreement !== "object") {
+    fail("agreement", "the attestation does not carry the agreement it refers to");
+    verdict.trust = attestationTrust(verdict.issuer, verdict.subject);
+    return verdict;
+  }
+  const agreementVerdict = await verifyWorkAgreement(agreement, options.ctx);
+  for (const check of agreementVerdict.checks) {
+    verdict.checks.push({ id: `agreement/${check.id}`, status: check.status, detail: check.detail });
+  }
+  if (!agreementVerdict.valid) {
+    verdict.errors.push(...agreementVerdict.errors.map((error) => `agreement: ${error}`));
+  }
+
+  const termsHash = hashOf(agreement.terms);
+  if (payload.oap.agreement_hash !== termsHash || agreement.terms_hash !== termsHash) {
+    fail(
+      "agreement-hash",
+      `agreement_hash ${String(payload.oap.agreement_hash)} does not match the terms in the agreement (${termsHash})`,
+    );
+  } else if (payload.oap.agreement_id !== agreementIdFor(termsHash)) {
+    fail("agreement-id", `agreement_id ${String(payload.oap.agreement_id)} is not derived from those terms`);
+  } else {
+    pass("agreement-hash", `agreement ${agreementIdFor(termsHash)}`);
+  }
+
+  if (payload.oap.task_id !== agreement.terms.task?.task_id) {
+    fail("task-id", `task_id ${String(payload.oap.task_id)} does not match the agreement's task`);
+  }
+
+  // The issuer must be the client on that agreement, and the subject its worker.
+  if (payload.iss !== agreement.terms.client_did) {
+    fail(
+      "issuer-is-client",
+      `attestation was issued by ${payload.iss}, who was not the client on this agreement (${agreement.terms.client_did})`,
+    );
+  } else {
+    pass("issuer-is-client", "issued by the client named in the agreement");
+  }
+  if (payload.sub !== agreement.terms.worker_did) {
+    fail(
+      "subject-is-worker",
+      `attestation is about ${payload.sub}, who was not the worker on this agreement (${agreement.terms.worker_did})`,
+    );
+  } else {
+    pass("subject-is-worker", "about the worker named in the agreement");
+  }
+
+  const nowSeconds = Math.floor(now.getTime() / 1000);
+  if (typeof payload.exp !== "number" || typeof payload.nbf !== "number") {
+    fail("validity-window", "attestation has no exp/nbf claims");
+  } else if (nowSeconds > payload.exp + skew) {
+    fail("validity-window", `attestation expired at ${new Date(payload.exp * 1000).toISOString()}`);
+  } else if (payload.nbf > nowSeconds + skew) {
+    fail("validity-window", `attestation is not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+  } else {
+    pass("validity-window", `valid until ${new Date(payload.exp * 1000).toISOString()}`);
+  }
+
+  if (payload.oap.quality_score !== null && payload.oap.quality_score !== undefined) {
+    const score = payload.oap.quality_score;
+    if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 1) {
+      fail("quality-score", "quality_score must be a number in [0,1] or null");
+    }
+  }
+
+  verdict.trust = attestationTrust(verdict.issuer, verdict.subject);
+  verdict.valid = verdict.checks.every((check) => check.status !== "fail");
+  return verdict;
+}
+
+function resolveAttestationKey(
+  ctx: WorkKeyContext,
+  kid: string,
+  issuerDid: string,
+): { publicKeyMultibase: string; keyId: string } | { error: string } {
+  let did: string;
+  let fragment: string;
+  try {
+    ({ did, fragment } = parseKeyId(kid));
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "kid is malformed" };
+  }
+  if (did !== issuerDid) return { error: `kid names ${did} but iss is ${issuerDid}` };
+  const card = c1For(ctx, did);
+  if (!card) return { error: `no C1 credential for ${did}, so its key cannot be resolved offline` };
+  const record = findKey(card, fragment);
+  if (!record) return { error: `key ${fragment} is not in ${did}'s key archive` };
+  return { publicKeyMultibase: record.public_key_multibase, keyId: record.key_id };
+}
+
+// ---------------------------------------------------------------------------
+// Passport integration
+// ---------------------------------------------------------------------------
+
+/**
+ * Put a completion attestation into the worker's passport.
+ *
+ * The attestation is not re-signed and not folded into the passport hash: it is carried
+ * exactly as its issuer signed it, so anyone can check it against the client's key without
+ * trusting the worker. `passport_hash` stays a hash of the layers.
+ */
+export interface AttachAttestationOptions {
+  /**
+   * Cards to add to the passport's `issuers` so the client's signing key resolves offline.
+   * Pass the client's own passport here (see `cardsFromPassports`): without its C1, the
+   * attestation cannot be checked by anyone the worker hands the passport to.
+   */
+  cards?: Record<string, string>;
+}
+
+export function attachAttestation(
+  passport: PassportEnvelope,
+  attestation: string,
+  options: AttachAttestationOptions = {},
+): PassportEnvelope {
+  const payload = decodeCompletionAttestation(attestation);
+  if (!isDidPangea(payload.sub)) {
+    throw new PassportError("attestation has no did:pangea subject");
+  }
+  const c1 = passport.credentials.C1_core_identity;
+  if (typeof c1 !== "string") {
+    throw new PassportError("passport has no C1 credential to compare the attestation against");
+  }
+  const subject = (decodeLayerCredential(c1).layer as C1CoreIdentity).did;
+  if (payload.sub !== subject) {
+    throw new PassportError(
+      `attestation is about ${payload.sub}, but this passport belongs to ${subject}`,
+    );
+  }
+  const existing = passport.attestations ?? [];
+  const others = existing.filter((entry) => {
+    try {
+      return decodeCompletionAttestation(entry).jti !== payload.jti;
+    } catch {
+      return true;
+    }
+  });
+  const issuers = { ...(passport.issuers ?? {}) };
+  for (const [did, card] of Object.entries(options.cards ?? {})) {
+    if (typeof card === "string" && issuers[did] === undefined) issuers[did] = card;
+  }
+  return { ...passport, issuers, attestations: [attestation, ...others] };
+}
+
+/** The derived summary of a passport's work record. Nothing here is signed; it is a reading. */
+export interface WorkRecordVerdict {
+  /** Every attestation carried, with its own verdict. */
+  attestations: AttestationVerdict[];
+  present: number;
+  valid: number;
+  bestTrust: TrustLevel | null;
+  explanation: string[];
+}
+
+export function summarizeWorkRecord(verdicts: AttestationVerdict[]): WorkRecordVerdict {
+  const valid = verdicts.filter((verdict) => verdict.valid);
+  let bestTrust: TrustLevel | null = null;
+  for (const verdict of valid) {
+    if (verdict.trust === null) continue;
+    if (bestTrust === null || TRUST_RANK[verdict.trust] > TRUST_RANK[bestTrust]) bestTrust = verdict.trust;
+  }
+  const explanation: string[] = [];
+  if (verdicts.length === 0) {
+    explanation.push("no completion attestations on record");
+  } else if (valid.length === 0) {
+    explanation.push(`${verdicts.length} completion attestation(s) present, none verified`);
+  } else {
+    explanation.push(
+      `${valid.length} verified completion attestation(s) from ${new Set(valid.map((v) => v.issuer)).size} client(s)`,
+    );
+    explanation.push(
+      `work record trust: ${bestTrust} — ${describeAttestationTrust(bestTrust ?? "self-asserted")}`,
+    );
+  }
+  return { attestations: verdicts, present: verdicts.length, valid: valid.length, bestTrust, explanation };
+}

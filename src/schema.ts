@@ -537,6 +537,12 @@ export function validateEnvelopeShell(value: unknown): ValidationResult {
   if (envelope.creator_attestation !== null && envelope.creator_attestation !== undefined) {
     c.str(envelope.creator_attestation, "creator_attestation");
   }
+  if (envelope.attestations !== undefined) {
+    const attestations = c.arr(envelope.attestations, "attestations");
+    if (attestations) {
+      attestations.forEach((entry, index) => c.str(entry, `attestations[${index}]`));
+    }
+  }
   return { ok: c.issues.length === 0, issues: c.issues };
 }
 

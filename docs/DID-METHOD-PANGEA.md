@@ -1,0 +1,330 @@
+# The `did:pangea` DID Method
+
+Version 0.1 — 14 December 2026
+Status: specified and implemented in this repository; not registered with the W3C DID
+Extensions registry.
+Reference implementation: `src/didresolver.ts`, `src/didpangea.ts`.
+
+This document follows the W3C DID Method specification template. It is normative for this
+repository: where the code and this document disagree, the code is a bug.
+
+---
+
+## 1. Method name
+
+The method name is `pangea`, so every identifier begins `did:pangea:`.
+
+## 2. Method-specific identifier
+
+A `did:pangea` identifier is:
+
+```
+did:pangea:<method-specific-id>
+```
+
+where `<method-specific-id>` is the lowercase hexadecimal SHA3-256 digest of 32 bytes of
+agent entropy:
+
+```abnf
+pangea-did       = "did:pangea:" method-specific-id
+method-specific-id = 64HEXDIGLC      ; sha3-256 of the agent's 32 bytes of entropy
+HEXDIGLC         = "0" / "1" / "2" / "3" / "4" / "5" / "6" / "7"
+                 / "8" / "9" / "a" / "b" / "c" / "d" / "e" / "f"
+```
+
+Rules:
+
+* The identifier MUST be exactly 64 lowercase hex characters after the method prefix.
+  Uppercase hex is not a valid `did:pangea` identifier, and a resolver MUST return
+  `invalidDid` rather than normalise it.
+* The entropy MUST be 32 bytes from a cryptographically secure random source, generated once
+  by the agent (or its creator) and kept private.
+* The identifier is **fixed for the agent's life**. Keys rotate; the identifier never moves.
+* The entropy is never published. Publishing it would let anyone re-derive the identifier,
+  which is not itself a secret, and would say nothing about the keys.
+
+### 2.1 What the identifier does and does not commit to
+
+The identifier commits to entropy only. It does **not** commit to a public key, unlike
+`did:key`, and it does not name a host, unlike `did:web`. That is deliberate: the keys must
+be able to rotate while the identifier stays the same, and an agent has no DNS name.
+
+The consequence is stated plainly because it is the method's main limitation: **a
+`did:pangea` identifier is not self-certifying.** Given only the identifier, nobody can
+compute the keys that should answer for it, or check that a document is the right one. That
+is what resolution sources and, later, the registry are for (§5, §6).
+
+## 3. DID document
+
+A `did:pangea` DID document is JSON:
+
+```json
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/suites/ed25519-2020/v1",
+    "https://w3id.org/security/suites/x25519-2020/v1"
+  ],
+  "id": "did:pangea:8f14e45fceea167a5a36dedd4bea2543…",
+  "controller": ["did:pangea:8f14e45fceea167a5a36dedd4bea2543…"],
+  "verificationMethod": [
+    {
+      "id": "did:pangea:8f14…c67#verification-1",
+      "type": "Ed25519VerificationKey2020",
+      "controller": "did:pangea:8f14…c67",
+      "publicKeyMultibase": "z6Mk…"
+    },
+    {
+      "id": "did:pangea:8f14…c67#assertion-1",
+      "type": "Ed25519VerificationKey2020",
+      "controller": "did:pangea:8f14…c67",
+      "publicKeyMultibase": "z6Mk…"
+    },
+    {
+      "id": "did:pangea:8f14…c67#agreement-1",
+      "type": "X25519KeyAgreementKey2020",
+      "controller": "did:pangea:8f14…c67",
+      "publicKeyMultibase": "z6LS…"
+    }
+  ],
+  "authentication": ["did:pangea:8f14…c67#verification-1"],
+  "assertionMethod": ["did:pangea:8f14…c67#assertion-1"],
+  "keyAgreement": ["did:pangea:8f14…c67#agreement-1"],
+  "oap": {
+    "creator_did": "did:pangea:2b…",
+    "agent_name": "Scribe",
+    "agent_version": "1.2.0",
+    "key_archive": ["verification-1", "assertion-1", "agreement-1"]
+  },
+  "proof": {
+    "type": "JsonWebSignature2020",
+    "created": "2026-12-14T10:00:00.000Z",
+    "proofPurpose": "assertionMethod",
+    "verificationMethod": "did:pangea:8f14…c67#assertion-1",
+    "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6ImRpZC1kb2N1bWVudCIsImtpZCI6…"
+  }
+}
+```
+
+Requirements:
+
+1. `id` MUST be the identifier being resolved.
+2. `verificationMethod` MUST contain one entry for **every key in the agent's archive**,
+   current and retired, each with `controller` equal to `id`.
+3. `authentication`, `assertionMethod` and `keyAgreement` MUST reference only the **current**
+   key of each role — the key record with no `active_until`. A retired key verifies what it
+   signed and authorises nothing new.
+4. `keyAgreement` MAY be absent if the agent published no agreement key; `authentication` and
+   `assertionMethod` MUST each contain exactly one entry.
+5. The document MUST carry a `proof` (§4).
+6. `oap` is an extension member. A DID Core consumer that does not understand it MUST ignore
+   it; nothing in this method depends on a consumer reading it.
+
+### 3.1 Why retired keys stay in the document
+
+A signature made by `assertion-1` in November must still verify in December, after
+`assertion-2` has replaced it. If the document dropped retired keys, every signature made
+before a rotation would become unverifiable at exactly the moment the agent rotated. Keeping
+the archive in the document is what makes "keys rotate, the identity does not" true in
+practice and not only in the paper.
+
+## 4. Document proof
+
+The document is signed by the agent's **assertion key**, over the RFC 8785 canonical JSON of
+the document with the `proof` member removed:
+
+```
+signing input = canonicalize(document \ {proof})
+jws           = JWS(EdDSA, key = assertion key, payload = signing input)
+kid           = "<did>#<assertion key id>"
+```
+
+A verifier MUST:
+
+1. reject the document if `proof.type` is not `JsonWebSignature2020`;
+2. reject it if `proof.verificationMethod` is not one of its own `verificationMethod` entries;
+3. reject it if that entry's `controller` is not the document `id`;
+4. reject it if that entry is not in `assertionMethod`;
+5. recompute the signing input and reject the document if the JWS payload differs from it
+   (a valid JWS over *other* bytes proves nothing about this document);
+6. reject it if the signature does not verify against that key.
+
+The assertion key signs, not the verification key: a document is a statement about the agent,
+and the repository already reserves the assertion key for statements the agent makes about
+itself or commits to (passport updates, work agreements). The verification key signs
+credentials the agent issues to others.
+
+### 4.1 What the proof establishes, and what it does not
+
+The proof establishes that the document was produced by the holder of the key it lists, and
+that the key list, the service endpoints and the `oap` block have not been altered since.
+
+It does **not** establish that the key belongs to the identifier. Nothing in a
+`did:pangea` identifier ties it to a key; the binding comes from the source that published
+the document, and from the registry once one exists (§6). A resolver that trusts an
+unauthenticated source is trusting that source, not the cryptography.
+
+## 5. Resolution
+
+### 5.1 Input and output
+
+Resolution takes a DID and returns a DID document or an error, following the DID Resolution
+data model:
+
+```json
+{
+  "didResolutionMetadata": { "contentType": "application/did+json" },
+  "didDocument": { "...": "..." },
+  "didDocumentMetadata": { "created": "2026-12-14T10:00:00.000Z" }
+}
+```
+
+Error values this method uses:
+
+| `error` | Meaning |
+| --- | --- |
+| `invalidDid` | not a DID, or not 64 lowercase hex characters after `did:pangea:` |
+| `methodNotSupported` | a DID of another method |
+| `notFound` | every configured source answered "I do not have it" |
+| `invalidDocument` | a source returned something, and it failed §4 or named another `id` |
+| `sourceUnavailable` | a source could not be reached |
+
+A resolver MUST NOT answer `notFound` when a source was unreachable. An outage is not
+evidence that a DID does not exist, and a verifier that conflates the two fails open.
+
+### 5.2 Resolution sources
+
+Because the identifier commits to nothing but entropy, resolution needs a source. This method
+defines three source profiles. A resolver is configured with one or more, in priority order.
+
+**Profile A — local document store.** A directory holding one file per agent,
+`<dir>/<method-specific-id>.json`. Intended for offline use, tests, and an agent's own
+records. Trust: the filesystem.
+
+**Profile B — HTTPS well-known path.** A server publishes documents at
+
+```
+{base}/did/pangea/{method-specific-id}
+```
+
+with `Content-Type: application/did+json`. `404` means "not held here"; any other non-2xx is
+an error, never a miss. Trust: TLS to the host, and the host's own integrity.
+
+**Profile C — the Pangea registry** (§6, Phase 5 of the roadmap). Trust: the registry, which
+is expected to check issuer and agent identity at registration.
+
+A resolver MUST try its sources in configured order and MUST stop at the first document that
+passes §4. It MUST NOT skip past a document that failed verification to look for a friendlier
+one: a tampered answer is an error, not a miss.
+
+### 5.3 What resolution does not give you
+
+* **No caching rule yet.** `didDocumentMetadata` carries `created` only. There is no
+  `versionId`, no `updated`, and no signed version chain, so an older document replayed by a
+  hostile source is indistinguishable from the current one unless the caller pins a document
+  or the registry answers.
+* **No global resolvability.** Two implementations resolve the same DID only if they share a
+  source. `did:pangea` is not resolvable "from the identifier alone" the way `did:web` is
+  from DNS.
+* **No deactivation enforcement yet.** A document may carry `oap.deactivated: true`, and
+  resolution reports `didDocumentMetadata.deactivated`, but nothing forces a deactivated
+  agent's documents out of circulation until the status list lands (Phase 2).
+
+## 6. Operations
+
+### 6.1 Create
+
+1. Generate 32 bytes of entropy from a CSPRNG.
+2. Derive `did = "did:pangea:" + sha3_256(entropy)` in lowercase hex.
+3. Generate three key pairs: Ed25519 verification, Ed25519 assertion, X25519 agreement.
+4. Build C1 with the keys and the archive, and issue it as a layer credential.
+5. Build the DID document from C1 and sign it with the assertion key (§4).
+6. Publish it to at least one source (§5.2).
+
+Steps 1–5 are implemented (`generateAgentIdentity`, `assemblePassport`,
+`didDocumentFromC1`). Step 6 is the operator's job today: the repository publishes to a
+directory, and the HTTPS profile is implemented for reading.
+
+### 6.2 Read
+
+Resolution as specified in §5. No network access is required for Profile A.
+
+### 6.3 Update
+
+An update is a key rotation. It MUST:
+
+1. be authorised by the current assertion key (the same rule the passport's update proof
+   follows);
+2. add a new key record for the rotated role and set `active_until` on the old one;
+3. keep the retired key in `verificationMethod`;
+4. move `authentication`, `assertionMethod` or `keyAgreement` to the new key;
+5. re-sign the document with the assertion key that authorises the rotation — the new one
+   when the assertion key itself is being rotated.
+
+The identifier does not change. Implemented in `rotateKey` and `didDocumentFromC1`.
+
+### 6.4 Deactivate
+
+Deactivation is expressed twice: `oap.deactivated: true` in the document, and an entry in the
+revocation status list (Phase 2) that a verifier checks at verification time. A deactivated
+agent's document MUST still resolve — so a caller learns the agent was deactivated rather
+than that it never existed — with `didDocumentMetadata.deactivated: true`.
+
+**Not implemented yet.** The document member is defined here; the status list that enforces
+it is the next phase.
+
+## 7. Security considerations
+
+**The identifier is not a key.** See §2.1 and §4.1. A verifier that accepts a document
+without checking its proof is trusting the transport. A verifier that checks the proof is
+trusting the key holder, which is the best this method can do without a registry.
+
+**Key compromise.** A stolen assertion key forges documents and passport updates until a
+rotation is published; a stolen verification key forges credentials the agent issues. Neither
+is announced: the archive records rotations, not why. A verifier that has never seen an
+earlier document cannot tell a rotation from a first issue.
+
+**Replay of old documents.** With no version chain, a source can serve yesterday's document
+and a resolver will accept it if its proof is valid. Pinning, or the registry, is the answer;
+neither exists yet.
+
+**Entropy loss.** The identifier cannot be re-derived from the keys, so losing the entropy
+means losing the ability to prove the identifier is yours — the keys still sign, but nothing
+re-derives the identifier. Store the key file, which holds both.
+
+**Correlation.** The identifier is a stable pseudonym: everything an agent does under one
+`did:pangea` is linkable. The method does not support pairwise identifiers. An agent that
+needs unlinkability must hold several identifiers, and nothing in this repository manages
+that.
+
+## 8. Privacy considerations
+
+* The identifier reveals nothing about the agent beyond 256 bits of derived entropy. It is
+  not derived from a name, a host, or a key.
+* The document reveals the agent's full key history, which is a linkability surface: two
+  documents with an overlapping archive are the same agent, even under a different
+  identifier if the archive was copied. It also reveals the creator DID and the agent name,
+  which a privacy-sensitive deployment may not want to publish. Nothing here supports
+  publishing a partial document; a future version should.
+* Resolution traffic tells the source which identifiers a verifier is interested in. Profile
+  A avoids that; Profiles B and C do not.
+
+## 9. Conformance of this implementation
+
+| Requirement | Status |
+| --- | --- |
+| Identifier derivation, parsing, validation (§2) | implemented |
+| Document construction from C1 (§3) | implemented |
+| Document proof, signing and verification (§4) | implemented |
+| Profile A, local document store (§5.2) | implemented |
+| Profile B, HTTPS well-known path (§5.2) | implemented for reading; no server shipped |
+| Profile C, registry source (§5.2) | not implemented (Phase 5) |
+| Resolution error semantics (§5.1) | implemented |
+| Update and rotation (§6.3) | implemented |
+| Deactivation (§6.4) | document member only; enforcement pending (Phase 2) |
+| Version chain, `versionId` (§5.3) | not implemented |
+| W3C DID Extensions registry entry | not submitted |
+
+No DID Core conformance is claimed. The document uses DID Core 1.0 member names, but a
+conforming consumer needs a resolution path it can reach, and this method has none until the
+registry exists.

@@ -6,9 +6,15 @@ import { hashOf } from "./canonical.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
 import { findKey } from "./identity.js";
-import { MANDATED_ROLES, STRONG_LAYERS, trustLevelFor } from "./layers.js";
+import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { formatIssues, validateEnvelopeShell, validateLayerPayload, validatePassportMeta } from "./schema.js";
+import {
+  summarizeWorkRecord,
+  verifyCompletionAttestation,
+  type AttestationVerdict,
+  type WorkRecordVerdict,
+} from "./work.js";
 import {
   CREDENTIAL_TYPE,
   ISSUER_ROLES,
@@ -66,6 +72,8 @@ export interface VerifyResult {
     creator_did: string | null;
   } | null;
   layers: LayerVerdict[];
+  /** Derived reading of the completion attestations the passport carries. */
+  work: WorkRecordVerdict;
   passportHash: string | null;
   issuedAt: string | null;
   validUntil: string | null;
@@ -326,6 +334,7 @@ export async function verifyPassport(
     errors,
     subject: null,
     layers: [],
+    work: summarizeWorkRecord([]),
     passportHash: null,
     issuedAt: null,
     validUntil: null,
@@ -571,21 +580,76 @@ export async function verifyPassport(
     }
   }
 
+  // --- work record: completion attestations --------------------------------
+  // Carried, never re-signed. Each one is checked against the client's own key and
+  // against the agreement both parties signed, so nothing here depends on the worker.
+  const attestationVerdicts: AttestationVerdict[] = [];
+  const attestations = Array.isArray(doc.attestations) ? doc.attestations : [];
+  if (attestations.length === 0) {
+    skip("work-record", "no completion attestations on record");
+  } else {
+    const cards: Record<string, string> = { ...(doc.issuers ?? {}), [subjectDid]: c1Credential };
+    for (const attestation of attestations) {
+      attestationVerdicts.push(
+        await verifyCompletionAttestation({
+          attestation,
+          ctx: { cards },
+          now,
+          clockSkewSeconds: skew,
+        }),
+      );
+    }
+    const broken = attestationVerdicts.filter((verdict) => !verdict.valid);
+    if (broken.length > 0) {
+      fail(
+        "work-record",
+        `${broken.length} completion attestation(s) did not verify: ${broken
+          .map((verdict) => `${verdict.issuer ?? "?"} → ${verdict.subject ?? "?"}`)
+          .join(", ")}`,
+      );
+    } else {
+      pass(
+        "work-record",
+        `${attestationVerdicts.length} completion attestation(s) verified against the client's key`,
+      );
+    }
+  }
+  result.work = summarizeWorkRecord(attestationVerdicts);
+
   // --- strength (R-024, R-025) --------------------------------------------
+  // C4 is the one layer where a verified client attestation can lift the level: the paper
+  // wants the registry to attest it, no registry exists, and a client who was party to the
+  // work is a party other than the agent. It lifts C4 to peer-attested, never higher.
+  const workTrust = result.work.bestTrust;
+  const effectiveTrust = (verdict: LayerVerdict): TrustLevel | null => {
+    if (verdict.layer !== "C4_economic_reputation" || workTrust === null) return verdict.trust;
+    if (verdict.trust === null) return workTrust;
+    return TRUST_RANK[workTrust] > TRUST_RANK[verdict.trust] ? workTrust : verdict.trust;
+  };
   const reasons: string[] = [];
   let strong = true;
   for (const layer of STRONG_LAYERS) {
     const verdict = result.layers.find((l) => l.layer === layer);
+    const trust = verdict ? effectiveTrust(verdict) : null;
     if (!verdict?.present) {
       strong = false;
       reasons.push(`${layer} is not present`);
-    } else if (verdict.trust === "self-asserted") {
+    } else if (trust === "self-asserted") {
       strong = false;
       reasons.push(`${layer} is self-asserted: the agent signed its own claim`);
     } else if (!verdict.valid) {
       strong = false;
       reasons.push(`${layer} is attested but did not verify`);
     }
+  }
+  const liftedC4 =
+    workTrust !== null &&
+    (result.layers.find((l) => l.layer === "C4_economic_reputation")?.trust ?? "self-asserted") ===
+      "self-asserted";
+  if (liftedC4) {
+    reasons.push(
+      `C4 economic reputation is self-issued, but ${result.work.valid} verified client completion(s) vouch for the work: peer-attested, not role-attested`,
+    );
   }
   result.strength = strong ? "strong" : "weak";
   result.strengthReasons = strong

@@ -1,4 +1,4 @@
-# Open Agent Passport (OAP) — v0.2
+# Open Agent Passport (OAP) — v0.3
 
 A portable identity credential for autonomous agents, and the verifier that grades it with
 no server and no network call.
@@ -11,7 +11,7 @@ economic reputation. The verifier derives a trust level from who signed, so a cl
 agent makes about itself can never be read as one somebody else confirmed.
 
 This is a reference implementation of KRS-006 (Kemet Research Series, March 2026), built
-to prove the idea runs, not to be deployed. **v0.2 is not production software**; see
+to prove the idea runs, not to be deployed. **v0.3 is not production software**; see
 [What this version does not do yet](#what-this-version-does-not-do-yet).
 
 * Specification: [`docs/SPEC.md`](docs/SPEC.md) — identity substrate, credential model,
@@ -33,13 +33,20 @@ to prove the idea runs, not to be deployed. **v0.2 is not production software**;
    creator binding, update proof, and revocation against a static list.
 6. A demo where two agents built through different code paths exchange passports and each
    verifies the other, printing the trust level of every layer.
+7. The work loop: a client and a worker sign the same work agreement, the client attests
+   completion, and the attestation lands in the worker's passport where any verifier can
+   check it against the client's own key. A worker cannot attest itself.
+8. A written DID method and a resolver: `docs/DID-METHOD-PANGEA.md` specifies `did:pangea`
+   end to end, and `PangeaResolver` turns an identifier into a signed DID document from a
+   file or an HTTPS source, refusing any document that does not prove itself.
 
 ## Three commands
 
 ```bash
-npm install     # one runtime dependency
-npm test        # 29 tests: library and CLI
-npm run demo    # two agents, seven issuers, one offline verdict
+npm install        # one runtime dependency
+npm test           # 62 tests: library, resolver and CLI
+npm run demo       # two agents, seven issuers, one offline verdict
+npm run demo:work  # the work loop: agreement, attestation, passport update
 ```
 
 ## What the demo prints
@@ -89,6 +96,65 @@ WHY WEAK
 The same run then rotates an assertion key (the DID stays, the old signature still
 verifies, the new key signs the update), and rejects a tampered layer, a revoked passport,
 an expired passport, and a guild's layer re-signed by the agent.
+
+## The work loop
+
+A passport says who an agent is. The work loop is the smallest thing that makes it earn
+something: two parties sign a work agreement, and the client attests that the work was done.
+That attestation travels in the worker's passport, exactly as the client signed it, and the
+verifier reads it as `peer-attested` — a party other than the agent vouching for the work,
+not the registry the paper wants and does not yet have.
+
+```
+1. Two identities, no network
+2. The client posts a task
+   agreement id          urn:oap:agreement:7079ecd4d1902f284ff27763c962fff0…
+3. Both parties sign the same bytes
+   after the worker signs      not valid yet
+     refused because           the client did:pangea:8625b99d… never signed this agreement
+   after both sign             valid, both signatures check out
+4. The worker tries to attest its own work
+   refused                     did:pangea:76188cf4… cannot attest completion of this agreement:
+                               the client named in it is did:pangea:8625b99d…
+5. The client attests completion
+   trust                       peer-attested — the registry the paper wants does not exist yet
+6. It lands in the worker's passport
+   passport                    VALID — weak identity: nothing outside the agent vouches for it
+   work record                 1/1 verified, trust peer-attested
+```
+
+The identity stays weak, and it should: the layers are still self-signed. What changed is
+the work record, and the verifier says so in its own words:
+
+```
+WORK RECORD  1/1 completion attestation(s) verified
+  PASS  client did:pangea:d2a7d78ca…  task task-2026-0042  agreement 985a096065e31724…  peer-attested
+  · work record trust: peer-attested — a client who was party to the work vouches for it
+    (not the registry the paper mandates)
+
+WHY WEAK
+  · C2_technical_qualifications is self-asserted: the agent signed its own claim
+  · C4 economic reputation is self-issued, but 1 verified client completion(s) vouch for
+    the work: peer-attested, not role-attested
+```
+
+Run it yourself:
+
+```bash
+node dist/src/cli.js work demo
+node dist/src/cli.js work agree  --terms terms.json --keys worker/agent.keys.json --out agreement.json
+node dist/src/cli.js work agree  --keys client/agent.keys.json --out agreement.json
+node dist/src/cli.js work attest --agreement agreement.json --keys client/agent.keys.json --out a.jws
+node dist/src/cli.js work attach --passport worker.json --attestation a.jws \
+                                 --client client.json --out worker.updated.json
+node dist/src/cli.js work verify --attestation a.jws --worker worker.updated.json \
+                                 --client client.json
+```
+
+`work agree` signs the file in place, so the second party signs exactly the bytes the first
+one signed. `work attest` refuses unless the key belongs to the client named in the terms
+and both parties have signed. `work attach` refuses an attestation about a different DID,
+and carries the client's C1 card so the attestation still verifies offline.
 
 ## Command line
 
@@ -157,11 +223,22 @@ with what it would take.
 * **No zero-knowledge proofs, no BBS+, no SD-JWT.** Disclosure is at layer granularity:
   you withhold a whole layer by not shipping its credential. There is no proof that a
   withheld layer exists.
-* **No threshold signature.** KRS-006 asks for a 3-of-5 signature over the passport; v0.2
+* **No threshold signature.** KRS-006 asks for a 3-of-5 signature over the passport; v0.3
   signs each layer separately and has no envelope signature at all.
+* **No money in the work loop.** The agreement records a price; nothing pays it, holds it or
+  settles it. There is no escrow and no payment rail.
+* **A completion attestation is one party's word.** It proves the client's key signed a
+  statement that the work was done. It does not prove the client is a company, that the work
+  happened, or that it was done well. Two colluding DIDs can attest each other in a circle.
+* **An unattested worker is not marked down.** An empty work record reads "no completion
+  attestations on record"; nothing distinguishes a worker nobody hired from one whose
+  client withheld the attestation.
 * **No live monitoring feed.** C7 is a credential like any other, normally self-issued.
-* **No published DID document.** `did_document_url` is carried and always null; there is
-  no IPFS publishing and no service endpoints.
+* **No global resolvability.** The DID method is written and the resolver runs, but a
+  `did:pangea` identifier cannot be resolved from the identifier alone: a resolver needs a
+  document source. There is no registry-backed source yet, no version chain, and no
+  deactivation that is enforced rather than recorded. `did_document_url` is still carried
+  and always null: nothing publishes to IPFS.
 * **No cross-layer consistency check** (the paper's R-023) and no Merkle version chain
   (R-035). `previous_version_hash` chains passports; nothing walks the chain.
 * **No reputation calibration or transfer.** `ported_reputation` is carried as data.
@@ -183,11 +260,15 @@ src/schema.ts      structural validation with field paths
 src/issue.ts       layer credentials, passport assembly, renewal, update proofs
 src/verify.ts      per-layer checks, passport checks, strength
 src/revocation.ts  static revocation lists
-src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo
+src/work.ts        work agreements, completion attestations, the work record
+src/didresolver.ts did:pangea DID documents, proofs, file and HTTPS sources, resolution
+src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo | work | did
 src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
-test/              29 tests
+demo/work.ts       the work loop, two identities, no network
+test/              62 tests
 docs/SPEC.md       the specification
+docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```
 
 `examples/` is created by the demo and is gitignored: it holds throwaway keys and
@@ -196,8 +277,12 @@ passports, and nothing in it should be reused.
 ## Provenance
 
 Derived from **KRS-006 — Open Agent Passport** (Kemet Research Series, v1.0, March 2026),
-sections 3, 4.1, 8.2 and 8.3. Where v0.2 departs from the paper, `docs/SPEC.md` §10 says
+sections 3, 4.1, 8.2 and 8.3. Where v0.3 departs from the paper, `docs/SPEC.md` §10 says
 how and why.
+
+The work loop in §12 is not in KRS-006: the paper records completed work in C4 and names the
+registry as its issuer, and no registry exists. The agreement and the completion attestation
+are new OAP objects, designed to be the smallest thing that works without one.
 
 ## License
 

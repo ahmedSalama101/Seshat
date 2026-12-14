@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Two-agent demo (v0.2).
+ * Two-agent demo (v0.3).
  *
  * Agent A ("Scribe") is built through the library API in this process and issues every
  * layer itself. Agent B ("Cartographer") is built by shelling out to the `oap` CLI, and
@@ -143,7 +143,7 @@ export async function runDemo(): Promise<number> {
   rmSync(EXAMPLES, { recursive: true, force: true });
   mkdirSync(EXAMPLES, { recursive: true });
 
-  rule("OAP v0.2 — seven layers, seven issuers, one offline verdict");
+  rule("OAP v0.3 — seven layers, seven issuers, one offline verdict");
 
   // ---- Identities -----------------------------------------------------------
   out();
