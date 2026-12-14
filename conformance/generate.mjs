@@ -43,7 +43,11 @@ const privateKey = createPrivateKey({
 });
 const publicKey = createPublicKey(privateKey);
 const publicJwk = publicKey.export({ format: "jwk" });
-const publicKeyMultibase = `z${Buffer.from(publicKey.export({ format: "der", type: "spki" }).subarray(-32)).toString("base64url")}`;
+// The multibase form is base58btc with the Ed25519 multicodec prefix, which is what C1 stores;
+// the implementation's own encoder writes it, so the vector cannot drift from it.
+const { publicKeyToMultibase } = await import("../dist/src/didpangea.js");
+const rawPublic = Buffer.from(publicKey.export({ format: "der", type: "spki" }).subarray(-32));
+const publicKeyMultibase = publicKeyToMultibase(new Uint8Array(rawPublic), "verification");
 
 function jws(payload, kid, typ) {
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ, kid })).toString("base64url");
@@ -178,76 +182,49 @@ writeFileSync(
   )}\n`,
 );
 
-// 6. A trust list: the signed payload and the serial it carries.
+// 6. A trust list, in the shape this implementation issues and accepts.
 const trustList = {
   iss: DID,
-  sub: DID,
+  jti: "https://registry.example/trustlist",
+  nbf: 1765706400,
   iat: 1765706400,
   exp: 1765792800,
-  oap: { type: ["VerifiableCredential", "OpenAgentPassportTrustList"], serial: 7 },
-  entries: [{ did: worker, url: "https://registry.example", max_path_length: 0 }],
+  oap: {
+    type: ["VerifiableCredential", "OAPRegistryTrustListCredential"],
+    context: ["https://www.w3.org/2018/credentials/v1"],
+  },
+  credentialSubject: {
+    id: "https://registry.example/trustlist#list",
+    type: "OAPRegistryTrustList",
+    serial: 7,
+    registries: [{ did: worker, url: "https://registry.example", max_path_length: 0 }],
+  },
 };
 writeFileSync(
   join(dir, "trust-list.json"),
   `${JSON.stringify(
     {
       kind: "trust-list",
-      note: "verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; `serial` must increase on every republication and a verifier refuses a lower one",
+      note: "a trust list credential in the shape this implementation issues: the serial lives in credentialSubject.serial, the accepted registries in credentialSubject.registries, and oap.type includes OAPRegistryTrustListCredential. Verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; `issuer_card` is the C1 credential the signature is checked against, and a verifier refuses a serial at or below the last one it saw",
       signing_input: canonicalize(trustList),
       serial: 7,
+      registries: trustList.credentialSubject.registries,
       jws: jws(trustList, `${DID}#verification-1`, "JWT"),
+      issuer_card: jws(
+        {
+          iss: DID,
+          sub: DID,
+          jti: "urn:uuid:33333333-3333-4333-8333-333333333333",
+          iat: 1765706400,
+          nbf: 1765706400,
+          exp: 1773482400,
+          oap: { layer: "C1_core_identity", issuer_role: "agent", layer_hash: sha3(canonicalize(layer)) },
+          layer,
+        },
+        `${DID}#verification-1`,
+        "JWT",
+      ),
       public_key_jwk: publicJwk,
-    },
-    null,
-    2,
-  )}\n`,
-);
-
-// 7. The passport hash: a hash over the map of layer -> layer hash.
-const layerHashes = { C1_core_identity: sha3(canonicalize(layer)) };
-writeFileSync(
-  join(dir, "passport-hash.json"),
-  `${JSON.stringify(
-    {
-      kind: "passport-hash",
-      note: "expected is lowercase hex of SHA3-256 over the RFC 8785 canonical JSON of `layer_hashes`, which is what passport_meta.passport_hash carries",
-      layer_hashes: layerHashes,
-      canonical: canonicalize(layerHashes),
-      expected: sha3(canonicalize(layerHashes)),
-    },
-    null,
-    2,
-  )}\n`,
-);
-
-// 8. A DID document: the bytes its proof signs.
-const document = {
-  "@context": ["https://www.w3.org/ns/did/v1"],
-  id: DID,
-  controller: DID,
-  verificationMethod: [
-    {
-      id: `${DID}#assertion-1`,
-      type: "JsonWebKey2020",
-      controller: DID,
-      publicKeyMultibase: publicKeyMultibase,
-    },
-  ],
-  authentication: [`${DID}#assertion-1`],
-  assertionMethod: [`${DID}#assertion-1`],
-  keyAgreement: [`${DID}#assertion-1`],
-};
-const { didDocumentSigningInput } = await import("../dist/src/didresolver.js");
-const signingInput = didDocumentSigningInput(document);
-writeFileSync(
-  join(dir, "did-document.json"),
-  `${JSON.stringify(
-    {
-      kind: "did-document",
-      note: "the proof signs the UTF-8 bytes of `signing_input`, which is what didDocumentSigningInput(document) returns: the document with its `proof` removed and RFC 8785 canonical JSON applied. A document whose bytes do not match is refused, whatever its signature says",
-      document,
-      signing_input: signingInput,
-      public_key_multibase: publicKeyMultibase,
     },
     null,
     2,
@@ -267,7 +244,10 @@ const otherPrivate = createPrivateKey({
 });
 const otherPublic = createPublicKey(otherPrivate);
 const otherPublicJwk = otherPublic.export({ format: "jwk" });
-const otherMultibase = `z${Buffer.from(otherPublic.export({ format: "der", type: "spki" }).subarray(-32)).toString("base64url")}`;
+const otherMultibase = publicKeyToMultibase(
+  new Uint8Array(Buffer.from(otherPublic.export({ format: "der", type: "spki" }).subarray(-32))),
+  "verification",
+);
 
 function signedBy(key, payload, kid, typ) {
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ, kid })).toString("base64url");

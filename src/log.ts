@@ -65,7 +65,7 @@ export interface LogRegistry {
   url: string;
 }
 
-export type LogEntryType = "registration" | "revocation" | "deactivation";
+export type LogEntryType = "registration" | "revocation" | "deactivation" | "contest";
 
 /**
  * One thing a registry did, in the order it did it.
@@ -369,6 +369,13 @@ export async function verifyEquivocationProof(
     ca?: string | string[];
     timeoutMs?: number;
     now?: Date;
+    /**
+     * The registries whose word this verifier accepts: its anchors and the chain it walked. A
+     * proof naming a registry outside this set proves nothing, because a stranger can write any
+     * entry they like into their own log (SECURITY-REVIEW-2 1). Omit it only where the caller has
+     * chosen the registries itself, which is what `oap monitor` does with the ones it watches.
+     */
+    trustedRegistries?: Set<string> | string[];
   } = {},
 ): Promise<EquivocationVerdict> {
   const errors: string[] = [];
@@ -434,6 +441,19 @@ export async function verifyEquivocationProof(
       }
     }
 
+    const trusted =
+      options.trustedRegistries === undefined
+        ? null
+        : options.trustedRegistries instanceof Set
+          ? options.trustedRegistries
+          : new Set(options.trustedRegistries);
+    if (trusted !== null && !trusted.has(claim.registry)) {
+      errors.push(
+        `${label}: ${claim.registry} is not a registry this verifier accepts, so its log entry is its own word and proves nothing`,
+      );
+      continue;
+    }
+
     const cardVerdict = await verifyRegistryCard(card, claim.registry);
     if (!cardVerdict.valid) {
       errors.push(`${label}: the card at ${claim.url} does not verify: ${cardVerdict.errors.join("; ")}`);
@@ -466,6 +486,43 @@ export async function verifyEquivocationProof(
       })
     ) {
       errors.push(`${label}: the entry is not in the tree that head covers`);
+      continue;
+    }
+
+    // The entry has to correspond to a registration the registry actually holds: fetch the record
+    // and require the hashes to agree. Without this a log entry is a statement about itself, and
+    // anybody can write one saying they registered somebody else's DID (SECURITY-REVIEW-2 1).
+    try {
+      const response = await httpRequest(
+        `${claim.url.replace(/\/+$/, "")}/registry/${encodeURIComponent(proof.did)}`,
+        {
+          accept: "application/json",
+          ...(options.ca !== undefined ? { ca: options.ca } : {}),
+          ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        },
+      );
+      if (response.status !== 200) {
+        errors.push(
+          `${label}: ${claim.url} holds no record for ${proof.did} (it answered ${response.status}), so the log entry is not a registration`,
+        );
+        continue;
+      }
+      const record = JSON.parse(response.body) as { credentials_hash?: unknown; home_registry?: unknown };
+      if (typeof record.credentials_hash !== "string" || record.credentials_hash !== claim.entry.credentials_hash) {
+        errors.push(
+          `${label}: the record ${claim.url} holds for ${proof.did} is not the registration this entry describes`,
+        );
+        continue;
+      }
+      const recordedHome = typeof record.home_registry === "string" ? record.home_registry : claim.registry;
+      if (recordedHome !== (claim.entry.home_registry ?? claim.registry)) {
+        errors.push(`${label}: the record's home registry is ${recordedHome}, not the one the entry names`);
+        continue;
+      }
+    } catch (error) {
+      errors.push(
+        `${label}: could not read ${claim.url}/registry/<did>: ${error instanceof Error ? error.message : "?"}`,
+      );
       continue;
     }
 
@@ -710,6 +767,8 @@ export interface EquivocationCheckResult {
 export async function checkEquivocationEvidence(options: {
   subjectDid: string;
   proofs: EquivocationProof[];
+  /** The registries whose word this verifier accepts; see `verifyEquivocationProof`. */
+  trustedRegistries?: Set<string> | string[];
   cards?: Record<string, string>;
   ca?: string | string[];
   timeoutMs?: number;
@@ -734,6 +793,7 @@ export async function checkEquivocationEvidence(options: {
   for (const proof of options.proofs) {
     verdicts.push(
       await verifyEquivocationProof(proof, {
+        ...(options.trustedRegistries !== undefined ? { trustedRegistries: options.trustedRegistries } : {}),
         ...(options.cards ? { cards: options.cards } : {}),
         ...(options.ca !== undefined ? { ca: options.ca } : {}),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),

@@ -23,7 +23,7 @@
  */
 
 import { CompactSign, compactVerify } from "jose";
-import { canonicalize } from "./canonical.js";
+import { canonicalize, hashOf } from "./canonical.js";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { findKey } from "./identity.js";
 import { credentialsHash, decodeLayerCredential, PassportError } from "./issue.js";
@@ -36,11 +36,23 @@ export const REGISTRATION_POSSESSION_TYPE = "oap-registration-possession";
 /** How stale a possession proof may be, in seconds. */
 export const POSSESSION_WINDOW_SECONDS = 300;
 
+/** How far ahead of its own clock a verifier will accept a possession proof. */
+export const POSSESSION_CLOCK_SKEW_SECONDS = 60;
+
 export interface PossessionStatement {
   typ: typeof REGISTRATION_POSSESSION_TYPE;
   did: string;
   passport_hash: string;
   credentials_hash: string;
+  /**
+   * The hash of the DID document being registered. Without it a captured proof could be replayed
+   * with a document of the attacker's own, which is a DID takeover (SECURITY-REVIEW-2 2).
+   */
+  did_document_hash: string;
+  /** What the record will say the DID is, and what it claims to be. Also covered, or a captured
+   * proof turns an agent into an issuer with any role it likes. */
+  kind: string;
+  issuer_role: string | null;
   home_registry: string | null;
   iat: number;
 }
@@ -48,9 +60,18 @@ export interface PossessionStatement {
 export interface RegistrationPossessionOptions {
   passport: PassportEnvelope;
   identity: AgentIdentity;
+  /** The DID document this registration will send. Its canonical hash is signed. */
+  didDocument?: unknown;
+  kind?: "agent" | "issuer";
+  issuerRole?: string | null;
   /** The home registry the passport names, or null for a single-registry passport. */
   homeRegistry?: string | null;
   now?: Date;
+}
+
+/** The hash a possession proof signs for a DID document: canonical JSON, then SHA3-256. */
+export function didDocumentHash(document: unknown): string {
+  return hashOf(document);
 }
 
 /**
@@ -65,6 +86,9 @@ export async function registrationPossession(options: RegistrationPossessionOpti
     did: options.identity.did,
     passport_hash: options.passport.passport_meta.passport_hash,
     credentials_hash: credentialsHash(options.passport),
+    did_document_hash: didDocumentHash(options.didDocument ?? null),
+    kind: options.kind ?? "agent",
+    issuer_role: options.issuerRole ?? null,
     home_registry: options.homeRegistry ?? null,
     iat: Math.floor(now.getTime() / 1000),
   };
@@ -94,6 +118,10 @@ export interface VerifyPossessionOptions {
    * registration presents when there is no record yet.
    */
   authorizingCard: string;
+  /** What this request actually registers. The statement has to name the same document and role. */
+  didDocument?: unknown;
+  kind?: "agent" | "issuer";
+  issuerRole?: string | null;
   now?: Date;
   windowSeconds?: number;
 }
@@ -142,13 +170,33 @@ export async function verifyRegistrationPossession(
   if (statement.credentials_hash !== expectedHash) {
     errors.push("the proof of possession authorises different credentials");
   }
+  if (options.didDocument !== undefined && statement.did_document_hash !== didDocumentHash(options.didDocument)) {
+    errors.push("the proof of possession authorises a different DID document");
+  }
+  const kind = options.kind ?? "agent";
+  if (statement.kind !== kind) {
+    errors.push(`the proof of possession authorises a ${String(statement.kind)} registration, not a ${kind} one`);
+  }
+  const role = options.issuerRole ?? null;
+  if ((statement.issuer_role ?? null) !== role) {
+    errors.push(
+      `the proof of possession authorises the issuer role ${JSON.stringify(statement.issuer_role ?? null)}, not ${JSON.stringify(role)}`,
+    );
+  }
+
   const now = options.now ?? new Date();
   const window = options.windowSeconds ?? POSSESSION_WINDOW_SECONDS;
   if (typeof statement.iat !== "number" || !Number.isFinite(statement.iat)) {
     errors.push("the proof of possession has no iat");
   } else {
-    const age = Math.abs(now.getTime() / 1000 - statement.iat);
-    if (age > window) {
+    // One direction only: a proof from the future is not a proof, and an old one is expired. The
+    // absolute value let a future-dated statement through (SECURITY-REVIEW-2 2).
+    const age = now.getTime() / 1000 - statement.iat;
+    if (age < -POSSESSION_CLOCK_SKEW_SECONDS) {
+      errors.push(
+        `the proof of possession is dated ${Math.round(-age)}s in the future: a statement about a time that has not happened authorises nothing`,
+      );
+    } else if (age > window) {
       errors.push(
         `the proof of possession is ${Math.round(age)}s old: sign a fresh one, the window is ${window}s`,
       );
