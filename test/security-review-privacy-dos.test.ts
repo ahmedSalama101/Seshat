@@ -37,6 +37,7 @@ import {
   issueLayerCredential,
   attestationCommitment,
   issueTierCredential,
+  newCommitmentNonce,
   leafHash,
   merkleRoot,
   monitorRegistries,
@@ -641,7 +642,9 @@ test("poc: the same nonce under two different authorities yields the same commit
   // the worker and the nonce, so a commitment from one authority says nothing about the same
   // client at another. The assertion below becomes `notEqual`.
   const { client, worker, authorityA, authorityB } = await tierWorld();
-  const nonce = "the-client-reuses-this-nonce";
+  // A strong nonce, because a weak one is now refused: this PoC is about the authority not being
+  // part of the commitment, not about the nonce.
+  const nonce = newCommitmentNonce();
   const fromA = await issueTierCredential({
     authorityDid: authorityA.did,
     authorityKey: authorityA.keys.verification,
@@ -664,36 +667,42 @@ test("poc: the same nonce under two different authorities yields the same commit
   assert.notEqual(fromA.credential, fromB.credential);
 });
 
-test("poc: a 16-character nonce turns the commitment into a dictionary over the registry's public DID list", async () => {
-  // Correct behaviour: a nonce has a minimum amount of entropy that the protocol states and the
-  // verifier can rely on (or the authority's signature covers a commitment to the nonce's
-  // provenance), so a commitment cannot be opened by hashing a public list of DIDs. The
-  // assertion below becomes `false`.
-  const home = await registry();
+test("a weak commitment nonce is refused, so the commitment cannot be opened from a public DID list", async () => {
   const { worker, authorityA } = await tierWorld();
   const client = generateAgentIdentity();
-  await registerAt(home, client);
 
-  // The nonce an authority could plausibly choose: a counter, a date, a padded id. 16 characters
-  // is all `clientCommitment` requires.
-  const weakNonce = "2026-12-14T10:00Z";
+  // The nonce an authority could plausibly choose: a counter, a date, a padded id. All of them
+  // used to be accepted, and each one made the commitment a lookup over a public DID list.
+  for (const weakNonce of ["2026-12-14T10:00Z", "0".repeat(16), `${"0".repeat(43)}`]) {
+    await assert.rejects(
+      () =>
+        issueTierCredential({
+          authorityDid: authorityA.did,
+          authorityKey: authorityA.keys.verification,
+          workerDid: worker.did,
+          clientDid: client.did,
+          tier: "gold",
+          nonce: weakNonce,
+          now: NOW,
+        }),
+      /32 random bytes, base64url/,
+      `nonce ${JSON.stringify(weakNonce)} was accepted`,
+    );
+  }
+
+  // With the nonce the scheme requires, a candidate list of public DIDs opens nothing.
+  const nonce = newCommitmentNonce();
   const issued = await issueTierCredential({
     authorityDid: authorityA.did,
     authorityKey: authorityA.keys.verification,
     workerDid: worker.did,
     clientDid: client.did,
     tier: "gold",
-    nonce: weakNonce,
     now: NOW,
   });
-
-  // A verifier that holds the credential and nothing else: the registry publishes every DID it
-  // holds at GET /registry, so the candidate set is free.
-  const listed = (await (await fetch(`${home.url}/registry`)).json()) as { did: string }[];
-  const candidates = [...listed.map((record) => record.did), ...Array.from({ length: 20 }, () => generateAgentIdentity().did)];
-  const recovered = candidates.filter((did) => clientCommitment(did, worker.did, weakNonce) === issued.commitment);
-  assert.deepEqual(recovered, [client.did], "the client the credential is meant to hide, recovered from public data");
-  assert.equal(verifyCommitment({ commitment: issued.commitment, clientDid: client.did, workerDid: worker.did, nonce: weakNonce }), true);
+  const candidates = [...Array.from({ length: 20 }, () => generateAgentIdentity().did), client.did];
+  const recovered = candidates.filter((did) => clientCommitment(did, worker.did, nonce) === issued.commitment);
+  assert.deepEqual(recovered, [], "no candidate opens the commitment without the nonce the client holds");
 });
 
 test("poc: the worker is its own tier authority and the credential verifies as platinum", async () => {

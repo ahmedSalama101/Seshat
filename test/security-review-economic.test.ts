@@ -607,6 +607,8 @@ test("one client's tier cannot be minted for a hundred workers: each credential 
   const nonce = newCommitmentNonce();
   const commitments = new Set<string>();
   for (let i = 0; i < 99; i += 1) {
+    // A nonce per pair, each one strong on its own: the scheme refuses a weak salt by name.
+    const pairNonce = newCommitmentNonce();
     const worker = generateAgentIdentity();
     const workerPassport = await barePassport(worker);
     const issued = await issueTierCredential({
@@ -615,7 +617,7 @@ test("one client's tier cannot be minted for a hundred workers: each credential 
       workerDid: worker.did,
       clientDid: client.did,
       tier: "platinum",
-      nonce: `${nonce}-${i}`,
+      nonce: pairNonce,
       now: NOW,
     });
     const verdict = await verifyTierCredential({
