@@ -60,6 +60,15 @@ export interface RegistryRecord {
   revoked: boolean;
   revoked_at: string | null;
   revoked_reason: string | null;
+  /**
+   * Deactivation is terminal and distinct from revocation: a revoked credential can be
+   * reissued, a deactivated DID is out of circulation for good. It is enforced in three
+   * places — this record, the status list bit, and the resolution metadata — because a flag
+   * nobody reads is not an enforcement.
+   */
+  deactivated: boolean;
+  deactivated_at: string | null;
+  deactivated_reason: string | null;
 }
 
 export interface RegistryState {
@@ -90,6 +99,8 @@ export interface RegistryBackend {
     now?: Date;
   }): RegistryRecord;
   revoke(did: string, reason: string, now?: Date): RegistryRecord;
+  /** Take a DID out of circulation for good. Refuses an unknown DID. */
+  deactivate(did: string, reason: string, now?: Date): RegistryRecord;
 }
 
 /** A tiny persistent store: one JSON file, replaced atomically. */
@@ -148,6 +159,11 @@ export class RegistryStore implements RegistryBackend {
     now?: Date;
   }): RegistryRecord {
     const existing = this.state.records[input.did];
+    if (existing?.deactivated) {
+      throw new PassportError(
+        `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
+      );
+    }
     const index = existing ? existing.status_list_index : this.state.next_index;
     if (!existing) this.state.next_index += 1;
     const record: RegistryRecord = {
@@ -162,6 +178,9 @@ export class RegistryStore implements RegistryBackend {
       revoked: existing?.revoked ?? false,
       revoked_at: existing?.revoked_at ?? null,
       revoked_reason: existing?.revoked_reason ?? null,
+      deactivated: existing?.deactivated ?? false,
+      deactivated_at: existing?.deactivated_at ?? null,
+      deactivated_reason: existing?.deactivated_reason ?? null,
     };
     this.state.records[input.did] = record;
     this.touch();
@@ -175,6 +194,18 @@ export class RegistryStore implements RegistryBackend {
     record.revoked_at = now.toISOString();
     record.revoked_reason = reason;
     this.touch();
+    return record;
+  }
+
+  deactivate(did: string, reason: string, now: Date = new Date()): RegistryRecord {
+    const record = this.state.records[did];
+    if (!record) throw new PassportError(`${did} is not registered`);
+    if (!record.deactivated) {
+      record.deactivated = true;
+      record.deactivated_at = now.toISOString();
+      record.deactivated_reason = reason;
+      this.touch();
+    }
     return record;
   }
 
@@ -219,6 +250,18 @@ export interface RegistryServerOptions {
   host?: string;
   /** Base URL the registry publishes in its identifiers. Derived from the port when omitted. */
   publicBaseUrl?: string;
+  /**
+   * The freshness policy this registry applies to status lists when it verifies a passport
+   * online, in seconds. Unset means the registry, like any verifier, accepts a list until the
+   * list's own `exp`. Set it to make the service refuse a stale list on the caller's behalf.
+   */
+  maxStatusListAgeSeconds?: number;
+  /**
+   * How often the registry republishes its status list, in seconds. The list is re-signed
+   * when its contents change and otherwise at this interval, so its `iat` says when the copy
+   * was published rather than when it was asked for. Default 60.
+   */
+  statusListRefreshSeconds?: number;
   now?: () => Date;
 }
 
@@ -338,15 +381,39 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     now: clock(),
   });
 
+  // The list is re-signed when its contents change or when the copy in hand is older than
+  // this. Re-signing on every request would make `iat` mean nothing — every answer would be
+  // "issued just now", so a verifier's freshness policy could never tell a live answer from a
+  // stale copy of one, which is the only thing such a policy is for.
+  const refreshMs = (options.statusListRefreshSeconds ?? 60) * 1000;
+  let cachedList: { credential: string; issuedAt: number; fingerprint: string } | null = null;
+
+  const listFingerprint = (): string =>
+    store
+      .all()
+      .filter((record) => record.revoked || record.deactivated)
+      .map((record) => record.status_list_index)
+      .sort((a, b) => a - b)
+      .join(",");
+
   const statusListCredential = async (): Promise<string> => {
-    const revoked = store.all().filter((record) => record.revoked).map((record) => record.status_list_index);
-    return await issueStatusListCredential({
+    // One bit per DID, set for a revoked or a deactivated record: both mean "do not rely on
+    // this credential", and the list is the only way a verifier that holds no registry
+    // connection learns it.
+    const fingerprint = listFingerprint();
+    const now = clock();
+    if (cachedList && cachedList.fingerprint === fingerprint && now.getTime() - cachedList.issuedAt < refreshMs) {
+      return cachedList.credential;
+    }
+    const credential = await issueStatusListCredential({
       issuerDid: identity.did,
       issuerKey: identity.keys.verification,
       id: listId(),
-      revoked,
-      now: clock(),
+      revoked: fingerprint === "" ? [] : fingerprint.split(",").map(Number),
+      now,
     });
+    cachedList = { credential, issuedAt: now.getTime(), fingerprint };
+    return credential;
   };
 
   const fetcher: StatusListFetcher = {
@@ -373,20 +440,58 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               agents: store.all().filter((record) => record.kind === "agent").length,
               issuers: store.all().filter((record) => record.kind === "issuer").length,
               revoked: store.all().filter((record) => record.revoked).length,
+              deactivated: store.all().filter((record) => record.deactivated).length,
             },
           });
         }
 
         // DID resolution, HTTPS well-known profile (docs/DID-METHOD-PANGEA.md §5.2).
+        //
+        // The document is served as the subject signed it, never rewritten: a deactivation
+        // recorded here belongs to the registry, and injecting it into a signed document
+        // would break its proof. A caller that asks for a resolution result gets the
+        // standard shape instead, with `didDocumentMetadata.deactivated` beside it.
         if (method === "GET" && path.startsWith("/did/pangea/")) {
           const id = path.slice("/did/pangea/".length);
           const record = store.get(`did:pangea:${id}`);
           if (!record) return json(response, { status: 404, body: { error: "notFound", did: `did:pangea:${id}` } });
+          const wantsResolution = (request.headers.accept ?? "").includes("application/did-resolution+json");
+          if (wantsResolution) {
+            return json(response, {
+              status: 200,
+              body: {
+                didResolutionMetadata: { contentType: "application/did+json" },
+                didDocument: record.did_document,
+                didDocumentMetadata: {
+                  ...(record.did_document.proof?.created ? { created: record.did_document.proof.created } : {}),
+                  updated: record.registered_at,
+                  ...(record.deactivated ? { deactivated: true } : {}),
+                },
+              },
+            });
+          }
           return json(response, { status: 200, body: record.did_document });
         }
 
+        // The list is served as the credential itself, not as a JSON string containing one:
+        // a fetcher has to be able to read the bytes and verify them, and a quoted JWT is
+        // not a JWS.
         if (method === "GET" && path === "/statuslist") {
-          return json(response, { status: 200, body: await statusListCredential() });
+          response.writeHead(200, {
+            "content-type": "application/vc+jwt; charset=utf-8",
+            "cache-control": "no-store",
+          });
+          return response.end(await statusListCredential());
+        }
+
+        // The registry's own C1 credential. A status list is signed by whoever maintains it,
+        // so a verifier that has the list and not this card cannot check the signature and
+        // must fail closed. Publishing the card is what makes the list checkable offline.
+        if (method === "GET" && path === "/card") {
+          return json(response, {
+            status: 200,
+            body: { did: store.registryDid, c1_credential: registryCard, status_list: listId() },
+          });
         }
 
         if (method === "GET" && path.startsWith("/registry/")) {
@@ -413,6 +518,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               registered_at: record.registered_at,
               status_list_index: record.status_list_index,
               revoked: record.revoked,
+              deactivated: record.deactivated,
             })),
           });
         }
@@ -456,6 +562,15 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               body: { error: "DID document does not verify", errors: documentVerdict.errors },
             });
           }
+          const previous = store.get(subject);
+          if (previous?.deactivated) {
+            return json(response, {
+              status: 409,
+              body: {
+                error: `${subject} is deactivated: deactivation is final, so this DID cannot register again`,
+              },
+            });
+          }
           const record = store.register({
             did: subject,
             kind,
@@ -496,12 +611,41 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           }
         }
 
+        if (method === "POST" && path === "/deactivate") {
+          const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+          if (token !== store.adminToken) {
+            return json(response, { status: 401, body: { error: "the registry admin token is required" } });
+          }
+          const body = (await readBody(request)) as { did?: string; reason?: string } | null;
+          if (!body?.did) return json(response, { status: 400, body: { error: "did is required" } });
+          try {
+            const record = store.deactivate(body.did, body.reason ?? "unspecified", clock());
+            return json(response, {
+              status: 200,
+              body: {
+                deactivated: true,
+                did: record.did,
+                status_list_index: record.status_list_index,
+                status_entry: statusEntry(listId(), record.status_list_index),
+                status_list: listId(),
+                document_url: `${publicBaseUrl}/did/pangea/${record.did.slice("did:pangea:".length)}`,
+              },
+            });
+          } catch (error) {
+            return json(response, { status: 404, body: { error: error instanceof Error ? error.message : "?" } });
+          }
+        }
+
         if (method === "POST" && path === "/verify") {
           const body = (await readBody(request)) as { passport?: PassportEnvelope } | null;
           if (!body?.passport) return json(response, { status: 400, body: { error: "passport is required" } });
           return json(response, {
             status: 200,
-            body: await verifyOnline(store, fetcher, body.passport, clock(), registryCard),
+            body: await verifyOnline(store, fetcher, body.passport, clock(), registryCard, {
+              ...(options.maxStatusListAgeSeconds !== undefined
+                ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
+                : {}),
+            }),
           });
         }
 
@@ -517,7 +661,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         <td><a href="/ui/agent/${encodeURIComponent(record.did)}">${escapeHtml(record.did)}</a></td>
         <td>${escapeHtml(record.kind)}${record.issuer_role ? ` (${escapeHtml(record.issuer_role)})` : ""}</td>
         <td>${record.status_list_index}</td>
-        <td>${record.revoked ? `<strong>revoked</strong> — ${escapeHtml(record.revoked_reason ?? "")}` : "active"}</td>
+        <td>${record.deactivated ? `<strong>deactivated</strong> — ${escapeHtml(record.deactivated_reason ?? "")}` : record.revoked ? `<strong>revoked</strong> — ${escapeHtml(record.revoked_reason ?? "")}` : "active"}</td>
         <td>${escapeHtml(record.registered_at)}</td>
       </tr>`,
             )
@@ -530,7 +674,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       <p class="meta">${escapeHtml(store.registryDid)}</p>
       <p>${records.length} record(s): ${records.filter((record) => record.kind === "agent").length} agent(s),
          ${records.filter((record) => record.kind === "issuer").length} issuer(s),
-         ${records.filter((record) => record.revoked).length} revoked.</p>
+         ${records.filter((record) => record.revoked).length} revoked,
+         ${records.filter((record) => record.deactivated).length} deactivated.</p>
       <p>Status list: <a href="/statuslist">${escapeHtml(listId())}</a> · <a href="/registry">JSON</a></p>
       <table>
         <thead><tr><th>DID</th><th>Kind</th><th>Index</th><th>State</th><th>Registered</th></tr></thead>
@@ -550,7 +695,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           let body: string;
           try {
             const parsed = JSON.parse(raw) as PassportEnvelope;
-            const result = await verifyOnline(store, fetcher, parsed, clock(), registryCard);
+            const result = await verifyOnline(store, fetcher, parsed, clock(), registryCard, {
+              ...(options.maxStatusListAgeSeconds !== undefined
+                ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
+                : {}),
+            });
             const layerRows = result.offline.layers
               .filter((layer) => layer.present)
               .map(
@@ -567,7 +716,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       <p class="verdict ${result.valid ? "good" : "bad"}">${escapeHtml(result.offline.headline)} (${escapeHtml(result.offline.status)})</p>
       <h2>What the registry knows</h2>
       <ul>
-        <li>subject registered: ${result.registry.subject_registered}${result.registry.subject_revoked ? " (revoked)" : ""}</li>
+        <li>subject registered: ${result.registry.subject_registered}${result.registry.subject_deactivated ? " (deactivated)" : result.registry.subject_revoked ? " (revoked)" : ""}</li>
         <li>issuer cards supplied by the registry: ${result.registry.cards_added.length}</li>
         <li>unknown issuers: ${result.registry.unknown_issuers.length === 0 ? "none" : escapeHtml(result.registry.unknown_issuers.join(", "))}</li>
       </ul>
@@ -593,7 +742,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             `<h1>${escapeHtml(record.did)}</h1>
       <p>${escapeHtml(record.kind)}${record.issuer_role ? ` (${escapeHtml(record.issuer_role)})` : ""} ·
          index ${record.status_list_index} ·
-         ${record.revoked ? `<strong>revoked</strong> — ${escapeHtml(record.revoked_reason ?? "")}` : "active"}</p>
+         ${record.deactivated ? `<strong>deactivated</strong> — ${escapeHtml(record.deactivated_reason ?? "")}` : record.revoked ? `<strong>revoked</strong> — ${escapeHtml(record.revoked_reason ?? "")}` : "active"}</p>
       <p>registered ${escapeHtml(record.registered_at)}<br>passport hash ${escapeHtml(record.passport_hash)}</p>
       <h2>DID document</h2>
       <pre>${escapeHtml(JSON.stringify(record.did_document, null, 2))}</pre>
@@ -643,12 +792,14 @@ export async function verifyOnline(
   passport: PassportEnvelope,
   now: Date,
   registryCard?: string,
+  policy: { maxStatusListAgeSeconds?: number } = {},
 ): Promise<{
   valid: boolean;
   offline: VerifyResult;
   registry: {
     subject_registered: boolean;
     subject_revoked: boolean;
+    subject_deactivated: boolean;
     issuers: { did: string; registered: boolean; revoked: boolean; role: IssuerRole | null }[];
     unknown_issuers: string[];
     cards_added: string[];
@@ -679,7 +830,13 @@ export async function verifyOnline(
     }
   }
 
-  const offline = await verifyPassport(enriched, { statusLists: fetcher, now });
+  const offline = await verifyPassport(enriched, {
+    statusLists: fetcher,
+    now,
+    ...(policy.maxStatusListAgeSeconds !== undefined
+      ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
+      : {}),
+  });
   const subjectDid = offline.subject?.did ?? "";
   // The subject's own card is resolved from C1, so it is not a card the registry supplied.
   const added = cardsAdded.filter((did) => did !== subjectDid);
@@ -699,6 +856,7 @@ export async function verifyOnline(
     offline.valid &&
     subjectRecord !== null &&
     !subjectRecord.revoked &&
+    !subjectRecord.deactivated &&
     unknown.length === 0 &&
     !issuers.some((issuer) => issuer.revoked);
 
@@ -708,6 +866,7 @@ export async function verifyOnline(
     registry: {
       subject_registered: subjectRecord !== null,
       subject_revoked: subjectRecord?.revoked ?? false,
+      subject_deactivated: subjectRecord?.deactivated ?? false,
       issuers,
       unknown_issuers: unknown,
       cards_added: added,
@@ -763,6 +922,10 @@ export class RegistryClient {
 
   async revoke(did: string, token: string, reason?: string): Promise<{ status: number; body: unknown }> {
     return await this.call("POST", "/revoke", { did, ...(reason ? { reason } : {}) }, token);
+  }
+
+  async deactivate(did: string, token: string, reason?: string): Promise<{ status: number; body: unknown }> {
+    return await this.call("POST", "/deactivate", { did, ...(reason ? { reason } : {}) }, token);
   }
 
   async document(did: string): Promise<DidDocument | null> {

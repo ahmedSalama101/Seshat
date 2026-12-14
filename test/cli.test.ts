@@ -342,3 +342,64 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
 
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("renew --status puts a status entry into C1, which is what makes a DID revocable", () => {
+  const dir = workspace();
+  try {
+    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    const { draft } = writeDraft(dir);
+    const passportPath = join(dir, "passport.json");
+    assert.equal(
+      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--out", passportPath]).status,
+      0,
+    );
+
+    const renewed = oap([
+      "renew",
+      "--keys", join(dir, "agent.keys.json"),
+      "--passport", passportPath,
+      "--status", "https://registry.example/statuslist#7",
+      "--out", passportPath,
+    ]);
+    assert.equal(renewed.status, 0, renewed.stderr);
+    assert.match(renewed.stdout, /status {3}https:\/\/registry\.example\/statuslist#7/);
+
+    const passport = JSON.parse(readFileSync(passportPath, "utf8")) as PassportEnvelope;
+    const c1 = decodeLayerCredential(passport.credentials.C1_core_identity as string) as {
+      credentialStatus?: { statusListCredential: string; statusListIndex: string; statusPurpose: string };
+    };
+    assert.equal(c1.credentialStatus?.statusListCredential, "https://registry.example/statuslist");
+    assert.equal(c1.credentialStatus?.statusListIndex, "7");
+    assert.equal(c1.credentialStatus?.statusPurpose, "revocation");
+
+    // A passport that declares a list the verifier cannot reach is not a clean passport.
+    const unreachable = oap(["verify", passportPath]);
+    assert.equal(unreachable.status, 1, "an unreachable declared list fails closed");
+    assert.match(unreachable.stdout, /INVALID/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify --max-status-list-age refuses a value it cannot read, instead of ignoring it", () => {
+  const dir = workspace();
+  try {
+    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    const { draft } = writeDraft(dir);
+    const passportPath = join(dir, "passport.json");
+    assert.equal(
+      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--out", passportPath]).status,
+      0,
+    );
+
+    const bad = oap(["verify", passportPath, "--max-status-list-age", "soon"]);
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /must be a number of seconds or a duration such as 30m or 2h/);
+
+    // A duration a person would actually type is accepted.
+    const good = oap(["verify", passportPath, "--max-status-list-age", "10m"]);
+    assert.equal(good.status, 2, good.stdout + good.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

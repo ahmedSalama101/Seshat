@@ -265,6 +265,12 @@ export interface DidSource {
   readonly name: string;
   /** The raw document, or null when this source does not have it. Throws on transport errors. */
   get(did: string): Promise<unknown | null>;
+  /**
+   * The document with the metadata the source publishes beside it — a deactivation, a
+   * creation or update time — or null when this source does not have it. Sources that
+   * publish only a bare document leave this out; the resolver then falls back to `get`.
+   */
+  getResolution?(did: string): Promise<{ document: unknown; metadata: DidDocumentMetadata } | null>;
 }
 
 /** A source backed by a map, for tests and for an in-process resolver. */
@@ -342,19 +348,36 @@ export class HttpDidSource implements DidSource {
   }
 
   async get(did: string): Promise<unknown | null> {
+    return (await this.getResolution(did))?.document ?? null;
+  }
+
+  /**
+   * Read the source as a DID resolution result.
+   *
+   * The DID resolution HTTP(S) binding lets a resolver ask for the document together with its
+   * metadata, and this is what makes a registry-side deactivation visible to a caller: the
+   * signed document cannot be rewritten by anyone but its subject, so the registry reports
+   * the deactivation beside it. A source that answers with a bare document is still accepted.
+   */
+  async getResolution(did: string): Promise<{ document: unknown; metadata: DidDocumentMetadata } | null> {
     const url = didDocumentUrl(this.baseUrl, did);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
       const response = await this.fetchImpl(url, {
-        headers: { accept: "application/did+json, application/json" },
+        headers: { accept: "application/did-resolution+json, application/did+json, application/json" },
         signal: controller.signal,
       });
       if (response.status === 404) return null;
       if (!response.ok) {
         throw new PassportError(`http source returned ${response.status} for ${did}`);
       }
-      return (await response.json()) as unknown;
+      const body = (await response.json()) as unknown;
+      if (body !== null && typeof body === "object" && "didDocument" in (body as Record<string, unknown>)) {
+        const result = body as { didDocument: unknown; didDocumentMetadata?: DidDocumentMetadata };
+        return { document: result.didDocument, metadata: result.didDocumentMetadata ?? {} };
+      }
+      return { document: body, metadata: {} };
     } finally {
       clearTimeout(timer);
     }
@@ -447,8 +470,15 @@ export class PangeaResolver {
     let lastError: DidResolutionMetadata | null = null;
     for (const source of this.sources) {
       let raw: unknown | null;
+      let metadata: DidDocumentMetadata = {};
       try {
-        raw = await source.get(did);
+        if (source.getResolution) {
+          const result = await source.getResolution(did);
+          raw = result?.document ?? null;
+          metadata = result?.metadata ?? {};
+        } else {
+          raw = await source.get(did);
+        }
       } catch (error) {
         lastError = {
           contentType: CONTENT_TYPE,
@@ -483,13 +513,16 @@ export class PangeaResolver {
           didDocumentMetadata: {},
         };
       }
-      const metadata: DidDocumentMetadata = {};
-      if (document.proof?.created) metadata.created = document.proof.created;
-      if (document.oap?.deactivated) metadata.deactivated = true;
+      const resolvedMetadata: DidDocumentMetadata = { ...metadata };
+      if (!resolvedMetadata.created && document.proof?.created) resolvedMetadata.created = document.proof.created;
+      // The document's own member, or the metadata the source published beside it: a
+      // registry-side deactivation arrives the second way, because only the subject can
+      // sign a document that says it is deactivated.
+      if (document.oap?.deactivated || metadata.deactivated) resolvedMetadata.deactivated = true;
       return {
         didResolutionMetadata: { contentType: CONTENT_TYPE },
         didDocument: document,
-        didDocumentMetadata: metadata,
+        didDocumentMetadata: resolvedMetadata,
       };
     }
 
