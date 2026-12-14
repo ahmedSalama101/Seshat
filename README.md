@@ -381,7 +381,7 @@ an entry it had already published.
    notice anything without somebody running a monitor (§16.4).
 14. TLS between registries when it is configured, with `--ca` on the client side and
    `--require-https` to refuse a plain-http registry by name, and a per-client rate limit on a
-   sliding window that reads `X-Forwarded-For` only from a proxy you named (§14.6, §14.7).
+   sliding window that reads `X-Forwarded-For` only from a proxy you named (§14.7, §14.8).
 
 ## Three commands
 

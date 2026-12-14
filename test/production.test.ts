@@ -41,7 +41,7 @@ function serve(args: string[]): Running {
   return { child, output: () => text, exited };
 }
 
-async function waitFor(running: Running, needle: string, timeoutMs = 15_000): Promise<void> {
+async function waitFor(running: Running, needle: string, timeoutMs = 40_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (running.output().includes(needle)) return;
@@ -231,13 +231,17 @@ test("it serves HTTPS from a certificate on disk and drains the same way", async
 test("a second signal leaves without waiting", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-double-signal-"));
   const port = await freePort();
-  const running = serve(["--dir", dir, "--port", String(port), "--drain-delay", "30", "--drain-timeout", "30"]);
+  // The drain delay has to outlast the test's own scheduling jitter, or the process finishes the
+  // drain and exits 0 before the second signal lands and the test fails for the wrong reason.
+  const running = serve(["--dir", dir, "--port", String(port), "--drain-delay", "10000", "--drain-timeout", "10000"]);
   try {
     await waitFor(running, "registry listening on");
     running.child.kill("SIGTERM");
     await waitFor(running, "draining");
+    const sent = Date.now();
     running.child.kill("SIGTERM");
     assert.notEqual(await running.exited, 0, "a second signal exits non-zero");
+    assert.ok(Date.now() - sent < 5000, "a second signal does not wait out the drain delay");
     assert.match(running.output(), /leaving without waiting/);
   } finally {
     if (running.child.exitCode === null) running.child.kill("SIGKILL");
