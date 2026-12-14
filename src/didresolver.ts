@@ -244,6 +244,10 @@ export async function verifyDidDocument(value: unknown): Promise<DidDocumentVerd
     errors.push(`key ${named.id} is controlled by ${named.controller}, not ${document.id}`);
   } else if (!(document.assertionMethod ?? []).includes(named.id)) {
     errors.push(`proof key ${named.id} is not a current assertion key of ${document.id}`);
+  } else if (!named.id.startsWith(`${document.id}#`)) {
+    // A document that names another DID's key id is a shape a consumer will believe and this
+    // verifier cannot vouch for (SECURITY-REVIEW 8).
+    errors.push(`proof key ${named.id} is not a key of ${document.id}`);
   }
 
   if (errors.length === 0 && named) {

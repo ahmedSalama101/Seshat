@@ -721,6 +721,11 @@ export interface FederatedVerifyOptions extends FederationFetchOptions {
    * passport fail, because a DID with two homes has no single answer to rely on.
    */
   equivocationProofs?: EquivocationProof[];
+  /**
+   * Origins a status list may be fetched from. Filled in with every registry the chain reached;
+   * a verifier that leaves it out will fetch whatever a passport names.
+   */
+  statusListOrigins?: Set<string>;
 }
 
 export interface FederatedVerifyResult {
@@ -848,6 +853,17 @@ export async function verifyFederatedPassport(
     } else {
       homeUrl = located.endpoint.url;
       chain = located.chain.map((entry) => entry.did);
+      // Every registry this walk actually reached is an origin a status list may be read from,
+      // and nothing else is: the chain is the only place a trusted URL comes from.
+      if (options.statusListOrigins) {
+        for (const entry of [...located.chain, located.endpoint]) {
+          try {
+            options.statusListOrigins.add(new URL(entry.url).origin);
+          } catch {
+            // A registry URL that is not a URL was already refused by the chain check.
+          }
+        }
+      }
       pass(
         "registry-chain",
         `chain ${chain.map((did) => shortDid(did)).join(" → ")}: ${shortDid(home)} is accepted by ${shortDid(chain[0] as string)}`,

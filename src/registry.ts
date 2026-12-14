@@ -51,6 +51,7 @@ import { isDidPangea } from "./didpangea.js";
 import { SAMPLE_SCRIBE, sampleC1 } from "./sample.js";
 import {
   ChainStatusListFetcher,
+  DEFAULT_STATUS_LIST_SIZE,
   HttpStatusListFetcher,
   issueStatusListCredential,
   statusEntry,
@@ -171,6 +172,8 @@ export interface RegistryBackend {
   reserve(did: string): number;
   /** The bit this DID would get, without assigning one. Null when nothing is reserved. */
   reservedIndex(did: string): number | null;
+  /** How many bits are reserved or registered, which is what the status list has to hold. */
+  reservedCount(): number;
   /** The next trust-list serial: always higher than every one this registry has published. */
   bumpTrustListSerial(): number;
   /** The append-only log, in order. */
@@ -334,6 +337,10 @@ export class RegistryStore implements RegistryBackend {
       this.touch();
     }
     return record;
+  }
+
+  reservedCount(): number {
+    return Object.keys(this.state.records).length + Object.keys(this.state.reservations).length;
   }
 
   reserve(did: string): number {
@@ -1064,6 +1071,20 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               body: { error: `${did} is deactivated: deactivation is final, so it cannot reserve a bit again` },
             });
           }
+          // The list is a fixed 131072 bits, so reservations are bounded by it: an unbounded
+          // counter would eventually hand out an index the list cannot hold, and the list would
+          // then fail to publish for every verifier at once (SECURITY-REVIEW §6). A full registry
+          // says so, cleanly, instead.
+          const already = store.reservedIndex(did);
+          if (already === null && store.reservedCount() >= statusListCapacity) {
+            return json(response, {
+              status: 507,
+              body: {
+                error: `this registry has no free status bits left: its list holds ${statusListCapacity}, and ${store.reservedCount()} are reserved. A status list is bounded because every verifier fetches all of it`,
+                capacity: statusListCapacity,
+              },
+            });
+          }
           const index = store.reserve(did);
           return json(response, {
             status: 200,
@@ -1088,7 +1109,15 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "GET" && path.startsWith("/registry/")) {
-          const did = decodeURIComponent(path.slice("/registry/".length));
+          let did: string;
+          try {
+            did = decodeURIComponent(path.slice("/registry/".length));
+          } catch {
+            return json(response, {
+              status: 400,
+              body: { error: "the DID in the path is not valid percent-encoding" },
+            });
+          }
           const record = store.get(did);
           if (!record) return json(response, { status: 404, body: { error: "notFound", did } });
           return json(response, {
@@ -1660,7 +1689,12 @@ export async function verifyOnline(
       };
     }
 
+    // A status list is fetched from the registries this walk reaches, and from nowhere else: the
+    // set is filled in as the chain is walked, so the URL a passport names is never trusted on
+    // its own (SECURITY-REVIEW 7).
+    const statusListOrigins = new Set<string>();
     const federated: FederatedVerifyResult = await verifyFederatedPassport(passport, {
+      statusListOrigins,
       anchors: federation.anchors,
       ...(federation.maxChainDepth !== undefined ? { maxChainDepth: federation.maxChainDepth } : {}),
       ...(federation.seenSerials ? { seenSerials: federation.seenSerials } : {}),
@@ -1672,7 +1706,10 @@ export async function verifyOnline(
       // home registry is fetched over HTTP, which is the only way it can be reached.
       statusLists: new ChainStatusListFetcher([
         fetcher,
-        new HttpStatusListFetcher(federation.ca !== undefined ? { ca: federation.ca } : {}),
+        new HttpStatusListFetcher({
+          allowOrigins: statusListOrigins,
+          ...(federation.ca !== undefined ? { ca: federation.ca } : {}),
+        }),
       ]),
       ...(policy.maxStatusListAgeSeconds !== undefined
         ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
@@ -1960,6 +1997,14 @@ export async function didDocumentForRegistration(
   });
   return { ...document, oap_possession: possession } as DidDocument & { oap_possession: string };
 }
+
+/**
+ * How many bits a registry's status list holds, and therefore how many DIDs it can hold.
+ *
+ * One number, used by both sides: the list is published at this size and `reserve` refuses past
+ * it, so an index can never be assigned that the list cannot carry (SECURITY-REVIEW 6).
+ */
+const statusListCapacity = DEFAULT_STATUS_LIST_SIZE;
 
 /** A short fingerprint, used in logs and tests. */
 export function shortHash(value: string): string {

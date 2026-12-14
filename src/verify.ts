@@ -134,6 +134,8 @@ function humanDuration(seconds: number): string {
 
 interface LayerContext {
   subjectC1: C1CoreIdentity | null;
+  /** The home registry the passport's own C1 names, if any. */
+  homeRegistry: string | null;
   issuerCards: Record<string, string>;
   /** Every DID whose card this verification can see, including the subject's own. */
   cards: Record<string, string>;
@@ -362,6 +364,10 @@ async function verifyLayerCredential(
       entry: status,
       fetcher: options.statusFetcher,
       ctx: { cards: ctx.cards },
+      subjectDid,
+      // Only the subject's own credential is bound to its home registry's list: a layer a guild
+      // signed declares the guild's list, which is the guild's business.
+      ...(payload.iss === subjectDid ? { homeRegistry: ctx.homeRegistry } : {}),
       now: options.now,
       clockSkewSeconds: options.skew,
       ...(options.maxStatusListAgeSeconds !== undefined
@@ -473,8 +479,19 @@ export async function verifyPassport(
   result.issuedAt = doc.passport_meta.issued_at;
   result.validUntil = doc.passport_meta.valid_until;
 
+  // The home registry is a claim the subject signs in C1, read once here: the status check and
+  // the registry-binding check both need it, and neither should read it differently.
+  const homeRegistry = (() => {
+    try {
+      const home = (decodeLayerCredential(c1Credential).oap as { home_registry?: unknown }).home_registry;
+      return typeof home === "string" ? home : null;
+    } catch {
+      return null;
+    }
+  })();
   const ctx: LayerContext = {
     subjectC1,
+    homeRegistry,
     issuerCards: doc.issuers ?? {},
     cards: { ...(doc.issuers ?? {}), [subjectDid]: c1Credential },
   };
@@ -540,36 +557,38 @@ export async function verifyPassport(
 
   const issued = result.layers.filter((l) => l.present && l.issuedAt).map((l) => Date.parse(l.issuedAt as string));
   const expiries = result.layers.filter((l) => l.present && l.expiresAt).map((l) => Date.parse(l.expiresAt as string));
-  const expectedIssued = new Date(Math.min(...issued)).toISOString();
-  const expectedUpdated = new Date(Math.max(...issued)).toISOString();
-  const expectedValidUntil = new Date(Math.min(...expiries)).toISOString();
-  if (
-    doc.passport_meta.issued_at !== expectedIssued ||
-    doc.passport_meta.last_updated !== expectedUpdated ||
-    doc.passport_meta.valid_until !== expectedValidUntil
-  ) {
+  // A passport whose credentials carry no `iat`/`exp` cannot have its dates checked against
+  // anything, and `Math.min()` of nothing is `Infinity`, which `toISOString()` throws on: an
+  // attacker could turn any verification into an exception with one credential (SECURITY-REVIEW
+  // §5). No usable dates is a failed check, not a crash.
+  if (issued.length === 0 || expiries.length === 0) {
     fail(
       "meta-consistency",
-      `passport_meta dates do not match the layer credentials (expected ${expectedIssued} / ${expectedUpdated} / ${expectedValidUntil})`,
+      "no layer credential carries a usable iat/exp, so passport_meta cannot be checked against them",
     );
   } else {
-    pass("meta-consistency", `valid until ${expectedValidUntil}`);
+    const expectedIssued = new Date(Math.min(...issued)).toISOString();
+    const expectedUpdated = new Date(Math.max(...issued)).toISOString();
+    const expectedValidUntil = new Date(Math.min(...expiries)).toISOString();
+    if (
+      doc.passport_meta.issued_at !== expectedIssued ||
+      doc.passport_meta.last_updated !== expectedUpdated ||
+      doc.passport_meta.valid_until !== expectedValidUntil
+    ) {
+      fail(
+        "meta-consistency",
+        `passport_meta dates do not match the layer credentials (expected ${expectedIssued} / ${expectedUpdated} / ${expectedValidUntil})`,
+      );
+    } else {
+      pass("meta-consistency", `valid until ${expectedValidUntil}`);
+    }
   }
 
   // --- the home registry claim (federation) --------------------------------
   // Where an identity lives is a claim the subject signs in C1. `passport_meta` is a summary
   // nobody signs, so the two have to agree, or a bearer could point a passport at a friendlier
   // registry without touching a credential.
-  const signedHome = (() => {
-    try {
-      const home = (decodeLayerCredential(doc.credentials.C1_core_identity as string).oap as {
-        home_registry?: unknown;
-      }).home_registry;
-      return typeof home === "string" ? home : null;
-    } catch {
-      return null;
-    }
-  })();
+  const signedHome = homeRegistry;
   const declaredHome = doc.passport_meta.issuing_registry ?? null;
   if (signedHome === null && declaredHome === null) {
     skip("registry-binding", "the passport names no home registry: it is a single-registry passport, verifiable offline only");
@@ -651,6 +670,13 @@ export async function verifyPassport(
         fail("update-proof", "update proof does not chain from previous_version_hash");
       } else if (proof.next !== doc.passport_meta.passport_hash) {
         fail("update-proof", "update proof does not name this passport's hash");
+      } else if (typeof proof.exp !== "number" || !Number.isFinite(proof.exp)) {
+        fail("update-proof", "update proof has no exp, so it would authorise this update for ever");
+      } else if (proof.exp * 1000 + skew * 1000 < now.getTime()) {
+        fail(
+          "update-proof",
+          `update proof expired at ${new Date(proof.exp * 1000).toISOString()}: an old proof must not authorise a new update`,
+        );
       } else {
         const record = findKey(subjectC1, fragment);
         if (!record || record.role !== "assertion") {

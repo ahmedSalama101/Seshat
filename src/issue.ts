@@ -182,8 +182,22 @@ export function credentialsHash(passport: PassportEnvelope): string {
     const credential = passport.credentials[layer];
     if (typeof credential === "string") credentials[layer] = credential;
   }
-  return hashOf(credentials);
+  // Everything else that changes what the passport is worth, and that a third party can add
+  // after registration: a work record lifts a trust level without touching a layer credential
+  // (SECURITY-REVIEW §4). Issuer cards are deliberately outside the binding: a registry fills
+  // them in, so hashing them would make every passport a registry has touched look different
+  // from the one it registered. A card is checked on its own terms instead (§1).
+  return hashOf({
+    binding: BINDING_VERSION,
+    credentials,
+    attestations: (passport.attestations ?? []).map((attestation) => String(attestation)),
+    creator_attestation: passport.creator_attestation ?? null,
+    update_proof: passport.update_proof ?? null,
+  });
 }
+
+/** The shape of `credentialsHash`. A record written under an older shape is not comparable. */
+export const BINDING_VERSION = "oap-passport-envelope-v1";
 
 /** SHA3-256 over the map of layer -> layer hash: the passport's own fingerprint. */
 export function passportHashFrom(layerHashes: Partial<Record<LayerKey, Sha3Hash>>): Sha3Hash {

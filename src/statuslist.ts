@@ -388,10 +388,36 @@ export class HttpStatusListFetcher implements StatusListFetcher {
    * `ca` is what lets a verifier read a list from a registry whose TLS certificate is issued by
    * a private authority — the normal case between two registries that already know each other.
    */
-  constructor(private readonly options: { timeoutMs?: number; ca?: string | string[] } = {}) {}
+  constructor(
+    private readonly options: {
+      timeoutMs?: number;
+      ca?: string | string[];
+      /**
+       * The origins this verifier will read a status list from. A verifier that was handed a
+       * passport must set this: otherwise the passport chooses what the verifier fetches, and a
+       * submitted credential becomes a request-forgery primitive aimed at whatever the verifier
+       * can reach (SECURITY-REVIEW 7). `undefined` means "no restriction", which is only right
+       * when a person named the URL.
+       */
+      allowOrigins?: { has(origin: string): boolean };
+    } = {},
+  ) {}
   async fetch(id: string): Promise<string | null> {
     if (!/^https?:\/\//.test(id)) {
       throw new PassportError(`status list ${id} is not an HTTP(S) URL, so the HTTPS fetcher cannot read it`);
+    }
+    if (this.options.allowOrigins) {
+      let origin: string;
+      try {
+        origin = new URL(id).origin;
+      } catch {
+        throw new PassportError(`status list ${id} is not a URL`);
+      }
+      if (!this.options.allowOrigins.has(origin)) {
+        throw new PassportError(
+          `status list ${id} is at ${origin}, which this verifier does not read status lists from: a list is fetched from the registry that publishes it, not from a URL the passport chose`,
+        );
+      }
     }
     const response = await httpRequest(id, {
       accept: "application/vc+jwt, text/plain, application/json",
@@ -447,6 +473,16 @@ export interface CheckStatusOptions {
   entry: StatusListEntry;
   fetcher: StatusListFetcher;
   ctx: StatusListKeyContext;
+  /**
+   * The DID the credential being checked belongs to. A list this DID signed about itself proves
+   * nothing — it can always clear its own bit (SECURITY-REVIEW §3).
+   */
+  subjectDid?: string;
+  /**
+   * The home registry of that DID, when the passport declares one. Only the home registry's list
+   * can revoke a DID homed there, so a list from anywhere else is not the answer.
+   */
+  homeRegistry?: string | null;
   now?: Date;
   clockSkewSeconds?: number;
   /** This verifier's freshness policy, in seconds; see `verifyStatusListCredential`. */
@@ -468,8 +504,11 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
   if (typeof listId !== "string" || listId.length === 0) {
     return { state: "invalid", listId: "", index: null, detail: "status entry names no status list" };
   }
-  const index = Number(entry.statusListIndex);
-  if (!Number.isInteger(index) || index < 0) {
+  // A status index is a decimal string of digits: "0x10", " 5 " and "1e3" all survive Number(),
+  // and none of them is an index a status list will agree with (SECURITY-REVIEW §8).
+  const rawIndex = String(entry.statusListIndex ?? "");
+  const index = Number(rawIndex);
+  if (!/^[0-9]+$/.test(rawIndex) || !Number.isInteger(index) || index < 0) {
     return {
       state: "invalid",
       listId,
@@ -513,6 +552,25 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
       listId,
       index,
       detail: `status list ${listId} did not verify: ${verdict.errors.join("; ")}`,
+    };
+  }
+  // Who signed the list decides whether it means anything. A list the subject signed about
+  // itself is the subject vouching for its own good standing, and a list from a party that is not
+  // the DID's home registry is not the list that can revoke it (SECURITY-REVIEW §3).
+  if (options.subjectDid !== undefined && verdict.list.issuer === options.subjectDid) {
+    return {
+      state: "invalid",
+      listId,
+      index,
+      detail: `the status list at ${listId} is signed by ${verdict.list.issuer}, which is the DID it is about: a subject can always publish a list that clears its own bit, so this proves nothing`,
+    };
+  }
+  if (options.homeRegistry && verdict.list.issuer !== options.homeRegistry) {
+    return {
+      state: "invalid",
+      listId,
+      index,
+      detail: `the status entry names a list issued by ${verdict.list.issuer}, but this DID's home registry is ${options.homeRegistry}: only the home registry's own list can take this DID out of circulation`,
     };
   }
   if (verdict.list.id !== "" && verdict.list.id !== listId) {

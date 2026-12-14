@@ -293,6 +293,17 @@ export class SqliteRegistryStore implements RegistryBackend {
     return this.get(did) as RegistryRecord;
   }
 
+  reservedCount(): number {
+    const records = this.db.prepare("SELECT count(*) AS n FROM records").get() as { n: number } | undefined;
+    const reserved = this.db.prepare("SELECT count(*) AS n FROM reservations").get() as { n: number } | undefined;
+    return Number(records?.n ?? 0) + Number(reserved?.n ?? 0);
+  }
+
+  /**
+   * Read-modify-write over three statements, so it runs inside a transaction: without one, two
+   * processes can read the same `next_index`, and the UNIQUE constraint on the reservations table
+   * turns that into a 500 instead of a queue (SECURITY-REVIEW 8).
+   */
   reserve(did: string): number {
     const existing = this.get(did);
     if (existing) return existing.status_list_index;
@@ -300,12 +311,24 @@ export class SqliteRegistryStore implements RegistryBackend {
       .prepare("SELECT status_list_index FROM reservations WHERE did = ?")
       .get(did) as { status_list_index: number } | undefined;
     if (held) return held.status_list_index;
-    const index = Number(this.meta("next_index") ?? "0");
-    this.setMeta("next_index", String(index + 1));
-    this.db
-      .prepare("INSERT INTO reservations(did, status_list_index) VALUES(?, ?)")
-      .run(did, index);
-    return index;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const again = this.db
+        .prepare("SELECT status_list_index FROM reservations WHERE did = ?")
+        .get(did) as { status_list_index: number } | undefined;
+      if (again) {
+        this.db.exec("COMMIT");
+        return again.status_list_index;
+      }
+      const index = Number(this.meta("next_index") ?? "0");
+      this.setMeta("next_index", String(index + 1));
+      this.db.prepare("INSERT INTO reservations(did, status_list_index) VALUES(?, ?)").run(did, index);
+      this.db.exec("COMMIT");
+      return index;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   reservedIndex(did: string): number | null {
