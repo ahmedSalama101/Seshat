@@ -212,7 +212,7 @@ export class SqliteRegistryStore implements RegistryBackend {
     return rows.map((row) => JSON.parse(row.entry) as LogEntry);
   }
 
-  private appendLog(entry: LogEntry): void {
+  appendLog(entry: LogEntry): void {
     this.db.prepare("INSERT INTO log_entries(entry) VALUES(?)").run(JSON.stringify(entry));
   }
 

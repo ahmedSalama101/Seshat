@@ -372,6 +372,12 @@ The residual, stated rather than hidden: a verifier that is handed a card map by
 trusting the caller, and no signature check inside the library can tell a forged card from a real
 one.
 
+**A proof of possession names what it authorises.** The statement carries the hash of the DID
+document, the `kind` and the `issuer_role`, not only the passport, and its clock is checked in one
+direction: a statement dated in the future authorises nothing. Without that, a captured proof
+replays with a document and a role of the attacker's choosing, which is a DID takeover at its own
+home.
+
 **A registration is authorised, not merely self-consistent.** `POST /register` requires a proof of
 possession: a JWS by the DID's verification key over the passport it registers, with a short
 expiry. A first registration is authorised by the key in the C1 it presents — all a `did:pangea`
@@ -633,7 +639,7 @@ holds the record, because registration refuses a passport that names another one
 Re-registering the same DID replaces the record and keeps its index, so a revoked DID stays
 revoked until an operator clears it.
 
-### 14.2 What "registered" means
+### 14.2 What "registered" means, and what a contested DID means
 
 It means the registry has seen a passport that verifies and a DID document whose proof checks
 out, and it has stored them. It does **not** mean the owner was vetted, that the DID belongs
@@ -641,6 +647,25 @@ to a company, or that anything about the agent is true. Open registration is a d
 choice: a registry that gates entry needs an authority, and inventing one would make this
 service the thing the papers say does not exist yet. The word to use is "known", not
 "trusted".
+
+**A contested DID.** Registration is open, and a `did:pangea` identifier is public: it appears in
+every passport that DID signed and in every log entry. So the first party to present a
+self-consistent passport for a DID at a registry owns the record there, and the holder may arrive
+second. When a registration for an existing DID is refused because it is not signed by a key in the
+card that record holds, the registry appends a `contest` entry to its log and reports
+`contested: true` on the record. What that means, exactly:
+
+* it is evidence, not a verdict. Anyone can file a contest by attempting a registration with a key
+  the record does not hold, so treating a contest as a refusal would hand every stranger a denial of
+  service on any DID they can name - the same failure as trusting an unfiltered equivocation proof
+  (16.4). A passport is therefore not invalid because its DID is contested.
+* it is visible. The record says `contested`, the log holds the entry with its reason and time, and
+  the online verdict reports `subject_contested`. An operator or a verifier's policy can act on it;
+  the protocol does not pretend to know which claimant is the holder.
+* the remedy is the operator's, and it is the only remedy: clear the record, or leave it. There is
+  no protocol route that lets a DID prove ownership of an identifier it did not register first,
+  because there is nothing to prove it with (7.1). A verifier that must not accept a contested DID
+  has to say so in its own policy.
 
 ### 14.3 Online verification
 
@@ -941,6 +966,13 @@ honest passport, and a proof edited to point at a different DID stops verifying.
 checks the evidence itself on `POST /verify` rather than believing its caller, and it checks it
 on both the local and the federated path — a DID this registry hosts can be equivocated
 elsewhere.
+
+**A proof needs standing, and an entry needs a record.** A claim counts only if its registry is one
+the verifier accepts - an anchor, a registry in its own trust list, or one on the chain it walked -
+and each entry is corroborated against the registration the registry actually holds
+(`GET /registry/<did>`), hashes included. Without the first, anybody can make a throwaway registry,
+log an entry naming somebody else's DID, and make every verifier that accepts evidence refuse an
+honest passport; without the second, a log entry is a statement about itself.
 
 **What the log gives, exactly.** A signed head with an inclusion proof proves *what a registry
 said, and when*. The entry cannot be denied later without the signature failing. Two registries'

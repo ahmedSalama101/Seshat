@@ -680,7 +680,10 @@ async function cmdMonitor(args: Args): Promise<number> {
   // Verify what we are about to hand out, so a proof this tool writes is a proof that checks.
   const verified: EquivocationProof[] = [];
   for (const finding of result.findings) {
-    const verdict = await verifyEquivocationProof(finding, caFromFlags(args));
+    const verdict = await verifyEquivocationProof(finding, {
+      ...caFromFlags(args),
+      trustedRegistries: new Set(registries.map((registry) => registry.did)),
+    });
     if (verdict.valid) verified.push(finding);
     else process.stderr.write(`a finding for ${finding.did} did not verify: ${verdict.errors.join("; ")}\n`);
   }

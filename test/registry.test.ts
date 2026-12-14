@@ -145,7 +145,11 @@ test("online verification fills in an issuer card the passport did not ship", as
     const worker = generateAgentIdentity();
 
     const guildPassport = (await passportFor(registry, guild)).passport;
-    const guildDocument = await didDocumentForRegistration(guildPassport, guild, NOW);
+    // The possession proof names the role the registration will use.
+    const guildDocument = await didDocumentForRegistration(guildPassport, guild, NOW, {
+      kind: "issuer",
+      issuerRole: "guild",
+    });
     assert.equal((await client.register({ passport: guildPassport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status, 201);
 
     // A passport whose C2 is signed by the guild but which does not carry the guild's card.
