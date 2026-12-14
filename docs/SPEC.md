@@ -355,6 +355,15 @@ to look. Only its issuer can add the entry, by reissuing it.
 
 ## 11. Security considerations
 
+**A retired key is not a key.** `rotateKey` writes `active_until` into the key's archive entry,
+and key resolution refuses an entry whose `active_until` has passed: a retired verification key
+cannot sign a layer, a retired assertion key cannot authorise an update proof, and a possession
+proof cannot be completed with one. This is enforced where keys are resolved, not at each call
+site, because the check has to hold for every verifier including ones added later
+(SECURITY-REVIEW-CRYPTO-STATE 1). What it does not yet cover: a DID document presented to a
+registry that lists a retired key in `assertionMethod` is still accepted, because the document
+verifier has no archive to compare against. That gap is named here rather than implied closed.
+
 **A role claim is not an accreditation.** `role-attested` proves that a DID other than the
 subject signed a layer in the mandated role. It does not prove that DID is a guild, a guard or
 a registry. An issuer card is self-signed, and a registration is not a vetting: a registry

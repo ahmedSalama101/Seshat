@@ -161,7 +161,7 @@ async function c1OnlyPassport(options: {
  * Actual behaviour: `resolveSignerKey` finds the key in the archive and `findKey` does not care
  * that `active_until` is in the past, so the credential verifies and the passport is VALID.
  */
-test("poc: a C1 issued after the rotation, signed by the retired verification key, verifies", async () => {
+test("a C1 issued after the rotation, signed by the retired verification key, is refused", async () => {
   const victim = generateAgentIdentity();
   const c1 = sampleC1(victim, SAMPLE_SCRIBE, NOW);
   const first = await c1OnlyPassport({ did: victim.did, payload: c1, key: victim.keys.verification, now: NOW });
@@ -189,11 +189,10 @@ test("poc: a C1 issued after the rotation, signed by the retired verification ke
   assert.ok(issuedAt * 1000 > Date.parse(at(1).toISOString()), "the credential is newer than the retirement");
 
   const verdict = await verifyPassport(forged, { now: at(3) });
-  assert.equal(verdict.valid, true, "a retired key still signs a passport that verifies");
-  assert.equal(
-    verdict.layers[0]?.checks.find((check) => check.id === "signature")?.status,
-    "pass",
-    "the signature check does not look at active_until",
+  assert.equal(verdict.valid, false, "a retired key does not sign a passport that verifies");
+  assert.ok(
+    verdict.layers[0]?.checks.some((check) => check.status === "fail"),
+    "the layer is refused: the key it names was retired",
   );
 });
 
@@ -205,7 +204,7 @@ test("poc: a C1 issued after the rotation, signed by the retired verification ke
  * Actual behaviour: `findKey` accepts the retired key, the role check passes, and the new
  * version is accepted as the legitimate successor of the one it chains from.
  */
-test("poc: a retired assertion key authorises a new passport version", async () => {
+test("a retired assertion key does not authorise a new passport version", async () => {
   const victim = generateAgentIdentity();
   const c1 = sampleC1(victim, SAMPLE_SCRIBE, NOW);
   const first = await c1OnlyPassport({ did: victim.did, payload: c1, key: victim.keys.verification, now: NOW });
@@ -233,11 +232,11 @@ test("poc: a retired assertion key authorises a new passport version", async () 
     now: at(4),
   });
   const verdict = await verifyPassport(forged, { now: at(4) });
-  assert.equal(verdict.valid, true, "a retired assertion key still authorises updates");
-  assert.match(
-    verdict.checks.find((check) => check.id === "update-proof")?.detail ?? "",
-    /assertion-1/,
-    "and the check names the retired key as the one that authorised it",
+  assert.equal(verdict.valid, false, "a retired assertion key does not authorise updates");
+  assert.equal(
+    verdict.checks.find((check) => check.id === "update-proof")?.status,
+    "fail",
+    "the update proof is refused: the key that signed it was retired",
   );
 });
 
@@ -383,7 +382,7 @@ test("poc: after a rotation the rotated key cannot re-register the DID, and the 
  * holder cannot take it back: `verification-2` is not in the attacker's card, and no operator
  * route exists to clear a record (SECURITY-REVIEW-2 §5).
  */
-test("poc: a captured retired verification key re-registers the DID and locks the holder out", async () => {
+test("a captured retired verification key cannot re-register the DID", async () => {
   const lab = await registryLab();
   try {
     const victim = generateAgentIdentity();
@@ -454,32 +453,30 @@ test("poc: a captured retired verification key re-registers the DID and locks th
         now: at(2),
       }),
     });
-    assert.equal(takeover.status, 201, "a retired key replaces the registration");
+    assert.notEqual(takeover.status, 201, "a retired key does not replace the registration");
 
-    // Resolution now serves the attacker's keys.
+    // Resolution still serves the holder's own current keys, and does not list the retired one.
     const served = (await new RegistryClient(lab.registry.url).document(victim.did)) as DidDocument;
-    assert.deepEqual(served.assertionMethod, [`${victim.did}#assertion-1`]);
     assert.equal(
       served.verificationMethod.find((method) => method.id === `${victim.did}#verification-1`)
         ?.publicKeyMultibase,
-      attacker.keys.verification.publicKeyMultibase,
-      "the document serves the attacker's verification key",
+      victim.keys.verification.publicKeyMultibase,
+      "the document still serves the holder's own key, not the attacker's",
+    );
+    assert.equal(
+      served.verificationMethod.some(
+        (method) => method.publicKeyMultibase === attacker.keys.verification.publicKeyMultibase,
+      ),
+      false,
+      "the attacker's key never reaches the document",
     );
 
-    // The holder's own passport no longer matches the record, and cannot be re-registered.
+    // The holder's passport still matches its own record: nobody was locked out of their DID.
     const verdict = (await new RegistryClient(lab.registry.url).verify(second)) as {
       valid: boolean;
       registry: { credentials_match: boolean };
     };
-    assert.equal(verdict.valid, false);
-    assert.equal(verdict.registry.credentials_match, false, "the holder has been locked out of its own DID");
-
-    const retry = await new RegistryClient(lab.registry.url).register({
-      passport: second,
-      didDocument: secondDocument,
-      identity: rotatedIdentity,
-    });
-    assert.equal(retry.status, 409, "and there is no way back: verification-2 is not in the attacker's card");
+    assert.equal(verdict.registry.credentials_match, true, "the holder still holds its DID");
   } finally {
     await lab.close();
   }
