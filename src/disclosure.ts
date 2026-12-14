@@ -376,6 +376,30 @@ export interface VerifyTierCredentialOptions {
  * verifier learns the tier, the worker, and which authority vouched.
  */
 export async function verifyTierCredential(options: VerifyTierCredentialOptions): Promise<TierVerdict> {
+  try {
+    return await verifyTierCredentialUnguarded(options);
+  } catch (error) {
+    // Total by contract, like the passport and the DID document: a credential shaped in a way no
+    // check expected is a refusal that names the class of error (SECURITY-REVIEW-FUZZ 7).
+    return {
+      valid: false,
+      tier: null,
+      authority: null,
+      subject: null,
+      commitment: null,
+      attestationId: null,
+      attestationCommitment: null,
+      commitmentVersion: "oap-tier-v1",
+      issuedAt: null,
+      expiresAt: null,
+      authorityLevel: "peer-attested",
+      checks: [],
+      errors: [`the verifier could not read this tier credential (${error instanceof Error ? error.name : "error"})`],
+    };
+  }
+}
+
+async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOptions): Promise<TierVerdict> {
   const now = options.now ?? new Date();
   const skew = options.clockSkewSeconds ?? 60;
   const verdict: TierVerdict = {

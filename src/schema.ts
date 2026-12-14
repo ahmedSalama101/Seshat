@@ -133,6 +133,32 @@ class Checker {
   }
 }
 
+/**
+ * Characters that make text say something other than it looks like it says: C0 and C1 controls,
+ * the bidi overrides and isolates, and the zero-width marks that join or reorder a word. A name is
+ * bytes to a hash and a picture to a person, and these are the bytes that lie to the person
+ * (SECURITY-REVIEW-FUZZ 7).
+ */
+const DECEPTIVE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/;
+
+/** Whether a string is free of control characters, bidi overrides and lone surrogates. */
+export function isPlainText(value: string): boolean {
+  if (DECEPTIVE.test(value)) return false;
+  // A lone surrogate is not a character, and it reaches a terminal and a JSON body as a byte pair
+  // no reader can render.
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function checkC1(c: Checker, value: unknown, path: string): void {
   const layer = c.obj(value, path);
   if (!layer) return;
@@ -143,8 +169,17 @@ function checkC1(c: Checker, value: unknown, path: string): void {
     c.str(layer.did, `${path}.did`);
   }
   c.nullableStr(layer.did_document_url, `${path}.did_document_url`);
-  c.str(layer.agent_name, `${path}.agent_name`);
-  c.str(layer.agent_version, `${path}.agent_version`);
+  // A name is what a person reads, so it must be plain text: no control characters, no bidi
+  // override that reverses the tail of a name, no lone surrogate.
+  for (const field of ["agent_name", "agent_version"] as const) {
+    const text = c.str(layer[field], `${path}.${field}`);
+    if (text !== null && !isPlainText(text)) {
+      c.fail(
+        `${path}.${field}`,
+        "must be plain text: control characters, bidi overrides and lone surrogates make a name read as a different name",
+      );
+    }
+  }
   c.str(layer.created_at, `${path}.created_at`, { iso: true });
 
   // R-006: the passport must be bound to the professional accountable for the agent.

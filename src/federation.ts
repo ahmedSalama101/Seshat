@@ -294,6 +294,32 @@ export async function verifyTrustListCredential(options: {
   now?: Date;
   clockSkewSeconds?: number;
 }): Promise<TrustListVerdict> {
+  try {
+    return await verifyTrustListCredentialUnguarded(options);
+  } catch (error) {
+    // Total by contract: a trust list shaped in a way no check expected is a refusal, not a throw
+    // into whatever request handler asked (SECURITY-REVIEW-FUZZ 7).
+    return {
+      valid: false,
+      issuer: null,
+      id: null,
+      serial: null,
+      entries: [],
+      issuedAt: null,
+      expiresAt: null,
+      errors: [`the verifier could not read this trust list (${error instanceof Error ? error.name : "error"})`],
+    };
+  }
+}
+
+async function verifyTrustListCredentialUnguarded(options: {
+  credential: string;
+  issuerCard: string;
+  expectedIssuer?: string;
+  lastSeenSerial?: number;
+  now?: Date;
+  clockSkewSeconds?: number;
+}): Promise<TrustListVerdict> {
   const now = options.now ?? new Date();
   const skew = options.clockSkewSeconds ?? 60;
   const empty: TrustListVerdict = {
