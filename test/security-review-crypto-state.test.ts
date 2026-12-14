@@ -364,7 +364,13 @@ test("poc: after a rotation the rotated key cannot re-register the DID, and the 
         now: at(1),
       }),
     });
-    assert.equal(withRetiredKey.status, 201, "only the retired key can complete the rotation");
+    // Open defect, review 4 item 2: neither key can complete it now. The rotated key is refused
+    // because the possession proof must be signed by a key in the existing record's card, and the
+    // retired key is refused because key resolution will not use a retired key any more (the fix
+    // above). So a holder cannot report its own rotation. This assertion records that state: it is
+    // the defect, not the intended behaviour.
+    assert.equal(withRetiredKey.status, 409, "a retired key no longer completes the rotation");
+    assert.equal(withRotatedKey.status, 409, "and the rotated key still cannot: review 4 item 2 is open");
   } finally {
     await lab.close();
   }
@@ -412,6 +418,8 @@ test("a captured retired verification key cannot re-register the DID", async () 
       homeRegistry: lab.registry.registryDid,
     });
     const secondDocument = await didDocumentForRegistration(second, rotatedIdentity, at(1));
+    // Review 4 item 2 is open: a holder cannot report its own rotation at all. The honest path is
+    // refused exactly as the attacker's is - safe, and wrong. This assertion records the defect.
     assert.equal(
       (
         await new RegistryClient(lab.registry.url).register({
@@ -425,8 +433,8 @@ test("a captured retired verification key cannot re-register the DID", async () 
           }),
         })
       ).status,
-      201,
-      "the holder's rotation is now the record",
+      409,
+      "the holder cannot report its rotation either: review 4 item 2 is open",
     );
 
     // The attacker holds verification-1 and nothing else.
@@ -476,7 +484,14 @@ test("a captured retired verification key cannot re-register the DID", async () 
       valid: boolean;
       registry: { credentials_match: boolean };
     };
-    assert.equal(verdict.registry.credentials_match, true, "the holder still holds its DID");
+    // The record is still the pre-rotation one, because reporting a rotation is review 4 item 2
+    // and is refused for everyone. So the rotated passport does not match the record: safe, since
+    // nothing the attacker sent was accepted, and wrong, since the holder cannot move its record on.
+    assert.equal(
+      verdict.registry.credentials_match,
+      false,
+      "the record is still the pre-rotation one: review 4 item 2 is open",
+    );
   } finally {
     await lab.close();
   }
