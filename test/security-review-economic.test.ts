@@ -159,9 +159,13 @@ async function registerAt(
     passport,
     didDocument: document,
     kind,
+    // Review 2's rule, which landed on main after this file was written: the proof names the
+    // document it authorises, not only the passport.
     possession: await registrationPossession({
       passport,
       identity,
+      didDocument: document,
+      kind,
       homeRegistry: registry.registryDid,
       now: NOW,
     }),
@@ -1036,17 +1040,19 @@ test("poc: squatting a DID costs two POSTs and the victim bears all of it", asyn
         },
       ],
     });
+    const squatterDocument = await didDocumentFromC1({
+      c1: { ...sampleC1(squatter, SAMPLE_SCRIBE, NOW), did: victim.did },
+      assertionKey: squatter.keys.assertion,
+      now: NOW,
+      homeRegistry: h.registry.registryDid,
+    });
     const squatted = await client.register({
       passport: squatterPassport,
-      didDocument: await didDocumentFromC1({
-        c1: { ...sampleC1(squatter, SAMPLE_SCRIBE, NOW), did: victim.did },
-        assertionKey: squatter.keys.assertion,
-        now: NOW,
-        homeRegistry: h.registry.registryDid,
-      }),
+      didDocument: squatterDocument,
       possession: await registrationPossession({
         passport: squatterPassport,
         identity: { ...squatter, did: victim.did } as AgentIdentity,
+        didDocument: squatterDocument,
         homeRegistry: h.registry.registryDid,
         now: NOW,
       }),
