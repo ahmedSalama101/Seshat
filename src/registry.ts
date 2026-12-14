@@ -34,6 +34,7 @@ import {
   verifyDidDocument,
   type DidDocument,
 } from "./didresolver.js";
+import { hashOf } from "./canonical.js";
 import { httpRequest } from "./http.js";
 import {
   auditPath,
@@ -63,6 +64,7 @@ import {
   type RegistryEndpoint,
 } from "./federation.js";
 import { generateAgentIdentity, identityFromFile, keyFileFromIdentity, type AgentKeyFile } from "./keys.js";
+import { registrationPossession, verifyRegistrationPossession } from "./registration.js";
 import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
 import {
   type AgentIdentity,
@@ -720,14 +722,37 @@ export { credentialsHash };
  * here should not be refused because the presenter did not ship the guild's card, which is
  * the whole reason a registry exists.
  */
+/** A card's identity, for telling "the same card" from "a different card for the same DID". */
+function cardFingerprint(credential: string): string | null {
+  try {
+    const payload = decodeLayerCredential(credential);
+    const archive = (payload.layer as C1CoreIdentity).key_archive ?? [];
+    const keys = archive
+      .map((entry) => (typeof entry?.public_key_multibase === "string" ? entry.public_key_multibase : ""))
+      .filter((key) => key !== "")
+      .sort();
+    return hashOf({ did: payload.iss, keys });
+  } catch {
+    return null;
+  }
+}
+
 function enrichWithKnownCards(
   store: RegistryBackend,
   passport: PassportEnvelope,
   registryCard?: string,
-): { enriched: PassportEnvelope; cardsAdded: string[] } {
+): { enriched: PassportEnvelope; cardsAdded: string[]; cardConflicts: { did: string; resolution: string }[] } {
   const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}) } };
   const cardsAdded: string[] = [];
-  if (registryCard && enriched.issuers[store.registryDid] === undefined) {
+  const cardConflicts: { did: string; resolution: string }[] = [];
+  if (registryCard) {
+    const presented = enriched.issuers[store.registryDid];
+    if (presented !== undefined && presented !== registryCard) {
+      cardConflicts.push({
+        did: store.registryDid,
+        resolution: "this registry's own card was used instead of the one the presenter shipped",
+      });
+    }
     enriched.issuers[store.registryDid] = registryCard;
   }
   for (const credential of Object.values(passport.credentials)) {
@@ -739,14 +764,28 @@ function enrichWithKnownCards(
       continue;
     }
     if (typeof issuer !== "string") continue;
-    if (enriched.issuers[issuer] !== undefined) continue;
+    if (issuer === store.registryDid) continue;
     const record = store.get(issuer);
-    if (record) {
-      enriched.issuers[issuer] = record.c1_credential;
+    if (!record) continue;
+    // The registry's own record for a DID beats any card the presenter shipped for it. A
+    // presenter-supplied card used to win, which is how a forged card impersonated a
+    // registered issuer (SECURITY-REVIEW §1).
+    const presented = enriched.issuers[issuer];
+    if (presented === undefined) {
       cardsAdded.push(issuer);
+    } else {
+      const ours = cardFingerprint(record.c1_credential);
+      const theirs = cardFingerprint(presented);
+      if (ours !== null && theirs !== null && ours !== theirs) {
+        cardConflicts.push({
+          did: issuer,
+          resolution: "the card this registry holds for that DID was used instead of the one the presenter shipped",
+        });
+      }
     }
+    enriched.issuers[issuer] = record.c1_credential;
   }
-  return { enriched, cardsAdded };
+  return { enriched, cardsAdded, cardConflicts };
 }
 
 /**
@@ -1084,6 +1123,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             did_document?: DidDocument;
             kind?: RegistryKind;
             issuer_role?: IssuerRole;
+            possession?: unknown;
           } | null;
           if (!body?.passport || !body.did_document) {
             return json(response, { status: 400, body: { error: "passport and did_document are required" } });
@@ -1133,6 +1173,39 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               status: 409,
               body: {
                 error: `${subject} is deactivated: deactivation is final, so this DID cannot register again`,
+              },
+            });
+          }
+
+          // A registration has to be authorised by a key. Self-consistency is not authorisation:
+          // anyone can build a passport that verifies about someone else's DID, which is how a
+          // record could be taken over (SECURITY-REVIEW §2). A first registration is signed by
+          // the key in the C1 it presents; replacing a record is signed by a key in the card
+          // that record already holds, so only the holder can rotate its own registration.
+          if (typeof body.possession !== "string" || body.possession === "") {
+            return json(response, {
+              status: 422,
+              body: {
+                error:
+                  "registration needs a proof of possession: sign the registration with the DID's verification key and send it as `possession` (`oap registry register` and RegistryClient.register do this from the identity's key file)",
+              },
+            });
+          }
+          const possession = await verifyRegistrationPossession({
+            possession: body.possession,
+            did: subject,
+            passport: body.passport,
+            authorizingCard: previous?.c1_credential ?? c1,
+            now: clock(),
+          });
+          if (!possession.valid) {
+            return json(response, {
+              status: previous ? 409 : 403,
+              body: {
+                error: previous
+                  ? `${subject} is already registered, and only a key in the card it is registered under can replace that record: ${possession.errors.join("; ")}`
+                  : `the proof of possession does not authorise this registration: ${possession.errors.join("; ")}`,
+                possession: possession.errors,
               },
             });
           }
@@ -1745,16 +1818,48 @@ export class RegistryClient {
     return (await this.call("GET", "/health")).body as Record<string, unknown>;
   }
 
+  /**
+   * Register a passport.
+   *
+   * Registration needs a proof of possession: pass `identity` and the client signs one with the
+   * DID's verification key, or pass a `possession` you signed yourself. The registry refuses a
+   * registration without one, because a self-consistent passport is not an authorisation
+   * (SECURITY-REVIEW §2).
+   */
   async register(input: {
     passport: PassportEnvelope;
     didDocument: DidDocument;
     kind?: RegistryKind;
     issuerRole?: IssuerRole;
+    identity?: AgentIdentity;
+    possession?: string;
   }): Promise<{ status: number; body: Record<string, unknown> }> {
+    const carried = (input.didDocument as { oap_possession?: unknown }).oap_possession;
+    const possession =
+      input.possession ??
+      (input.identity
+        ? await registrationPossession({
+            passport: input.passport,
+            identity: input.identity,
+            homeRegistry: input.passport.passport_meta.issuing_registry ?? null,
+          })
+        : typeof carried === "string"
+          ? carried
+          : undefined);
+    if (possession === undefined) {
+      throw new PassportError(
+        "register needs a proof of possession: pass identity (the DID's keys) so one can be signed, use didDocumentForRegistration, or pass possession",
+      );
+    }
+    const { oap_possession: _carried, ...document } = input.didDocument as DidDocument & {
+      oap_possession?: string;
+    };
+    void _carried;
     const result = await this.call("POST", "/register", {
       passport: input.passport,
-      did_document: input.didDocument,
+      did_document: document,
       kind: input.kind ?? "agent",
+      possession,
       ...(input.issuerRole ? { issuer_role: input.issuerRole } : {}),
     });
     return { status: result.status, body: result.body as Record<string, unknown> };
@@ -1837,13 +1942,23 @@ export async function didDocumentForRegistration(
       return null;
     }
   })();
-  return await didDocumentFromC1({
+  const document = await didDocumentFromC1({
     c1,
     assertionKey: identity.keys.assertion,
     now,
     passportHash: passport.passport_meta.passport_hash,
     ...(signedHome ? { homeRegistry: signedHome } : {}),
   });
+  // The document is signed by the DID's own key, which is also the key that authorises the
+  // registration. Signing both here means a caller cannot produce one without the other, and
+  // `RegistryClient.register` lifts this out of the document and sends it as `possession`.
+  const possession = await registrationPossession({
+    passport,
+    identity,
+    homeRegistry: signedHome,
+    now,
+  });
+  return { ...document, oap_possession: possession } as DidDocument & { oap_possession: string };
 }
 
 /** A short fingerprint, used in logs and tests. */

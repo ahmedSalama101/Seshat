@@ -6,6 +6,7 @@ import { hashOf } from "./canonical.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
 import { findKey } from "./identity.js";
+import { verifyRegistryCard } from "./registry-card.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
@@ -139,11 +140,20 @@ interface LayerContext {
 }
 
 /** Resolve the public key a credential's kid names: the subject's own archive, or an issuer card's. */
-function resolveSignerKey(
+/**
+ * The key a layer credential names, resolved from a card that has to prove itself.
+ *
+ * A card is somebody's C1 credential, and the only thing a `did:pangea` card can prove is that
+ * the key inside it produced it. So it is verified as a credential — signature against the key
+ * its own archive names — before a single byte of it is used to check a layer. Without that,
+ * the card is attacker-chosen material: the DID in it, the key in it, and therefore the key the
+ * layer signature is checked against (SECURITY-REVIEW §1).
+ */
+async function resolveSignerKey(
   ctx: LayerContext,
   kid: string,
   issuerDid: string,
-): { publicKeyMultibase: string; keyId: string } | { error: string } {
+): Promise<{ publicKeyMultibase: string; keyId: string } | { error: string }> {
   let did: string;
   let fragment: string;
   try {
@@ -163,16 +173,13 @@ function resolveSignerKey(
     if (!cardCredential) {
       return { error: `no issuer card for ${did}, so its key cannot be resolved offline` };
     }
-    try {
-      const payload = decodeLayerCredential(cardCredential);
-      const c1 = payload.layer as C1CoreIdentity;
-      if (payload.oap.layer !== "C1_core_identity" || payload.iss !== did || payload.sub !== did) {
-        return { error: `issuer card for ${did} is not that DID's own C1 credential` };
-      }
-      card = c1;
-    } catch {
-      return { error: `issuer card for ${did} is unreadable` };
+    const verified = await verifyRegistryCard(cardCredential, did);
+    if (!verified.valid || verified.card === null) {
+      return {
+        error: `the issuer card for ${did} does not verify, so its key cannot be trusted: ${verified.errors.join("; ")}`,
+      };
     }
+    card = verified.card.payload;
   }
 
   const record = findKey(card, fragment);
@@ -264,7 +271,7 @@ async function verifyLayerCredential(
     );
   }
 
-  const resolved = resolveSignerKey(ctx, header.kid, payload.iss);
+  const resolved = await resolveSignerKey(ctx, header.kid, payload.iss);
   if ("error" in resolved) {
     fail("issuer-key", resolved.error);
     return verdict;

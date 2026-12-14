@@ -1033,6 +1033,7 @@ async function cmdRegistryRegister(args: Args): Promise<number> {
     passport,
     didDocument: document,
     kind: flagString(args, "kind") === "issuer" ? "issuer" : "agent",
+    identity,
     ...(role ? { issuerRole: role as IssuerRoleType } : {}),
   });
   const statusOut = flagString(args, "status-entry-out");

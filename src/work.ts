@@ -33,6 +33,7 @@ import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./did
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { findKey } from "./identity.js";
+import { verifyRegistryCard } from "./registry-card.js";
 import { TRUST_RANK } from "./layers.js";
 import {
   VC_CONTEXT,
@@ -267,16 +268,17 @@ export function cardsFromPassports(...passports: PassportEnvelope[]): Record<str
   return cards;
 }
 
-function c1For(ctx: WorkKeyContext, did: string): C1CoreIdentity | null {
+/**
+ * The card a work agreement or attestation resolves its keys from, verified first.
+ *
+ * A card that does not carry its own signature is attacker-chosen material, and resolving a
+ * signing key from it makes the signature check meaningless (SECURITY-REVIEW §1).
+ */
+async function c1For(ctx: WorkKeyContext, did: string): Promise<C1CoreIdentity | null> {
   const card = ctx.cards[did];
   if (!card) return null;
-  try {
-    const payload = decodeLayerCredential(card);
-    if (payload.oap.layer !== "C1_core_identity" || payload.iss !== did || payload.sub !== did) return null;
-    return payload.layer as C1CoreIdentity;
-  } catch {
-    return null;
-  }
+  const verified = await verifyRegistryCard(card, did);
+  return verified.valid && verified.card !== null ? verified.card.payload : null;
 }
 
 export interface AgreementVerdict {
@@ -366,7 +368,7 @@ export async function verifyWorkAgreement(
       fail(`signature:${role}`, `the ${role}'s signature is not a compact JWS`);
       continue;
     }
-    const card = c1For(ctx, did);
+    const card = await c1For(ctx, did);
     if (!card) {
       fail(`signature:${role}`, `no C1 credential for ${did}, so its signing key cannot be resolved offline`);
       continue;
@@ -677,7 +679,7 @@ export async function verifyCompletionAttestation(
     pass("not-self-issued", "issued by a party other than the worker");
   }
 
-  const resolved = resolveAttestationKey(options.ctx, header.kid, payload.iss);
+  const resolved = await resolveAttestationKey(options.ctx, header.kid, payload.iss);
   if ("error" in resolved) {
     fail("issuer-key", resolved.error);
     return verdict;
@@ -761,11 +763,11 @@ export async function verifyCompletionAttestation(
   return verdict;
 }
 
-function resolveAttestationKey(
+async function resolveAttestationKey(
   ctx: WorkKeyContext,
   kid: string,
   issuerDid: string,
-): { publicKeyMultibase: string; keyId: string } | { error: string } {
+): Promise<{ publicKeyMultibase: string; keyId: string } | { error: string }> {
   let did: string;
   let fragment: string;
   try {
@@ -774,8 +776,8 @@ function resolveAttestationKey(
     return { error: error instanceof Error ? error.message : "kid is malformed" };
   }
   if (did !== issuerDid) return { error: `kid names ${did} but iss is ${issuerDid}` };
-  const card = c1For(ctx, did);
-  if (!card) return { error: `no C1 credential for ${did}, so its key cannot be resolved offline` };
+  const card = await c1For(ctx, did);
+  if (!card) return { error: `no verified C1 credential for ${did}, so its key cannot be resolved offline` };
   const record = findKey(card, fragment);
   if (!record) return { error: `key ${fragment} is not in ${did}'s key archive` };
   return { publicKeyMultibase: record.public_key_multibase, keyId: record.key_id };
