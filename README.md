@@ -358,15 +358,15 @@ an entry it had already published.
 12. Federation between registries: one home per DID, a signed trust list per registry, and a
    verifier that walks the chain from its own anchors to the registry that speaks for the DID.
    A passport homed at a registry no list names is refused, with the registry and the reason in
-   the answer. `docs/SPEC.md` §18 says what it does not give, and §18.2 says why this model beat
+   the answer. `docs/SPEC.md` §16 says what it does not give, and §16.2 says why this model beat
    six alternatives.
 13. A registration log per registry, with a signed tree head over it, and a monitor that compares
    two registries' logs and writes a proof when they both claim the same DID. A verifier handed
    that proof refuses the passport. What it does not do: detect a log that omits an entry, or
-   notice anything without somebody running a monitor (§18.4).
+   notice anything without somebody running a monitor (§16.4).
 14. TLS between registries when it is configured, with `--ca` on the client side and
    `--require-https` to refuse a plain-http registry by name, and a per-client rate limit on a
-   sliding window that reads `X-Forwarded-For` only from a proxy you named (§15.6, §15.7).
+   sliding window that reads `X-Forwarded-For` only from a proxy you named (§14.6, §14.7).
 
 ## Three commands
 
@@ -574,7 +574,7 @@ with what it would take.
   home registry can still lie about its own registrations; a registry's identity rests on its own
   card; and a DID's holder can still sign two passports naming two homes, which is now provable
   from the registries' own logs but only when somebody runs a monitor against both. `docs/SPEC.md`
-  §18.5 lists all of it.
+  §16.5 lists all of it.
 * **Revocation is checked, and freshness is the verifier's to demand, but nothing pushes.**
   A credential can carry a status list entry, the verifier fetches the signed list at
   verification time, fails closed when it cannot, and can refuse a list older than a maximum
@@ -668,8 +668,10 @@ sections 3, 4.1, 8.2 and 8.3. Where v0.3 departs from the paper, `docs/SPEC.md` 
 how and why.
 
 The work loop in §12 is not in KRS-006: the paper records completed work in C4 and names the
-registry as its issuer, and no registry exists. The agreement and the completion attestation
-are new OAP objects, designed to be the smallest thing that works without one.
+registry as its issuer, and nothing in this repository issues C4. The registry records DIDs, not
+completed work, and having one operator decide what work happened is the central authority the
+rest of the design avoids. The agreement and the completion attestation are new OAP objects,
+designed to be the smallest thing that works without one.
 
 ## License
 
