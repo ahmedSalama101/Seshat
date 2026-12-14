@@ -1010,9 +1010,10 @@ test("poc: a counterfeit client's attestation is indistinguishable from a real o
  * operator's token, or be reclaimable by the operator. A registry whose only scarce resource can
  * be consumed for free by anyone, for ever, has no registration policy at all.
  */
-test("poc: an unauthenticated party can permanently exhaust a registry's registration capacity", async () => {
+test("an unauthenticated party cannot permanently exhaust a registry's registration capacity", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-econ-cap-"));
-  let registry = await startRegistryServer({ dir, port: 0, maxRegistrations: 3, now: () => NOW });
+  let now = new Date(NOW.getTime());
+  let registry = await startRegistryServer({ dir, port: 0, maxRegistrations: 3, now: () => now });
   try {
     const client = new RegistryClient(registry.url);
     for (let i = 0; i < 3; i += 1) {
@@ -1024,31 +1025,40 @@ test("poc: an unauthenticated party can permanently exhaust a registry's registr
     assert.equal(refused.status, 507);
     assert.match(String(refused.body.error), /no free status bits left/);
 
-    // The victim cannot even reserve, so it can never register.
+    // Within the reservation's life the victim cannot reserve either.
     const victim = generateAgentIdentity();
     assert.equal((await client.reserve(victim.did)).status, 507);
 
-    // No route gives a bit back.
+    // A release route exists, and it is the operator's: without the token it refuses, and it does
+    // not exist under any other name.
+    const unauthenticated = await fetch(`${registry.url}/status/release`, {
+      method: "POST",
+      body: JSON.stringify({ did: victim.did }),
+    });
+    assert.equal(unauthenticated.status, 401);
     for (const [method, path] of [
-      ["POST", "/status/release"],
       ["DELETE", "/status/reserve"],
       ["POST", "/status/expire"],
     ] as const) {
-      const response = await fetch(`${registry.url}${path}`, {
-        method,
-        ...(method === "POST" ? { body: JSON.stringify({ did: victim.did }) } : {}),
-      });
+      const response = await fetch(`${registry.url}${path}`, { method });
       assert.equal(response.status, 404, `${method} ${path}`);
     }
 
-    // `/health` does not even report the reservations, so an operator sees a healthy registry.
+    // `/health` does not report the reservations, so an operator still sees a healthy registry:
+    // the fix is the expiry and the release route, not a new health signal.
     const health = (await (await fetch(`${registry.url}/health`)).json()) as { agents: number; issuers: number };
     assert.deepEqual({ agents: health.agents, issuers: health.issuers }, { agents: 0, issuers: 0 });
 
     // And it survives a restart: the reservations are in the store, not in memory.
     await registry.close();
-    registry = await startRegistryServer({ dir, port: 0, maxRegistrations: 3, now: () => NOW });
+    registry = await startRegistryServer({ dir, port: 0, maxRegistrations: 3, now: () => now });
     assert.equal((await new RegistryClient(registry.url).reserve(victim.did)).status, 507);
+
+    // Past the reservation's life they are released, and the victim gets a bit: the denial is
+    // temporary, which is the difference between a nuisance and a closed registry.
+    now = new Date(NOW.getTime() + 901 * 1000);
+    const after = await new RegistryClient(registry.url).reserve(victim.did);
+    assert.equal(after.status, 200, JSON.stringify(after.body));
   } finally {
     await registry.close();
     rmSync(dir, { recursive: true, force: true });
