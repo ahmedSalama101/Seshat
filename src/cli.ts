@@ -14,6 +14,7 @@
  *   oap demo                                    run the two-agent demo
  *   oap work agree|attest|attach|verify|demo     the two-party work loop
  *   oap did document|resolve                     did:pangea DID documents
+ *   oap statuslist create|revoke|show            revocation status lists
  */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,9 +22,15 @@ import { dirname, join, resolve } from "node:path";
 import {
   addRevocation,
   assemblePassport,
+  decodeStatusListCredential,
   didDocumentFromC1,
   FileDidSource,
+  FileStatusListFetcher,
+  issueStatusListCredential,
   PangeaResolver,
+  revokedIndexes,
+  revokeInList,
+  verifyStatusListCredential,
   attachAttestation,
   cardsFromPassports,
   createWorkAgreement,
@@ -87,6 +94,11 @@ const USAGE = `oap — Open Agent Passport v0.3
   oap did document --passport <p> --keys <id> --out <doc.json>
                                                    build and sign the DID document
   oap did resolve <did> [--source <dir>] [--json]  resolve a DID to its document
+  oap statuslist create --keys <issuer> --out <f> [--size N] [--revoke 1,2]
+                                                   publish a revocation status list
+  oap statuslist revoke --list <f> --index N --keys <issuer> --out <f>
+                                                   revoke one index and re-sign the list
+  oap statuslist show --list <f>                   read a list without trusting it
 
 Draft format:
   { "agent_name": "Scribe", "agent_version": "1.2.0", "creator_did": "did:pangea:...",
@@ -346,8 +358,11 @@ async function cmdVerify(args: Args): Promise<number> {
   const path = args.positional[0];
   if (!path) throw new Error("verify needs a passport file");
   const revocationsPath = flagString(args, "revocations");
+  const statusDir = flagString(args, "status-lists");
   const result = await verifyPassport(readPassport(path), {
     revocations: revocationsPath ? loadRevocationList(revocationsPath) : null,
+    ...(statusDir ? { statusLists: new FileStatusListFetcher(statusDir) } : {}),
+    ...(flagBool(args, "allow-unchecked-revocation") ? { allowUncheckedRevocation: true } : {}),
     ...(flagBool(args, "require-fresh-live") ? { requireFreshLive: true } : {}),
   });
 
@@ -558,6 +573,89 @@ async function cmdDidResolve(args: Args): Promise<number> {
   return result.didDocument ? 0 : 1;
 }
 
+async function cmdStatuslistCreate(args: Args): Promise<number> {
+  const keysPath = requireFlag(args, "keys");
+  const outPath = requireFlag(args, "out");
+  const identity = loadIdentity(keysPath);
+  const sizeFlag = flagString(args, "size");
+  const revokedFlag = flagString(args, "revoke");
+  const credential = await issueStatusListCredential({
+    issuerDid: identity.did,
+    issuerKey: identity.keys.verification,
+    ...(sizeFlag ? { size: Number(sizeFlag) } : {}),
+    ...(flagString(args, "id") ? { id: flagString(args, "id") as string } : {}),
+    ...(revokedFlag
+      ? { revoked: revokedFlag.split(",").map((value) => Number(value.trim())) }
+      : {}),
+  });
+  writeOut(outPath, credential);
+  const payload = decodeStatusListCredential(credential);
+  process.stdout.write(`wrote ${outPath}\n`);
+  process.stdout.write(`list id   ${payload.jti}\n`);
+  process.stdout.write(`issuer    ${payload.iss}\n`);
+  process.stdout.write(`expires   ${new Date(payload.exp * 1000).toISOString()}\n`);
+  return 0;
+}
+
+async function cmdStatuslistRevoke(args: Args): Promise<number> {
+  const listPath = requireFlag(args, "list");
+  const index = Number(requireFlag(args, "index"));
+  const keysPath = requireFlag(args, "keys");
+  const outPath = flagString(args, "out") ?? listPath;
+  const identity = loadIdentity(keysPath);
+  const next = await revokeInList({
+    credential: readText(listPath),
+    index,
+    issuerDid: identity.did,
+    issuerKey: identity.keys.verification,
+  });
+  writeOut(outPath, next);
+  process.stdout.write(`revoked index ${index} in ${outPath}\n`);
+  return 0;
+}
+
+async function cmdStatuslistShow(args: Args): Promise<number> {
+  const listPath = requireFlag(args, "list");
+  const credential = readText(listPath);
+  const payload = decodeStatusListCredential(credential);
+  const verdict = await verifyStatusListCredential({
+    credential,
+    ctx: { cards: {} },
+  });
+  process.stdout.write(`list id   ${payload.jti}\n`);
+  process.stdout.write(`issuer    ${payload.iss}\n`);
+  process.stdout.write(`expires   ${new Date(payload.exp * 1000).toISOString()}\n`);
+  process.stdout.write(`verified  ${verdict.valid ? "yes" : "no (no issuer card supplied; this is a decode, not a check)"}\n`);
+  const bits = (await import("./statuslist.js")).decodeBitstring(payload.credentialSubject.encodedList);
+  const revoked = revokedIndexes({
+    id: payload.jti,
+    issuer: payload.iss,
+    purpose: payload.oap.statusPurpose,
+    size: bits.length * 8,
+    bits,
+    issuedAt: new Date(payload.iat * 1000).toISOString(),
+    expiresAt: new Date(payload.exp * 1000).toISOString(),
+  });
+  process.stdout.write(`revoked   ${revoked.length === 0 ? "none" : revoked.join(", ")}\n`);
+  return 0;
+}
+
+async function cmdStatuslist(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  switch (sub) {
+    case "create":
+      return await cmdStatuslistCreate(rest);
+    case "revoke":
+      return await cmdStatuslistRevoke(rest);
+    case "show":
+      return await cmdStatuslistShow(rest);
+    default:
+      process.stderr.write(`unknown statuslist command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
+      return 1;
+  }
+}
+
 async function cmdDid(args: Args): Promise<number> {
   const sub = args.positional[0];
   const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
@@ -640,6 +738,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdWork(args);
     case "did":
       return await cmdDid(args);
+    case "statuslist":
+      return await cmdStatuslist(args);
     case "help":
     case "--help":
     case "-h":

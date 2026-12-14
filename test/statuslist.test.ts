@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Status lists: revocation a verifier checks at verification time, and the fail-closed rule
+ * that makes it mean something.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  assemblePassport,
+  bitAt,
+  cardsFromPassports,
+  ChainStatusListFetcher,
+  checkStatusEntry,
+  decodeBitstring,
+  decodeStatusListCredential,
+  encodeBitstring,
+  FileStatusListFetcher,
+  generateAgentIdentity,
+  HttpStatusListFetcher,
+  issueStatusListCredential,
+  MemoryStatusListFetcher,
+  revokedIndexes,
+  revokeInList,
+  SAMPLE_SCRIBE,
+  sampleC1,
+  sampleC2,
+  setBit,
+  statusEntry,
+  statusListFileName,
+  verifyPassport,
+  verifyStatusListCredential,
+  type AgentIdentity,
+  type PassportEnvelope,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+function bits(size: number): Uint8Array {
+  return new Uint8Array(size / 8);
+}
+
+test("the bitstring round-trips, and bit i is the LSB-first bit of byte i/8", () => {
+  const raw = bits(64);
+  setBit(raw, 0, true);
+  setBit(raw, 9, true);
+  setBit(raw, 63, true);
+  assert.equal(raw[0], 0b00000001);
+  assert.equal(raw[1], 0b00000010);
+  assert.equal(raw[7], 0b10000000);
+
+  const decoded = decodeBitstring(encodeBitstring(raw));
+  assert.deepEqual(Array.from(decoded), Array.from(raw));
+  assert.equal(bitAt(decoded, 0), true);
+  assert.equal(bitAt(decoded, 1), false);
+  assert.equal(bitAt(decoded, 9), true);
+  assert.equal(bitAt(decoded, 63), true);
+  assert.throws(() => bitAt(decoded, 64), /outside a list/);
+});
+
+test("a status list verifies, and its bits say who is revoked", async () => {
+  const issuer = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const credential = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+    revoked: [3],
+    now: NOW,
+  });
+  const passport = await assemblePassport({
+    subjectDid: issuer.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+        issuerDid: issuer.did,
+        issuerRole: "agent",
+        issuerKey: issuer.keys.verification,
+      },
+    ],
+  });
+  const verdict = await verifyStatusListCredential({
+    credential,
+    ctx: { cards: cardsFromPassports(passport) },
+    now: NOW,
+  });
+  assert.equal(verdict.valid, true, verdict.errors.join("; "));
+  assert.equal(verdict.list?.id, listId);
+  assert.deepEqual(revokedIndexes(verdict.list as NonNullable<typeof verdict.list>), [3]);
+});
+
+test("an entry pointing at a clear bit is valid, and at a set bit is revoked", async () => {
+  const issuer = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: issuer.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+        issuerDid: issuer.did,
+        issuerRole: "agent",
+        issuerKey: issuer.keys.verification,
+      },
+    ],
+  });
+  const cards = cardsFromPassports(passport);
+  const listId = `${issuer.did}#statuslist`;
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+    revoked: [7],
+    now: NOW,
+  });
+  const fetcher = new MemoryStatusListFetcher({ [listId]: list });
+
+  const clean = await checkStatusEntry({ entry: statusEntry(listId, 2), fetcher, ctx: { cards }, now: NOW });
+  assert.equal(clean.state, "valid");
+
+  const revoked = await checkStatusEntry({ entry: statusEntry(listId, 7), fetcher, ctx: { cards }, now: NOW });
+  assert.equal(revoked.state, "revoked");
+  assert.match(revoked.detail, /bit 7/);
+});
+
+async function workerWithStatus(options: { revokedIndex?: number; listPresent?: boolean } = {}) {
+  const issuer = generateAgentIdentity();
+  const worker = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+    revoked: options.revokedIndex === undefined ? [] : [options.revokedIndex],
+    now: NOW,
+  });
+  const issuerPassport = await assemblePassport({
+    subjectDid: issuer.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+        issuerDid: issuer.did,
+        issuerRole: "agent",
+        issuerKey: issuer.keys.verification,
+      },
+    ],
+  });
+  const passport = await assemblePassport({
+    subjectDid: worker.did,
+    now: NOW,
+    issuerCards: { [issuer.did]: issuerPassport.credentials.C1_core_identity as string },
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(worker, SAMPLE_SCRIBE, NOW),
+        issuerDid: worker.did,
+        issuerRole: "agent",
+        issuerKey: worker.keys.verification,
+        credentialStatus: statusEntry(listId, 5),
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        issuerDid: issuer.did,
+        issuerRole: "guild",
+        issuerKey: issuer.keys.verification,
+        credentialStatus: statusEntry(listId, 6),
+      },
+    ],
+  });
+  const fetcher = options.listPresent === false ? new MemoryStatusListFetcher() : new MemoryStatusListFetcher({ [listId]: list });
+  return { issuer, worker, listId, list, passport, fetcher };
+}
+
+test("a passport whose status lists check out verifies as valid, not valid-unchecked", async () => {
+  const { passport, fetcher } = await workerWithStatus();
+  const result = await verifyPassport(passport, { statusLists: fetcher, now: NOW });
+  assert.equal(result.status, "valid", result.errors.join("\n"));
+  assert.equal(result.valid, true);
+  assert.ok(result.checks.some((check) => check.id === "status-lists" && check.status === "pass"));
+});
+
+test("a revoked credential makes the passport invalid", async () => {
+  const { passport, fetcher } = await workerWithStatus({ revokedIndex: 5 });
+  const result = await verifyPassport(passport, { statusLists: fetcher, now: NOW });
+  assert.equal(result.valid, false);
+  const layerErrors = result.layers.flatMap((layer) => layer.errors);
+  assert.ok(layerErrors.some((error) => /status-list: revoked/.test(error)), layerErrors.join("\n"));
+});
+
+test("an unreachable status list fails closed instead of passing", async () => {
+  const { passport, fetcher } = await workerWithStatus({ listPresent: false });
+  const result = await verifyPassport(passport, { statusLists: fetcher, now: NOW });
+  assert.equal(result.valid, false);
+  const layerErrors = result.layers.flatMap((layer) => layer.errors);
+  assert.ok(layerErrors.some((error) => /no source holds the status list/.test(error)), layerErrors.join("\n"));
+});
+
+test("a verifier given no fetcher at all refuses a credential that declares a status list", async () => {
+  const { passport } = await workerWithStatus();
+  const strict = await verifyPassport(passport, { now: NOW });
+  assert.equal(strict.valid, false);
+  const strictLayerErrors = strict.layers.flatMap((layer) => layer.errors);
+  assert.ok(strictLayerErrors.some((error) => /no way to reach it/.test(error)), strictLayerErrors.join("\n"));
+
+  // The old, weaker behaviour is still available, but it has to be asked for by name.
+  const lenient = await verifyPassport(passport, { now: NOW, allowUncheckedRevocation: true });
+  assert.equal(lenient.valid, true, lenient.errors.join("\n"));
+  assert.ok(lenient.checks.some((check) => check.id === "status-lists" && check.status === "skipped"));
+});
+
+test("a tampered status list is rejected, not read as all-clear", async () => {
+  const { passport, list, listId, issuer } = await workerWithStatus();
+  // Flip a bit in the encoded list without re-signing: the payload no longer matches the JWS.
+  const payload = decodeStatusListCredential(list);
+  const tamperedBits = decodeBitstring(payload.credentialSubject.encodedList);
+  // Revoke the worker by editing the bit without re-signing the list: an attacker's move.
+  setBit(tamperedBits, 5, true);
+  const parts = list.split(".");
+  const edited = {
+    ...payload,
+    credentialSubject: { ...payload.credentialSubject, encodedList: encodeBitstring(tamperedBits) },
+  };
+  const tampered = [parts[0], Buffer.from(JSON.stringify(edited)).toString("base64url"), parts[2]].join(".");
+  const result = await verifyPassport(passport, {
+    statusLists: new MemoryStatusListFetcher({ [listId]: tampered }),
+    now: NOW,
+  });
+  assert.equal(result.valid, false);
+  const layerErrors = result.layers.flatMap((layer) => layer.errors);
+  assert.ok(layerErrors.some((error) => /did not verify/.test(error)), layerErrors.join("\n"));
+
+  // Sanity: the untampered list with the same issuer still verifies.
+  const clean = await verifyStatusListCredential({
+    credential: list,
+    ctx: { cards: cardsFromPassports(await assemblePassport({
+      subjectDid: issuer.did,
+      now: NOW,
+      layers: [{
+        layer: "C1_core_identity",
+        payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+        issuerDid: issuer.did,
+        issuerRole: "agent",
+        issuerKey: issuer.keys.verification,
+      }],
+    })) },
+    now: NOW,
+  });
+  assert.equal(clean.valid, true);
+});
+
+test("a status list whose issuer has no card cannot be checked, so it fails", async () => {
+  const issuer = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+    now: NOW,
+  });
+  const verdict = await verifyStatusListCredential({ credential: list, ctx: { cards: {} }, now: NOW });
+  assert.equal(verdict.valid, false);
+  assert.ok(verdict.errors.some((error) => /no C1 credential/.test(error)));
+});
+
+test("an expired status list is not used", async () => {
+  const issuer = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const passport = await assemblePassport({
+    subjectDid: issuer.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+      issuerDid: issuer.did,
+      issuerRole: "agent",
+      issuerKey: issuer.keys.verification,
+    }],
+  });
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+    now: NOW,
+    validForSeconds: 60,
+  });
+  const verdict = await verifyStatusListCredential({
+    credential: list,
+    ctx: { cards: cardsFromPassports(passport) },
+    now: new Date(NOW.getTime() + 3600 * 1000),
+  });
+  assert.equal(verdict.valid, false);
+  assert.ok(verdict.errors.some((error) => /expired/.test(error)));
+});
+
+test("an index outside the list is an error, not a silent not-revoked", async () => {
+  const issuer = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const passport = await assemblePassport({
+    subjectDid: issuer.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+      issuerDid: issuer.did,
+      issuerRole: "agent",
+      issuerKey: issuer.keys.verification,
+    }],
+  });
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+    now: NOW,
+  });
+  const result = await checkStatusEntry({
+    entry: statusEntry(listId, 500),
+    fetcher: new MemoryStatusListFetcher({ [listId]: list }),
+    ctx: { cards: cardsFromPassports(passport) },
+    now: NOW,
+  });
+  assert.equal(result.state, "invalid");
+  assert.match(result.detail, /outside a list/);
+});
+
+test("a list served under the wrong identifier is refused", async () => {
+  const issuer = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: issuer.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+      issuerDid: issuer.did,
+      issuerRole: "agent",
+      issuerKey: issuer.keys.verification,
+    }],
+  });
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: `${issuer.did}#statuslist`,
+    size: 64,
+    now: NOW,
+  });
+  const result = await checkStatusEntry({
+    entry: statusEntry(`${issuer.did}#other-list`, 0),
+    fetcher: new MemoryStatusListFetcher({ [`${issuer.did}#other-list`]: list }),
+    ctx: { cards: cardsFromPassports(passport) },
+    now: NOW,
+  });
+  assert.equal(result.state, "invalid");
+  assert.match(result.detail, /is actually/);
+});
+
+test("revoking through the CLI helper re-signs the list and flips the bit", async () => {
+  const issuer = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+    now: NOW,
+  });
+  const next = await revokeInList({
+    credential: list,
+    index: 11,
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    now: NOW,
+  });
+  const payload = decodeStatusListCredential(next);
+  const decoded = decodeBitstring(payload.credentialSubject.encodedList);
+  assert.equal(bitAt(decoded, 11), true);
+  assert.equal(bitAt(decoded, 10), false);
+});
+
+test("file and http fetchers behave: a file round-trips, 404 is a miss, 500 is an error", async () => {
+  const issuer = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+    now: NOW,
+  });
+  const dir = mkdtempSync(join(tmpdir(), "oap-status-"));
+  try {
+    writeFileSync(join(dir, statusListFileName(listId)), list);
+    const file = new FileStatusListFetcher(dir);
+    assert.equal(await file.fetch(listId), list);
+    assert.equal(await file.fetch(`${issuer.did}#missing`), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const ok = new HttpStatusListFetcher({
+    fetchImpl: (async () => new Response(list, { status: 200 })) as typeof fetch,
+  });
+  assert.equal(await ok.fetch("https://example.test/list"), list);
+  const missing = new HttpStatusListFetcher({
+    fetchImpl: (async () => new Response("", { status: 404 })) as typeof fetch,
+  });
+  assert.equal(await missing.fetch("https://example.test/list"), null);
+  const broken = new HttpStatusListFetcher({
+    fetchImpl: (async () => new Response("", { status: 500 })) as typeof fetch,
+  });
+  await assert.rejects(() => broken.fetch("https://example.test/list"), /500/);
+});
+
+test("a chain fetcher falls through to the source that has the list", async () => {
+  const issuer = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 64,
+    now: NOW,
+  });
+  const chain = new ChainStatusListFetcher([new MemoryStatusListFetcher(), new MemoryStatusListFetcher({ [listId]: list })]);
+  assert.equal(await chain.fetch(listId), list);
+  assert.equal(await chain.fetch(`${issuer.did}#absent`), null);
+});
+
+test("a status list is only as good as its signature: a swapped issuer is caught", async () => {
+  const real = generateAgentIdentity();
+  const impostor = generateAgentIdentity();
+  const listId = `${real.did}#statuslist`;
+  const list = await issueStatusListCredential({
+    issuerDid: real.did,
+    issuerKey: real.keys.verification,
+    id: listId,
+    size: 64,
+    now: NOW,
+  });
+  const realPassport = await assemblePassport({
+    subjectDid: real.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(real, SAMPLE_SCRIBE, NOW),
+      issuerDid: real.did,
+      issuerRole: "agent",
+      issuerKey: real.keys.verification,
+    }],
+  });
+  const impostorPassport = await assemblePassport({
+    subjectDid: impostor.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(impostor, SAMPLE_SCRIBE, NOW),
+      issuerDid: impostor.did,
+      issuerRole: "agent",
+      issuerKey: impostor.keys.verification,
+    }],
+  });
+  const parts = list.split(".");
+  const payload = decodeStatusListCredential(list);
+  const forged = [parts[0], Buffer.from(JSON.stringify({ ...payload, iss: impostor.did })).toString("base64url"), parts[2]].join(".");
+  const cards = { ...cardsFromPassports(realPassport), ...cardsFromPassports(impostorPassport) };
+  const verdict = await verifyStatusListCredential({ credential: forged, ctx: { cards }, now: NOW });
+  assert.equal(verdict.valid, false);
+});
+
+test("a passport that declares no status list is unaffected", async () => {
+  const identity: AgentIdentity = generateAgentIdentity();
+  const passport: PassportEnvelope = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+      issuerDid: identity.did,
+      issuerRole: "agent",
+      issuerKey: identity.keys.verification,
+    }],
+  });
+  const result = await verifyPassport(passport, { now: NOW });
+  assert.equal(result.valid, true, result.errors.join("\n"));
+  assert.ok(result.checks.some((check) => check.id === "status-lists" && check.status === "skipped"));
+});

@@ -1,0 +1,557 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Status lists (OAP v0.4, Phase 2): revocation a verifier can actually check.
+ *
+ * v0.3 revocation was a local file: whoever happened to receive it knew, and everyone else
+ * verified a revoked passport happily. This module replaces that with a credential a
+ * verifier fetches at verification time:
+ *
+ *   - a status list credential is a VC signed by whoever maintains the list, whose subject
+ *     is a compressed bitstring;
+ *   - every revocable credential carries a `credentialStatus` entry naming the list and the
+ *     index of its own bit;
+ *   - the verifier fetches the list, verifies its signature, and reads the bit.
+ *
+ * The rule that matters: **fail closed**. If a credential declares a status entry and the
+ * verifier cannot obtain and verify that list, the credential does not verify. An outage, a
+ * 404 or a tampered list is never read as "not revoked".
+ *
+ * The bitstring format follows the W3C Bitstring Status List working draft: bit `i` lives in
+ * byte `floor(i / 8)` at position `i % 8`, counted from the least significant bit, and the
+ * whole bitstring is GZIP-compressed and base64url-encoded without padding.
+ */
+
+import { gzipSync, gunzipSync } from "node:zlib";
+import { CompactSign } from "jose";
+import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { signingKey } from "./keys.js";
+import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
+import { findKey } from "./identity.js";
+import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStatus } from "./types.js";
+import { compactVerify } from "jose";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const STATUS_LIST_TYPE = "BitstringStatusListCredential";
+export const STATUS_ENTRY_TYPE = "BitstringStatusListEntry";
+export const STATUS_PURPOSE = "revocation";
+
+/** 131072 bits = 16 KiB uncompressed, the working draft's recommended minimum. */
+export const DEFAULT_STATUS_LIST_SIZE = 131072;
+
+/** How long a status list stays valid. Short: a stale list is a stale answer. */
+export const DEFAULT_STATUS_LIST_VALIDITY_SECONDS = 24 * 60 * 60;
+
+/** The status entry a credential carries. Defined in types.ts so the envelope can name it. */
+export type StatusListEntry = CredentialStatus;
+
+export interface BitstringStatusListCredentialPayload {
+  iss: string;
+  jti: string;
+  nbf: number;
+  iat: number;
+  exp: number;
+  oap: {
+    type: string[];
+    context: string[];
+    statusPurpose: typeof STATUS_PURPOSE;
+  };
+  credentialSubject: {
+    id: string;
+    type: "BitstringStatusList";
+    statusPurpose: typeof STATUS_PURPOSE;
+    /** base64url(GZIP(bitstring)) */
+    encodedList: string;
+  };
+}
+
+/** A decoded list: its identifier, purpose and bits. */
+export interface DecodedStatusList {
+  id: string;
+  issuer: string;
+  purpose: string;
+  size: number;
+  bits: Uint8Array;
+  issuedAt: string;
+  expiresAt: string;
+}
+
+export function encodeBitstring(bits: Uint8Array): string {
+  return gzipSync(Buffer.from(bits), { level: 9 }).toString("base64url");
+}
+
+export function decodeBitstring(encoded: string): Uint8Array {
+  if (typeof encoded !== "string" || encoded.length === 0) {
+    throw new PassportError("encodedList must be a non-empty base64url string");
+  }
+  let raw: Buffer;
+  try {
+    raw = gunzipSync(Buffer.from(encoded, "base64url"));
+  } catch {
+    throw new PassportError("encodedList is not valid GZIP");
+  }
+  return new Uint8Array(raw);
+}
+
+/** The bit at `index`, least significant bit of each byte first. */
+export function bitAt(bits: Uint8Array, index: number): boolean {
+  if (!Number.isInteger(index) || index < 0) throw new PassportError(`status list index must be a non-negative integer, got ${index}`);
+  const byte = Math.floor(index / 8);
+  if (byte >= bits.length) {
+    throw new PassportError(`status list index ${index} is outside a list of ${bits.length * 8} bits`);
+  }
+  return ((bits[byte] as number) & (1 << index % 8)) !== 0;
+}
+
+export function setBit(bits: Uint8Array, index: number, value: boolean): void {
+  const byte = Math.floor(index / 8);
+  if (byte >= bits.length) {
+    throw new PassportError(`status list index ${index} is outside a list of ${bits.length * 8} bits`);
+  }
+  const mask = 1 << index % 8;
+  bits[byte] = value ? (bits[byte] as number) | mask : (bits[byte] as number) & ~mask;
+}
+
+export interface IssueStatusListOptions {
+  issuerDid: string;
+  /** The list issuer's verification key: a list is a claim about others. */
+  issuerKey: AgentKeyPair;
+  /** Bits in the list. Default 131072. */
+  size?: number;
+  /** Indexes already revoked when the list is published. */
+  revoked?: number[];
+  /** Identifier of the list itself. Defaults to `<issuer>#statuslist`. */
+  id?: string;
+  now?: Date;
+  validForSeconds?: number;
+}
+
+/**
+ * Issue a status list credential.
+ *
+ * The list is a credential like any other: signed by its issuer's verification key, expiring
+ * quickly, and verified by the reader before a single bit is trusted.
+ */
+export async function issueStatusListCredential(
+  options: IssueStatusListOptions,
+): Promise<string> {
+  if (options.issuerKey.role !== "verification") {
+    throw new PassportError(
+      `a status list must be signed with a verification key, got a ${options.issuerKey.role} key`,
+    );
+  }
+  if (!isDidPangea(options.issuerDid)) {
+    throw new PassportError("a status list issuer must be a did:pangea identifier");
+  }
+  const size = options.size ?? DEFAULT_STATUS_LIST_SIZE;
+  if (!Number.isInteger(size) || size <= 0 || size % 8 !== 0) {
+    throw new PassportError("status list size must be a positive multiple of 8");
+  }
+  const bits = new Uint8Array(size / 8);
+  for (const index of options.revoked ?? []) setBit(bits, index, true);
+
+  const now = options.now ?? new Date();
+  const iat = Math.floor(now.getTime() / 1000);
+  const id = options.id ?? `${options.issuerDid}#statuslist`;
+  const payload: BitstringStatusListCredentialPayload = {
+    iss: options.issuerDid,
+    jti: id,
+    nbf: iat,
+    iat,
+    exp: iat + (options.validForSeconds ?? DEFAULT_STATUS_LIST_VALIDITY_SECONDS),
+    oap: {
+      type: ["VerifiableCredential", STATUS_LIST_TYPE],
+      context: [VC_CONTEXT],
+      statusPurpose: STATUS_PURPOSE,
+    },
+    credentialSubject: {
+      id: `${id}#list`,
+      type: "BitstringStatusList",
+      statusPurpose: STATUS_PURPOSE,
+      encodedList: encodeBitstring(bits),
+    },
+  };
+  const key = await signingKey(options.issuerKey);
+  return await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(options.issuerDid, options.issuerKey.keyId),
+    })
+    .sign(key);
+}
+
+/** Read a status list without verifying it. Nothing here is trustworthy until verified. */
+export function decodeStatusListCredential(credential: string): BitstringStatusListCredentialPayload {
+  const parts = credential.split(".");
+  if (parts.length !== 3) throw new PassportError("status list is not a compact JWS");
+  let payload: unknown;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8"));
+  } catch {
+    throw new PassportError("status list payload is not valid base64url JSON");
+  }
+  if (payload === null || typeof payload !== "object") {
+    throw new PassportError("status list payload is not an object");
+  }
+  return payload as BitstringStatusListCredentialPayload;
+}
+
+export interface StatusListKeyContext {
+  /** DID -> that issuer's own C1 credential, so its key resolves offline. */
+  cards: Record<string, string>;
+}
+
+export interface StatusListVerdict {
+  valid: boolean;
+  errors: string[];
+  list: DecodedStatusList | null;
+}
+
+/**
+ * Verify a status list credential: structure, issuer key, signature, purpose, expiry, and
+ * that the bitstring decodes. A list that fails any of these is not used at all.
+ */
+export async function verifyStatusListCredential(options: {
+  credential: string;
+  ctx: StatusListKeyContext;
+  now?: Date;
+  clockSkewSeconds?: number;
+}): Promise<StatusListVerdict> {
+  const errors: string[] = [];
+  const now = options.now ?? new Date();
+  const skew = options.clockSkewSeconds ?? 60;
+
+  let payload: BitstringStatusListCredentialPayload;
+  let header: Record<string, unknown>;
+  try {
+    payload = decodeStatusListCredential(options.credential);
+    header = decodeCredentialHeader(options.credential);
+  } catch (error) {
+    return { valid: false, errors: [error instanceof Error ? error.message : "unreadable status list"], list: null };
+  }
+
+  if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
+    errors.push("status list must be a compact JWS with alg=EdDSA and a kid");
+  }
+  const types = Array.isArray(payload.oap?.type) ? payload.oap.type : [];
+  if (!types.includes(STATUS_LIST_TYPE)) errors.push(`oap.type must include ${STATUS_LIST_TYPE}`);
+  if (payload.oap?.statusPurpose !== STATUS_PURPOSE) {
+    errors.push(`statusPurpose must be ${STATUS_PURPOSE}, got ${JSON.stringify(payload.oap?.statusPurpose)}`);
+  }
+  if (payload.credentialSubject?.statusPurpose !== STATUS_PURPOSE) {
+    errors.push("credentialSubject.statusPurpose does not match the credential");
+  }
+  if (!isDidPangea(payload.iss)) errors.push("status list issuer must be a did:pangea identifier");
+
+  if (errors.length === 0 && typeof header.kid === "string") {
+    const card = options.ctx.cards[payload.iss];
+    if (!card) {
+      errors.push(`no C1 credential for status list issuer ${payload.iss}`);
+    } else {
+      try {
+        const cardPayload = decodeLayerCredential(card);
+        if (cardPayload.oap.layer !== "C1_core_identity" || cardPayload.iss !== payload.iss) {
+          errors.push(`the card for ${payload.iss} is not that DID's own C1 credential`);
+        } else {
+          const { did, fragment } = parseKeyId(header.kid);
+          if (did !== payload.iss) errors.push(`kid names ${did} but the list is issued by ${payload.iss}`);
+          const record = findKey(cardPayload.layer as C1CoreIdentity, fragment);
+          if (!record) {
+            errors.push(`key ${fragment} is not in ${payload.iss}'s archive`);
+          } else {
+            await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase));
+          }
+        }
+      } catch (error) {
+        errors.push(`status list signature does not verify: ${error instanceof Error ? error.message : "?"}`);
+      }
+    }
+  }
+
+  const nowSeconds = Math.floor(now.getTime() / 1000);
+  if (typeof payload.exp !== "number") {
+    errors.push("status list has no exp");
+  } else if (nowSeconds > payload.exp + skew) {
+    errors.push(`status list expired at ${new Date(payload.exp * 1000).toISOString()}`);
+  }
+
+  let bits: Uint8Array | null = null;
+  try {
+    bits = decodeBitstring(payload.credentialSubject?.encodedList ?? "");
+    if (bits.length === 0 || bits.length % 8 !== 0) errors.push("decoded bitstring length is not a positive multiple of 8 bytes");
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : "encodedList does not decode");
+  }
+
+  if (errors.length > 0 || bits === null) return { valid: false, errors, list: null };
+
+  return {
+    valid: true,
+    errors: [],
+    list: {
+      id: typeof payload.jti === "string" ? payload.jti : "",
+      issuer: payload.iss,
+      purpose: payload.oap.statusPurpose,
+      size: bits.length * 8,
+      bits,
+      issuedAt: new Date(payload.iat * 1000).toISOString(),
+      expiresAt: new Date(payload.exp * 1000).toISOString(),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Fetching
+// ---------------------------------------------------------------------------
+
+/** Where a verifier gets a list from. `null` means "this source does not hold it". */
+export interface StatusListFetcher {
+  readonly name: string;
+  fetch(id: string): Promise<string | null>;
+}
+
+export class MemoryStatusListFetcher implements StatusListFetcher {
+  readonly name = "memory";
+  private readonly lists = new Map<string, string>();
+  constructor(lists: Record<string, string> | Map<string, string> = {}) {
+    const entries = lists instanceof Map ? lists.entries() : Object.entries(lists);
+    for (const [id, credential] of entries) this.lists.set(id, credential);
+  }
+  set(id: string, credential: string): void {
+    this.lists.set(id, credential);
+  }
+  async fetch(id: string): Promise<string | null> {
+    return this.lists.get(id) ?? null;
+  }
+}
+
+/** A list identifier to a filename that is safe on every filesystem. */
+export function statusListFileName(id: string): string {
+  return `${id.replace(/[^A-Za-z0-9._-]+/g, "_")}.json`;
+}
+
+export class FileStatusListFetcher implements StatusListFetcher {
+  readonly name: string;
+  constructor(private readonly dir: string) {
+    this.name = `file:${dir}`;
+  }
+  async fetch(id: string): Promise<string | null> {
+    try {
+      return readFileSync(join(this.dir, statusListFileName(id)), "utf8").trim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new PassportError(`could not read status list ${id}: ${error instanceof Error ? error.message : "?"}`);
+    }
+  }
+}
+
+export class HttpStatusListFetcher implements StatusListFetcher {
+  readonly name = "https";
+  constructor(
+    private readonly options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
+  ) {}
+  async fetch(id: string): Promise<string | null> {
+    if (!/^https?:\/\//.test(id)) {
+      throw new PassportError(`status list ${id} is not an HTTP(S) URL, so the HTTPS fetcher cannot read it`);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? 5000);
+    try {
+      const response = await (this.options.fetchImpl ?? fetch)(id, { signal: controller.signal });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new PassportError(`status list ${id} returned ${response.status}`);
+      return (await response.text()).trim();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/** A fetcher that tries several, in order. */
+export class ChainStatusListFetcher implements StatusListFetcher {
+  readonly name: string;
+  private readonly fetchers: StatusListFetcher[];
+  constructor(fetchers: StatusListFetcher[]) {
+    if (fetchers.length === 0) throw new PassportError("a status list fetcher chain needs at least one fetcher");
+    this.fetchers = [...fetchers];
+    this.name = fetchers.map((fetcher) => fetcher.name).join("+");
+  }
+  async fetch(id: string): Promise<string | null> {
+    let lastError: unknown = null;
+    for (const fetcher of this.fetchers) {
+      try {
+        const found = await fetcher.fetch(id);
+        if (found !== null) return found;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError) throw lastError;
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Checking one entry
+// ---------------------------------------------------------------------------
+
+export type StatusState = "valid" | "revoked" | "unreachable" | "invalid";
+
+export interface StatusCheckResult {
+  state: StatusState;
+  listId: string;
+  index: number | null;
+  detail: string;
+}
+
+export interface CheckStatusOptions {
+  entry: StatusListEntry;
+  fetcher: StatusListFetcher;
+  ctx: StatusListKeyContext;
+  now?: Date;
+  clockSkewSeconds?: number;
+  /** Lists already fetched and verified during this verification, keyed by list id. */
+  cache?: Map<string, StatusListVerdict>;
+}
+
+/**
+ * Check one `credentialStatus` entry.
+ *
+ * Every way of not getting a trustworthy answer — no list, a list that fails verification, an
+ * index outside the list — returns a state that is not `valid`, so a caller that fails closed
+ * needs only to ask whether the state is `valid`.
+ */
+export async function checkStatusEntry(options: CheckStatusOptions): Promise<StatusCheckResult> {
+  const { entry, fetcher, ctx } = options;
+  const listId = entry?.statusListCredential;
+  if (typeof listId !== "string" || listId.length === 0) {
+    return { state: "invalid", listId: "", index: null, detail: "status entry names no status list" };
+  }
+  const index = Number(entry.statusListIndex);
+  if (!Number.isInteger(index) || index < 0) {
+    return {
+      state: "invalid",
+      listId,
+      index: null,
+      detail: `statusListIndex ${JSON.stringify(entry.statusListIndex)} is not a non-negative integer`,
+    };
+  }
+  if (entry.statusPurpose !== STATUS_PURPOSE) {
+    return { state: "invalid", listId, index, detail: `statusPurpose ${JSON.stringify(entry.statusPurpose)} is not ${STATUS_PURPOSE}` };
+  }
+
+  let verdict = options.cache?.get(listId);
+  if (!verdict) {
+    let credential: string | null;
+    try {
+      credential = await fetcher.fetch(listId);
+    } catch (error) {
+      return {
+        state: "unreachable",
+        listId,
+        index,
+        detail: `could not fetch ${listId}: ${error instanceof Error ? error.message : "?"}`,
+      };
+    }
+    if (credential === null) {
+      return { state: "unreachable", listId, index, detail: `no source holds the status list ${listId}` };
+    }
+    verdict = await verifyStatusListCredential({
+      credential,
+      ctx,
+      ...(options.now ? { now: options.now } : {}),
+      ...(options.clockSkewSeconds !== undefined ? { clockSkewSeconds: options.clockSkewSeconds } : {}),
+    });
+    options.cache?.set(listId, verdict);
+  }
+
+  if (!verdict.valid || !verdict.list) {
+    return {
+      state: "invalid",
+      listId,
+      index,
+      detail: `status list ${listId} did not verify: ${verdict.errors.join("; ")}`,
+    };
+  }
+  if (verdict.list.id !== "" && verdict.list.id !== listId) {
+    return {
+      state: "invalid",
+      listId,
+      index,
+      detail: `the list at ${listId} is actually ${verdict.list.id}`,
+    };
+  }
+  try {
+    const revoked = bitAt(verdict.list.bits, index);
+    return revoked
+      ? { state: "revoked", listId, index, detail: `revoked: bit ${index} of ${listId} is set` }
+      : { state: "valid", listId, index, detail: `not revoked: bit ${index} of ${listId} is clear` };
+  } catch (error) {
+    return {
+      state: "invalid",
+      listId,
+      index,
+      detail: error instanceof Error ? error.message : "index is outside the list",
+    };
+  }
+}
+
+/** Build the status entry a credential carries. */
+export function statusEntry(listId: string, index: number): StatusListEntry {
+  if (!Number.isInteger(index) || index < 0) {
+    throw new PassportError(`status list index must be a non-negative integer, got ${index}`);
+  }
+  return {
+    id: `${listId}#${index}`,
+    type: STATUS_ENTRY_TYPE,
+    statusPurpose: STATUS_PURPOSE,
+    statusListIndex: String(index),
+    statusListCredential: listId,
+  };
+}
+
+/** A list plus the edit that revokes one index, for the CLI and for tests. */
+export async function revokeInList(options: {
+  credential: string;
+  index: number;
+  issuerDid: string;
+  issuerKey: AgentKeyPair;
+  now?: Date;
+  validForSeconds?: number;
+}): Promise<string> {
+  const payload = decodeStatusListCredential(options.credential);
+  if (payload.iss !== options.issuerDid) {
+    throw new PassportError(`the list belongs to ${payload.iss}, not ${options.issuerDid}`);
+  }
+  const bits = decodeBitstring(payload.credentialSubject.encodedList);
+  setBit(bits, options.index, true);
+  const now = options.now ?? new Date();
+  const iat = Math.floor(now.getTime() / 1000);
+  const next: BitstringStatusListCredentialPayload = {
+    ...payload,
+    nbf: iat,
+    iat,
+    exp: iat + (options.validForSeconds ?? DEFAULT_STATUS_LIST_VALIDITY_SECONDS),
+    credentialSubject: { ...payload.credentialSubject, encodedList: encodeBitstring(bits) },
+  };
+  const key = await signingKey(options.issuerKey);
+  return await new CompactSign(new TextEncoder().encode(JSON.stringify(next)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(options.issuerDid, options.issuerKey.keyId),
+    })
+    .sign(key);
+}
+
+/** Every index set in a list, for reporting. */
+export function revokedIndexes(list: DecodedStatusList): number[] {
+  const out: number[] = [];
+  for (let index = 0; index < list.size; index += 1) {
+    if (bitAt(list.bits, index)) out.push(index);
+  }
+  return out;
+}

@@ -219,6 +219,7 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 | 9 | `revocation` | no layer `jti` and not the subject DID appear in the supplied list; `skipped` when no list is given |
 | 10 | `live-freshness` | only when requested: C7 timestamp at most 300 s old |
 | 11 | `work-record` | every carried completion attestation passes the checks in §12.2; `skipped` when none are carried |
+| 12 | `status-lists` | every declared status entry checked against a verified list; `skipped` when no layer declares one (§9.1) |
 
 Per-layer checks: `format`, `layer-match`, `issuer`, `issuer-role`, `issuer-key`,
 `signature`, `subject-binding`, `layer-hash`, `derived-from`, `schema`, `validity-window`,
@@ -233,7 +234,43 @@ skipped; otherwise `valid`. The CLI maps these to exit codes `1`, `2`, `0`.
 
 ## 9. Revocation
 
-A static JSON list the verifier chooses to trust:
+Two mechanisms exist, and only one of them is real revocation.
+
+### 9.1 Status lists (normative)
+
+A layer credential MAY carry a `credentialStatus` entry:
+
+```json
+{ "id": "<list-id>#<index>", "type": "BitstringStatusListEntry",
+  "statusPurpose": "revocation", "statusListIndex": "17",
+  "statusListCredential": "<list-id>" }
+```
+
+`statusListCredential` names a **status list credential**: a VC signed by whoever maintains
+the list, whose `credentialSubject` is a GZIP-compressed, base64url-encoded bitstring. Bit
+`i` lives in byte `floor(i/8)` at position `i % 8`, counted from the least significant bit.
+A list SHOULD hold at least 131072 bits and SHOULD expire within a day: a stale list is a
+stale answer.
+
+A verifier MUST, at verification time:
+
+1. fetch the list named by `statusListCredential`;
+2. verify the list as a credential — signature against its issuer's key, `statusPurpose` of
+   `revocation`, a matching `jti`, an unexpired `exp`, and a bitstring that decodes;
+3. read the bit at `statusListIndex`: set means revoked, clear means not revoked;
+4. **fail closed**: if the list cannot be fetched, does not verify, or the index falls
+   outside it, the credential does not verify. An outage is not an all-clear.
+
+`verifyPassport` refuses a passport that declares a status list when the caller supplies no
+fetcher. Passing `allowUncheckedRevocation` downgrades that to a skipped check, and is the
+only way to get the v0.3 behaviour back; it is a deliberate weakening and the report says so.
+
+A verified status list also settles the passport's status: a passport whose status lists were
+checked reports `valid`, not `valid-unchecked`.
+
+### 9.2 Static lists (offline fallback, deprecated)
+
+A JSON list the verifier chooses to trust:
 
 ```json
 { "type": "OAPRevocationList2026", "id": "urn:oap:revocation:list",
@@ -242,9 +279,17 @@ A static JSON list the verifier chooses to trust:
 ```
 
 An entry revokes a layer credential when its `id` matches that credential's `jti`, and a
-subject when its `did` matches. An entry MUST name at least one. The list is unsigned in
-v0.3 and its authority is entirely the verifier's decision to load it.
-`passport_meta.revocation_status` MUST NOT be treated as a revocation check.
+subject when its `did` matches. An entry MUST name at least one. The list is unsigned and its
+authority is entirely the verifier's decision to load it, which is why it is the fallback and
+not the mechanism. `passport_meta.revocation_status` MUST NOT be treated as a revocation
+check in either case: it is a claim by the issuer.
+
+### 9.3 What is still missing
+
+No list carries a proof of *freshness* beyond its `exp`, and no verifier requires one to be
+newer than N minutes. There is no push, no gossip and no aggregate list: an issuer that
+revokes an agent must serve the new list at the same identifier, and a verifier that cached
+the old one keeps the old answer until it expires.
 
 ## 10. Departures from KRS-006
 
@@ -261,6 +306,7 @@ v0.3 and its authority is entirely the verifier's decision to load it.
 | `Fresh(C7) <= 5 min` inside `Valid()` | opt-in check, off by default | A passport lives 90 days; its live layer does not. |
 | Live monitoring feed for C7 (R-027) | C7 is a credential like any other, usually self-issued | No monitors exist yet; the trust level says so. |
 | Registry-anchored issuer identity | issuer identity rests on its own card | Nothing else is available offline (S5). |
+| On-chain revocation | status list credentials checked at verification time (§9.1) | A list is a signed credential a verifier fetches; nothing is on-chain, and there is no chain. |
 | Reputation calibration and transfer | `ported_reputation` carried as data | Out of scope. |
 | Cross-layer consistency (R-023) | not implemented | S3. |
 | Merkle version chain (R-035) | `previous_version_hash` chains passports, no Merkle root | S5. |

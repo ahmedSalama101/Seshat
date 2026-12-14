@@ -16,6 +16,7 @@ import {
   type AgentIdentity,
   type AgentKeyPair,
   type C1CoreIdentity,
+  type CredentialStatus,
   type IssuerRole,
   type LayerCredentialPayload,
   type LayerKey,
@@ -52,6 +53,8 @@ export interface IssueLayerOptions {
   validForSeconds?: number;
   credentialId?: string;
   derivedFrom?: { issuer: string; vc_id: string; layer_hash: Sha3Hash } | null;
+  /** Where a verifier can check whether this credential has been revoked. */
+  credentialStatus?: CredentialStatus | null;
 }
 
 /**
@@ -84,6 +87,7 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
     nbf: Math.floor(iatMs / 1000),
     iat: Math.floor(iatMs / 1000),
     exp: Math.floor(expMs / 1000),
+    ...(options.credentialStatus ? { credentialStatus: options.credentialStatus } : {}),
     oap: {
       layer: options.layer,
       issuer_role: options.issuerRole,
@@ -113,6 +117,7 @@ export interface LayerInput {
   issuerKey: AgentKeyPair;
   derivedFrom?: { issuer: string; vc_id: string; layer_hash: Sha3Hash } | null;
   validForSeconds?: number;
+  credentialStatus?: CredentialStatus | null;
 }
 
 export interface AssembleOptions {
@@ -186,6 +191,7 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
       now,
       validForSeconds: input.validForSeconds ?? validity,
       ...(input.derivedFrom ? { derivedFrom: input.derivedFrom } : {}),
+      ...(input.credentialStatus ? { credentialStatus: input.credentialStatus } : {}),
     });
     credentials[input.layer] = credential;
     const decoded = decodeLayerCredential(credential);

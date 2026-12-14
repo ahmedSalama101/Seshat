@@ -8,6 +8,7 @@ import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportH
 import { findKey } from "./identity.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
+import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
 import { formatIssues, validateEnvelopeShell, validateLayerPayload, validatePassportMeta } from "./schema.js";
 import {
   summarizeWorkRecord,
@@ -22,6 +23,7 @@ import {
   VC_CONTEXT,
   type C1CoreIdentity,
   type C7LiveOperational,
+  type CredentialStatus,
   type IssuerRole,
   type LayerCredentialPayload,
   type LayerKey,
@@ -48,6 +50,8 @@ export interface LayerVerdict {
   issuerRole: IssuerRole | null;
   /** Derived from who signed, never from what the credential says about itself. */
   trust: TrustLevel | null;
+  /** Where this credential's revocation state can be checked, if anywhere. */
+  credentialStatus: CredentialStatus | null;
   credentialId: string | null;
   issuedAt: string | null;
   expiresAt: string | null;
@@ -81,6 +85,13 @@ export interface VerifyResult {
 
 export interface VerifyOptions {
   revocations?: RevocationList | null;
+  /**
+   * Where to fetch status lists from. When a credential declares one and this is absent,
+   * verification fails: an unchecked credential is not a clean one.
+   */
+  statusLists?: StatusListFetcher | null;
+  /** Downgrade a missing status list from a failure to a skipped check. Off by default. */
+  allowUncheckedRevocation?: boolean;
   now?: Date;
   clockSkewSeconds?: number;
   requireFreshLive?: boolean;
@@ -105,6 +116,8 @@ function humanDuration(seconds: number): string {
 interface LayerContext {
   subjectC1: C1CoreIdentity | null;
   issuerCards: Record<string, string>;
+  /** Every DID whose card this verification can see, including the subject's own. */
+  cards: Record<string, string>;
 }
 
 /** Resolve the public key a credential's kid names: the subject's own archive, or an issuer card's. */
@@ -156,7 +169,13 @@ async function verifyLayerCredential(
   layer: LayerKey,
   credential: string,
   subjectDid: string,
-  options: { now: Date; skew: number },
+  options: {
+    now: Date;
+    skew: number;
+    statusFetcher?: StatusListFetcher | null;
+    statusCache?: Map<string, StatusListVerdict>;
+    allowUncheckedRevocation?: boolean;
+  },
 ): Promise<LayerVerdict> {
   const verdict: LayerVerdict = {
     layer,
@@ -165,6 +184,7 @@ async function verifyLayerCredential(
     issuer: null,
     issuerRole: null,
     trust: null,
+    credentialStatus: null,
     credentialId: null,
     issuedAt: null,
     expiresAt: null,
@@ -294,6 +314,36 @@ async function verifyLayerCredential(
     pass("credential-type", types.join(", "));
   }
 
+  // Revocation, checked at verification time rather than remembered from issue time.
+  const status = payload.credentialStatus ?? null;
+  verdict.credentialStatus = status;
+  if (!status) {
+    skip("status-list", "credential declares no status list");
+  } else if (!options.statusFetcher) {
+    if (options.allowUncheckedRevocation) {
+      skip(
+        "status-list",
+        `declares ${status.statusListCredential} but no fetcher was supplied; not checked (explicitly allowed)`,
+      );
+    } else {
+      fail(
+        "status-list",
+        `credential declares the status list ${status.statusListCredential}, but the verifier has no way to reach it: an unchecked credential is not a clean one`,
+      );
+    }
+  } else {
+    const result = await checkStatusEntry({
+      entry: status,
+      fetcher: options.statusFetcher,
+      ctx: { cards: ctx.cards },
+      now: options.now,
+      clockSkewSeconds: options.skew,
+      ...(options.statusCache ? { cache: options.statusCache } : {}),
+    });
+    if (result.state === "valid") pass("status-list", result.detail);
+    else fail("status-list", result.detail);
+  }
+
   verdict.trust = trustLevelFor({
     layer,
     issuerDid: payload.iss,
@@ -393,7 +443,12 @@ export async function verifyPassport(
   result.issuedAt = doc.passport_meta.issued_at;
   result.validUntil = doc.passport_meta.valid_until;
 
-  const ctx: LayerContext = { subjectC1, issuerCards: doc.issuers ?? {} };
+  const ctx: LayerContext = {
+    subjectC1,
+    issuerCards: doc.issuers ?? {},
+    cards: { ...(doc.issuers ?? {}), [subjectDid]: c1Credential },
+  };
+  const statusCache = new Map<string, StatusListVerdict>();
 
   // --- per layer -----------------------------------------------------------
   const layerHashes: Partial<Record<LayerKey, string>> = {};
@@ -407,6 +462,7 @@ export async function verifyPassport(
         issuer: null,
         issuerRole: null,
         trust: null,
+        credentialStatus: null,
         credentialId: null,
         issuedAt: null,
         expiresAt: null,
@@ -415,7 +471,13 @@ export async function verifyPassport(
       });
       continue;
     }
-    const verdict = await verifyLayerCredential(ctx, layer, credential, subjectDid, { now, skew });
+    const verdict = await verifyLayerCredential(ctx, layer, credential, subjectDid, {
+      now,
+      skew,
+      statusFetcher: options.statusLists ?? null,
+      statusCache,
+      ...(options.allowUncheckedRevocation ? { allowUncheckedRevocation: true } : {}),
+    });
     result.layers.push(verdict);
     if (verdict.checks.find((c) => c.id === "layer-hash")?.status === "pass") {
       layerHashes[layer] = hashOf(decodeLayerCredential(credential).layer);
@@ -560,6 +622,32 @@ export async function verifyPassport(
     }
   }
 
+  // --- status lists, as a passport-level reading ---------------------------
+  const declared = result.layers.filter((layer) => layer.present && layer.credentialStatus !== null);
+  if (declared.length === 0) {
+    skip("status-lists", "no layer credential declares a status list");
+  } else {
+    const revokedOrBroken = declared.filter((layer) =>
+      layer.checks.some((check) => check.id === "status-list" && check.status === "fail"),
+    );
+    const checked = declared.filter((layer) =>
+      layer.checks.some((check) => check.id === "status-list" && check.status === "pass"),
+    );
+    const lists = new Set(declared.map((layer) => layer.credentialStatus?.statusListCredential ?? ""));
+    if (revokedOrBroken.length > 0) {
+      fail(
+        "status-lists",
+        `${revokedOrBroken.length} credential(s) are revoked or could not be checked: ${revokedOrBroken
+          .map((layer) => layer.layer)
+          .join(", ")}`,
+      );
+    } else if (checked.length === declared.length) {
+      pass("status-lists", `${checked.length} credential(s) checked against ${lists.size} status list(s)`);
+    } else {
+      skip("status-lists", "status lists declared but not checked");
+    }
+  }
+
   // --- C7 freshness (opt-in) ----------------------------------------------
   const live = result.layers.find((l) => l.layer === "C7_live_operational");
   if (!options.requireFreshLive) {
@@ -658,8 +746,9 @@ export async function verifyPassport(
 
   const anyFail = checks.some((c) => c.status === "fail") || brokenLayers.length > 0;
   const revocationSkipped = checks.find((c) => c.id === "revocation")?.status === "skipped";
+  const statusListsChecked = checks.find((c) => c.id === "status-lists")?.status === "pass";
   result.valid = !anyFail;
-  result.status = anyFail ? "invalid" : revocationSkipped ? "valid-unchecked" : "valid";
+  result.status = anyFail ? "invalid" : revocationSkipped && !statusListsChecked ? "valid-unchecked" : "valid";
 
   if (result.status === "invalid") {
     result.headline = "INVALID";

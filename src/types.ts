@@ -393,6 +393,20 @@ export type LayerPayload = LayerPayloads[LayerKey];
  * A layer credential's payload. `iss` is the issuer, `sub` the agent; when they are the
  * same DID the layer is self-asserted.
  */
+/**
+ * Where a verifier can find out whether a credential is still good. The index names one bit
+ * in a status list credential; the list is fetched and checked at verification time, and a
+ * credential whose list cannot be obtained does not verify.
+ */
+export interface CredentialStatus {
+  id: string;
+  type: "BitstringStatusListEntry";
+  statusPurpose: "revocation";
+  /** Decimal string, as the Bitstring Status List working draft specifies. */
+  statusListIndex: string;
+  statusListCredential: string;
+}
+
 export interface LayerCredentialPayload {
   iss: string;
   sub: string;
@@ -400,6 +414,8 @@ export interface LayerCredentialPayload {
   nbf: number;
   iat: number;
   exp: number;
+  /** Absent when the credential is not revocable through a status list. */
+  credentialStatus?: CredentialStatus | null;
   oap: {
     layer: LayerKey;
     issuer_role: IssuerRole;

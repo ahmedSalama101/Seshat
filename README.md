@@ -44,7 +44,7 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 62 tests: library, resolver and CLI
+npm test           # 79 tests: library, resolver, status lists and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
 npm run demo:work  # the work loop: agreement, attestation, passport update
 ```
@@ -217,9 +217,11 @@ with what it would take.
   means an issuer's identity rests on its own card: `role-attested` proves *someone else*
   signed a layer in the mandated role, not that the signer is a guild. A verifier that
   needs more must keep its own list of trusted issuer DIDs.
-* **No revocation that propagates.** The list is a local file, unsigned, with no freshness
-  rule. A passport revoked by a guard still verifies everywhere except the installation
-  that happened to receive an updated file.
+* **Revocation is checked, but it does not propagate by itself.** A credential can carry a
+  status list entry, and the verifier fetches the signed list at verification time and fails
+  closed when it cannot. What is missing is freshness beyond the list's own expiry, any push
+  or gossip, and a verifier policy that demands a list no older than N minutes. The old
+  static, unsigned list still exists as an offline fallback.
 * **No zero-knowledge proofs, no BBS+, no SD-JWT.** Disclosure is at layer granularity:
   you withhold a whole layer by not shipping its credential. There is no proof that a
   withheld layer exists.
@@ -262,11 +264,12 @@ src/verify.ts      per-layer checks, passport checks, strength
 src/revocation.ts  static revocation lists
 src/work.ts        work agreements, completion attestations, the work record
 src/didresolver.ts did:pangea DID documents, proofs, file and HTTPS sources, resolution
+src/statuslist.ts  revocation status lists, fail-closed checks, file and HTTPS fetchers
 src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo | work | did
 src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
-test/              62 tests
+test/              79 tests
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```
