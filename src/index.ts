@@ -171,6 +171,7 @@ export {
   startRegistryServer,
   verifyOnline,
   DEFAULT_RATE_LIMIT,
+  assertTrustedProxyList,
   type OnlineFederationOptions,
   type RateLimitOptions,
   type OnlineVerdict,

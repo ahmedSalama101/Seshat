@@ -564,7 +564,21 @@ export interface RunningRegistry {
   listId: string;
   trustListId: string;
   store: RegistryBackend;
-  close(): Promise<void>;
+  /**
+   * Stop accepting new work and wait for the requests already in flight.
+   *
+   * With `timeoutMs`, a request still running when the deadline passes is abandoned and the promise
+   * resolves anyway: a shutdown that hangs is worse than one that drops a straggler. While
+   * draining, `GET /ready` answers 503, which is what tells a load balancer to send the next
+   * request somewhere else.
+   *
+   * `delayMs` is the window in which that answer is still reachable: the port stays open and
+   * serves everything, but `/ready` says 503, so a load balancer has time to notice before the
+   * socket closes. Zero closes the port at once.
+   */
+  close(options?: { timeoutMs?: number; delayMs?: number }): Promise<void>;
+  /** True once `close()` has been called: in-flight work finishes, `/ready` answers 503. */
+  readonly draining: boolean;
 }
 
 interface Reply {
@@ -597,6 +611,18 @@ export interface RateLimitOptions {
  * a configured proxy.
  */
 export const DEFAULT_RATE_LIMIT: RateLimitOptions = { windowMs: 60_000, max: 120 };
+
+/**
+ * Read a trusted-proxy list at start-up.
+ *
+ * The list is only useful if a typo fails loudly here: a range the parser cannot read would
+ * otherwise leave the rate limit keying on a header the client writes, which is a limit that does
+ * not exist. The CLI calls this before it binds, so a bad entry is a refused start rather than a
+ * surprise later.
+ */
+export function assertTrustedProxyList(values: string[]): void {
+  for (const value of values) parseTrustedProxy(value);
+}
 
 /** One address or IPv4 range, parsed once at start-up. */
 interface TrustedProxy {
@@ -1056,6 +1082,33 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         const url = new URL(request.url ?? "/", publicBaseUrl || "http://localhost");
         const path = url.pathname;
         const method = request.method ?? "GET";
+
+        // `/health` says the process is alive; `/ready` says it can take work. They are different
+        // questions, and a load balancer needs the second one: during a drain the process is
+        // healthy and must stop receiving traffic.
+        if (method === "GET" && path === "/ready") {
+          if (draining) {
+            return json(response, {
+              status: 503,
+              body: {
+                ready: false,
+                reason: "draining: this registry is finishing in-flight requests and taking no new ones",
+              },
+            });
+          }
+          try {
+            store.all();
+            return json(response, {
+              status: 200,
+              body: { ready: true, store: "readable", registry_did: store.registryDid },
+            });
+          } catch (error) {
+            return json(response, {
+              status: 503,
+              body: { ready: false, reason: `the store cannot be read: ${error instanceof Error ? error.message : "?"}` },
+            });
+          }
+        }
 
         // HEAD is GET without a body, per HTTP: a probe should not get a 404.
         if (method === "HEAD" && (path === "/health" || path === "/ready")) {
@@ -1772,14 +1825,38 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   }
   publicBaseUrl = publicBaseUrl.replace(/\/+$/, "");
 
+  let draining = false;
+
   return {
     url: publicBaseUrl,
     registryDid: store.registryDid,
     listId: listId(),
     trustListId: trustListId(),
     store,
-    close: async () => {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+    get draining() {
+      return draining;
+    },
+    close: async (closeOptions?: { timeoutMs?: number; delayMs?: number }) => {
+      // Draining is announced before the listener closes, and the delay is what makes the
+      // announcement usable: for that window the port still answers, so a load balancer polling
+      // `/ready` sees 503 and stops routing here. Without it the socket is gone the instant the
+      // signal lands and nobody can read the refusal.
+      draining = true;
+      const delayMs = closeOptions?.delayMs ?? 0;
+      if (delayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs).unref());
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      // Idle keep-alive sockets would hold the server open until they time out; end them now so a
+      // rolling restart is quick. Requests in flight are not touched.
+      server.closeIdleConnections?.();
+      const timeoutMs = closeOptions?.timeoutMs;
+      if (timeoutMs === undefined) {
+        await closed;
+        return;
+      }
+      await Promise.race([
+        closed,
+        new Promise<void>((resolve) => setTimeout(resolve, timeoutMs).unref()),
+      ]);
     },
   };
 }
