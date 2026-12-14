@@ -607,3 +607,36 @@ test("a status entry that names another registry's list is refused, because a re
     await fed.close();
   }
 });
+
+test("the browser surface shows which registry spoke for the DID, and what each check said", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const homed = await passportHomedAt(b);
+    assert.equal((await registerAt(b, homed)).status, 201);
+
+    const form = new URLSearchParams({ passport: JSON.stringify(homed.passport) });
+    const page = await fetch(`${a.url}/ui/verify`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+    });
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /<h1>Valid online<\/h1>/);
+    assert.match(html, /<h2>Federation<\/h2>/);
+    assert.match(html, new RegExp(`home registry: ${b.registryDid}`));
+    assert.match(html, new RegExp(`chain: ${a.registryDid} → ${b.registryDid}`));
+    assert.match(html, /status-home/);
+    assert.match(html, /issuers: checked at the home registry, not here/);
+    assert.match(html, /holds this exact passport/);
+
+    // The agent page says which registry speaks for the DID it holds.
+    const agentPage = await fetch(`${b.url}/ui/agent/${encodeURIComponent(homed.identity.did)}`);
+    assert.equal(agentPage.status, 200);
+    assert.match(await agentPage.text(), new RegExp(`home registry ${b.registryDid}`));
+  } finally {
+    await fed.close();
+  }
+});

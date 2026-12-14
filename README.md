@@ -317,7 +317,7 @@ seen, so a registry that rolls its own trust list back is caught on the next run
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 143 tests: library, resolver, status lists, freshness, deactivation,
+npm test           # 144 tests: library, resolver, status lists, freshness, deactivation,
                    # binding, rate limiting, federation,
                    # disclosure, registry, UI and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
@@ -581,7 +581,7 @@ src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
 quickstart/passport.draft.json  the three-line draft the quickstart uses
-test/              143 tests, including deactivation, freshness, binding, rate limiting and
+test/              144 tests, including deactivation, freshness, binding, rate limiting and
                    two-registry federation
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method

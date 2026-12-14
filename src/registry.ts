@@ -471,6 +471,30 @@ ${body}
 </html>`);
 }
 
+/**
+ * The federation part of a verdict, for the browser surface.
+ *
+ * A passport homed at another registry is judged by that registry, so the page has to show
+ * which one it was, how it was reached and what each check said. Without this the page would
+ * say "valid" and leave out the half of the answer that came from somewhere else.
+ */
+function federationBlock(federation: OnlineVerdict["federation"]): string {
+  if (!federation) return "";
+  const rows = federation.checks
+    .map(
+      (check) => `<tr><td>${escapeHtml(check.id)}</td><td>${check.status === "pass" ? "pass" : check.status === "fail" ? "<strong>failed</strong>" : "skipped"}</td><td>${escapeHtml(check.detail)}</td></tr>`,
+    )
+    .join("\n");
+  const chain = federation.chain.length > 0 ? federation.chain.map((did) => escapeHtml(did)).join(" → ") : "none";
+  return `<h2>Federation</h2>
+      <ul>
+        <li>home registry: ${escapeHtml(federation.home_registry ?? "none named")}</li>
+        <li>reached at: ${escapeHtml(federation.home_url ?? "not reached")}</li>
+        <li>chain: ${chain}</li>
+      </ul>
+      <table><thead><tr><th>Check</th><th>State</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
 async function readText(request: IncomingMessage, limit = 2 * 1024 * 1024): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -790,6 +814,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               issuer_role: record.issuer_role,
               registered_at: record.registered_at,
               status_list_index: record.status_list_index,
+              home_registry: record.home_registry,
               revoked: record.revoked,
               deactivated: record.deactivated,
             })),
@@ -1112,11 +1137,17 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       <p class="verdict ${result.valid ? "good" : "bad"}">${escapeHtml(result.offline.headline)} (${escapeHtml(result.offline.status)})</p>
       <h2>What the registry knows</h2>
       <ul>
-        <li>subject registered: ${result.registry.subject_registered}${result.registry.subject_deactivated ? " (deactivated)" : result.registry.subject_revoked ? " (revoked)" : ""}</li>
-        <li>issuer cards supplied by the registry: ${result.registry.cards_added.length}</li>
-        <li>unknown issuers: ${result.registry.unknown_issuers.length === 0 ? "none" : escapeHtml(result.registry.unknown_issuers.join(", "))}</li>
+        <li>home registry: ${escapeHtml(result.registry.home_registry)}${result.federation ? " (not this registry: reached through a trust list)" : ""}</li>
+        <li>subject registered: ${result.registry.subject_registered}${result.registry.subject_deactivated ? " (deactivated)" : result.registry.subject_revoked ? " (revoked)" : ""}${result.federation ? " at its home" : " here"}</li>
+        ${
+          result.federation
+            ? "<li>issuers: checked at the home registry, not here</li>"
+            : `<li>issuer cards supplied by the registry: ${result.registry.cards_added.length}</li>
+        <li>unknown issuers: ${result.registry.unknown_issuers.length === 0 ? "none" : escapeHtml(result.registry.unknown_issuers.join(", "))}</li>`
+        }
       </ul>
       <ul>${issuerRows}</ul>
+      ${federationBlock(result.federation)}
       <h2>Layers</h2>
       <table><thead><tr><th>Layer</th><th>Issuer</th><th>Trust</th><th>State</th></tr></thead><tbody>${layerRows}</tbody></table>
       ${result.offline.errors.length > 0 ? `<h2>What failed</h2><ul>${result.offline.errors.map((error) => `<li>${escapeHtml(error)}</li>`).join("")}</ul>` : ""}
@@ -1139,7 +1170,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       <p>${escapeHtml(record.kind)}${record.issuer_role ? ` (${escapeHtml(record.issuer_role)})` : ""} ·
          index ${record.status_list_index} ·
          ${record.deactivated ? `<strong>deactivated</strong> — ${escapeHtml(record.deactivated_reason ?? "")}` : record.revoked ? `<strong>revoked</strong> — ${escapeHtml(record.revoked_reason ?? "")}` : "active"}</p>
-      <p>registered ${escapeHtml(record.registered_at)}<br>passport hash ${escapeHtml(record.passport_hash)}</p>
+      <p>registered ${escapeHtml(record.registered_at)}<br>passport hash ${escapeHtml(record.passport_hash)}<br>
+         home registry ${escapeHtml(record.home_registry)}</p>
       <h2>DID document</h2>
       <pre>${escapeHtml(JSON.stringify(record.did_document, null, 2))}</pre>
       <p><a href="/did/pangea/${escapeHtml(record.did.slice("did:pangea:".length))}">raw document</a> · <a href="/ui">back</a></p>`,
