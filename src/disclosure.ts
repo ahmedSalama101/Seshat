@@ -37,6 +37,7 @@ import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./
 import { findKey } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type IsoDateTime } from "./types.js";
+import { verifyCompletionAttestation } from "./work.js";
 import type { CheckResult } from "./verify.js";
 
 export const TIER_CREDENTIAL_TYPE = "OAPTierCredential";
@@ -236,6 +237,15 @@ export interface VerifyTierCredentialOptions {
   requiredTier?: Tier;
   /** When the verifier also holds the completion attestation, its id is checked against this. */
   expectedAttestationId?: string;
+  /**
+   * The completion attestation this credential is supposed to rest on, as the verifier received
+   * it. Required whenever the verifier requires a tier, unless it sets `requireAttestation` to
+   * false and says so: without it, "vouched for by a platinum client" costs the authority one
+   * signature and no work at all (SECURITY-REVIEW-ECONOMIC 5, 6).
+   */
+  attestation?: string;
+  /** Set false to accept a tier credential that names no completion. The verdict records that. */
+  requireAttestation?: boolean;
   now?: Date;
   clockSkewSeconds?: number;
 }
@@ -376,6 +386,50 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
     fail("commitment", "the credential carries no client commitment");
   } else {
     pass("commitment", `client commitment ${payload.oap.client_commitment.slice(0, 16)}… (the client is not named)`);
+  }
+
+  // The tier rests on a completion, or it rests on nothing. A verifier that requires a tier
+  // requires the attestation behind it by default: that is what makes the credential cost work.
+  const attestationRequired = options.requireAttestation ?? options.requiredTier !== undefined;
+  if (!attestationRequired) {
+    verdict.checks.push({
+      id: "attestation-required",
+      status: "skipped",
+      detail: "this verifier does not require the tier credential to name the completion it rests on",
+    });
+  } else if (verdict.attestationId === null) {
+    fail(
+      "attestation-required",
+      "the credential names no completion attestation, so it rests on nothing: a tier with no work behind it is one signature",
+    );
+  } else if (options.attestation === undefined) {
+    fail(
+      "attestation-required",
+      `the credential names attestation ${verdict.attestationId} but the verifier was not given it, so it cannot check that the work exists`,
+    );
+  } else {
+    const attestation = await verifyCompletionAttestation({
+      attestation: options.attestation,
+      ctx: { cards: options.ctx.cards },
+      ...(options.expectedSubject !== undefined ? { expectedSubject: options.expectedSubject } : {}),
+      now,
+      clockSkewSeconds: skew,
+    });
+    if (!attestation.valid) {
+      fail("attestation-required", `the attestation behind this tier does not verify: ${attestation.errors.join("; ")}`);
+    } else if (attestation.credentialId !== verdict.attestationId) {
+      fail(
+        "attestation-required",
+        `the credential names ${verdict.attestationId}, but the attestation supplied is ${String(attestation.credentialId)}`,
+      );
+    } else if (attestation.subject !== payload.sub) {
+      fail(
+        "attestation-required",
+        `the attestation is about ${String(attestation.subject)}, not about this credential's worker ${payload.sub}`,
+      );
+    } else {
+      pass("attestation-required", `rests on completion ${verdict.attestationId}, about the same worker`);
+    }
   }
 
   if (options.expectedAttestationId !== undefined) {

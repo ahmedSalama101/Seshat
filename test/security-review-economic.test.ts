@@ -28,6 +28,7 @@ import {
   cardsFromPassports,
   clientCommitment,
   createWorkAgreement,
+  decodeCompletionAttestation,
   credentialsHash as credentialsHashOf,
   didDocumentFromC1,
   generateAgentIdentity,
@@ -468,6 +469,9 @@ test("a self-made authority mints a platinum tier, and the verifier does not acc
     ctx: { cards: cardsFromPassports(authorityPassport, workerPassport) },
     expectedSubject: worker.did,
     requiredTier: "platinum",
+    // This test is about who the authority is, so the completion requirement is switched off here
+    // and exercised on its own below.
+    requireAttestation: false,
     now: NOW,
   });
 
@@ -487,6 +491,7 @@ test("a self-made authority mints a platinum tier, and the verifier does not acc
     trustedCards: { [authority.did]: cardsFromPassports(authorityPassport)[authority.did] as string },
     expectedSubject: worker.did,
     requiredTier: "platinum",
+    requireAttestation: false,
     now: NOW,
   });
   assert.equal(trusted.valid, true, trusted.errors.join("; "));
@@ -504,7 +509,7 @@ test("a self-made authority mints a platinum tier, and the verifier does not acc
  * and is about the same worker. Otherwise "vouched for by a platinum client" is a claim with no
  * subject matter.
  */
-test("poc: a platinum tier credential that backs no work at all verifies", async () => {
+test("a platinum tier credential that names no completion is refused", async () => {
   const worker = generateAgentIdentity();
   const authority = generateAgentIdentity();
   const workerPassport = await barePassport(worker);
@@ -520,8 +525,8 @@ test("poc: a platinum tier credential that backs no work at all verifies", async
     now: NOW,
   });
 
-  // The authority's card from a source the verifier chose, so the remaining hole is the one this
-  // PoC is about: a tier credential that names no completion at all.
+  // The authority's card from a source the verifier chose, so the only thing left to fail is the
+  // one this test is about: a tier credential that names no completion at all.
   const verdict = await verifyTierCredential({
     credential: issued.credential,
     ctx: { cards: cardsFromPassports(authorityPassport, workerPassport) },
@@ -530,9 +535,24 @@ test("poc: a platinum tier credential that backs no work at all verifies", async
     requiredTier: "gold",
     now: NOW,
   });
-  assert.equal(verdict.valid, true);
-  assert.equal(verdict.tier, "platinum");
+  assert.equal(verdict.valid, false);
+  assert.equal(verdict.tier, null);
   assert.equal(verdict.attestationId, null);
+  assert.equal(verdict.checks.find((check) => check.id === "attestation-required")?.status, "fail");
+
+  // A verifier that says, in the open, that it does not require the completion still gets the
+  // credential, and its verdict records that it did not check.
+  const lenient = await verifyTierCredential({
+    credential: issued.credential,
+    ctx: { cards: cardsFromPassports(authorityPassport, workerPassport) },
+    trustedCards: { [authority.did]: cardsFromPassports(authorityPassport)[authority.did] as string },
+    expectedSubject: worker.did,
+    requiredTier: "gold",
+    requireAttestation: false,
+    now: NOW,
+  });
+  assert.equal(lenient.valid, true);
+  assert.equal(lenient.checks.find((check) => check.id === "attestation-required")?.status, "skipped");
 });
 
 /**
@@ -551,18 +571,43 @@ test("poc: a platinum tier credential that backs no work at all verifies", async
  * one agreement, one nonce the client has not spent — so that one client's vouching cannot be
  * replayed across a farm. `attestation_id` exists for exactly this and is optional.
  */
-test("poc: one client's tier is minted for a hundred workers and no verifier can link them", async () => {
+test("one client's tier cannot be minted for a hundred workers: each credential needs its own completion", async () => {
   const authority = generateAgentIdentity();
   const client = generateAgentIdentity();
   const authorityPassport = await barePassport(authority);
+  const clientPassport = await barePassport(client);
+  const trustedCards = { [authority.did]: cardsFromPassports(authorityPassport)[authority.did] as string };
 
-  const commitments = new Set<string>();
-  const workers: string[] = [];
+  // One real completion, for one worker. That is the one credential a verifier can check.
+  const realWorker = generateAgentIdentity();
+  const realPassport = await barePassport(realWorker);
+  const attestation = await fakeCompletion(client, realWorker, "task-real");
+  const real = await issueTierCredential({
+    authorityDid: authority.did,
+    authorityKey: authority.keys.verification,
+    workerDid: realWorker.did,
+    clientDid: client.did,
+    tier: "platinum",
+    attestationId: decodeCompletionAttestation(attestation).jti as string,
+    now: NOW,
+  });
+  const accepted = await verifyTierCredential({
+    credential: real.credential,
+    ctx: { cards: { ...cardsFromPassports(authorityPassport, realPassport), ...cardsFromPassports(clientPassport) } },
+    trustedCards,
+    attestation,
+    expectedSubject: realWorker.did,
+    requiredTier: "platinum",
+    now: NOW,
+  });
+  assert.equal(accepted.valid, true, accepted.errors.join("; "));
+
+  // Ninety-nine more, from the same client, with no completion behind any of them: all refused.
   const nonce = newCommitmentNonce();
-  for (let i = 0; i < 100; i += 1) {
+  const commitments = new Set<string>();
+  for (let i = 0; i < 99; i += 1) {
     const worker = generateAgentIdentity();
-    workers.push(worker.did);
-    // A fresh nonce per pair, which is what the protocol does and recommends.
+    const workerPassport = await barePassport(worker);
     const issued = await issueTierCredential({
       authorityDid: authority.did,
       authorityKey: authority.keys.verification,
@@ -574,28 +619,23 @@ test("poc: one client's tier is minted for a hundred workers and no verifier can
     });
     const verdict = await verifyTierCredential({
       credential: issued.credential,
-      ctx: { cards: cardsFromPassports(authorityPassport) },
-      trustedCards: { [authority.did]: cardsFromPassports(authorityPassport)[authority.did] as string },
+      ctx: { cards: cardsFromPassports(authorityPassport, workerPassport) },
+      trustedCards,
       expectedSubject: worker.did,
       requiredTier: "platinum",
       now: NOW,
     });
-    assert.equal(verdict.valid, true);
+    assert.equal(verdict.valid, false, "a tier credential with no completion behind it is one signature");
+    assert.equal(verdict.checks.find((check) => check.id === "attestation-required")?.status, "fail");
     commitments.add(verdict.commitment as string);
   }
+  assert.equal(commitments.size, 99, "the commitments stay unlinkable, and that is not what stopped them");
 
-  // A hundred distinct commitments, one client, and no field a verifier could group on.
-  assert.equal(commitments.size, 100);
-  assert.equal(new Set(workers).size, 100);
-  // The same client to the same worker with the same nonce is the same commitment, which is the
-  // only link the scheme supports - and it points at a worker, never at another worker.
+  // The commitment is still a per-worker value: the privacy property survives, and it was never
+  // what made the credential worth anything.
   assert.equal(
-    clientCommitment(client.did, workers[0] as string, nonce),
-    clientCommitment(client.did, workers[0] as string, nonce),
-  );
-  assert.notEqual(
-    clientCommitment(client.did, workers[0] as string, nonce),
-    clientCommitment(client.did, workers[1] as string, nonce),
+    clientCommitment(client.did, realWorker.did, nonce),
+    clientCommitment(client.did, realWorker.did, nonce),
   );
 });
 
