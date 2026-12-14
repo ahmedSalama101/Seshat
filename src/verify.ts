@@ -112,6 +112,11 @@ export interface VerifyOptions {
    */
   maxStatusListAgeSeconds?: number;
   /**
+   * The highest status-list serial seen from each issuer DID. Keep one map across verifications:
+   * a replayed older list is only detectable against what was seen before.
+   */
+  seenListSerials?: Map<string, number>;
+  /**
    * Attestations the verifier holds from the counterparties' own records. They are never
    * counted for this passport; they exist so that an attestation loop — A vouches for B and B
    * vouches for A — is visible, which one passport alone cannot show.
@@ -209,6 +214,12 @@ async function verifyLayerCredential(
     skew: number;
     statusFetcher?: StatusListFetcher | null;
     statusCache?: Map<string, StatusListVerdict>;
+    /**
+     * The highest status-list serial this verifier has seen from each issuer DID. Passing a map
+     * that outlives one verification is what makes a replayed list detectable; without it a
+     * verifier still refuses a list that carries no serial at all.
+     */
+    seenListSerials?: Map<string, number>;
     allowUncheckedRevocation?: boolean;
     maxStatusListAgeSeconds?: number;
   },
@@ -382,6 +393,7 @@ async function verifyLayerCredential(
         ? { maxAgeSeconds: options.maxStatusListAgeSeconds }
         : {}),
       ...(options.statusCache ? { cache: options.statusCache } : {}),
+      ...(options.seenListSerials ? { seenListSerials: options.seenListSerials } : {}),
     });
     if (result.state === "valid") pass("status-list", result.detail);
     else fail("status-list", result.detail);
@@ -559,6 +571,7 @@ export async function verifyPassport(
       skew,
       statusFetcher: options.statusLists ?? null,
       statusCache,
+      ...(options.seenListSerials ? { seenListSerials: options.seenListSerials } : {}),
       ...(options.allowUncheckedRevocation ? { allowUncheckedRevocation: true } : {}),
       ...(options.maxStatusListAgeSeconds !== undefined
         ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }

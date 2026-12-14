@@ -65,6 +65,12 @@ export interface BitstringStatusListCredentialPayload {
     statusPurpose: typeof STATUS_PURPOSE;
     /** base64url(GZIP(bitstring)) */
     encodedList: string;
+    /**
+     * Monotonic per issuer, like a trust list's. Without it a verifier cannot tell this list from
+     * an older one it already saw, so an on-path attacker replays a list signed before a
+     * revocation and the revoked credential reads as valid (SECURITY-REVIEW-CRYPTO-STATE 3).
+     */
+    serial?: number;
   };
 }
 
@@ -73,6 +79,8 @@ export interface DecodedStatusList {
   id: string;
   issuer: string;
   purpose: string;
+  /** The issuer's serial for this list, or null when it published none. */
+  serial: number | null;
   size: number;
   bits: Uint8Array;
   issuedAt: string;
@@ -145,6 +153,8 @@ export interface IssueStatusListOptions {
   id?: string;
   now?: Date;
   validForSeconds?: number;
+  /** Strictly greater than every serial this issuer published before, when it keeps one. */
+  serial?: number;
 }
 
 /**
@@ -190,6 +200,7 @@ export async function issueStatusListCredential(
       type: "BitstringStatusList",
       statusPurpose: STATUS_PURPOSE,
       encodedList: encodeBitstring(bits),
+      ...(options.serial !== undefined ? { serial: options.serial } : {}),
     },
   };
   const key = await signingKey(options.issuerKey);
@@ -245,6 +256,12 @@ export async function verifyStatusListCredential(options: {
    * party and not to the list's issuer.
    */
   maxAgeSeconds?: number;
+  /**
+   * The highest serial this verifier has already seen from this issuer. A list at or below it is
+   * refused: the same serial is the same list read twice, a lower one is an older state being
+   * replayed over a newer one.
+   */
+  lastSeenSerial?: number;
 }): Promise<StatusListVerdict> {
   const errors: string[] = [];
   const now = options.now ?? new Date();
@@ -327,6 +344,20 @@ export async function verifyStatusListCredential(options: {
     }
   }
 
+  // The serial, checked before anything is decompressed: a list that is older than one this
+  // verifier already saw is refused whatever it contains.
+  const serial =
+    typeof payload.credentialSubject?.serial === "number" && Number.isInteger(payload.credentialSubject.serial)
+      ? payload.credentialSubject.serial
+      : null;
+  if (serial === null) {
+    errors.push("the status list has no serial, so a replay of an older list could not be detected");
+  } else if (options.lastSeenSerial !== undefined && serial < options.lastSeenSerial) {
+    errors.push(
+      `the status list serial ${serial} is older than the ${options.lastSeenSerial} this verifier already saw from ${payload.iss}: a replayed status list is refused`,
+    );
+  }
+
   let bits: Uint8Array | null = null;
   if (errors.length > 0) {
     // Nothing is decompressed until the list has passed every check above, signature included.
@@ -350,6 +381,7 @@ export async function verifyStatusListCredential(options: {
       id: typeof payload.jti === "string" ? payload.jti : "",
       issuer: payload.iss,
       purpose: payload.oap.statusPurpose,
+      serial,
       size: bits.length * 8,
       bits,
       issuedAt: new Date(payload.iat * 1000).toISOString(),
@@ -511,6 +543,14 @@ export interface CheckStatusOptions {
   maxAgeSeconds?: number;
   /** Lists already fetched and verified during this verification, keyed by list id. */
   cache?: Map<string, StatusListVerdict>;
+  /**
+   * The highest serial this verifier has seen from each list issuer, keyed by issuer DID.
+   *
+   * The map is the verifier's memory and it has to outlive one verification: a replay is only
+   * detectable against what was seen before. Callers that keep it across requests get rollback
+   * detection; callers that do not still refuse a list with no serial at all.
+   */
+  seenListSerials?: Map<string, number>;
 }
 
 /**
@@ -558,13 +598,31 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
     if (credential === null) {
       return { state: "unreachable", listId, index, detail: `no source holds the status list ${listId}` };
     }
+    // What this verifier already saw from the list's issuer, read before the list is trusted:
+    // the serial is inside the signed payload, so it is safe to look at only after verification,
+    // and it is compared there.
+    const issuerOf = ((): string | null => {
+      try {
+        return decodeStatusListCredential(credential).iss ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    const lastSeenSerial =
+      issuerOf !== null ? options.seenListSerials?.get(issuerOf) : undefined;
     verdict = await verifyStatusListCredential({
       credential,
       ctx,
       ...(options.now ? { now: options.now } : {}),
       ...(options.clockSkewSeconds !== undefined ? { clockSkewSeconds: options.clockSkewSeconds } : {}),
       ...(options.maxAgeSeconds !== undefined ? { maxAgeSeconds: options.maxAgeSeconds } : {}),
+      ...(lastSeenSerial !== undefined ? { lastSeenSerial } : {}),
     });
+    if (verdict.valid && verdict.list && verdict.list.serial !== null && options.seenListSerials) {
+      const issuer = verdict.list.issuer;
+      const seen = options.seenListSerials.get(issuer) ?? 0;
+      if (verdict.list.serial > seen) options.seenListSerials.set(issuer, verdict.list.serial);
+    }
     options.cache?.set(listId, verdict);
   }
 

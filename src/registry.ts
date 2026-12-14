@@ -141,6 +141,8 @@ export interface RegistryState {
    * process as a rollback.
    */
   trust_list_serial?: number;
+  /** Monotonic serial of the published status list. */
+  status_list_serial?: number;
   /**
    * Every registration, revocation and deactivation, in the order it happened, never edited.
    * The signed tree head over this list is what makes a second home for one DID provable rather
@@ -186,6 +188,11 @@ export interface RegistryBackend {
   reservedCount(): number;
   /** The next trust-list serial: always higher than every one this registry has published. */
   bumpTrustListSerial(): number;
+  /**
+   * The next serial for a published status list. Monotonic for the life of the registry, so a
+   * verifier that remembers the last one it saw can tell a replay from a republication.
+   */
+  bumpStatusListSerial(): number;
   /** The append-only log, in order. */
   logEntries(): LogEntry[];
   /** Append one entry to the log. */
@@ -211,6 +218,7 @@ export class RegistryStore implements RegistryBackend {
         records: {},
         reservations: {},
         trust_list_serial: 0,
+        status_list_serial: 0,
         updated_at: new Date().toISOString(),
       };
       this.persist();
@@ -248,6 +256,13 @@ export class RegistryStore implements RegistryBackend {
   bumpTrustListSerial(): number {
     const next = (this.state.trust_list_serial ?? 0) + 1;
     this.state.trust_list_serial = next;
+    this.touch();
+    return next;
+  }
+
+  bumpStatusListSerial(): number {
+    const next = (this.state.status_list_serial ?? 0) + 1;
+    this.state.status_list_serial = next;
     this.touch();
     return next;
   }
@@ -897,6 +912,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   // this. Re-signing on every request would make `iat` mean nothing — every answer would be
   // "issued just now", so a verifier's freshness policy could never tell a live answer from a
   // stale copy of one, which is the only thing such a policy is for.
+  // One memory per server: the highest status-list serial seen from each issuer, so a list that
+  // was published before a revocation cannot be replayed at this registry.
+  const seenStatusListSerials = new Map<string, number>();
+
   const refreshMs = (options.statusListRefreshSeconds ?? 60) * 1000;
   let cachedList: { credential: string; issuedAt: number; fingerprint: string } | null = null;
 
@@ -922,6 +941,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       issuerKey: identity.keys.verification,
       id: listId(),
       revoked: fingerprint === "" ? [] : fingerprint.split(",").map(Number),
+      serial: store.bumpStatusListSerial(),
       now,
     });
     cachedList = { credential, issuedAt: now.getTime(), fingerprint };
@@ -1515,6 +1535,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                 ...(Array.isArray(body.equivocation_proofs)
                   ? { equivocationProofs: body.equivocation_proofs }
                   : {}),
+                seenStatusListSerials,
               },
               // This registry is its own trust anchor: a passport homed elsewhere is
               // acceptable here only if this registry's own trust list names that home.
@@ -1585,6 +1606,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                 ...(options.maxStatusListAgeSeconds !== undefined
                   ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
                   : {}),
+                seenStatusListSerials,
               },
               {
                 anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
@@ -1769,7 +1791,16 @@ export async function verifyOnline(
   passport: PassportEnvelope,
   now: Date,
   registryCard?: string,
-  policy: { maxStatusListAgeSeconds?: number; equivocationProofs?: EquivocationProof[] } = {},
+  policy: {
+    maxStatusListAgeSeconds?: number;
+    equivocationProofs?: EquivocationProof[];
+    /**
+     * The highest status-list serial this registry has seen from each issuer. One map per server,
+     * reused across requests: a replay is only detectable against what was seen before, so a map
+     * built per request would detect nothing.
+     */
+    seenStatusListSerials?: Map<string, number>;
+  } = {},
   federation?: OnlineFederationOptions,
 ): Promise<OnlineVerdict> {
   const home = passport.passport_meta?.issuing_registry ?? null;
@@ -1784,6 +1815,7 @@ export async function verifyOnline(
         ...(policy.maxStatusListAgeSeconds !== undefined
           ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
           : {}),
+        ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
       });
       return {
         valid: false,
@@ -1937,6 +1969,7 @@ export async function verifyOnline(
     ...(policy.maxStatusListAgeSeconds !== undefined
       ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
       : {}),
+    ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
   });
   const subjectDid = offline.subject?.did ?? "";
   // The subject's own card is resolved from C1, so it is not a card the registry supplied.

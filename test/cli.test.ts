@@ -47,6 +47,7 @@ async function publishedList(
   const issuer = generateAgentIdentity();
   const listId = "urn:oap:test:statuslist";
   const credential = await issueStatusListCredential({
+      serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,

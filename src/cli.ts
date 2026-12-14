@@ -1336,6 +1336,9 @@ async function cmdStatuslistCreate(args: Args): Promise<number> {
   const payload = decodeStatusListCredential(credential);
   process.stdout.write(`wrote ${outPath}\n`);
   process.stdout.write(`list id   ${payload.jti}\n`);
+  process.stdout.write(
+    `serial    ${typeof payload.credentialSubject.serial === "number" ? payload.credentialSubject.serial : "none (a verifier cannot tell this list from an older one)"}\n`,
+  );
   process.stdout.write(`issuer    ${payload.iss}\n`);
   process.stdout.write(`expires   ${new Date(payload.exp * 1000).toISOString()}\n`);
   return 0;
@@ -1377,6 +1380,7 @@ async function cmdStatuslistShow(args: Args): Promise<number> {
     id: payload.jti,
     issuer: payload.iss,
     purpose: payload.oap.statusPurpose,
+    serial: typeof payload.credentialSubject.serial === "number" ? payload.credentialSubject.serial : null,
     size: bits.length * 8,
     bits,
     issuedAt: new Date(payload.iat * 1000).toISOString(),
