@@ -250,6 +250,27 @@ export async function verifyStatusListCredential(options: {
   ctx: StatusListKeyContext;
   now?: Date;
   clockSkewSeconds?: number;
+  maxAgeSeconds?: number;
+  lastSeenSerial?: number;
+}): Promise<StatusListVerdict> {
+  try {
+    return await verifyStatusListCredentialUnguarded(options);
+  } catch (error) {
+    // Total by contract: a list shaped in a way no check expected is a refusal that names the
+    // class of error, not a throw into the caller's request handler (SECURITY-REVIEW-FUZZ 7).
+    return {
+      valid: false,
+      list: null,
+      errors: [`the verifier could not read this status list (${error instanceof Error ? error.name : "error"})`],
+    };
+  }
+}
+
+async function verifyStatusListCredentialUnguarded(options: {
+  credential: string;
+  ctx: StatusListKeyContext;
+  now?: Date;
+  clockSkewSeconds?: number;
   /**
    * The verifier's own freshness policy: refuse a list issued more than this many seconds
    * before now, however long the list itself claims to be valid. Unset means the list's own
