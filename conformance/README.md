@@ -32,7 +32,8 @@ node conformance/run.mjs # checks the vectors that are in the tree
 | `layer-signature.json` | a layer credential is a compact EdDSA JWS over the canonical credential payload |
 | `did-document.json` | a DID document's proof signs the canonical document with `proof` removed, and a document whose bytes differ is refused whatever its signature says |
 | `status-list-encoding.json` | index *n* is bit *n*: byte `n>>3`, mask `0x80>>(n&7)`; `encoded` is base64url(GZIP(bytes)) with no padding |
-| `tier-commitment.json` | `sha3-256("oap:tier:" + client + ":" + worker + ":" + nonce)` |
+| `tier-commitment-v2.json` | `sha3-256("oap:tier:v2:" + authority + ":" + tier + ":" + client + ":" + worker + ":" + nonce)`: the current derivation, which binds the authority so two authorities cannot be joined through one client |
+| `tier-commitment.json` | `sha3-256("oap:tier:" + client + ":" + worker + ":" + nonce)`. **Deprecated**: it does not bind the authority. Kept so a credential issued under it stays checkable |
 | `trust-list.json` | a trust list is a signed payload with a `serial` that must increase on every republication |
 | `registration-possession.json` | a registration is authorised by a signed statement naming the passport it registers |
 | `negative-tampered-layer.json` | a payload edited after signing must fail `layer-hash`, even though the JWS still verifies |

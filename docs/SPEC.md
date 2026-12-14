@@ -610,7 +610,8 @@ registry — issues an `OAPTierCredential`:
 | `iss` | the authority's DID |
 | `sub` | the worker's DID |
 | `oap.tier` | `bronze`, `silver`, `gold` or `platinum`, ordered |
-| `oap.client_commitment` | `sha3-256("oap:tier:" + client_did + ":" + worker_did + ":" + nonce)` |
+| `oap.client_commitment` | `sha3-256("oap:tier:v2:" + authority_did + ":" + tier + ":" + client_did + ":" + worker_did + ":" + nonce)` |
+| `oap.commitment_version` | `oap-tier-v2`. Absent means the deprecated v1, below |
 | `oap.attestation_commitment` | `sha3-256("oap:tier:attestation:" + attestation_jti + ":" + nonce)`: the completion this credential rests on, salted with the same nonce as the client commitment. Absent when the credential rests on nothing |
 | `oap.tier_scheme` | the tier scheme's name, so a verifier can apply its own policy |
 
@@ -677,13 +678,18 @@ costs, which the next section states.
   protocol now does is make the verifier name that party: an authority whose card came with
   the credential is `peer-attested` and satisfies no tier requirement, so "the authority lied"
   and "there is no authority" are different answers.
-* **The commitment does not bind the authority.** The same (client, worker, nonce) produces the
-  same commitment under two different authorities, so two authorities that see the same pair with
-  the same nonce can be joined. The nonce is generated per (client, worker) pair and never reused,
-  which is what keeps that from happening; a protocol that bound the authority would be a change to
-  the commitment input and to the conformance vector, and it is not made here. What the protocol
-  now does enforce is that the nonce is 32 random bytes: a counter, a date or a short string is
-  refused by name, because a weak nonce makes the commitment a lookup over a public DID list.
+* **The commitment binds the authority, and that costs a feature.** The v1 input was
+  `sha3-256("oap:tier:" + client + ":" + worker + ":" + nonce)`, so the same triple under two
+  authorities produced the same value and the two credentials could be joined. The authority and
+  the tier are now part of the input (`oap-tier-v2`), which makes the join structural rather than a
+  promise about nonce reuse. What it costs: the same client and worker are no longer recognisable
+  across two authorities, so **cross-authority repeat counting is gone**. That is the price worth
+  paying - a rule nobody could enforce is not a privacy property. The v1 derivation stays in the
+  code and in the conformance vectors, marked deprecated, because a credential issued under it has
+  to remain checkable; a verifier reads `oap.commitment_version` to know which one it holds.
+* **The nonce is still the only thing standing between the commitment and a dictionary.** It must be
+  32 random bytes, base64url, with at least eight distinct byte values; a counter, a date or a short
+  string is refused by name.
 * **The commitment links a client to a worker.** Two attestations from the same client to the
   same worker share a commitment, deliberately: that is how repeat clients are counted. The
   same client across different workers is not linkable.
