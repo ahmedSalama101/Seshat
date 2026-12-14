@@ -611,3 +611,20 @@ test("a malformed passport is rejected without throwing", async () => {
     assert.ok(result.checks.length >= 1);
   }
 });
+
+test("strong is bound to attested: a known issuer does not make a passport strong, a vouched one does", async () => {
+  const { passport } = await build({
+    c2Issuer: generateAgentIdentity(),
+    c3Issuer: generateAgentIdentity(),
+    c4Issuer: generateAgentIdentity(),
+  });
+  const base = { revocations: emptyRevocationList(NOW), now: NOW, trustedCards: { ...(passport.issuers ?? {}) } };
+  const issuerDids = Object.keys(passport.issuers ?? {});
+
+  const known = await verifyPassport(passport, { ...base, attestedIssuers: new Set<string>() });
+  assert.equal(known.strength, "weak");
+  assert.match(known.strengthReasons.join(" "), /no party has vouched for it/);
+
+  const vouched = await verifyPassport(passport, { ...base, attestedIssuers: new Set(issuerDids) });
+  assert.equal(vouched.strength, "strong");
+});
