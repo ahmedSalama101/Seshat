@@ -20,6 +20,7 @@ import {
   sampleC1,
   SqliteRegistryStore,
   startRegistryServer,
+  statusEntry,
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
@@ -53,6 +54,29 @@ async function passportFor(identity: AgentIdentity, name = "Scribe"): Promise<Pa
   });
 }
 
+/** The same passport, declaring a status entry the registry assigned. */
+async function boundPassportFor(
+  identity: AgentIdentity,
+  listId: string,
+  index: number,
+  name = "Scribe",
+): Promise<PassportEnvelope> {
+  return await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, { ...SAMPLE_SCRIBE, name }, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+        credentialStatus: statusEntry(listId, index),
+      },
+    ],
+  });
+}
+
 test("the sqlite store keeps records, indexes and revocations across a reopen", { skip: sqliteUnavailable }, () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-sqlite-"));
   try {
@@ -60,8 +84,8 @@ test("the sqlite store keeps records, indexes and revocations across a reopen", 
     const didA = "did:pangea:" + "a".repeat(64);
     const didB = "did:pangea:" + "b".repeat(64);
     const document = { id: didA } as never;
-    first.register({ did: didA, kind: "agent", passportHash: "h1", c1Credential: "c1", didDocument: document, now: NOW });
-    first.register({ did: didB, kind: "issuer", issuerRole: "guild", passportHash: "h2", c1Credential: "c1", didDocument: { id: didB } as never, now: NOW });
+    first.register({ did: didA, kind: "agent", passportHash: "h1", credentialsHash: "ch1", c1Credential: "c1", didDocument: document, now: NOW });
+    first.register({ did: didB, kind: "issuer", issuerRole: "guild", passportHash: "h2", credentialsHash: "ch2", c1Credential: "c1", didDocument: { id: didB } as never, now: NOW });
     assert.equal(first.all().length, 2);
     assert.equal(first.get(didB)?.issuer_role, "guild");
     first.revoke(didA, "test", NOW);
@@ -74,7 +98,7 @@ test("the sqlite store keeps records, indexes and revocations across a reopen", 
       assert.equal(second.get(didA)?.revoked, true);
       assert.equal(second.get(didA)?.revoked_reason, "test");
       // Re-registering keeps the index and the revocation.
-      const record = second.register({ did: didA, kind: "agent", passportHash: "h3", c1Credential: "c1", didDocument: document, now: NOW });
+      const record = second.register({ did: didA, kind: "agent", passportHash: "h3", credentialsHash: "ch3", c1Credential: "c1", didDocument: document, now: NOW });
       assert.equal(record.revoked, true);
       assert.equal(record.status_list_index, second.get(didA)?.status_list_index);
       assert.throws(() => second.revoke("did:pangea:" + "c".repeat(64), "nope"), /not registered/);
@@ -93,7 +117,8 @@ test("the server runs on the sqlite backend", { skip: sqliteUnavailable }, async
   try {
     const client = new RegistryClient(registry.url);
     const identity = generateAgentIdentity();
-    const passport = await passportFor(identity);
+    const reserved = await client.reserve(identity.did);
+    const passport = await boundPassportFor(identity, registry.listId, reserved.body.status_list_index as number);
     const document = await didDocumentForRegistration(passport, identity, NOW);
     const registered = await client.register({ passport, didDocument: document });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
@@ -112,7 +137,13 @@ test("the browser surface lists records, verifies a passport, and escapes what i
   try {
     const client = new RegistryClient(registry.url);
     const identity = generateAgentIdentity();
-    const passport = await passportFor(identity, "<script>alert(1)</script>");
+    const reserved = await client.reserve(identity.did);
+    const passport = await boundPassportFor(
+      identity,
+      registry.listId,
+      reserved.body.status_list_index as number,
+      "<script>alert(1)</script>",
+    );
     const document = await didDocumentForRegistration(passport, identity, NOW);
     assert.equal((await client.register({ passport, didDocument: document })).status, 201);
 

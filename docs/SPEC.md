@@ -256,10 +256,20 @@ A verifier MUST, at verification time:
 
 1. fetch the list named by `statusListCredential`;
 2. verify the list as a credential — signature against its issuer's key, `statusPurpose` of
-   `revocation`, a matching `jti`, an unexpired `exp`, and a bitstring that decodes;
+   `revocation`, a matching `jti`, an `nbf` that has passed, an unexpired `exp`, and a
+   bitstring that decodes;
 3. read the bit at `statusListIndex`: set means revoked, clear means not revoked;
 4. **fail closed**: if the list cannot be fetched, does not verify, or the index falls
    outside it, the credential does not verify. An outage is not an all-clear.
+
+A verifier MAY also impose a **freshness policy** of its own: a maximum age, in seconds,
+measured from the list's `iat`. When one is set, a list older than that MUST be refused even
+if the list has not expired, and a list with no `iat` MUST be refused because its age cannot
+be checked. The policy belongs to the relying party — the party taking the risk — and not to
+the list's issuer: an issuer decides how often it republishes, not how old an answer a
+verifier has to live with. `verifyPassport` takes it as `maxStatusListAgeSeconds`,
+`verifyStatusListCredential` as `maxAgeSeconds`, and the command line as
+`oap verify --max-status-list-age 10m`.
 
 `verifyPassport` refuses a passport that declares a status list when the caller supplies no
 fetcher. Passing `allowUncheckedRevocation` downgrades that to a skipped check, and is the
@@ -286,10 +296,15 @@ check in either case: it is a claim by the issuer.
 
 ### 9.3 What is still missing
 
-No list carries a proof of *freshness* beyond its `exp`, and no verifier requires one to be
-newer than N minutes. There is no push, no gossip and no aggregate list: an issuer that
-revokes an agent must serve the new list at the same identifier, and a verifier that cached
-the old one keeps the old answer until it expires.
+Freshness is a policy a verifier can now enforce (§9.1), but nothing pushes a new list to
+anyone, and nothing sets a minimum policy: a verifier that sets no maximum age still accepts
+a list until it expires. An issuer that revokes an agent must serve the new list at the same
+identifier, and a verifier that cached the old one keeps the old answer until its own policy
+or the list's `exp` catches up. There is no push, no gossip and no aggregate list.
+
+Revocation is also something a credential opts into when it is issued: a credential that
+declares no `credentialStatus` cannot be revoked by anyone, because no verifier has a reason
+to look. Only its issuer can add the entry, by reissuing it.
 
 ## 10. Departures from KRS-006
 
@@ -533,14 +548,25 @@ costs, which the next section states.
 | --- | --- |
 | `GET /health` | the registry's DID, its status list id, and how many records it holds |
 | `GET /did/pangea/<id>` | the registered DID document — the HTTPS resolution profile of `DID-METHOD-PANGEA.md` §5.2 |
-| `GET /statuslist` | the registry's status list credential |
+| `GET /statuslist` | the registry's status list credential, served as the JWS itself |
+| `GET /card` | the registry's own C1 credential, which a verifier needs to check the signature on that list |
 | `GET /registry`, `GET /registry/<did>` | the records, without the credential material |
 | `POST /register` | register an agent or an issuer: a passport plus a DID document signed by the agent |
 | `POST /verify` | verify a passport online (§15.3) |
 | `POST /revoke` | revoke a DID; requires the admin token from the store directory |
+| `POST /deactivate` | take a DID out of circulation for good; requires the admin token (§15.5) |
+| `POST /status/reserve` | assign this DID its bit in the status list, before there is a passport to register |
 
-Registration is open. A record holds the DID, its kind, its claimed issuer role, the passport
-hash, its C1 credential, its signed DID document and the bit it owns in the status list.
+Registration is open, and it requires a passport that declares a status entry naming this
+registry's list at the bit this registry reserved for the DID. That is what makes the entry
+mean something: a passport whose status lives somewhere else could be revoked by nobody here,
+and the registry would be vouching for a credential it cannot take out of circulation. The
+bit is reserved first (`POST /status/reserve`), because the passport must declare it when it
+is issued, before there is anything to register.
+
+A record holds the DID, its kind, its claimed issuer role, the passport hash, the hash over
+the credentials it was registered with, its C1 credential, its signed DID document and the bit
+it owns in the status list.
 Re-registering the same DID replaces the record and keeps its index, so a revoked DID stays
 revoked until an operator clears it.
 
@@ -561,16 +587,28 @@ can:
 1. **Issuer cards the presenter did not ship.** Every layer's issuer is looked up; if the
    passport carries no card for it and the registry has the issuer's C1, the card is added
    before verification. That is what makes a passport from a stranger checkable.
-2. **Whether the parties are known here.** The subject must be registered and not revoked,
-   every issuer must be registered and not revoked, and the status list must check out.
+2. **Whether the parties are known here.** The subject must be registered, not revoked and
+   not deactivated; every issuer must be registered and not revoked; and the status list must
+   check out, under whatever freshness policy the registry was started with
+   (`maxStatusListAgeSeconds`).
 
 The response carries the offline verdict alongside the registry's facts, so a caller can see
 which part failed: the cryptography, or the registry's knowledge.
 
+The registry also verifies **the passport it was given**, not merely any passport from that
+DID. `passport_meta.passport_hash` cannot do that: it is derived from the layer payloads, so
+it does not move when a credential is re-signed, and two passports that differ only in their
+status entry share it. Registration therefore stores a hash over the credential JWTs
+themselves (`credentials_hash`), and verification recomputes it and reports
+`credentials_match`. A mismatch makes the passport invalid online, and the remedy is to
+register the passport you intend to present. A record written before this existed carries no
+binding, and is reported as `subject_bound: false` rather than assumed to match.
+
 ### 15.4 What it does not do
 
-* **No TLS and no rate limiting.** Run it behind a proxy. The admin token is a bearer token in
-  a file with mode 0600; it is not a user system, and there is one of them.
+* **No TLS.** Run it behind a proxy. There is a per-client rate limit (§15.4), and it is not
+  a defence against a distributed client. The admin token is a bearer token in a file with
+  mode 0600; it is not a user system, and there is one of them.
 * **No federation and no replication.** One process, one JSON file, one list. Two registries
   do not know about each other.
 * **No revocation of registrations by anyone but the operator**, and no appeal, no expiry, no
@@ -579,6 +617,39 @@ which part failed: the cryptography, or the registry's knowledge.
   behind the same interface; nothing here is designed for concurrent writers.
 * **It is not a trust anchor.** A verifier that trusts this registry trusts the operator's
   decision to accept registrations, which is exactly as strong as that operator.
+
+### 15.5 Deactivation, and why it is not just a flag
+
+Deactivation is terminal, and it is enforced on four surfaces rather than recorded on one:
+
+1. **The record.** `POST /deactivate` (or `oap registry deactivate`) marks the record
+   deactivated with a time and a reason. A deactivated DID cannot register again: the route
+   answers 409 and the store throws, so deactivation cannot be undone by re-registering.
+2. **The status list.** The DID's bit is set, exactly as revocation sets it. This is the only
+   surface a verifier that holds no registry connection can see, and it is why the bit
+   matters: a passport whose credential declares that status entry fails closed.
+3. **Online verification.** The subject's record is read, and a deactivated subject makes the
+   passport invalid online with `subject_deactivated: true`.
+4. **Resolution.** A deactivated DID still resolves — a caller must be able to tell
+   "deactivated" from "never existed" — and the answer carries
+   `didDocumentMetadata.deactivated: true`. The signed document is served unchanged: only its
+   subject can sign a document that says it is deactivated, so the registry reports the state
+   beside the document, in the DID resolution result shape the resolver asks for.
+
+The honest limit: a credential that declares no `credentialStatus` cannot be reached by
+surface 2, so it stays verifiable offline after deactivation. Making it reachable means
+reissuing it with the entry — `oap registry register --status-entry-out` gives the entry, and
+`oap renew --status` puts it in C1, which the agent signs itself. The quickstart in the README
+walks through it.
+
+### 15.4 Rate limiting
+
+`POST` and `GET` are both counted, per source address, in a fixed one-minute window:
+120 requests a minute by default, `--rate-limit <n>` to change it, `--no-rate-limit` to remove
+it. A client over the limit gets `429` with a `retry-after` header and a body naming the limit.
+Two honest limits: the count is per source address, so behind a proxy every client looks like
+the proxy, and a fixed window lets a client spend a full window's budget twice in a row across
+a boundary. It is a guard against a runaway script, not a defence against a distributed one.
 
 ## 16. Storage and the browser surface
 
