@@ -167,6 +167,7 @@ export {
   REGISTRY_KEYS_FILE,
   RegistryClient,
   RegistryStore,
+  STALE_LOCK_MS,
   shortHash,
   startRegistryServer,
   verifyOnline,
