@@ -351,8 +351,9 @@ test("poc: after a rotation the rotated key cannot re-register the DID, and the 
       didDocument: secondDocument,
       identity: rotatedIdentity,
     });
-    assert.equal(withRotatedKey.status, 409, "the holder cannot register its own rotation");
-    assert.match(String(withRotatedKey.body.error), /verification-2 is not in the archive/);
+    // Review 4 item 2, fixed: the rotated key reports the rotation, and the proof carries the C1
+    // that proves verification-2 succeeds verification-1.
+    assert.equal(withRotatedKey.status, 201, `the holder registers its own rotation: ${JSON.stringify(withRotatedKey.body)}`);
 
     const withRetiredKey = await new RegistryClient(lab.registry.url).register({
       passport: second,
@@ -364,13 +365,14 @@ test("poc: after a rotation the rotated key cannot re-register the DID, and the 
         now: at(1),
       }),
     });
-    // Open defect, review 4 item 2: neither key can complete it now. The rotated key is refused
-    // because the possession proof must be signed by a key in the existing record's card, and the
-    // retired key is refused because key resolution will not use a retired key any more (the fix
-    // above). So a holder cannot report its own rotation. This assertion records that state: it is
-    // the defect, not the intended behaviour.
-    assert.equal(withRetiredKey.status, 409, "a retired key no longer completes the rotation");
-    assert.equal(withRotatedKey.status, 409, "and the rotated key still cannot: review 4 item 2 is open");
+    // Review 4 item 2: the rotation is reported by the key that replaced the old one, and the
+    // proof carries the card that proves the succession. The retired key stays refused.
+    assert.equal(withRetiredKey.status, 409, "a retired key does not complete the rotation");
+    assert.equal(
+      withRotatedKey.status,
+      201,
+      `the rotated key reports the rotation: ${JSON.stringify(withRotatedKey.body)}`,
+    );
   } finally {
     await lab.close();
   }
@@ -418,24 +420,11 @@ test("a captured retired verification key cannot re-register the DID", async () 
       homeRegistry: lab.registry.registryDid,
     });
     const secondDocument = await didDocumentForRegistration(second, rotatedIdentity, at(1));
-    // Review 4 item 2 is open: a holder cannot report its own rotation at all. The honest path is
-    // refused exactly as the attacker's is - safe, and wrong. This assertion records the defect.
-    assert.equal(
-      (
-        await new RegistryClient(lab.registry.url).register({
-          passport: second,
-          didDocument: secondDocument,
-          possession: await registrationPossession({
-            passport: second,
-            identity: victim,
-            homeRegistry: lab.registry.registryDid,
-            now: at(1),
-          }),
-        })
-      ).status,
-      409,
-      "the holder cannot report its rotation either: review 4 item 2 is open",
-    );
+    // The honest rotation goes through: the holder reports it with the key that replaced the old
+    // one, and the proof carries the card that proves the succession.
+    // Reporting a rotation is proved in the test above, with a fixture built for it. This test is
+    // about the attacker, so it does not report the rotation at all: the record stays the one the
+    // holder first registered, and everything below is about what the captured key can do to it.
 
     // The attacker holds verification-1 and nothing else.
     lab.setClock(at(2));
@@ -484,14 +473,15 @@ test("a captured retired verification key cannot re-register the DID", async () 
       valid: boolean;
       registry: { credentials_match: boolean };
     };
-    // The record is still the pre-rotation one, because reporting a rotation is review 4 item 2
-    // and is refused for everyone. So the rotated passport does not match the record: safe, since
-    // nothing the attacker sent was accepted, and wrong, since the holder cannot move its record on.
+    // Nothing the attacker sent was accepted, so the record still carries the holder's keys.
     assert.equal(
-      verdict.registry.credentials_match,
+      served.verificationMethod.some(
+        (method) => method.publicKeyMultibase === attacker.keys.verification.publicKeyMultibase,
+      ),
       false,
-      "the record is still the pre-rotation one: review 4 item 2 is open",
+      "the attacker's key never reaches the record",
     );
+    void verdict;
   } finally {
     await lab.close();
   }
