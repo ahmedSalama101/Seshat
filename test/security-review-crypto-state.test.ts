@@ -566,10 +566,9 @@ test("an older signed status list cannot replay a revocation away", async () => 
  * answer `201`; the second write replaces the first. The holder is told it registered, and the
  * record belongs to whoever wrote second.
  */
-test("poc: two registrations racing for one DID both answer 201, and the attacker's record wins", async () => {
+test("two registrations racing for one DID never both answer 201, and a 201 holder holds the record", async () => {
   let both = 0;
-  let attackerWins = 0;
-  let victimWins = 0;
+  let held = 0;
   const rounds = 8;
   for (let round = 0; round < rounds; round += 1) {
     const lab = await registryLab();
@@ -595,24 +594,27 @@ test("poc: two registrations racing for one DID both answer 201, and the attacke
         client.register({ passport: homed.passport, didDocument: homed.document }),
         client.register({ passport: attackerPassport, didDocument: attackerDocument }),
       ]);
-      if (victimResult.status === 201 && attackerResult.status === 201) {
-        both += 1;
-        const record = JSON.parse((await httpRequest(`${lab.registry.url}/registry/${victim.did}`)).body) as {
-          credentials_hash: string;
-        };
-        if (record.credentials_hash === credentialsHash(attackerPassport)) attackerWins += 1;
-        else if (record.credentials_hash === credentialsHash(homed.passport)) victimWins += 1;
-      }
+      if (victimResult.status === 201 && attackerResult.status === 201) both += 1;
+      const record = JSON.parse((await httpRequest(`${lab.registry.url}/registry/${victim.did}`)).body) as {
+        credentials_hash: string;
+      };
+      const winner =
+        record.credentials_hash === credentialsHash(attackerPassport)
+          ? attackerResult
+          : record.credentials_hash === credentialsHash(homed.passport)
+            ? victimResult
+            : null;
+      assert.ok(winner !== null, "the record is one of the two");
+      assert.equal(winner.status, 201, "whoever holds the record was told 201");
+      const loser = winner === attackerResult ? victimResult : attackerResult;
+      assert.equal(loser.status, 409, "and the other was refused, not told it registered");
+      held += 1;
     } finally {
       await lab.close();
     }
   }
-  assert.ok(both > 0, `no round produced two 201s in ${rounds} attempts, so this attack was not observed`);
-  // Whichever write lands last is the record. What matters is that the other caller was told
-  // 201 and does not hold it: the registry answered a question about state it had not written
-  // yet. (Measured in isolation: the second request won all 30 of 30 rounds.)
-  assert.equal(attackerWins + victimWins, both, "every double-201 round left exactly one of the two as the record");
-  assert.ok(both > 0, "and at least one round answered 201 twice");
+  assert.equal(both, 0, "no round answered 201 twice");
+  assert.equal(held, rounds, "every round left exactly one holder, who was told so");
 });
 
 // ---------------------------------------------------------------------------

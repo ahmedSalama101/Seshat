@@ -25,6 +25,7 @@ import {
   type RegistryBackend,
   type RegistryKind,
   type RegistryRecord,
+  assertExpectedPrevious,
 } from "./registry.js";
 import type { LogEntry } from "./log.js";
 import type { AgentIdentity, IssuerRole } from "./types.js";
@@ -232,8 +233,16 @@ export class SqliteRegistryStore implements RegistryBackend {
     c1Credential: string;
     didDocument: DidDocument;
     now?: Date;
+    /**
+     * The credentials hash of the record this registration was authorised against, or null when
+     * there was none. The write lands only if the record is still that one: a possession check
+     * made against one state must not authorise a write onto another (SECURITY-REVIEW-CRYPTO-STATE 4).
+     * Omitted means unconditional, for trusted in-process callers.
+     */
+    expectedPrevious?: string | null;
   }): RegistryRecord {
     const existing = this.get(input.did);
+    assertExpectedPrevious(input, existing);
     if (existing?.deactivated) {
       throw new PassportError(
         `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
