@@ -355,6 +355,13 @@ to look. Only its issuer can add the entry, by reissuing it.
 
 ## 11. Security considerations
 
+**A rotation is reported by its successor.** Replacing a record is authorised by a key, and after
+a rotation the key that can authorise it is the new one: the old one is retired and the record
+still holds it. So a proof of possession signed by a key that is not in the record's card is
+accepted only when the card presented with the registration proves the succession - the same DID,
+the record's key for that role retired with an `active_until`, and the signing key current at a
+higher generation. A card that merely lists a different key proves nothing and is refused.
+
 **A retired key is not a key.** `rotateKey` writes `active_until` into the key's archive entry,
 and key resolution refuses an entry whose `active_until` has passed: a retired verification key
 cannot sign a layer, a retired assertion key cannot authorise an update proof, and a possession
