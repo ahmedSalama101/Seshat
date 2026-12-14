@@ -1005,3 +1005,34 @@ test("a stale write does not un-revoke a DID", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a DID document that puts a retired key back into assertionMethod is refused", async () => {
+  const { rotateKey, didDocumentFromC1, verifyDidDocument, didDocumentSigningInput } = await import("../src/index.js");
+  const { CompactSign, importJWK } = await import("jose");
+  const identity = generateAgentIdentity();
+  const rotated = rotateKey({ c1: sampleC1(identity, SAMPLE_SCRIBE, NOW), role: "verification", assertionKey: identity.keys.assertion, now: NOW });
+  const document = await didDocumentFromC1({ c1: rotated.c1, assertionKey: identity.keys.assertion, now: NOW });
+  const current = await verifyDidDocument(document);
+  assert.equal(current.valid, true, current.errors.join("; "));
+  assert.equal(document.oap?.retired_keys?.length, 1, "the document says which key is retired");
+
+  // The subject signs its own document, so it can put the retired key back into
+  // authentication. Without the retired list this verifies: the proof covers the document in
+  // front of it, and nothing else says the key was closed off.
+  const retiredId = `${identity.did}#${rotated.c1.key_archive.find((key) => key.active_until !== null)?.key_id ?? "verification-1"}`;
+  const revived = { ...document, authentication: [retiredId, ...document.authentication] };
+  const key = await importJWK(identity.keys.assertion.privateKeyJwk, "EdDSA");
+  const jws = await new CompactSign(new TextEncoder().encode(didDocumentSigningInput(revived)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: `${identity.did}#${identity.keys.assertion.keyId}`,
+    })
+    .sign(key);
+  const verdict = await verifyDidDocument({ ...revived, proof: { ...revived.proof, jws } });
+  assert.equal(verdict.valid, false);
+  assert.ok(
+    verdict.errors.some((error) => /retired key of/.test(error)),
+    verdict.errors.join("; "),
+  );
+});
