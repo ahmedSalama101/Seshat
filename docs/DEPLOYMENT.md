@@ -1,0 +1,101 @@
+# Deploying a registry
+
+A registry is one process, one directory and one port. This is what to do with them, what to back
+up, and what has been proved and what has not.
+
+**What is proved, and what is not.** There is no docker binary in the environment this was written
+in, so `Dockerfile` and `docker-compose.yml` have **never been built or run**. They are written
+carefully and they are unproven. What *is* proved is the deployment they describe, without a
+container: `scripts/prove-deployment.sh` starts a registry from a clean directory with TLS from
+files on disk, over a persistent directory, and checks that it serves, that it refuses plain HTTP,
+that a request id comes back and appears in the log, that it drains cleanly on SIGTERM, that it
+comes back with the same DID and the same data after a restart, and that a backup restored into an
+empty directory is the same registry. Run it yourself; it needs `openssl` and `curl`.
+
+## The directory
+
+Everything the registry is, is in one directory:
+
+| File | What it is |
+| --- | --- |
+| `registry.json` or `registry.sqlite` | the records, the log, the counters, the reservations |
+| `registry.keys.json` | the registry's own keys. **Losing this loses the DID** |
+| `admin.token` | the bearer token for `/revoke`, `/deactivate`, `/status/release`, `/vouch/anchor` |
+
+Back it up with `oap registry backup --dir /data --out backup.json`, which writes one JSON file with
+a SHA3-256 digest per file, and restore it with `oap registry restore --from backup.json --dir /data`.
+Restore refuses a directory that already holds a store unless you pass `--force`, and it writes
+nothing at all if a digest does not match.
+
+## Two ways to run it
+
+**Directly, which is the proved path.**
+
+```bash
+node dist/src/cli.js registry serve \
+  --dir /data --port 8443 --host 0.0.0.0 \
+  --tls-cert /tls/fullchain.pem --tls-key /tls/privkey.pem \
+  --public-url https://registry.example.org \
+  --log-json
+```
+
+**In a container, which is the unproved path.** `docker compose up --build` uses the same flags and
+mounts the same two things: a named volume at `/data` and `./deploy/tls` read-only at `/tls`. See
+`docker-compose.yml`. If you run it, you are the first person to have done so; treat the first run
+as a test, not a deployment.
+
+## The flags that matter
+
+| Flag | Why |
+| --- | --- |
+| `--public-url` | the base URL the registry puts in its own identifiers. Wrong here means a status list every verifier fetches from the wrong place |
+| `--tls-cert`, `--tls-key` | HTTPS. Both halves or neither; the CLI refuses one alone |
+| `--require-https` | refuse plain HTTP for anything but the probe paths |
+| `--log-json` | one JSON object per request, with a request id |
+| `--db sqlite` | the SQLite store instead of the JSON file. Needs Node 22.5 or later, and it is the one to use above a few thousand records: the JSON store rewrites the whole file on every write |
+| `--drain-delay`, `--drain-timeout` | how long a drain holds the port open after SIGTERM, and how long it waits for in-flight work |
+| `--rate-limit` | requests per minute per client, default 120. A guard against a runaway script, not a capacity control |
+
+## Behind a proxy
+
+Terminate TLS at the proxy and run the registry on a loopback port with `--require-https`, or run
+it with its own certificate and let the proxy pass through. Either way, name the proxies that may
+set `X-Forwarded-For` with `--trusted-proxy`; a rate limiter that reads that header from anyone is
+a rate limiter anyone can bypass.
+
+## Health and readiness
+
+- `GET /health` says the process is alive and reports what the store holds.
+- `GET /ready` says it can take work: `503` while draining, `503` when the store cannot be read.
+  Point the load balancer at `/ready`, not `/health`.
+- `GET /metrics` answers counters as JSON, or as Prometheus text when the request accepts
+  `text/plain`. Per process, and they reset on restart.
+
+## Upgrading
+
+The store is read by the build that opens it, and fields added since are written on the next save;
+the SQLite store migrates its own columns on open. A backup taken by an older build restores into a
+newer one. That is proved by `test/ops.test.ts`, which opens a store shaped the way an older build
+wrote it and asserts it serves, writes, and keeps its DID.
+
+The upgrade itself:
+
+```bash
+oap registry backup --dir /data --out pre-upgrade.json
+# stop the old process (SIGTERM, wait for "closed")
+# start the new one on the same directory
+curl --cacert tls/fullchain.pem https://127.0.0.1:8443/ready
+```
+
+If the new process refuses to start, the backup is the way back: `oap registry restore --from
+pre-upgrade.json --dir /data --force`.
+
+## What this deployment does not give
+
+- **No replication.** One process, one directory, one list. Two processes on one directory are
+  serialised by a lock file, not by a protocol.
+- **No horizontal scaling of writes.** The JSON store rewrites the whole file; the SQLite store is
+  one writer in one process.
+- **No automatic certificate renewal.** The certificate is a file you mount.
+- **No log shipping.** `--log-json` writes to stdout; whatever collects stdout is your choice.
+- **No metrics history.** `/metrics` is a snapshot of counters since this process started.
