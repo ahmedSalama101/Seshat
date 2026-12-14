@@ -635,7 +635,7 @@ with what it would take.
 * **No reputation calibration or transfer.** `ported_reputation` is carried as data.
 * **No policy layer.** Verification returns facts, not a decision: there is no "require
   C3 from these issuers, reject older than X" API, which is what a relying party needs.
-* **Reviewed twice, adversarially, and fixed where it broke.** An independent review attacked the
+* **Reviewed three times, adversarially, and fixed where it broke.** An independent review attacked the
   protocol and found nine working breaks — a forged issuer card reaching "strong identity", any
   registration replaceable by anyone, a subject choosing its own revocation authority, a binding
   that ignored work records, a 500 on malformed bytes, unbounded reservations, and a registry
@@ -648,18 +648,28 @@ with what it would take.
   dropped the "every issuer is known" check, the conformance suite could not see a change in the
   implementation (`npm run conformance` now verifies only and calls the implementation for every
   primitive), and a contested DID is now recorded and reported.
-  `test/security-review-2-fixes.test.ts` re-runs all six as attacks that must fail. What is still
-  open is listed in that review's follow-up, not hidden here: `seenSerials` is not yet applied to the registry's own `/verify`,
-  the JSON store has no cross-process lock, and `oap verify` has no flag for supplying trusted
-  cards offline.
-* **Not hardened beyond that.** No fuzzing, no timing analysis, and one review is not a proof. The
-  key file format, the CLI surface and the schema may all change.
+  `test/security-review-2-fixes.test.ts` re-runs all six as attacks that must fail. A third review
+  attacked the verifiers with machine-generated input and found seven, all closed: four verifiers
+  that threw instead of returning a verdict, one of them before the signature was checked; a
+  status list that expanded to 268 MB before its signature was checked; a signed payload that named
+  the same member twice; two unauthenticated routes that answered 500 to a body that was only
+  missing fields; and a name that could render as a different name. The attacks are in
+  `test/security-review-fuzz.test.ts`, the properties they must hold in
+  `test/security-review-fuzz-invariants.test.ts`. What is still open after the three is listed in
+  the reviews' follow-ups, not hidden here: `seenSerials` is not applied to the registry's own
+  `/verify`, and `oap verify` has no flag for supplying trusted cards offline.
+* **Not hardened beyond that.** No timing analysis, and no second implementation to check this one
+  against. The JSON store takes a lock file, so two processes on one directory serialise rather than
+  overwrite each other, but two writers on one directory is still not a supported deployment. Three
+  reviews are evidence, not a proof. The key file format, the CLI surface and the schema may all
+  change.
 
 ## Conformance vectors
 
-`conformance/` holds eleven small files that say exactly what the protocol computes — layer and
-passport hashes, a credential's signature, a DID document's signing input, the status-list bit
-encoding, the tier commitment, a trust list and its serial, a registration possession proof — with
+`conformance/vectors` holds twelve small files that say exactly what the protocol computes — layer
+and passport hashes, a credential's signature, a DID document's signing input, the status-list bit
+encoding, the tier commitment under both versions, a trust list and its serial, a registration
+possession proof — with
 inputs and expected outputs side by side, so an implementation in another language can be checked
 against them. Three of them are negative: an edited payload whose signature still verifies, a card
 signed by a key it does not list, and a status list signed by the DID it is about.
