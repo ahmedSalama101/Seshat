@@ -15,7 +15,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -32,6 +32,7 @@ import {
   PangeaResolver,
   RegistryClient,
   RegistryStore,
+  STALE_LOCK_MS,
   renewPassport,
   rotateKey,
   SAMPLE_SCRIBE,
@@ -634,7 +635,7 @@ test("two registrations racing for one DID never both answer 201, and a 201 hold
  * is gone, and with it the revocation, which the status list is derived from. The same
  * sequence is what a rolling restart or two `registry serve` on one directory produces.
  */
-test("poc: a second store writing from a stale snapshot deletes another's revocation", async () => {
+test("a second store writing from a stale snapshot does not delete another's revocation", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-store-"));
   try {
     const a = new RegistryStore({ dir });
@@ -657,19 +658,19 @@ test("poc: a second store writing from a stale snapshot deletes another's revoca
     b.revoke(didB, "revoked at B");
     assert.equal(new RegistryStore({ dir }).get(didB)?.revoked, true, "B's revocation is on disk");
 
-    a.revoke(didA, "revoked at A"); // A writes its stale snapshot over the file
+    a.revoke(didA, "revoked at A"); // A holds a snapshot that predates didB
     const fresh = new RegistryStore({ dir });
-    assert.equal(fresh.get(didB), null, "B's registration and revocation are gone");
-    assert.equal(fresh.get(didA)?.revoked, true, "A's own write is the only one left");
+    assert.equal(fresh.get(didB)?.revoked, true, "B's registration and revocation survive A's write");
+    assert.equal(fresh.get(didA)?.revoked, true, "and A's own revocation is there too");
 
-    // The same defect rolls the trust list's serial backwards, which a verifier that remembers
-    // serials reads as a registry rolling its trust list back.
+    // The serial does not roll back either: every write re-reads under the lock, so a process
+    // holding an old snapshot continues from what is on disk.
     const c = new RegistryStore({ dir });
     const d = new RegistryStore({ dir });
     assert.equal(d.bumpTrustListSerial(), 1);
     assert.equal(d.bumpTrustListSerial(), 2);
-    assert.equal(c.bumpTrustListSerial(), 1, "a stale process publishes serial 1 after serial 2");
-    assert.equal(new RegistryStore({ dir }).bumpTrustListSerial(), 2, "and the file now says 2, not 3");
+    assert.equal(c.bumpTrustListSerial(), 3, "a stale process continues from the serial on disk");
+    assert.equal(new RegistryStore({ dir }).bumpTrustListSerial(), 4);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -687,7 +688,7 @@ test("poc: a second store writing from a stale snapshot deletes another's revoca
  * reservation it made before it registered — so a registry refuses new DIDs at half its
  * configured capacity, and says the list is full when half of it is free.
  */
-test("poc: a registry counts every registered DID twice and refuses new ones at half its capacity", async () => {
+test("a registry counts each DID once, and a full one is full at its capacity", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-count-"));
   try {
     const store = new RegistryStore({ dir });
@@ -705,12 +706,12 @@ test("poc: a registry counts every registered DID twice and refuses new ones at 
       });
     }
     assert.equal(store.all().length, 3, "three records");
-    assert.equal(store.reservedCount(), 6, "and six bits counted as used");
+    assert.equal(store.reservedCount(), 3, "and three bits counted as used, not six");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  // Through the service: a registry that will hold four DIDs refuses the third.
+  // Through the service: a registry that will hold four DIDs takes four and then refuses.
   const lab = await registryLab({ maxRegistrations: 4 });
   try {
     const client = new RegistryClient(lab.registry.url);
@@ -719,8 +720,12 @@ test("poc: a registry counts every registered DID twice and refuses new ones at 
       const homed = await homedPassport(lab, subject);
       assert.equal((await client.register({ passport: homed.passport, didDocument: homed.document })).status, 201);
     }
-    const third = await client.reserve(generateAgentIdentity().did);
-    assert.equal(third.status, 507, "a registry with room for four DIDs is full after two");
+    // Two registered, two reservations: four bits, which is what the list holds.
+    for (let i = 0; i < 2; i += 1) {
+      assert.equal((await client.reserve(generateAgentIdentity().did)).status, 200);
+    }
+    const fifth = await client.reserve(generateAgentIdentity().did);
+    assert.equal(fifth.status, 507, "a registry with room for four DIDs is full after four");
   } finally {
     await lab.close();
   }
@@ -741,18 +746,23 @@ test("poc: a registry counts every registered DID twice and refuses new ones at 
  * hand. The wait is also a synchronous busy loop, so those five seconds are five seconds in
  * which the process serves nothing else.
  */
-test("poc: a lock file left by a crashed process stops every reservation for ever", async () => {
+test("a lock file left by a crashed process is recovered instead of stopping the registry", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-lock-"));
   try {
     const store = new RegistryStore({ dir });
-    // What a process killed inside `withLock` leaves behind.
-    writeFileSync(join(dir, "registry.lock"), "");
+    const lock = join(dir, "registry.lock");
+    // What a process killed inside `withLock` leaves behind, old enough to be abandoned.
+    writeFileSync(lock, "");
+    const old = new Date(Date.now() - STALE_LOCK_MS - 1000);
+    utimesSync(lock, old, old);
+    assert.equal(typeof store.reserve(`did:pangea:${"e".repeat(64)}`), "number", "the registry keeps working");
+    assert.equal(existsSync(lock), false, "and the abandoned lock is gone");
+
+    // A lock that is merely fresh is honoured: another process really is writing, and this one
+    // waits rather than writing over it.
+    writeFileSync(lock, "");
     const started = Date.now();
-    assert.throws(
-      () => store.reserve(`did:pangea:${"e".repeat(64)}`),
-      /has been held for 5s/,
-      "every later reservation fails",
-    );
+    assert.throws(() => store.reserve(`did:pangea:${"f".repeat(64)}`), /has been held for 5s/);
     assert.ok(Date.now() - started >= 4900, "after blocking for the full five seconds");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -932,7 +942,7 @@ test("poc: a caller-chosen commitment nonce makes the client recoverable by brut
  * DID the registry revoked a moment earlier. Nothing crashed and nothing was tampered with: two
  * writes, in an order.
  */
-test("poc: a stale write un-revokes a DID, and the registry then verifies it", async () => {
+test("a stale write does not un-revoke a DID", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-unrevoke-"));
   try {
     const record = (did: string, tag: string) => ({
@@ -962,11 +972,11 @@ test("poc: a stale write un-revokes a DID, and the registry then verifies it", a
     a.revoke(didX, "revoked at A"); // A writes its snapshot, in which didY was never revoked
     const fresh = new RegistryStore({ dir });
     assert.equal(fresh.get(didY) !== null, true, "the record survives");
-    assert.equal(fresh.get(didY)?.revoked, false, "the revocation does not");
+    assert.equal(fresh.get(didY)?.revoked, true, "and so does the revocation A's snapshot had not seen");
     assert.deepEqual(
-      fresh.all().filter((entry) => entry.revoked).map((entry) => entry.did),
-      [didX],
-      "and the status list, which is derived from these records, clears the revoked DID's bit",
+      fresh.all().filter((entry) => entry.revoked).map((entry) => entry.did).sort(),
+      [didX, didY].sort(),
+      "so the status list, which is derived from these records, still sets the revoked DID's bit",
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
