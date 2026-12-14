@@ -1,0 +1,30 @@
+{
+  "kind": "did-document",
+  "note": "the proof signs the UTF-8 bytes of `signing_input`, which is what didDocumentSigningInput(document) returns: the document with its `proof` removed and RFC 8785 canonical JSON applied. A document whose bytes do not match is refused, whatever its signature says",
+  "document": {
+    "@context": [
+      "https://www.w3.org/ns/did/v1"
+    ],
+    "id": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "controller": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "verificationMethod": [
+      {
+        "id": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f#assertion-1",
+        "type": "JsonWebKey2020",
+        "controller": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+        "publicKeyMultibase": "zrBu9BRkybKPUMds4vqjYjsfmSevWT5IbKZLk7ToeoUI"
+      }
+    ],
+    "authentication": [
+      "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f#assertion-1"
+    ],
+    "assertionMethod": [
+      "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f#assertion-1"
+    ],
+    "keyAgreement": [
+      "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f#assertion-1"
+    ]
+  },
+  "signing_input": "{\"@context\":[\"https://www.w3.org/ns/did/v1\"],\"assertionMethod\":[\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f#assertion-1\"],\"authentication\":[\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f#assertion-1\"],\"controller\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"id\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"keyAgreement\":[\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f#assertion-1\"],\"verificationMethod\":[{\"controller\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"id\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f#assertion-1\",\"publicKeyMultibase\":\"zrBu9BRkybKPUMds4vqjYjsfmSevWT5IbKZLk7ToeoUI\",\"type\":\"JsonWebKey2020\"}]}",
+  "public_key_multibase": "zrBu9BRkybKPUMds4vqjYjsfmSevWT5IbKZLk7ToeoUI"
+}

@@ -1,0 +1,12 @@
+{
+  "kind": "trust-list",
+  "note": "verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; `serial` must increase on every republication and a verifier refuses a lower one",
+  "signing_input": "{\"entries\":[{\"did\":\"did:pangea:3333333333333333333333333333333333333333333333333333333333333333\",\"max_path_length\":0,\"url\":\"https://registry.example\"}],\"exp\":1765792800,\"iat\":1765706400,\"iss\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"oap\":{\"serial\":7,\"type\":[\"VerifiableCredential\",\"OpenAgentPassportTrustList\"]},\"sub\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\"}",
+  "serial": 7,
+  "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpwYW5nZWE6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiN2ZXJpZmljYXRpb24tMSJ9.eyJlbnRyaWVzIjpbeyJkaWQiOiJkaWQ6cGFuZ2VhOjMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMiLCJtYXhfcGF0aF9sZW5ndGgiOjAsInVybCI6Imh0dHBzOi8vcmVnaXN0cnkuZXhhbXBsZSJ9XSwiZXhwIjoxNzY1NzkyODAwLCJpYXQiOjE3NjU3MDY0MDAsImlzcyI6ImRpZDpwYW5nZWE6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiIsIm9hcCI6eyJzZXJpYWwiOjcsInR5cGUiOlsiVmVyaWZpYWJsZUNyZWRlbnRpYWwiLCJPcGVuQWdlbnRQYXNzcG9ydFRydXN0TGlzdCJdfSwic3ViIjoiZGlkOnBhbmdlYTo2ZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmIn0.T6EgoW-IrAqL-ntw8B28WcSDR-9flIHF0D6DuxpeKLFu1MQJ1lUeY1MnVRw_MlgkyMF4NRj-RrV9FjpB1nDbAA",
+  "public_key_jwk": {
+    "crv": "Ed25519",
+    "x": "rBu9BRkybKPUMds4vqjYjsfmSevWT5IbKZLk7ToeoUI",
+    "kty": "OKP"
+  }
+}

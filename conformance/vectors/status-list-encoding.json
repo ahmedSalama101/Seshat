@@ -1,0 +1,12 @@
+{
+  "kind": "status-list-encoding",
+  "note": "index n is bit n: byte n>>3, mask 0x80>>(n&7), most significant bit first. `encoded` is base64url(GZIP(bytes)) with no padding, level 9. A decoder accepts any valid GZIP stream; a re-encoder matches `encoded` byte for byte",
+  "size": 128,
+  "set": [
+    0,
+    4,
+    127
+  ],
+  "bytes_hex": "88000000000000000000000000000001",
+  "encoded": "H4sIAAAAAAACA-tgQAGMAHgJUrQQAAAA"
+}

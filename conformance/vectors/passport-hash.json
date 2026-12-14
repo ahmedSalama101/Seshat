@@ -1,0 +1,9 @@
+{
+  "kind": "passport-hash",
+  "note": "expected is lowercase hex of SHA3-256 over the RFC 8785 canonical JSON of `layer_hashes`, which is what passport_meta.passport_hash carries",
+  "layer_hashes": {
+    "C1_core_identity": "81a0ef405db7ab68d1260efd47395c3026898ab85d798b4e55cd8df049e9d195"
+  },
+  "canonical": "{\"C1_core_identity\":\"81a0ef405db7ab68d1260efd47395c3026898ab85d798b4e55cd8df049e9d195\"}",
+  "expected": "d0f34b1d4a80915e141bed3412e3b2b3946ebc458bbb0f076b552c6122cbefa3"
+}
