@@ -47,6 +47,7 @@ async function staleButValidList(): Promise<Fixture> {
   const issuer = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
   const credential = await issueStatusListCredential({
+      serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -154,7 +155,7 @@ test("a passport is invalid when its status list is stale by the verifier's poli
 test("a fresh list passes a strict policy, so the rule does not simply refuse everything", async () => {
   const issuer = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
-  const credential = await issueStatusListCredential({
+  const credential = await issueStatusListCredential({ serial: 1,
     issuerDid: issuer.did,
     issuerKey: issuer.keys.verification,
     id: listId,
@@ -201,7 +202,7 @@ test("a policy that is not a positive number of seconds is a configuration error
 
 test("a list that is not valid yet is refused", async () => {
   const fixture = await staleButValidList();
-  const future = await issueStatusListCredential({
+  const future = await issueStatusListCredential({ serial: 1,
     issuerDid: fixture.issuer.did,
     issuerKey: fixture.issuer.keys.verification,
     id: fixture.listId,

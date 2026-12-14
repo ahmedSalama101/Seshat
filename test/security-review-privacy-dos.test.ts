@@ -182,7 +182,7 @@ function bombStatusListCredential(listId: string, mib: number): string {
       iat: 1,
       exp: 4_000_000_000,
       oap: { type: ["VerifiableCredential", "BitstringStatusListCredential"], context: [], statusPurpose: "revocation" },
-      credentialSubject: { id: `${listId}#list`, type: "BitstringStatusList", statusPurpose: "revocation", encodedList: encoded },
+      credentialSubject: { id: `${listId}#list`, type: "BitstringStatusList", statusPurpose: "revocation", encodedList: encoded, serial: 1 },
     }),
   ).toString("base64url");
   return `${header}.${payload}.AAAA`;
@@ -196,7 +196,7 @@ function statusListPayload(listId: string, issuerDid: string, encoded: string): 
     iat: 1,
     exp: 4_000_000_000,
     oap: { type: ["VerifiableCredential", "BitstringStatusListCredential"], context: [], statusPurpose: "revocation" },
-    credentialSubject: { id: `${listId}#list`, type: "BitstringStatusList", statusPurpose: "revocation", encodedList: encoded },
+    credentialSubject: { id: `${listId}#list`, type: "BitstringStatusList", statusPurpose: "revocation", encodedList: encoded, serial: 1 },
   });
 }
 

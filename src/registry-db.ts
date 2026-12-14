@@ -153,6 +153,7 @@ export class SqliteRegistryStore implements RegistryBackend {
     if (!existing) this.setMeta("registry_did", identity.did);
     if (!this.meta("next_index")) this.setMeta("next_index", "0");
     if (!this.meta("trust_list_serial")) this.setMeta("trust_list_serial", "0");
+    if (!this.meta("status_list_serial")) this.setMeta("status_list_serial", "0");
     loadOrCreateAdminToken(this.dir);
   }
 
@@ -199,6 +200,12 @@ export class SqliteRegistryStore implements RegistryBackend {
 
   private withHome(record: RegistryRecord): RegistryRecord {
     return record.home_registry ? record : { ...record, home_registry: this.registryDid };
+  }
+
+  bumpStatusListSerial(): number {
+    const next = Number(this.meta("status_list_serial") ?? "0") + 1;
+    this.setMeta("status_list_serial", String(next));
+    return next;
   }
 
   bumpTrustListSerial(): number {

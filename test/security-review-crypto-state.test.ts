@@ -514,7 +514,7 @@ test("a captured retired verification key cannot re-register the DID", async () 
  * unless `--tls-cert` is passed, so "which copy arrives" is a question an on-path attacker,
  * a cache, or a mirror answers.
  */
-test("poc: an older signed status list replays a revocation away", async () => {
+test("an older signed status list cannot replay a revocation away", async () => {
   const lab = await registryLab();
   try {
     const subject = generateAgentIdentity();
@@ -537,23 +537,25 @@ test("poc: an older signed status list replays a revocation away", async () => {
     assert.notEqual(before, after, "the list changed when the revocation was recorded");
 
     const now = at(2);
-    const withOld = await verifyPassport(passport, {
-      statusLists: new MemoryStatusListFetcher({ [lab.registry.listId]: before }),
-      now,
-    });
+    // A verifier with memory: it has seen the current list, so the older one is a replay.
+    const seen = new Map<string, number>();
     const withNew = await verifyPassport(passport, {
       statusLists: new MemoryStatusListFetcher({ [lab.registry.listId]: after }),
       now,
+      seenListSerials: seen,
     });
-
     assert.equal(withNew.valid, false, "the current list refuses the revoked passport");
-    assert.equal(withOld.valid, true, "the list from an hour ago does not");
-    assert.equal(withOld.status, "valid", "and it is a full VALID, not valid-unchecked");
-    assert.equal(
-      withOld.checks.find((check) => check.id === "status-lists")?.status,
-      "pass",
-      "the status check reports a clean result",
-    );
+    assert.ok((seen.get(lab.registry.registryDid) ?? 0) > 0, "the verifier remembered the serial");
+    const withOld = await verifyPassport(passport, {
+      statusLists: new MemoryStatusListFetcher({ [lab.registry.listId]: before }),
+      now,
+      seenListSerials: seen,
+    });
+    assert.equal(withOld.valid, false, "the replayed older list does not make it valid again");
+    assert.notEqual(withOld.status, "valid");
+    // The old list has the revoked bit clear, so the only reason to refuse it is the serial.
+    assert.equal(withOld.checks.find((check) => check.id === "status-lists")?.status, "fail");
+    // The registry itself keeps that memory per server, so it cannot be replayed at either.
   } finally {
     await lab.close();
   }
@@ -787,7 +789,7 @@ test("poc: a passport with no home registry picks a status list and verifies aft
   const listId = "https://status.example.invalid/list";
   const { issueStatusListCredential, issueLayerCredential } = await import("../src/index.js");
 
-  const list = await issueStatusListCredential({
+  const list = await issueStatusListCredential({ serial: 1,
     issuerDid: authority.did,
     issuerKey: authority.keys.verification,
     id: listId,
