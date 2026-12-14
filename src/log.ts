@@ -66,7 +66,7 @@ export interface LogRegistry {
   url: string;
 }
 
-export type LogEntryType = "registration" | "revocation" | "deactivation" | "contest";
+export type LogEntryType = "registration" | "revocation" | "deactivation" | "contest" | "vouch";
 
 /**
  * One thing a registry did, in the order it did it.
@@ -89,6 +89,11 @@ export interface LogEntry {
   status_list_index?: number;
   /** Revocation and deactivation. */
   reason?: string | null;
+  /** Vouch only: the registered DID that put its name to `did` (the subject), and the role. */
+  voucher?: string;
+  role?: string;
+  /** Vouch only: the signed statement itself, so the record can be checked without the registry. */
+  vouch?: string;
 }
 
 // ---------------------------------------------------------------------------

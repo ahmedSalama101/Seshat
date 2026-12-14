@@ -75,7 +75,9 @@ import {
   type RegistryEndpoint,
 } from "./federation.js";
 import { generateAgentIdentity, identityFromFile, keyFileFromIdentity, type AgentKeyFile } from "./keys.js";
+import { STRONG_LAYERS } from "./layers.js";
 import { validateEnvelopeShell } from "./schema.js";
+import { issueIssuerVouch, levelOf, verifyIssuerVouch, vouchBook, type IssuerLevel } from "./vouch.js";
 import { registrationPossession, verifyRegistrationPossession } from "./registration.js";
 import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
 import {
@@ -221,6 +223,11 @@ export interface RegistryBackend {
   logEntries(): LogEntry[];
   /** Append one entry to the log. */
   appendLog(entry: LogEntry): void;
+  /**
+   * Run a read-modify-write against the log with no other writer interleaving. The JSON store
+   * holds its lock across the body; the SQLite store serializes its own writes, so it just runs it.
+   */
+  transaction<T>(body: () => T): T;
 }
 
 /** A tiny persistent store: one JSON file, replaced atomically. */
@@ -295,11 +302,15 @@ export class RegistryStore implements RegistryBackend {
     return this.state.log ?? [];
   }
 
-  /** Append one entry. Written with the record change, so a crash cannot register without logging. */
+  /**
+   * Append one entry. Persisted at once: a later write re-reads the file under the lock, and an
+   * entry that was only in memory would be dropped by that reload (a vouch did exactly that).
+   */
   appendLog(entry: LogEntry): void {
     const log = this.state.log ?? [];
     log.push(entry);
     this.state.log = log;
+    this.persist();
   }
 
   /** Register a DID, or replace its record when the same DID registers again. */
@@ -429,6 +440,10 @@ export class RegistryStore implements RegistryBackend {
    * cannot lose each other's records. An atomic rename makes one write safe; it does not make
    * read-then-write safe (SECURITY-REVIEW 8).
    */
+  transaction<T>(body: () => T): T {
+    return this.withLock(body);
+  }
+
   private withLock<T>(body: () => T): T {
     const lock = join(this.dir, "registry.lock");
     const deadline = Date.now() + 5000;
@@ -545,6 +560,18 @@ export interface RegistryServerOptions {
    * another registry. Default 3, the same default a standalone verifier uses.
    */
   maxTrustChainDepth?: number;
+  /**
+   * How many issuers one registered DID may vouch for. Spent for good: a vouch is a record, so the
+   * budget does not refill. Default 3. The registry's own DID, vouching through the admin token,
+   * is the anchor and is not budgeted.
+   */
+  vouchBudget?: number;
+  /**
+   * The attesting parties this registry accepts when it verifies a passport, from its own
+   * configuration. Default: only itself. There is no global root; a different verifier lists
+   * different parties.
+   */
+  acceptedAttesters?: string[];
   /**
    * Certificate authorities to trust when this registry calls another one.
    *
@@ -973,6 +1000,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   // One memory per server: the highest status-list serial seen from each issuer, so a list that
   // was published before a revocation cannot be replayed at this registry.
   const seenStatusListSerials = new Map<string, number>();
+  // The caller's own list of attesting parties wins; otherwise this registry's configuration;
+  // otherwise only itself. Never a global default.
+  const acceptedFor = (supplied: unknown): string[] =>
+    Array.isArray(supplied) && supplied.every((entry) => typeof entry === "string")
+      ? (supplied as string[]).slice(0, 100)
+      : (options.acceptedAttesters ?? [store.registryDid]);
 
   const refreshMs = (options.statusListRefreshSeconds ?? 60) * 1000;
   let cachedList: { credential: string; issuedAt: number; fingerprint: string } | null = null;
@@ -1574,6 +1607,123 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           });
         }
 
+        // A vouch is a named party saying it checked an issuer. Registration claims nothing; this does.
+        if (method === "POST" && path === "/vouch") {
+          const body = (await readBody(request)) as { vouch?: unknown } | null;
+          if (typeof body?.vouch !== "string") return json(response, { status: 400, body: { error: "vouch is required: a compact JWS from issueIssuerVouch" } });
+          let voucherDid: string | null = null;
+          let subjectDid: string | null = null;
+          try {
+            const claims = JSON.parse(Buffer.from(body.vouch.split(".")[1] ?? "", "base64url").toString("utf8")) as { iss?: unknown; sub?: unknown };
+            voucherDid = typeof claims.iss === "string" ? claims.iss : null;
+            subjectDid = typeof claims.sub === "string" ? claims.sub : null;
+          } catch {
+            return json(response, { status: 422, body: { error: "the vouch is not readable" } });
+          }
+          const voucherRecord = voucherDid ? store.get(voucherDid) : null;
+          if (voucherRecord === null || voucherDid === null || subjectDid === null) {
+            return json(response, { status: 422, body: { error: "only a DID registered here may vouch: register first" } });
+          }
+          const verdict = await verifyIssuerVouch({ vouch: body.vouch, voucherCard: voucherRecord.c1_credential });
+          if (!verdict.valid) return json(response, { status: 422, body: { error: "the vouch does not verify", errors: verdict.errors } });
+          const subjectRecord = store.get(subjectDid);
+          if (subjectRecord === null || subjectRecord.kind !== "issuer" || subjectRecord.revoked || subjectRecord.deactivated) {
+            return json(response, { status: 422, body: { error: "a vouch is for a registered, live issuer" } });
+          }
+          // The budget check and the append are one step: two requests at once must not both spend
+          // the last unit of a budget.
+          const outcome = store.transaction(() => {
+            const book = vouchBook(store);
+            const record = store.get(voucherDid as string);
+            if (record === null || record.revoked || record.deactivated || book.strikes(voucherDid as string) > 0) {
+              return {
+                status: 403,
+                body: {
+                  error:
+                    "this voucher is not in good standing: a vouch for an issuer that was later revoked is a permanent strike, and a struck voucher vouches for nobody",
+                },
+              };
+            }
+            if (book.vouches.some((entry) => entry.voucher === voucherDid && entry.subject === subjectDid)) {
+              return { status: 200, body: { vouched: true, already: true, voucher: voucherDid, subject: subjectDid } };
+            }
+            const budget = options.vouchBudget ?? 3;
+            if (book.given(voucherDid as string) >= budget) {
+              return {
+                status: 403,
+                body: {
+                  error: `this voucher has spent its budget of ${budget}: a vouch is a record, so the budget does not refill`,
+                  budget,
+                },
+              };
+            }
+            store.appendLog({
+              type: "vouch",
+              registry: store.registryDid,
+              did: subjectDid as string,
+              at: clock().toISOString(),
+              voucher: voucherDid as string,
+              role: verdict.role ?? "",
+              vouch: body.vouch as string,
+            });
+            return {
+              status: 201,
+              body: { vouched: true, voucher: voucherDid, subject: subjectDid, remaining: budget - book.given(voucherDid as string) - 1 },
+            };
+          });
+          return json(response, { status: outcome.status, body: outcome.body });
+        }
+
+        // The registry's own vouch, for the issuers its operator has checked: the anchor of its own
+        // verifications, and the way a new registry gets its first attested issuer. Admin token.
+        if (method === "POST" && path === "/vouch/anchor") {
+          const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+          if (token !== store.adminToken) return json(response, { status: 401, body: { error: "the registry admin token is required" } });
+          const body = (await readBody(request)) as { did?: unknown; role?: unknown } | null;
+          const subject = typeof body?.did === "string" ? store.get(body.did) : null;
+          if (!subject || subject.kind !== "issuer" || subject.revoked || subject.deactivated) {
+            return json(response, { status: 422, body: { error: "the anchor vouches for a registered, live issuer" } });
+          }
+          const vouch = await issueIssuerVouch({
+            voucher: store.identity,
+            subjectDid: subject.did,
+            role: typeof body?.role === "string" ? body.role : null,
+            now: clock(),
+          });
+          store.transaction(() => {
+            if (vouchBook(store).vouches.some((entry) => entry.voucher === store.registryDid && entry.subject === subject.did)) return;
+            store.appendLog({
+              type: "vouch",
+              registry: store.registryDid,
+              did: subject.did,
+              at: clock().toISOString(),
+              voucher: store.registryDid,
+              role: typeof body?.role === "string" ? body.role : "",
+              vouch,
+            });
+          });
+          return json(response, { status: 201, body: { vouched: true, voucher: store.registryDid, subject: subject.did } });
+        }
+
+        if (method === "GET" && path.startsWith("/vouches/")) {
+          const subject = decodeURIComponent(path.slice("/vouches/".length));
+          const book = vouchBook(store);
+          return json(response, {
+            status: 200,
+            body: {
+              subject,
+              vouches: book.vouches.filter((entry) => entry.subject === subject).map((entry) => ({
+                voucher: entry.voucher,
+                role: entry.role,
+                at: entry.at,
+                voucher_strikes: book.strikes(entry.voucher),
+                counts: book.attestersOf(subject).includes(entry.voucher),
+              })),
+              attested_by: book.attestersOf(subject),
+            },
+          });
+        }
+
         if (method === "POST" && path === "/revoke") {
           const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
           if (token !== store.adminToken) {
@@ -1621,6 +1771,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           const body = (await readBody(request)) as {
             passport?: PassportEnvelope;
             equivocation_proofs?: EquivocationProof[];
+            accepted_attesters?: unknown;
           } | null;
           if (!body?.passport) return json(response, { status: 400, body: { error: "passport is required" } });
           const verifyShape = validateEnvelopeShell(body.passport);
@@ -1646,6 +1797,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                   ? { equivocationProofs: body.equivocation_proofs }
                   : {}),
                 seenStatusListSerials,
+                acceptedAttesters: acceptedFor(body.accepted_attesters),
               },
               // This registry is its own trust anchor: a passport homed elsewhere is
               // acceptable here only if this registry's own trust list names that home.
@@ -1717,6 +1869,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                   ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
                   : {}),
                 seenStatusListSerials,
+                acceptedAttesters: acceptedFor(undefined),
               },
               {
                 anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
@@ -1894,9 +2047,21 @@ export interface OnlineVerdict {
     credentials_match: boolean;
     /** The registry that speaks for this DID: this one, or the one its passport names. */
     home_registry: string;
-    issuers: { did: string; registered: boolean; revoked: boolean; role: IssuerRole | null }[];
+    issuers: {
+      did: string;
+      registered: boolean;
+      revoked: boolean;
+      role: IssuerRole | null;
+      /** unknown, known (on file), attested (vouched for), or accepted (vouched by a party the verifier's list names). */
+      level?: IssuerLevel;
+      attested_by?: string[];
+    }[];
     unknown_issuers: string[];
     cards_added: string[];
+    /** Every issuer of a strong layer is attested by someone. Strong is bound to this. */
+    attested?: boolean;
+    /** Every issuer of a strong layer is attested by a party on the verifier's own list. Reported apart from `strong`. */
+    accepted?: boolean;
   };
   /** What this registry did with the equivocation evidence it was handed. */
   evidence: { checked: number; refused: boolean; checks: CheckResult[] };
@@ -1934,6 +2099,11 @@ export async function verifyOnline(
      * built per request would detect nothing.
      */
     seenStatusListSerials?: Map<string, number>;
+    /**
+     * The attesting parties this verifier accepts, from its own configuration. There is no global
+     * root. Empty means nothing is `accepted`, whatever has been vouched for.
+     */
+    acceptedAttesters?: string[];
   } = {},
   federation?: OnlineFederationOptions,
 ): Promise<OnlineVerdict> {
@@ -2086,6 +2256,9 @@ export async function verifyOnline(
     };
   }
 
+  const book = vouchBook(store);
+  const attestedSet = book.attestedSubjects();
+  const acceptedAttesters = new Set(policy.acceptedAttesters ?? []);
   const { enriched, cardsAdded } = enrichWithKnownCards(store, passport, registryCard);
   // The cards this registry holds are trusted input: they came from a record, not from the
   // passport, so a layer one of them attests can be worth "role-attested" here.
@@ -2115,6 +2288,7 @@ export async function verifyOnline(
       ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
       : {}),
     ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
+    attestedIssuers: attestedSet,
   });
   const subjectDid = offline.subject?.did ?? "";
   // The subject's own card is resolved from C1, so it is not a card the registry supplied.
@@ -2134,8 +2308,22 @@ export async function verifyOnline(
     .filter((did, index, all) => all.indexOf(did) === index)
     .map((did) => {
       const record = store.get(did);
-      return { did, registered: record !== null, revoked: record?.revoked ?? false, role: record?.issuer_role ?? null };
+      const attestedBy = book.attestersOf(did);
+      return {
+        did,
+        registered: record !== null,
+        revoked: record?.revoked ?? false,
+        role: record?.issuer_role ?? null,
+        level: levelOf(record !== null, attestedBy, acceptedAttesters),
+        attested_by: attestedBy,
+      };
     });
+  const strongIssuers = new Set(
+    offline.layers
+      .filter((layer) => layer.present && typeof layer.issuer === "string" && (STRONG_LAYERS as readonly string[]).includes(layer.layer))
+      .map((layer) => layer.issuer as string),
+  );
+  const strongLevels = issuers.filter((entry) => strongIssuers.has(entry.did));
 
   // A passport this registry hosts can still be equivocated elsewhere, so the evidence is
   // checked here too rather than only on the federated path.
@@ -2185,6 +2373,8 @@ export async function verifyOnline(
       issuers,
       unknown_issuers: unknown,
       cards_added: added,
+      attested: strongLevels.length > 0 && strongLevels.every((entry) => entry.level === "attested" || entry.level === "accepted"),
+      accepted: strongLevels.length > 0 && strongLevels.every((entry) => entry.level === "accepted"),
     },
     federation: null,
   };
@@ -2281,8 +2471,16 @@ export class RegistryClient {
     return { status: result.status, body: result.body as Record<string, unknown> };
   }
 
-  async verify(passport: PassportEnvelope): Promise<Record<string, unknown>> {
-    return (await this.call("POST", "/verify", { passport })).body as Record<string, unknown>;
+  async verify(
+    passport: PassportEnvelope,
+    options: { acceptedAttesters?: string[] } = {},
+  ): Promise<Record<string, unknown>> {
+    return (
+      await this.call("POST", "/verify", {
+        passport,
+        ...(options.acceptedAttesters ? { accepted_attesters: options.acceptedAttesters } : {}),
+      })
+    ).body as Record<string, unknown>;
   }
 
   /**
@@ -2308,6 +2506,19 @@ export class RegistryClient {
 
   async revoke(did: string, token: string, reason?: string): Promise<{ status: number; body: unknown }> {
     return await this.call("POST", "/revoke", { did, ...(reason ? { reason } : {}) }, token);
+  }
+
+  /** Put a signed vouch (from `issueIssuerVouch`) on this registry's record. */
+  async vouch(vouch: string): Promise<{ status: number; body: Record<string, unknown> }> {
+    return (await this.call("POST", "/vouch", { vouch })) as { status: number; body: Record<string, unknown> };
+  }
+
+  /** The registry operator vouches for an issuer it has checked. Admin token. */
+  async vouchAnchor(did: string, token: string, role?: string): Promise<{ status: number; body: Record<string, unknown> }> {
+    return (await this.call("POST", "/vouch/anchor", { did, ...(role ? { role } : {}) }, token)) as {
+      status: number;
+      body: Record<string, unknown>;
+    };
   }
 
   async deactivate(did: string, token: string, reason?: string): Promise<{ status: number; body: unknown }> {
