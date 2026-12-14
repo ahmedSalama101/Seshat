@@ -596,6 +596,7 @@ test("one client's tier cannot be minted for a hundred workers: each credential 
     ctx: { cards: { ...cardsFromPassports(authorityPassport, realPassport), ...cardsFromPassports(clientPassport) } },
     trustedCards,
     attestation,
+    nonce: real.nonce,
     expectedSubject: realWorker.did,
     requiredTier: "platinum",
     now: NOW,
