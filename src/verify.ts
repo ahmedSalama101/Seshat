@@ -93,6 +93,13 @@ export interface VerifyOptions {
   /** Downgrade a missing status list from a failure to a skipped check. Off by default. */
   allowUncheckedRevocation?: boolean;
   /**
+   * This verifier's freshness policy for status lists, in seconds: a list issued longer ago
+   * than this is refused even if the list itself has not expired. Unset by default, which
+   * leaves the list's own `exp` as the only limit. This is the policy layer's job, so it is
+   * the verifier's choice and never the issuer's.
+   */
+  maxStatusListAgeSeconds?: number;
+  /**
    * Attestations the verifier holds from the counterparties' own records. They are never
    * counted for this passport; they exist so that an attestation loop — A vouches for B and B
    * vouches for A — is visible, which one passport alone cannot show.
@@ -181,6 +188,7 @@ async function verifyLayerCredential(
     statusFetcher?: StatusListFetcher | null;
     statusCache?: Map<string, StatusListVerdict>;
     allowUncheckedRevocation?: boolean;
+    maxStatusListAgeSeconds?: number;
   },
 ): Promise<LayerVerdict> {
   const verdict: LayerVerdict = {
@@ -344,6 +352,9 @@ async function verifyLayerCredential(
       ctx: { cards: ctx.cards },
       now: options.now,
       clockSkewSeconds: options.skew,
+      ...(options.maxStatusListAgeSeconds !== undefined
+        ? { maxAgeSeconds: options.maxStatusListAgeSeconds }
+        : {}),
       ...(options.statusCache ? { cache: options.statusCache } : {}),
     });
     if (result.state === "valid") pass("status-list", result.detail);
@@ -483,6 +494,9 @@ export async function verifyPassport(
       statusFetcher: options.statusLists ?? null,
       statusCache,
       ...(options.allowUncheckedRevocation ? { allowUncheckedRevocation: true } : {}),
+      ...(options.maxStatusListAgeSeconds !== undefined
+        ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
+        : {}),
     });
     result.layers.push(verdict);
     if (verdict.checks.find((c) => c.id === "layer-hash")?.status === "pass") {
