@@ -359,10 +359,7 @@ test("poc: the origin set the registry fills in bounds where a list comes from, 
 // The log: every request rehashes the whole thing
 // ---------------------------------------------------------------------------
 
-test("poc: every /log, /log/head and /log/entry request rehashes the whole log, so cost grows with log size", async () => {
-  // Correct behaviour: the leaf hashes and the tree head are cached against the log length, and
-  // `/log` is paginated, so the cost of answering is bounded by the response size rather than by
-  // the size of the log. The ratio asserted below then falls to ~1.
+test("the log answers in bounded work and bounded pages, whatever its size", async () => {
   // The registry's clock moves with the re-registrations, because a proof of possession is only
   // good for five minutes either side of it.
   let offsetSeconds = 0;
@@ -370,22 +367,18 @@ test("poc: every /log, /log/head and /log/entry request rehashes the whole log, 
   const identity = generateAgentIdentity();
   const passport = await registerAt(home, identity);
 
-  async function timed(path: string): Promise<{ ms: number; bytes: number }> {
+  async function timed(path: string): Promise<{ ms: number; bytes: number; body: string }> {
     // The first request pays for the connection; the second is what a keep-alive client sees.
     await fetch(`${home.url}${path}`).then((response) => response.text());
     const started = performance.now();
     const response = await fetch(`${home.url}${path}`);
     const body = await response.text();
-    return { ms: performance.now() - started, bytes: body.length };
+    return { ms: performance.now() - started, bytes: body.length, body };
   }
 
   const one = await timed("/log/head");
-  const oneFull = await timed("/log");
 
-  // One DID, re-registering itself: each re-registration appends a log entry. 300 is enough for
-  // the slope to be plain and small enough that a two-core CI runner is not the slow part: at
-  // 1000 this test alone took 20 s on a developer machine and starved the other files running
-  // beside it.
+  // One DID, re-registering itself: each re-registration appends a log entry.
   const entries = 300;
   for (let i = 0; i < entries; i += 1) {
     offsetSeconds = i + 1;
@@ -394,24 +387,36 @@ test("poc: every /log, /log/head and /log/entry request rehashes the whole log, 
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
   }
 
+  // The head is now cached against the log length, so answering it costs the new entries only:
+  // the per-entry slope that used to be 11µs is gone, and the response is the same 20 bytes.
   const many = await timed("/log/head");
-  const manyFull = await timed("/log");
-  const entry = await timed("/log/entry/0");
-
-  const perEntryMicros = (many.ms * 1000) / (entries + 1);
-  const entryPerMicros = (entry.ms * 1000) / (entries + 1);
-  assert.ok(
-    perEntryMicros > 5,
-    `one /log/head request costs ${perEntryMicros.toFixed(1)}µs per entry (${many.ms.toFixed(1)}ms at ${entries + 1} entries)`,
-  );
   assert.ok(many.bytes < 1024, `/log/head stays small (${many.bytes} bytes)`);
-  assert.ok(manyFull.bytes > oneFull.bytes * 100, `/log is ${(manyFull.bytes / 1024).toFixed(0)} KiB for ${entries + 1} entries`);
   assert.ok(
-    entryPerMicros > 5,
-    `and /log/entry/0 rehashes every entry too (${entryPerMicros.toFixed(1)}µs per entry, ${entry.ms.toFixed(1)}ms)`,
+    many.ms < Math.max(one.ms * 4, 5),
+    `/log/head costs ${many.ms.toFixed(1)}ms at ${entries + 1} entries, against ${one.ms.toFixed(1)}ms at one: the whole log is not rehashed per request`,
   );
-  // Measured on this machine outside the suite: 100 000 entries -> 1.1 s of synchronous CPU for
-  // each of those three routes, and a 60 MiB /log body. The slope is what matters here.
+
+  // The log itself is paged, so one small request cannot buy a 60 MiB answer.
+  const first = await timed("/log");
+  const page = JSON.parse(first.body) as { entries: { index: number }[]; more: boolean; from: number; tree_size: number };
+  assert.equal(page.from, 0);
+  assert.equal(page.entries.length, 200, "the default page is 200 entries");
+  assert.equal(page.more, true);
+  assert.ok(first.bytes < 400_000, `the first page is ${(first.bytes / 1024).toFixed(0)} KiB, not the whole log`);
+
+  const slice = JSON.parse((await timed(`/log?from=250&count=100`)).body) as { entries: { index: number }[]; more: boolean };
+  assert.equal(slice.entries.length, 51, "the last page is what is left");
+  assert.equal(slice.entries[0]?.index, 250);
+  assert.equal(slice.more, false);
+
+  // And the monitor reads it a page at a time, refusing a log past its own limit by name instead
+  // of holding it in memory.
+  const small = await monitorRegistries({ registries: [{ did: home.registryDid, url: home.url }], maxLogEntries: 50 });
+  assert.equal(small.checked.length, 0);
+  assert.match(small.errors.join(" "), /more than 50 entries, which is this monitor's limit/);
+  const whole = await monitorRegistries({ registries: [{ did: home.registryDid, url: home.url }] });
+  assert.equal(whole.errors.length, 0, whole.errors.join("; "));
+  assert.equal(whole.checked[0]?.treeSize, entries + 1);
 });
 
 // ---------------------------------------------------------------------------
