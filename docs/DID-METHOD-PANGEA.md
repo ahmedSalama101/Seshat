@@ -226,9 +226,11 @@ one: a tampered answer is an error, not a miss.
 * **No global resolvability.** Two implementations resolve the same DID only if they share a
   source. `did:pangea` is not resolvable "from the identifier alone" the way `did:web` is
   from DNS.
-* **No deactivation enforcement yet.** A document may carry `oap.deactivated: true`, and
-  resolution reports `didDocumentMetadata.deactivated`, but nothing forces a deactivated
-  agent's documents out of circulation until the status list lands (Phase 2).
+* **Deactivation is reported, not signed by the method.** A document may carry
+  `oap.deactivated: true`, and only its subject can sign that. A registry-side deactivation
+  therefore travels beside the document, in `didDocumentMetadata.deactivated` (§6.4), which
+  a resolver reads only if the source publishes a resolution result. A source that serves a
+  bare document cannot report a deactivation at all.
 
 ## 6. Operations
 
@@ -265,13 +267,24 @@ The identifier does not change. Implemented in `rotateKey` and `didDocumentFromC
 
 ### 6.4 Deactivate
 
-Deactivation is expressed twice: `oap.deactivated: true` in the document, and an entry in the
-revocation status list (Phase 2) that a verifier checks at verification time. A deactivated
-agent's document MUST still resolve — so a caller learns the agent was deactivated rather
-than that it never existed — with `didDocumentMetadata.deactivated: true`.
+Deactivation is expressed twice, and it is terminal.
 
-**Not implemented yet.** The document member is defined here; the status list that enforces
-it is the next phase.
+1. **In the document.** A subject may publish a document carrying `oap.deactivated: true`,
+   signed like any other. Only the subject can write that member, because only the subject
+   can sign the document.
+2. **In the status list.** The identifier's bit in the revocation status list is set, so any
+   verifier that checks a credential declaring that list fails closed.
+
+Because a third party cannot rewrite a signed document, a registry that deactivates an
+identifier reports the state beside the document rather than inside it: the resolution result
+carries `didDocumentMetadata.deactivated: true`, and the document itself is served unchanged
+so its proof still verifies. A resolver that supports the DID resolution HTTP(S) binding asks
+for that shape and MUST report `deactivated` when the metadata says so, or when the document
+member does.
+
+A deactivated identifier MUST still resolve — so a caller learns the agent was deactivated
+rather than that it never existed — and MUST NOT be re-registered or re-created: deactivation
+is final, and a registry that accepts the identifier again has undone it.
 
 ## 7. Security considerations
 
@@ -318,10 +331,10 @@ that.
 | Document proof, signing and verification (§4) | implemented |
 | Profile A, local document store (§5.2) | implemented |
 | Profile B, HTTPS well-known path (§5.2) | implemented for reading; no server shipped |
-| Profile C, registry source (§5.2) | not implemented (Phase 5) |
+| Profile C, registry source (§5.2) | implemented: `GET /did/pangea/<id>` on the registry, read by `HttpDidSource` |
 | Resolution error semantics (§5.1) | implemented |
 | Update and rotation (§6.3) | implemented |
-| Deactivation (§6.4) | document member only; enforcement pending (Phase 2) |
+| Deactivation (§6.4) | implemented: document member, status-list bit, resolution metadata, terminal in the registry |
 | Version chain, `versionId` (§5.3) | not implemented |
 | W3C DID Extensions registry entry | not submitted |
 

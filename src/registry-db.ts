@@ -62,9 +62,23 @@ CREATE TABLE IF NOT EXISTS records (
   status_list_index INTEGER NOT NULL UNIQUE,
   revoked           INTEGER NOT NULL DEFAULT 0,
   revoked_at        TEXT,
-  revoked_reason    TEXT
+  revoked_reason    TEXT,
+  deactivated       INTEGER NOT NULL DEFAULT 0,
+  deactivated_at    TEXT,
+  deactivated_reason TEXT
 );
 `;
+
+/**
+ * Columns added after the first databases were written. `CREATE TABLE IF NOT EXISTS` does not
+ * touch an existing table, so a database created by an older build is migrated here, one
+ * `ALTER TABLE` per missing column, before anything reads or writes a record.
+ */
+const ADDED_COLUMNS: { name: string; declaration: string }[] = [
+  { name: "deactivated", declaration: "INTEGER NOT NULL DEFAULT 0" },
+  { name: "deactivated_at", declaration: "TEXT" },
+  { name: "deactivated_reason", declaration: "TEXT" },
+];
 
 interface RecordRow {
   did: string;
@@ -78,6 +92,9 @@ interface RecordRow {
   revoked: number;
   revoked_at: string | null;
   revoked_reason: string | null;
+  deactivated: number;
+  deactivated_at: string | null;
+  deactivated_reason: string | null;
 }
 
 function toRecord(row: RecordRow): RegistryRecord {
@@ -93,6 +110,9 @@ function toRecord(row: RecordRow): RegistryRecord {
     revoked: row.revoked === 1,
     revoked_at: row.revoked_at,
     revoked_reason: row.revoked_reason,
+    deactivated: row.deactivated === 1,
+    deactivated_at: row.deactivated_at,
+    deactivated_reason: row.deactivated_reason,
   };
 }
 
@@ -106,11 +126,22 @@ export class SqliteRegistryStore implements RegistryBackend {
     const DatabaseSyncImpl = databaseSync();
     this.db = new DatabaseSyncImpl(join(this.dir, "registry.sqlite"));
     this.db.exec(SCHEMA);
+    this.migrate();
     const identity = loadOrCreateRegistryIdentity(this.dir);
     const existing = this.meta("registry_did");
     if (!existing) this.setMeta("registry_did", identity.did);
     if (!this.meta("next_index")) this.setMeta("next_index", "0");
     loadOrCreateAdminToken(this.dir);
+  }
+
+  private migrate(): void {
+    const existing = new Set(
+      (this.db.prepare("PRAGMA table_info(records)").all() as unknown as { name: string }[]).map((column) => column.name),
+    );
+    for (const column of ADDED_COLUMNS) {
+      if (existing.has(column.name)) continue;
+      this.db.exec(`ALTER TABLE records ADD COLUMN ${column.name} ${column.declaration}`);
+    }
   }
 
   private meta(key: string): string | null {
@@ -154,6 +185,11 @@ export class SqliteRegistryStore implements RegistryBackend {
     now?: Date;
   }): RegistryRecord {
     const existing = this.get(input.did);
+    if (existing?.deactivated) {
+      throw new PassportError(
+        `${input.did} is deactivated: deactivation is final, so this DID cannot register again`,
+      );
+    }
     let index: number;
     if (existing) {
       index = existing.status_list_index;
@@ -164,8 +200,9 @@ export class SqliteRegistryStore implements RegistryBackend {
     this.db
       .prepare(
         `INSERT INTO records(did, kind, issuer_role, registered_at, passport_hash, c1_credential,
-                             did_document, status_list_index, revoked, revoked_at, revoked_reason)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             did_document, status_list_index, revoked, revoked_at, revoked_reason,
+                             deactivated, deactivated_at, deactivated_reason)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(did) DO UPDATE SET
            kind = excluded.kind,
            issuer_role = excluded.issuer_role,
@@ -186,6 +223,9 @@ export class SqliteRegistryStore implements RegistryBackend {
         existing?.revoked ? 1 : 0,
         existing?.revoked_at ?? null,
         existing?.revoked_reason ?? null,
+        existing?.deactivated ? 1 : 0,
+        existing?.deactivated_at ?? null,
+        existing?.deactivated_reason ?? null,
       );
     return this.get(input.did) as RegistryRecord;
   }
@@ -196,6 +236,17 @@ export class SqliteRegistryStore implements RegistryBackend {
     this.db
       .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ? WHERE did = ?")
       .run(now.toISOString(), reason, did);
+    return this.get(did) as RegistryRecord;
+  }
+
+  deactivate(did: string, reason: string, now: Date = new Date()): RegistryRecord {
+    const existing = this.get(did);
+    if (!existing) throw new PassportError(`${did} is not registered`);
+    if (!existing.deactivated) {
+      this.db
+        .prepare("UPDATE records SET deactivated = 1, deactivated_at = ?, deactivated_reason = ? WHERE did = ?")
+        .run(now.toISOString(), reason, did);
+    }
     return this.get(did) as RegistryRecord;
   }
 

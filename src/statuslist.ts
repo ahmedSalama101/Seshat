@@ -76,6 +76,8 @@ export interface DecodedStatusList {
   bits: Uint8Array;
   issuedAt: string;
   expiresAt: string;
+  /** Seconds between the list's own `iat` and the moment it was verified. */
+  ageSeconds: number;
 }
 
 export function encodeBitstring(bits: Uint8Array): string {
@@ -219,6 +221,13 @@ export async function verifyStatusListCredential(options: {
   ctx: StatusListKeyContext;
   now?: Date;
   clockSkewSeconds?: number;
+  /**
+   * The verifier's own freshness policy: refuse a list issued more than this many seconds
+   * before now, however long the list itself claims to be valid. Unset means the list's own
+   * `exp` is the only limit, which is the default because a policy belongs to the relying
+   * party and not to the list's issuer.
+   */
+  maxAgeSeconds?: number;
 }): Promise<StatusListVerdict> {
   const errors: string[] = [];
   const now = options.now ?? new Date();
@@ -277,6 +286,29 @@ export async function verifyStatusListCredential(options: {
   } else if (nowSeconds > payload.exp + skew) {
     errors.push(`status list expired at ${new Date(payload.exp * 1000).toISOString()}`);
   }
+  if (typeof payload.nbf === "number" && payload.nbf > nowSeconds + skew) {
+    errors.push(`status list is not valid until ${new Date(payload.nbf * 1000).toISOString()}`);
+  }
+
+  // The verifier's freshness rule, not the issuer's. A list that is still inside its own
+  // validity window can be far too old for a relying party that wants an answer from the
+  // last few minutes, and that party has no way to demand it unless the check lives here.
+  const ageSeconds =
+    typeof payload.iat === "number" ? nowSeconds - payload.iat : Number.NaN;
+  if (options.maxAgeSeconds !== undefined) {
+    const limit = options.maxAgeSeconds;
+    if (!Number.isFinite(limit) || limit <= 0) {
+      errors.push(`this verifier's freshness policy is not a positive number of seconds: ${String(limit)}`);
+    } else if (typeof payload.iat !== "number") {
+      errors.push(
+        `status list has no iat, so this verifier cannot check it against its ${limit}s freshness policy`,
+      );
+    } else if (ageSeconds > limit) {
+      errors.push(
+        `status list is stale: issued at ${new Date(payload.iat * 1000).toISOString()}, ${ageSeconds}s old; this verifier accepts a list no older than ${limit}s`,
+      );
+    }
+  }
 
   let bits: Uint8Array | null = null;
   try {
@@ -299,6 +331,7 @@ export async function verifyStatusListCredential(options: {
       bits,
       issuedAt: new Date(payload.iat * 1000).toISOString(),
       expiresAt: new Date(payload.exp * 1000).toISOString(),
+      ageSeconds: Number.isFinite(ageSeconds) ? ageSeconds : 0,
     },
   };
 }
@@ -413,6 +446,8 @@ export interface CheckStatusOptions {
   ctx: StatusListKeyContext;
   now?: Date;
   clockSkewSeconds?: number;
+  /** This verifier's freshness policy, in seconds; see `verifyStatusListCredential`. */
+  maxAgeSeconds?: number;
   /** Lists already fetched and verified during this verification, keyed by list id. */
   cache?: Map<string, StatusListVerdict>;
 }
@@ -464,6 +499,7 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
       ctx,
       ...(options.now ? { now: options.now } : {}),
       ...(options.clockSkewSeconds !== undefined ? { clockSkewSeconds: options.clockSkewSeconds } : {}),
+      ...(options.maxAgeSeconds !== undefined ? { maxAgeSeconds: options.maxAgeSeconds } : {}),
     });
     options.cache?.set(listId, verdict);
   }

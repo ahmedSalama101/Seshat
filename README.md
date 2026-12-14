@@ -19,6 +19,158 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
 * One runtime dependency: [`jose`](https://github.com/panva/jose), for JWS. Node's
   `node:crypto` does the keys and the hashing, `node:test` runs the tests.
 
+## Five minutes, from a fresh clone
+
+Node 20 or newer and npm. Nothing else: one runtime dependency, no services, no accounts.
+
+```bash
+git clone https://github.com/ahmedSalama101/open-agent-passport.git
+cd open-agent-passport
+npm ci                 # or: npm install
+npm run build
+```
+
+**1. An agent, and its passport.** Two commands: keys, then a passport built from the
+quickstart draft in this repository. Identifiers are shortened to `…` below; the tool prints
+them in full.
+
+```bash
+node dist/src/cli.js keygen --out agents/quickstart
+node dist/src/cli.js issue --keys agents/quickstart/agent.keys.json \
+     --draft quickstart/passport.draft.json \
+     --out agents/quickstart/passport.json
+```
+
+```
+wrote agents/quickstart/agent.keys.json (mode 0600, keep it private)
+did            did:pangea:8e90f11fdb9ba00ff5d1773583af0060f1aee8014b58d133a6391b59fe2da7db
+key verification did:pangea:8e90f11fd…2da7db#verification-1
+…
+wrote agents/quickstart/passport.json
+subject  did:pangea:8e90f11fd…2da7db
+layers   1 credential(s)
+```
+
+**2. Verify it, with no server and no network call.**
+
+```bash
+node dist/src/cli.js verify agents/quickstart/passport.json
+```
+
+```
+VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+         (revocation was not checked: no list supplied)
+AGENT    Quickstart Agent 1.0.0
+LAYER             ISSUER                      TRUST
+C1_core_identity  did:pangea:8e90f11fd…2da7db  self-asserted (agent)
+WHY WEAK
+  · C2_technical_qualifications is not present
+  · Treat every self-asserted claim as the agent's own account of itself.
+```
+
+It exits **2**, not 0, and that is the point: the passport is valid, and revocation was not
+checked because nothing was supplied to check it against. Exit 0 means valid with revocation
+checked, 1 means invalid. The next two steps are what give it a status anyone can check.
+
+**3. A registry, in one command.** Leave it running in its own terminal.
+
+```bash
+node dist/src/cli.js registry serve --dir registry-data --port 8080
+```
+
+```
+registry listening on http://127.0.0.1:8080
+registry did     did:pangea:532f5f7a71ab…
+status list      http://127.0.0.1:8080/statuslist
+store            registry-data (json file)
+```
+
+**4. Register, then verify against it.** Registration returns the bit this DID owns in the
+registry's status list; `--status-entry-out` saves it, because the next step needs it.
+
+```bash
+node dist/src/cli.js registry register --url http://127.0.0.1:8080 \
+     --passport agents/quickstart/passport.json \
+     --keys agents/quickstart/agent.keys.json \
+     --status-entry-out agents/quickstart/status.json
+
+node dist/src/cli.js registry verify --url http://127.0.0.1:8080 \
+     --passport agents/quickstart/passport.json
+```
+
+```
+VERDICT   VALID online
+offline   VALID — weak identity: nothing outside the agent vouches for it (valid-unchecked)
+subject   registered=true revoked=false deactivated=false
+```
+
+Five minutes, and you have an agent with an identifier, a passport a stranger can verify, and
+a registry that knows the DID. Open <http://127.0.0.1:8080/ui> for the same thing in a
+browser, including a form that takes a pasted passport and shows the verdict.
+
+### Making it revocable, and taking it out of circulation
+
+A credential can only be revoked if it says where its status lives. Only the agent can put
+that in its own identity credential, so it takes one more step: register, renew with the
+entry the registry handed back, register again.
+
+```bash
+node dist/src/cli.js renew --keys agents/quickstart/agent.keys.json \
+     --passport agents/quickstart/passport.json \
+     --status agents/quickstart/status.json \
+     --out agents/quickstart/passport.json
+node dist/src/cli.js registry register --url http://127.0.0.1:8080 \
+     --passport agents/quickstart/passport.json --keys agents/quickstart/agent.keys.json
+```
+
+Now the status list is checked at verification time — the offline verdict reads `valid`, not
+`valid-unchecked`. Deactivate the DID (the admin token is in `registry-data/admin.token`):
+
+```bash
+node dist/src/cli.js registry deactivate --url http://127.0.0.1:8080 \
+     --dir registry-data --did did:pangea:8e90f11fd…2da7db --reason "key compromised"
+
+node dist/src/cli.js registry verify --url http://127.0.0.1:8080 \
+     --passport agents/quickstart/passport.json
+```
+
+```
+VERDICT   NOT VALID online
+offline   INVALID
+subject   registered=true revoked=false deactivated=true
+offline   status-lists: 1 credential(s) are revoked or could not be checked: C1_core_identity
+```
+
+Deactivation is final: registering the same DID again answers 409, and the DID's document
+still resolves so a caller can tell "deactivated" from "never existed".
+
+### Checking that a status list is current
+
+A status list carries its own expiry, and a verifier can demand better than that:
+
+```bash
+node dist/src/cli.js verify agents/quickstart/passport.json \
+     --status-list-url http://127.0.0.1:8080 --max-status-list-age 10m
+```
+
+```
+VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+PASS  status-lists       1 credential(s) checked against 1 status list(s)
+```
+
+`--max-status-list-age` is the verifier's own policy, not the issuer's: a list issued longer
+ago than that is refused even if the list has not expired, and the refusal is fail-closed
+like any other. Against a registry that is answering right now the list is seconds old, so
+the policy passes; it bites on the copy a verifier is holding — a cached list, a mirror, a
+file. `test/freshness.test.ts` proves that with a list published two hours ago and still
+inside its own 24-hour window: no policy, it verifies; a ten-minute policy, it is refused as
+stale.
+
+`--status-list-url` is what lets a verifier that has never spoken to this registry check its
+list: the list is signed, so the verifier also fetches the registry's own card from `/card`
+to check the signature. Without that card the check fails closed, which is correct and
+useless, so the registry publishes it.
+
 ## What works today
 
 1. `did:pangea:<sha3-256(entropy)>`: fixed for the agent's life, with separate
@@ -51,7 +203,8 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 109 tests: library, resolver, status lists, disclosure, registry, UI and CLI
+npm test           # 120 tests: library, resolver, status lists, freshness, deactivation,
+                   # disclosure, registry, UI and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
 npm run demo:work  # the work loop: agreement, attestation, passport update
 ```
@@ -173,11 +326,15 @@ node dist/src/cli.js issue  --keys agents/scribe/agent.keys.json \
 node dist/src/cli.js verify passport.json --revocations revocations.json
 ```
 
-`verify` exits `0` when valid, `2` when valid but no revocation list was supplied, and `1`
-when invalid. `--json` prints the whole verdict for machines, `--verbose` every per-layer
-check. `renew --rotate assertion` re-issues C1 with a new key and leaves every other layer
-exactly as its issuer signed it. `inspect` prints the claims without verifying anything.
-`revoke` appends to a static revocation list.
+`verify` exits `0` when valid, `2` when valid but revocation was not checked, and `1` when
+invalid. `--json` prints the whole verdict for machines, `--verbose` every per-layer check.
+`--status-list-url <registry>` fetches the status list named in the credential and the
+registry's own card to check its signature; `--status-lists <dir>` reads one from disk;
+`--max-status-list-age 10m` refuses a list older than that. `renew --rotate assertion`
+re-issues C1 with a new key and leaves every other layer exactly as its issuer signed it;
+`renew --status <entry>` puts a status entry into C1, which is the only way a credential
+becomes revocable. `inspect` prints the claims without verifying anything. `revoke` appends
+to a static revocation list.
 
 The draft names, per layer, who signs it:
 
@@ -224,11 +381,15 @@ with what it would take.
   reachable, but it has no TLS, no rate limiting, no federation, and registration is open by
   design: "registered" means "known here", not "vetted". An issuer's identity still rests on
   its own card unless a verifier decides to trust this particular registry.
-* **Revocation is checked, but it does not propagate by itself.** A credential can carry a
-  status list entry, and the verifier fetches the signed list at verification time and fails
-  closed when it cannot. What is missing is freshness beyond the list's own expiry, any push
-  or gossip, and a verifier policy that demands a list no older than N minutes. The old
-  static, unsigned list still exists as an offline fallback.
+* **Revocation is checked, and freshness is the verifier's to demand, but nothing pushes.**
+  A credential can carry a status list entry, the verifier fetches the signed list at
+  verification time, fails closed when it cannot, and can refuse a list older than a maximum
+  age of its own choosing. What is missing is push and gossip: an issuer that revokes an
+  agent must serve the new list at the same identifier, and a verifier that cached the old
+  one keeps the old answer until its own policy or the list's expiry catches up. There is no
+  minimum policy either: a verifier that sets no maximum age accepts a list until it expires.
+  A credential that declares no status entry cannot be revoked by anyone, because no verifier
+  has a reason to look. The old static, unsigned list still exists as an offline fallback.
 * **No zero-knowledge proofs, no BBS+, no SD-JWT.** Disclosure is at layer granularity, plus
   the tier credential in `src/disclosure.ts`, which hides one field — which client — behind a
   commitment an authority signs. That authority is trusted absolutely, and nothing else is
@@ -250,9 +411,14 @@ with what it would take.
 * **No live monitoring feed.** C7 is a credential like any other, normally self-issued.
 * **No global resolvability.** The DID method is written and the resolver runs, but a
   `did:pangea` identifier cannot be resolved from the identifier alone: a resolver needs a
-  document source. There is no registry-backed source yet, no version chain, and no
-  deactivation that is enforced rather than recorded. `did_document_url` is still carried
-  and always null: nothing publishes to IPFS.
+  document source, and the only source that exists is the registry you run yourself. There is
+  no version chain, so a replayed older document is indistinguishable from the current one.
+  `did_document_url` is still carried and always null: nothing publishes to IPFS.
+* **Deactivation is enforced where it can be seen.** The record, the status-list bit, the
+  online verdict and the resolution metadata all move together, and a deactivated DID cannot
+  register again. But a passport that never declared a status entry stays verifiable offline
+  after deactivation, because nothing can add that entry except its issuer reissuing it. The
+  README's quickstart shows the two-command way to declare one.
 * **No cross-layer consistency check** (the paper's R-023) and no Merkle version chain
   (R-035). `previous_version_hash` chains passports; nothing walks the chain.
 * **No reputation calibration or transfer.** `ported_reputation` is carried as data.
@@ -285,13 +451,15 @@ src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo
 src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
-test/              109 tests
+quickstart/passport.draft.json  the three-line draft the quickstart uses
+test/              120 tests, including deactivation and revocation freshness
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```
 
-`examples/` is created by the demo and is gitignored: it holds throwaway keys and
-passports, and nothing in it should be reused.
+`examples/` is created by the demo and is gitignored: it holds throwaway keys and passports,
+and nothing in it should be reused. `quickstart/` is a repository file, so the demo wiping
+`examples/` cannot take the quickstart's draft with it.
 
 ## Provenance
 

@@ -37,6 +37,7 @@ import {
   didDocumentFromC1,
   FileDidSource,
   FileStatusListFetcher,
+  HttpStatusListFetcher,
   issueStatusListCredential,
   PangeaResolver,
   revokedIndexes,
@@ -63,11 +64,13 @@ import {
   renewPassport,
   rotateKey,
   sampleC1,
+  statusEntry,
   validateLayers,
   verifyPassport,
   type AgentIdentity,
   type AgentKeyFile,
   type C1CoreIdentity,
+  type CredentialStatus,
   type IssuerRole,
   type LayerInput,
   type LayerKey,
@@ -88,7 +91,10 @@ const USAGE = `oap — Open Agent Passport v0.3
               --out <passport.json> [--days N]
   oap renew   --keys <identity> --passport <p>     re-issue C1 (keeps other layers as signed)
               --out <p2> [--rotate verification|assertion|agreement] [--out-keys <f>]
+              [--status <entry.json | <list-id>#<index>>]  where this DID's status lives
   oap verify  <passport> [--revocations <file>]    verify with no network call
+              [--status-lists <dir> | --status-list-url <registry-url>]
+              [--max-status-list-age <dur>]
               [--require-fresh-live] [--verbose] [--json]
   oap inspect <passport>                           print the claims, unverified
   oap revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
@@ -120,9 +126,11 @@ const USAGE = `oap — Open Agent Passport v0.3
                                                    run the registry, with the browser surface
                                                    at /ui
   oap registry register --url <u> --passport <p> --keys <id> [--kind issuer] [--role guild]
-                                                   register an agent or an issuer
+              [--status-entry-out <f>]             register an agent or an issuer
   oap registry revoke --url <u> --dir <dir> --did <did> [--reason <text>]
                                                    revoke a registered DID (admin token)
+  oap registry deactivate --url <u> --dir <dir> --did <did> [--reason <text>]
+                                                   take a DID out of circulation, for good
   oap registry verify --url <u> --passport <p>     verify a passport against the registry
 
 Draft format:
@@ -180,6 +188,44 @@ const requireFlag = (a: Args, n: string): string => {
   if (v === null) throw new Error(`missing required flag --${n}`);
   return v;
 };
+
+/** `600`, `30s`, `10m`, `2h`, `1d` — a duration a person can type. */
+function parseSeconds(value: string, flag: string): number {
+  const match = /^(\d+)\s*(s|m|h|d)?$/i.exec(value.trim());
+  if (!match) {
+    throw new Error(`--${flag} must be a number of seconds or a duration such as 30m or 2h, got ${value}`);
+  }
+  const amount = Number(match[1]);
+  if (amount <= 0) throw new Error(`--${flag} must be greater than zero`);
+  const unit = (match[2] ?? "s").toLowerCase();
+  return amount * (unit === "m" ? 60 : unit === "h" ? 3600 : unit === "d" ? 86400 : 1);
+}
+
+/**
+ * A status entry, from the file `oap registry register --status-entry-out` wrote, from the
+ * whole registration response, or inline as `<list-id>#<index>`.
+ */
+function parseStatusEntry(value: string): CredentialStatus {
+  if (existsSync(value)) {
+    const raw = readJson(value) as unknown;
+    const candidate =
+      raw !== null && typeof raw === "object" && "status_entry" in (raw as Record<string, unknown>)
+        ? (raw as Record<string, unknown>).status_entry
+        : raw;
+    if (typeof candidate === "string") return parseStatusEntry(candidate);
+    if (candidate !== null && typeof candidate === "object") return candidate as CredentialStatus;
+    throw new Error(`${value} does not contain a status entry`);
+  }
+  const hash = value.lastIndexOf("#");
+  if (hash > 0) {
+    const index = Number(value.slice(hash + 1));
+    if (!Number.isInteger(index) || index < 0) {
+      throw new Error(`--status index must be a non-negative integer, got ${value.slice(hash + 1)}`);
+    }
+    return statusEntry(value.slice(0, hash), index);
+  }
+  throw new Error(`--status must be a status entry file or <list-id>#<index>, got ${value}`);
+}
 
 function readJson(path: string): unknown {
   const text = readFileSync(path, "utf8");
@@ -370,12 +416,24 @@ async function cmdRenew(args: Args): Promise<number> {
     process.stdout.write(`wrote ${keysOut}\n`);
   }
 
-  const renewed = await renewPassport({ previous, c1, identity });
+  const statusValue = flagString(args, "status");
+  const credentialStatus = statusValue ? parseStatusEntry(statusValue) : null;
+  const renewed = await renewPassport({
+    previous,
+    c1,
+    identity,
+    ...(credentialStatus ? { credentialStatus } : {}),
+  });
   writeOut(outPath, JSON.stringify(renewed, null, 2));
   process.stdout.write(`wrote ${outPath}\n`);
   process.stdout.write(`did      ${identity.did} (unchanged)\n`);
   process.stdout.write(`hash     ${renewed.passport_meta.passport_hash}\n`);
   process.stdout.write(`previous ${renewed.passport_meta.previous_version_hash}\n`);
+  if (credentialStatus) {
+    process.stdout.write(
+      `status   ${credentialStatus.statusListCredential}#${credentialStatus.statusListIndex} (a verifier can now find out this DID was revoked or deactivated)\n`,
+    );
+  }
   return 0;
 }
 
@@ -384,9 +442,30 @@ async function cmdVerify(args: Args): Promise<number> {
   if (!path) throw new Error("verify needs a passport file");
   const revocationsPath = flagString(args, "revocations");
   const statusDir = flagString(args, "status-lists");
-  const result = await verifyPassport(readPassport(path), {
+  const statusUrl = flagString(args, "status-list-url");
+  const maxAgeFlag = flagString(args, "max-status-list-age");
+  const passport = readPassport(path);
+  if (statusUrl) {
+    // A list is signed by whoever maintains it, so a verifier that fetches one over HTTP
+    // also needs that issuer's card to check the signature. The registry publishes its own
+    // at /card; without it the check would fail closed, which is correct but useless here.
+    const base = statusUrl.replace(/\/+$/, "");
+    const response = await fetch(`${base}/card`);
+    if (!response.ok) {
+      throw new Error(`${base}/card returned ${response.status}: the registry's card is needed to check its status list`);
+    }
+    const card = (await response.json()) as { did?: string; c1_credential?: string };
+    if (!card.did || !card.c1_credential) throw new Error(`${base}/card did not return a DID and a C1 credential`);
+    passport.issuers = { ...(passport.issuers ?? {}), [card.did]: card.c1_credential };
+  }
+  const result = await verifyPassport(passport, {
     revocations: revocationsPath ? loadRevocationList(revocationsPath) : null,
-    ...(statusDir ? { statusLists: new FileStatusListFetcher(statusDir) } : {}),
+    ...(statusUrl
+      ? { statusLists: new HttpStatusListFetcher() }
+      : statusDir
+        ? { statusLists: new FileStatusListFetcher(statusDir) }
+        : {}),
+    ...(maxAgeFlag ? { maxStatusListAgeSeconds: parseSeconds(maxAgeFlag, "max-status-list-age") } : {}),
     ...(flagBool(args, "allow-unchecked-revocation") ? { allowUncheckedRevocation: true } : {}),
     ...(flagBool(args, "require-fresh-live") ? { requireFreshLive: true } : {}),
   });
@@ -611,8 +690,8 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
   process.stdout.write(`status list      ${registry.listId}\n`);
   process.stdout.write(`store            ${dir} (${useSqlite ? "sqlite" : "json file"})\n`);
-  process.stdout.write("routes: GET /health /did/pangea/<id> /statuslist /registry /registry/<did>\n");
-  process.stdout.write("        POST /register /verify /revoke (admin token)\n");
+  process.stdout.write("routes: GET /health /did/pangea/<id> /statuslist /card /registry /registry/<did> /ui\n");
+  process.stdout.write("        POST /register /verify /revoke /deactivate (the last two need the admin token)\n");
   await new Promise<void>((resolve) => {
     const stop = () => resolve();
     process.once("SIGINT", stop);
@@ -636,8 +715,26 @@ async function cmdRegistryRegister(args: Args): Promise<number> {
     kind: flagString(args, "kind") === "issuer" ? "issuer" : "agent",
     ...(role ? { issuerRole: role as IssuerRoleType } : {}),
   });
+  const statusOut = flagString(args, "status-entry-out");
+  if (statusOut && result.status === 201) {
+    const entry = (result.body as { status_entry?: unknown }).status_entry;
+    if (entry) writeOut(statusOut, JSON.stringify(entry, null, 2));
+  }
   process.stdout.write(`${JSON.stringify(result.body, null, 2)}\n`);
+  if (statusOut && result.status === 201) {
+    process.stdout.write(`wrote ${statusOut}: renew with --status ${statusOut} so verifiers can check this DID's status\n`);
+  }
   return result.status === 201 ? 0 : 1;
+}
+
+async function cmdRegistryDeactivate(args: Args): Promise<number> {
+  const url = requireFlag(args, "url");
+  const dir = requireFlag(args, "dir");
+  const did = requireFlag(args, "did");
+  const token = readText(join(dir, "admin.token"));
+  const result = await new RegistryClient(url).deactivate(did, token, flagString(args, "reason") ?? undefined);
+  process.stdout.write(`${JSON.stringify(result.body, null, 2)}\n`);
+  return result.status === 200 ? 0 : 1;
 }
 
 async function cmdRegistryRevoke(args: Args): Promise<number> {
@@ -659,6 +756,7 @@ async function cmdRegistryVerify(args: Args): Promise<number> {
     registry: {
       subject_registered: boolean;
       subject_revoked: boolean;
+      subject_deactivated: boolean;
       unknown_issuers: string[];
       cards_added: string[];
       issuers: { did: string; registered: boolean; revoked: boolean; role: string | null }[];
@@ -666,7 +764,9 @@ async function cmdRegistryVerify(args: Args): Promise<number> {
   };
   process.stdout.write(`VERDICT   ${body.valid ? "VALID online" : "NOT VALID online"}\n`);
   process.stdout.write(`offline   ${body.offline.headline} (${body.offline.status})\n`);
-  process.stdout.write(`subject   registered=${body.registry.subject_registered} revoked=${body.registry.subject_revoked}\n`);
+  process.stdout.write(
+    `subject   registered=${body.registry.subject_registered} revoked=${body.registry.subject_revoked} deactivated=${body.registry.subject_deactivated}\n`,
+  );
   for (const issuer of body.registry.issuers) {
     process.stdout.write(`issuer    ${issuer.did} registered=${issuer.registered} revoked=${issuer.revoked} role=${issuer.role ?? "-"}\n`);
   }
@@ -690,6 +790,8 @@ async function cmdRegistry(args: Args): Promise<number> {
       return await cmdRegistryRegister(rest);
     case "revoke":
       return await cmdRegistryRevoke(rest);
+    case "deactivate":
+      return await cmdRegistryDeactivate(rest);
     case "verify":
       return await cmdRegistryVerify(rest);
     default:
@@ -821,6 +923,8 @@ async function cmdStatuslistShow(args: Args): Promise<number> {
   process.stdout.write(`list id   ${payload.jti}\n`);
   process.stdout.write(`issuer    ${payload.iss}\n`);
   process.stdout.write(`expires   ${new Date(payload.exp * 1000).toISOString()}\n`);
+  const ageSeconds = Math.floor(Date.now() / 1000) - payload.iat;
+  process.stdout.write(`age       ${ageSeconds}s (a verifier with a freshness policy decides whether that is too old)\n`);
   process.stdout.write(`verified  ${verdict.valid ? "yes" : "no (no issuer card supplied; this is a decode, not a check)"}\n`);
   const bits = (await import("./statuslist.js")).decodeBitstring(payload.credentialSubject.encodedList);
   const revoked = revokedIndexes({
@@ -831,6 +935,7 @@ async function cmdStatuslistShow(args: Args): Promise<number> {
     bits,
     issuedAt: new Date(payload.iat * 1000).toISOString(),
     expiresAt: new Date(payload.exp * 1000).toISOString(),
+    ageSeconds,
   });
   process.stdout.write(`revoked   ${revoked.length === 0 ? "none" : revoked.join(", ")}\n`);
   return 0;

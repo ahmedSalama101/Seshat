@@ -362,6 +362,13 @@ export interface RenewOptions {
   now?: Date;
   validForSeconds?: number;
   revocationRegistry?: string | null;
+  /**
+   * Where this agent's own status can be checked, so a verifier can find out that it was
+   * revoked or deactivated. Only the agent can put this in its C1 credential, because only
+   * the agent signs it — which is why the registry hands the entry back at registration and
+   * the agent renews with it.
+   */
+  credentialStatus?: CredentialStatus | null;
 }
 
 /**
@@ -395,6 +402,7 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     issuerKey: options.identity.keys.verification,
     now,
     validForSeconds: validity,
+    ...(options.credentialStatus ? { credentialStatus: options.credentialStatus } : {}),
   });
 
   const credentials: Partial<Record<LayerKey, string>> = {
