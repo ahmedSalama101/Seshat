@@ -1,0 +1,789 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The registration log (OAP v0.4, Phase 9): making equivocation provable.
+ *
+ * Federation's honest residual was this: one home per DID is a rule that registries and
+ * verifiers keep, and a DID's own holder can break it by signing two passports that name two
+ * different homes and registering each at its home. Each registry then holds a true record, and
+ * nothing in the protocol could show it. A monitor comparing answers could notice; nothing made
+ * the notice into evidence.
+ *
+ * This module makes it evidence. Every registry appends every registration, revocation and
+ * deactivation to a log, and publishes a signed tree head over that log:
+ *
+ *   - an entry is hashed as `SHA3-256(0x00 || canonical(entry))`, and two children as
+ *     `SHA3-256(0x01 || left || right)` — RFC 9162's domain separation, so a leaf can never be
+ *     read as a node;
+ *   - the head is a JWS by the registry's own verification key over `{iss, tree_size, root, iat}`,
+ *     so it says *this registry* claimed *this log* at *this time*;
+ *   - an entry comes with an audit path, so a third party can check that one entry is in the
+ *     tree the head covers without downloading the log.
+ *
+ * Two of those heads are enough to prove equivocation: registry A's head covers an entry saying
+ * DID D is homed at A, registry B's head covers an entry saying D is homed at B, both signatures
+ * verify, both inclusion proofs check. That is an `OAPEquivocationProof`, and a verifier that is
+ * handed one refuses the passport (`verifyFederatedPassport`, check `equivocation`).
+ *
+ * ## What the log does and does not give you
+ *
+ * It proves **what a registry said, and when**. A signed head with an inclusion proof is
+ * evidence that survives the registry changing its mind: the entry cannot be denied later
+ * without the signature failing.
+ *
+ * It does not prove **that a registry said everything**. A registry can leave an entry out of
+ * its log, and a head over a log that omits it is perfectly valid. It can also run two logs and
+ * show one to each visitor. What catches that is a monitor that sees both — which is why the
+ * monitor here is a real component with a real test, and why the honest statement in SPEC §18.5
+ * is that detection requires a monitor, and that a monitor sees only what it is shown.
+ *
+ * Nor is there a compact consistency proof: a monitor checks append-only by comparing the leaf
+ * hashes it saw last time with the ones it sees now, which means it fetches the whole log. A log
+ * too large to fetch cannot be monitored this way, and gossip between monitors is not
+ * implemented, so a registry can serve different logs to different monitors and only a monitor
+ * that talks to another one would find out.
+ */
+
+import { createHash } from "node:crypto";
+import { CompactSign, compactVerify } from "jose";
+import { canonicalize } from "./canonical.js";
+import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { httpRequest } from "./http.js";
+import { findKey } from "./identity.js";
+import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
+import { signingKey } from "./keys.js";
+import { verifyRegistryCard } from "./registry-card.js";
+import type { AgentKeyPair, C1CoreIdentity } from "./types.js";
+
+export const TREE_HEAD_TYPE = "oap-log-tree-head";
+export const EQUIVOCATION_PROOF_TYPE = "OAPEquivocationProof";
+
+/** A registry, as the log code needs it: a DID and where it answers. */
+export interface LogRegistry {
+  did: string;
+  url: string;
+}
+
+export type LogEntryType = "registration" | "revocation" | "deactivation";
+
+/**
+ * One thing a registry did, in the order it did it.
+ *
+ * The fields are the ones a monitor or a verifier needs to make sense of the entry without the
+ * registry: which DID, which passport, and which registry speaks for it.
+ */
+export interface LogEntry {
+  type: LogEntryType;
+  /** The registry that recorded this. Always the log owner; a check, not a claim. */
+  registry: string;
+  did: string;
+  at: string;
+  /** Registration only. */
+  kind?: "agent" | "issuer";
+  /** Registration only: the registry that speaks for the DID, which is the log owner. */
+  home_registry?: string;
+  passport_hash?: string;
+  credentials_hash?: string;
+  status_list_index?: number;
+  /** Revocation and deactivation. */
+  reason?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// The Merkle tree (RFC 9162 §2.1.1)
+// ---------------------------------------------------------------------------
+
+function hashLeafBytes(bytes: Buffer): string {
+  return createHash("sha3-256").update(Buffer.from([0x00])).update(bytes).digest("hex");
+}
+
+function hashNode(left: string, right: string): string {
+  return createHash("sha3-256")
+    .update(Buffer.from([0x01]))
+    .update(Buffer.from(left, "hex"))
+    .update(Buffer.from(right, "hex"))
+    .digest("hex");
+}
+
+/** The leaf hash of one entry: `SHA3-256(0x00 || canonical(entry))`. */
+export function leafHash(entry: LogEntry): string {
+  return hashLeafBytes(Buffer.from(canonicalize(entry), "utf8"));
+}
+
+/** The largest power of two strictly below `n`, for `n >= 2`. */
+function splitPoint(n: number): number {
+  let k = 1;
+  while (k * 2 < n) k *= 2;
+  return k;
+}
+
+/**
+ * The Merkle tree hash of a list of leaf hashes.
+ *
+ * An empty log hashes the empty string, so "no entries" has a value rather than an absence: a
+ * head over nothing is still a signed statement, and a monitor can tell it from no head at all.
+ */
+export function merkleRoot(leaves: string[]): string {
+  if (leaves.length === 0) return hashLeafBytes(Buffer.alloc(0));
+  if (leaves.length === 1) return leaves[0] as string;
+  const k = splitPoint(leaves.length);
+  return hashNode(merkleRoot(leaves.slice(0, k)), merkleRoot(leaves.slice(k)));
+}
+
+/** The audit path for one leaf: the siblings from the leaf up to the root. */
+export function auditPath(index: number, leaves: string[]): string[] {
+  if (index < 0 || index >= leaves.length) {
+    throw new PassportError(`leaf ${index} is outside a log of ${leaves.length} entries`);
+  }
+  if (leaves.length <= 1) return [];
+  const k = splitPoint(leaves.length);
+  if (index < k) return [...auditPath(index, leaves.slice(0, k)), merkleRoot(leaves.slice(k))];
+  return [...auditPath(index - k, leaves.slice(k)), merkleRoot(leaves.slice(0, k))];
+}
+
+/**
+ * RFC 9162 §2.1.3.2: does `path` prove that `leaf` is entry `index` of a tree of `size` whose
+ * root is `root`?
+ */
+export function verifyInclusion(options: {
+  index: number;
+  size: number;
+  leaf: string;
+  path: string[];
+  root: string;
+}): boolean {
+  const { index, size, leaf, path, root } = options;
+  if (!Number.isInteger(index) || index < 0 || index >= size || size < 1) return false;
+  let fn = index;
+  let sn = size - 1;
+  let r = leaf;
+  for (const sibling of path) {
+    if (sn === 0) return false;
+    if ((fn & 1) === 1 || fn === sn) {
+      r = hashNode(sibling, r);
+      if ((fn & 1) === 0) {
+        while (fn !== 0 && (fn & 1) === 0) {
+          fn >>>= 1;
+          sn >>>= 1;
+        }
+      }
+    } else {
+      r = hashNode(r, sibling);
+    }
+    fn >>>= 1;
+    sn >>>= 1;
+  }
+  return sn === 0 && r === root;
+}
+
+// ---------------------------------------------------------------------------
+// Signed tree heads
+// ---------------------------------------------------------------------------
+
+export interface TreeHeadPayload {
+  iss: string;
+  typ: typeof TREE_HEAD_TYPE;
+  tree_size: number;
+  root: string;
+  iat: number;
+}
+
+export interface IssueTreeHeadOptions {
+  registryDid: string;
+  /** The registry's verification key, the same one its card publishes. */
+  key: AgentKeyPair;
+  treeSize: number;
+  root: string;
+  now?: Date;
+}
+
+/**
+ * Sign a tree head.
+ *
+ * A tree head is a statement about the past — "at this moment my log had this many entries and
+ * this root" — so it carries `iat` and no `exp`: it stays valid as evidence for ever, which is
+ * the point of being able to prove equivocation months later.
+ */
+export async function signTreeHead(options: IssueTreeHeadOptions): Promise<string> {
+  if (options.key.role !== "verification") {
+    throw new PassportError(`a tree head must be signed with a verification key, got a ${options.key.role} key`);
+  }
+  if (!isDidPangea(options.registryDid)) {
+    throw new PassportError("a tree head must be issued by a did:pangea identifier");
+  }
+  if (!Number.isInteger(options.treeSize) || options.treeSize < 0) {
+    throw new PassportError(`tree_size must be a non-negative integer, got ${String(options.treeSize)}`);
+  }
+  const now = options.now ?? new Date();
+  const payload: TreeHeadPayload = {
+    iss: options.registryDid,
+    typ: TREE_HEAD_TYPE,
+    tree_size: options.treeSize,
+    root: options.root,
+    iat: Math.floor(now.getTime() / 1000),
+  };
+  const key = await signingKey(options.key);
+  return await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "JWT",
+      kid: keyIdFor(options.registryDid, options.key.keyId),
+    })
+    .sign(key);
+}
+
+export interface TreeHeadVerdict {
+  valid: boolean;
+  issuer: string | null;
+  treeSize: number | null;
+  root: string | null;
+  issuedAt: string | null;
+  errors: string[];
+}
+
+/** Check a tree head against the card of the registry that signed it. */
+export async function verifyTreeHead(options: {
+  head: string;
+  issuerCard: string;
+  expectedIssuer?: string;
+  now?: Date;
+  clockSkewSeconds?: number;
+}): Promise<TreeHeadVerdict> {
+  const now = options.now ?? new Date();
+  const skew = options.clockSkewSeconds ?? 60;
+  const empty: TreeHeadVerdict = { valid: false, issuer: null, treeSize: null, root: null, issuedAt: null, errors: [] };
+
+  const parts = options.head.split(".");
+  if (parts.length !== 3) return { ...empty, errors: ["the tree head is not a compact JWS"] };
+  let payload: TreeHeadPayload;
+  let header: Record<string, unknown>;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8")) as TreeHeadPayload;
+    header = decodeCredentialHeader(options.head);
+  } catch {
+    return { ...empty, errors: ["the tree head payload is not readable JSON"] };
+  }
+
+  const errors: string[] = [];
+  const issuer = typeof payload.iss === "string" ? payload.iss : null;
+  if (payload.typ !== TREE_HEAD_TYPE) errors.push(`typ must be ${TREE_HEAD_TYPE}, got ${JSON.stringify(payload.typ)}`);
+  if (issuer === null || !isDidPangea(issuer)) errors.push("the tree head names no did:pangea issuer");
+  if (options.expectedIssuer !== undefined && issuer !== options.expectedIssuer) {
+    errors.push(`this tree head is signed by ${String(issuer)}, not ${options.expectedIssuer}`);
+  }
+  if (!Number.isInteger(payload.tree_size) || payload.tree_size < 0) errors.push("tree_size is not a non-negative integer");
+  if (typeof payload.root !== "string" || !/^[0-9a-f]{64}$/.test(payload.root)) {
+    errors.push("root is not a 64-character lowercase hex digest");
+  }
+  if (typeof payload.iat !== "number") {
+    errors.push("the tree head has no iat");
+  } else if (payload.iat * 1000 > now.getTime() + skew * 1000) {
+    errors.push(`the tree head is dated in the future (${new Date(payload.iat * 1000).toISOString()})`);
+  }
+
+  if (errors.length === 0 && typeof header.kid === "string" && issuer !== null) {
+    try {
+      const card = decodeLayerCredential(options.issuerCard);
+      if (card.oap?.layer !== "C1_core_identity" || card.iss !== issuer || card.sub !== issuer) {
+        errors.push(`the card supplied for ${issuer} is not that DID's own C1 credential`);
+      } else {
+        const { did, fragment } = parseKeyId(header.kid);
+        if (did !== issuer) errors.push(`kid names ${did} but the head is issued by ${issuer}`);
+        const record = findKey(card.layer as C1CoreIdentity, fragment);
+        if (!record) {
+          errors.push(`key ${fragment} is not in ${issuer}'s archive`);
+        } else {
+          await compactVerify(options.head, publicJwkFromMultibase(record.public_key_multibase));
+        }
+      }
+    } catch (error) {
+      errors.push(`the tree head signature does not verify: ${error instanceof Error ? error.message : "?"}`);
+    }
+  }
+
+  const verdict: TreeHeadVerdict = {
+    valid: errors.length === 0,
+    issuer,
+    treeSize: Number.isInteger(payload.tree_size) ? payload.tree_size : null,
+    root: typeof payload.root === "string" ? payload.root : null,
+    issuedAt: typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null,
+    errors,
+  };
+  return verdict;
+}
+
+// ---------------------------------------------------------------------------
+// Evidence: one entry, in one log, at one time
+// ---------------------------------------------------------------------------
+
+export interface LogClaim {
+  /** The registry that made the claim. */
+  registry: string;
+  /** Where it answered, so a verifier can fetch the card that makes the head checkable. */
+  url: string;
+  /** The signed tree head this entry is in. */
+  tree_head: string;
+  tree_size: number;
+  root: string;
+  index: number;
+  entry: LogEntry;
+  /** The audit path from the entry to `root`. */
+  audit_path: string[];
+}
+
+/**
+ * Two registries, each with a signed head that covers a registration of the same DID.
+ *
+ * This is the whole point: not "a monitor says they disagree" but "here are two signed
+ * statements, each verifiable on its own, that cannot both be true".
+ */
+export interface EquivocationProof {
+  type: typeof EQUIVOCATION_PROOF_TYPE;
+  did: string;
+  claims: [LogClaim, LogClaim];
+}
+
+export interface EquivocationVerdict {
+  valid: boolean;
+  did: string | null;
+  /** The two registries, when the proof verifies. */
+  registries: string[];
+  errors: string[];
+}
+
+/**
+ * Check an equivocation proof on its own terms.
+ *
+ * Both heads are verified against the card of the registry that signed them (fetched from the
+ * URL the claim names, or supplied by the caller), both entries are checked against those heads
+ * with their audit paths, and the two entries have to be registrations of the same DID at two
+ * different registries. Nothing here trusts the party that handed over the proof: it is two
+ * signatures and two Merkle paths, or it is not evidence.
+ */
+export async function verifyEquivocationProof(
+  proof: EquivocationProof,
+  options: {
+    /** Cards by registry DID, to avoid fetching them. */
+    cards?: Record<string, string>;
+    ca?: string | string[];
+    timeoutMs?: number;
+    now?: Date;
+  } = {},
+): Promise<EquivocationVerdict> {
+  const errors: string[] = [];
+  const registries: string[] = [];
+  if (proof === null || typeof proof !== "object" || proof.type !== EQUIVOCATION_PROOF_TYPE) {
+    return { valid: false, did: null, registries: [], errors: [`the proof is not an ${EQUIVOCATION_PROOF_TYPE}`] };
+  }
+  if (!Array.isArray(proof.claims) || proof.claims.length !== 2) {
+    return { valid: false, did: proof.did ?? null, registries: [], errors: ["a proof needs exactly two claims"] };
+  }
+  if (typeof proof.did !== "string" || !isDidPangea(proof.did)) {
+    return { valid: false, did: null, registries: [], errors: ["the proof names no did:pangea subject"] };
+  }
+
+  for (const [position, claim] of proof.claims.entries()) {
+    const label = `claim ${position + 1}`;
+    if (claim === null || typeof claim !== "object") {
+      errors.push(`${label} is not an object`);
+      continue;
+    }
+    if (typeof claim.registry !== "string" || !isDidPangea(claim.registry)) {
+      errors.push(`${label} names no registry DID`);
+      continue;
+    }
+    if (typeof claim.url !== "string" || !/^https?:\/\//.test(claim.url)) {
+      errors.push(`${label} names no registry URL`);
+      continue;
+    }
+    if (claim.entry?.did !== proof.did) {
+      errors.push(`${label} is about ${String(claim.entry?.did)}, not ${proof.did}`);
+      continue;
+    }
+    if (claim.entry?.type !== "registration") {
+      errors.push(`${label} is a ${String(claim.entry?.type)} entry, and only registrations can equivocate about a home`);
+      continue;
+    }
+    if (claim.entry?.registry !== claim.registry) {
+      errors.push(`${label} was logged by ${String(claim.entry?.registry)}, not ${claim.registry}`);
+      continue;
+    }
+
+    let card = options.cards?.[claim.registry];
+    if (card === undefined) {
+      try {
+        const response = await httpRequest(`${claim.url.replace(/\/+$/, "")}/card`, {
+          accept: "application/json",
+          ...(options.ca !== undefined ? { ca: options.ca } : {}),
+          ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        });
+        if (response.status !== 200) {
+          errors.push(`${label}: ${claim.url}/card answered ${response.status}`);
+          continue;
+        }
+        const parsed = JSON.parse(response.body) as { c1_credential?: unknown };
+        if (typeof parsed.c1_credential !== "string") {
+          errors.push(`${label}: ${claim.url}/card returned no C1 credential`);
+          continue;
+        }
+        card = parsed.c1_credential;
+      } catch (error) {
+        errors.push(`${label}: could not fetch the card at ${claim.url}: ${error instanceof Error ? error.message : "?"}`);
+        continue;
+      }
+    }
+
+    const cardVerdict = await verifyRegistryCard(card, claim.registry);
+    if (!cardVerdict.valid) {
+      errors.push(`${label}: the card at ${claim.url} does not verify: ${cardVerdict.errors.join("; ")}`);
+      continue;
+    }
+
+    const headVerdict = await verifyTreeHead({
+      head: claim.tree_head,
+      issuerCard: card,
+      expectedIssuer: claim.registry,
+      ...(options.now ? { now: options.now } : {}),
+    });
+    if (!headVerdict.valid) {
+      errors.push(`${label}: the tree head does not verify: ${headVerdict.errors.join("; ")}`);
+      continue;
+    }
+    if (headVerdict.treeSize !== claim.tree_size || headVerdict.root !== claim.root) {
+      errors.push(`${label}: the claim's tree_size/root are not the ones its signed head states`);
+      continue;
+    }
+
+    const leaf = leafHash(claim.entry);
+    if (
+      !verifyInclusion({
+        index: claim.index,
+        size: claim.tree_size as number,
+        leaf,
+        path: Array.isArray(claim.audit_path) ? claim.audit_path : [],
+        root: claim.root,
+      })
+    ) {
+      errors.push(`${label}: the entry is not in the tree that head covers`);
+      continue;
+    }
+
+    if (!registries.includes(claim.registry)) registries.push(claim.registry);
+  }
+
+  if (errors.length === 0 && registries.length !== 2) {
+    errors.push("both claims are from the same registry, which is not equivocation: it is one registry's log");
+  }
+  if (errors.length === 0) {
+    const homes = proof.claims.map((claim) => claim.entry.home_registry ?? claim.registry);
+    if (homes[0] === homes[1]) {
+      errors.push(`both registries logged ${proof.did} as homed at ${String(homes[0])}, so they agree`);
+    }
+  }
+
+  return { valid: errors.length === 0, did: proof.did, registries, errors };
+}
+
+// ---------------------------------------------------------------------------
+// The monitor
+// ---------------------------------------------------------------------------
+
+export interface MonitoredRegistry {
+  did: string;
+  url: string;
+  treeSize: number;
+  root: string;
+  head: string;
+  issuedAt: string | null;
+  entries: number;
+}
+
+export interface MonitorResult {
+  checked: MonitoredRegistry[];
+  /** DIDs that two registries both logged as theirs. */
+  findings: EquivocationProof[];
+  errors: string[];
+  /**
+   * What this monitor saw, to pass back in as `previous` next time: it is how append-only is
+   * checked, since there is no compact consistency proof.
+   */
+  state: Map<string, { treeSize: number; root: string; leafHashes: string[] }>;
+}
+
+export interface MonitorOptions {
+  /** The registries to compare. Usually the ones on your trust list. */
+  registries: LogRegistry[];
+  ca?: string | string[];
+  timeoutMs?: number;
+  now?: Date;
+  /** What the previous run saw, per registry DID. A registry that dropped or rewrote an entry is reported. */
+  previous?: Map<string, { treeSize: number; root: string; leafHashes: string[] }>;
+}
+
+interface FetchedLog {
+  registry: LogRegistry;
+  head: string;
+  treeSize: number;
+  root: string;
+  issuedAt: string | null;
+  entries: LogEntry[];
+  leafHashes: string[];
+}
+
+async function fetchLog(registry: LogRegistry, options: MonitorOptions): Promise<FetchedLog> {
+  const base = registry.url.replace(/\/+$/, "");
+  const transport = {
+    accept: "application/json",
+    ...(options.ca !== undefined ? { ca: options.ca } : {}),
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+  };
+  const cardResponse = await httpRequest(`${base}/card`, transport);
+  if (cardResponse.status !== 200) throw new PassportError(`${base}/card answered ${cardResponse.status}`);
+  const card = JSON.parse(cardResponse.body) as { c1_credential?: unknown };
+  if (typeof card.c1_credential !== "string") throw new PassportError(`${base}/card returned no C1 credential`);
+
+  const logResponse = await httpRequest(`${base}/log`, transport);
+  if (logResponse.status !== 200) throw new PassportError(`${base}/log answered ${logResponse.status}`);
+  const body = JSON.parse(logResponse.body) as {
+    tree_size?: unknown;
+    root?: unknown;
+    head?: unknown;
+    entries?: unknown;
+  };
+  if (typeof body.head !== "string" || !Array.isArray(body.entries)) {
+    throw new PassportError(`${base}/log did not answer with a head and entries`);
+  }
+  const entries = body.entries.map((item) => {
+    const record = item as { entry?: LogEntry };
+    if (!record || typeof record !== "object" || record.entry === undefined) {
+      throw new PassportError(`${base}/log returned an entry it could not describe`);
+    }
+    return record.entry;
+  });
+
+  const headVerdict = await verifyTreeHead({
+    head: body.head,
+    issuerCard: card.c1_credential,
+    expectedIssuer: registry.did,
+    ...(options.now ? { now: options.now } : {}),
+  });
+  if (!headVerdict.valid) {
+    throw new PassportError(`${base}/log's head does not verify: ${headVerdict.errors.join("; ")}`);
+  }
+  const leafHashes = entries.map((entry) => leafHash(entry));
+  const root = merkleRoot(leafHashes);
+  if (root !== headVerdict.root || entries.length !== headVerdict.treeSize) {
+    // The registry served entries that do not hash to the head it signed. Either it is broken or
+    // it is showing this monitor a different log from the one it signed, and both are findings.
+    throw new PassportError(
+      `${base}/log does not hash to its own signed head: ${entries.length} entries give ${root.slice(0, 16)}…, the head says ${String(headVerdict.treeSize)} entries and ${String(headVerdict.root).slice(0, 16)}…`,
+    );
+  }
+
+  return {
+    registry,
+    head: body.head,
+    treeSize: headVerdict.treeSize as number,
+    root,
+    issuedAt: headVerdict.issuedAt,
+    entries,
+    leafHashes,
+  };
+}
+
+/**
+ * Read the logs of several registries, check each one against its own signed head, and produce
+ * a proof for every DID that more than one of them claims.
+ *
+ * The monitor trusts nothing it is told: a log that does not hash to the head it served is an
+ * error, not a finding, because a registry that cannot show a consistent log has not shown
+ * anything at all.
+ */
+export async function monitorRegistries(options: MonitorOptions): Promise<MonitorResult> {
+  const errors: string[] = [];
+  const logs: FetchedLog[] = [];
+  for (const registry of options.registries) {
+    try {
+      logs.push(await fetchLog(registry, options));
+    } catch (error) {
+      errors.push(`${registry.did}: ${error instanceof Error ? error.message : "?"}`);
+    }
+  }
+
+  const state = new Map<string, { treeSize: number; root: string; leafHashes: string[] }>();
+  for (const log of logs) {
+    state.set(log.registry.did, { treeSize: log.treeSize, root: log.root, leafHashes: log.leafHashes });
+
+    // Append-only, checked against what this monitor saw last time: the old log must be a prefix
+    // of the new one. A registry that rewrote an entry it already published is caught here.
+    const previous = options.previous?.get(log.registry.did);
+    if (previous) {
+      if (previous.treeSize > log.treeSize) {
+        errors.push(
+          `${log.registry.did}: the log went backwards, from ${previous.treeSize} entries to ${log.treeSize}`,
+        );
+      } else {
+        const changed = previous.leafHashes.findIndex((leaf, index) => log.leafHashes[index] !== leaf);
+        if (changed !== -1) {
+          errors.push(
+            `${log.registry.did}: entry ${changed} changed since this monitor last read the log, so it is not append-only`,
+          );
+        }
+      }
+    }
+  }
+
+  // Where every registry says each DID lives. A DID in two logs is the thing this is for.
+  const claims = new Map<string, { log: FetchedLog; index: number }[]>();
+  for (const log of logs) {
+    log.entries.forEach((entry, index) => {
+      if (entry.type !== "registration") return;
+      const list = claims.get(entry.did) ?? [];
+      list.push({ log, index });
+      claims.set(entry.did, list);
+    });
+  }
+
+  const findings: EquivocationProof[] = [];
+  for (const [did, found] of claims) {
+    const distinct = found.filter(
+      (claim, index) => found.findIndex((other) => other.log.registry.did === claim.log.registry.did) === index,
+    );
+    if (distinct.length < 2) continue;
+    const [first, second] = distinct as [{ log: FetchedLog; index: number }, { log: FetchedLog; index: number }];
+    findings.push({
+      type: EQUIVOCATION_PROOF_TYPE,
+      did,
+      claims: [claimOf(first), claimOf(second)],
+    });
+  }
+
+  return {
+    checked: logs.map((log) => ({
+      did: log.registry.did,
+      url: log.registry.url,
+      treeSize: log.treeSize,
+      root: log.root,
+      head: log.head,
+      issuedAt: log.issuedAt,
+      entries: log.entries.length,
+    })),
+    findings,
+    errors,
+    state,
+  };
+}
+
+function claimOf(found: { log: FetchedLog; index: number }): LogClaim {
+  return {
+    registry: found.log.registry.did,
+    url: found.log.registry.url,
+    tree_head: found.log.head,
+    tree_size: found.log.treeSize,
+    root: found.log.root,
+    index: found.index,
+    entry: found.log.entries[found.index] as LogEntry,
+    audit_path: auditPath(found.index, found.log.leafHashes),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// What a verifier does with the evidence
+// ---------------------------------------------------------------------------
+
+export interface EquivocationCheckResult {
+  checks: { id: string; status: "pass" | "fail" | "skipped"; detail: string }[];
+  /** True when a proof that verifies names this DID: the passport must be refused. */
+  refused: boolean;
+  verdicts: EquivocationVerdict[];
+}
+
+/**
+ * Check the equivocation evidence a verifier was handed, about one DID.
+ *
+ * Three answers, and the difference between them matters: no evidence is `skipped` (the verifier
+ * did not check, and says so); evidence that verifies about another DID is `pass`; evidence that
+ * verifies about *this* DID is a failure, and the passport does not pass. Evidence that does not
+ * verify is `skipped` with the reasons, because a proof that does not check out is not a finding.
+ */
+export async function checkEquivocationEvidence(options: {
+  subjectDid: string;
+  proofs: EquivocationProof[];
+  cards?: Record<string, string>;
+  ca?: string | string[];
+  timeoutMs?: number;
+  now?: Date;
+}): Promise<EquivocationCheckResult> {
+  if (options.proofs.length === 0) {
+    return {
+      checks: [
+        {
+          id: "equivocation",
+          status: "skipped",
+          detail:
+            "no equivocation evidence was supplied, so this verifier did not check whether another registry claims the same DID",
+        },
+      ],
+      refused: false,
+      verdicts: [],
+    };
+  }
+
+  const verdicts: EquivocationVerdict[] = [];
+  for (const proof of options.proofs) {
+    verdicts.push(
+      await verifyEquivocationProof(proof, {
+        ...(options.cards ? { cards: options.cards } : {}),
+        ...(options.ca !== undefined ? { ca: options.ca } : {}),
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        ...(options.now ? { now: options.now } : {}),
+      }),
+    );
+  }
+
+  const aboutThisDid = verdicts.filter((verdict) => verdict.valid && verdict.did === options.subjectDid);
+  if (aboutThisDid.length > 0) {
+    const registries = aboutThisDid[0]?.registries ?? [];
+    return {
+      checks: [
+        {
+          id: "equivocation",
+          status: "fail",
+          detail: `${options.subjectDid} is registered as homed at more than one registry (${registries.join(" and ")}), and both registrations are signed into their logs: this DID has two homes, so neither answer can be relied on`,
+        },
+      ],
+      refused: true,
+      verdicts,
+    };
+  }
+
+  const valid = verdicts.filter((verdict) => verdict.valid);
+  if (valid.length > 0) {
+    return {
+      checks: [
+        {
+          id: "equivocation",
+          status: "pass",
+          detail: `${valid.length} equivocation proof(s) verified; none concerns ${options.subjectDid}`,
+        },
+      ],
+      refused: false,
+      verdicts,
+    };
+  }
+
+  return {
+    checks: [
+      {
+        id: "equivocation",
+        status: "skipped",
+        detail: `the ${verdicts.length} proof(s) supplied did not verify, so they are not evidence: ${verdicts
+          .flatMap((verdict) => verdict.errors)
+          .join("; ")}`,
+      },
+    ],
+    refused: false,
+    verdicts,
+  };
+}

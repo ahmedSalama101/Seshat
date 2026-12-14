@@ -131,7 +131,7 @@ Every field is recomputed by the verifier from the layer credentials and compare
 | `passport_hash` | SHA3-256 over the canonical map of `layer -> layer_hash` |
 | `previous_version_hash` | hash of the passport this one replaces, or null |
 | `oap_version`, `schema_did` | `"0.3"` and `urn:oap:schema:passport:v0.3` |
-| `issuing_registry` | always null in v0.3: there is no registry |
+| `issuing_registry` | the registry that speaks for this DID, or null (§16). It is not derived: it MUST equal the `oap.home_registry` claim the subject signs in its own C1 credential, and a mismatch is a failure |
 | `revocation_status` | the issuer's own claim; never a revocation check |
 
 A mismatch in any derived field is a failure. The metadata is a summary a reader skims;
@@ -202,6 +202,31 @@ requires". It does not mean the signer is that organisation: until the registry 
 `self-asserted`. A passport that verifies but is not strong is reported as **valid but
 weak**, in words, with the reason per layer.
 
+### 7.1 What makes a layer `role-attested`, and what does not
+
+A trust level is only as good as the binding between a DID and the key that signed the layer.
+`did:pangea` commits to **entropy, not to a key** (section 3), so nothing in the identifier says
+which key belongs to it. The only thing that binds a DID to a key is a C1 credential the DID
+signed about itself - and a card that travelled inside the passport proves nothing about the DID
+it names, because anyone can build one: a card is self-consistent by construction, its signature
+checking out against the key it carries.
+
+So the rule is about where the card came from, not whether its signature checks out:
+
+| Where the verifier got the issuer's card | Highest level that layer can reach |
+| --- | --- |
+| the passport's own `issuers` map | `peer-attested` - somebody signed it, and this verifier cannot say who |
+| a source the verifier trusts: a registry's record for that DID, a list it was configured with, the caller's `trustedCards` | `role-attested` |
+
+A layer capped this way carries the check `issuer-card-source: skipped`, and the passport cannot
+be `strong`: "strong" is reserved for a layer attested by a party the verifier can identify from
+something other than the presenter. The consequence is worth stating plainly, because it changes
+what the headline means: **offline, with only the passport in hand, no layer signed by a third
+party is `role-attested`.** A verifier that wants more has to hold the card it trusts, which
+online means asking a registry that knows the issuer, and offline means being given the card out
+of band. This came out of an adversarial review, which reached "VALID - strong identity" for a
+passport whose every layer its own holder had signed against a card it made up.
+
 ## 8. Verification rules
 
 Passport-level checks, each reported `pass`, `fail` or `skipped`:
@@ -213,13 +238,14 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 | 3 | `layer-credentials` | every present layer passes the per-layer checks below |
 | 4 | `passport-hash` | recomputed hash over layer hashes matches `passport_hash` |
 | 5 | `meta-consistency` | `issued_at`, `last_updated`, `valid_until` match the layer credentials |
-| 6 | `passport-expiry` | `valid_until` is in the future (60 s skew) |
-| 7 | `creator-binding` | `creator_did` is a DID; if `creator_attestation` is present it MUST verify |
-| 8 | `update-proof` | if `previous_version_hash` is set, the proof MUST verify under an assertion key in the archive |
-| 9 | `revocation` | no layer `jti` and not the subject DID appear in the supplied list; `skipped` when no list is given |
-| 10 | `live-freshness` | only when requested: C7 timestamp at most 300 s old |
-| 11 | `work-record` | every carried completion attestation passes the checks in §12.2; `skipped` when none are carried |
-| 12 | `status-lists` | every declared status entry checked against a verified list; `skipped` when no layer declares one (§9.1) |
+| 6 | `registry-binding` | `passport_meta.issuing_registry` equals the `oap.home_registry` claim in C1; `skipped` when neither names a home (§16.3) |
+| 7 | `passport-expiry` | `valid_until` is in the future (60 s skew) |
+| 8 | `creator-binding` | `creator_did` is a DID; if `creator_attestation` is present it MUST verify |
+| 9 | `update-proof` | if `previous_version_hash` is set, the proof MUST verify under an assertion key in the archive |
+| 10 | `revocation` | no layer `jti` and not the subject DID appear in the supplied list; `skipped` when no list is given |
+| 11 | `live-freshness` | only when requested: C7 timestamp at most 300 s old |
+| 12 | `work-record` | every carried completion attestation passes the checks in §12.2; `skipped` when none are carried |
+| 13 | `status-lists` | every declared status entry checked against a verified list; `skipped` when no layer declares one (§9.1) |
 
 Per-layer checks: `format`, `layer-match`, `issuer`, `issuer-role`, `issuer-key`,
 `signature`, `subject-binding`, `layer-hash`, `derived-from`, `schema`, `validity-window`,
@@ -312,29 +338,61 @@ to look. Only its issuer can add the entry, by reissuing it.
 | --- | --- | --- |
 | `passport_signature` as a 3-of-5 threshold signature | one Ed25519 signature per layer credential | No threshold signer implemented; per-layer signatures replace a single envelope signature. |
 | The identifier is written `did:kemet:{sha3-256(agent_entropy)}` | `did:pangea:{sha3-256(agent_entropy)}` | Same derivation, different namespace: Pangea is the project name that stays. Nothing else about the identifier changes. |
-| A published DID method with a DID document and a resolution path | method specified in `DID-METHOD-PANGEA.md`, documents built and signed, resolver implemented for file and HTTPS sources | The method is written and runs, but it is not registered with the W3C DID Extensions registry, is not self-certifying, and has no registry-backed source yet (Phase 5). No DID Core conformance is claimed. |
+| A published DID method with a DID document and a resolution path | method specified in `DID-METHOD-PANGEA.md`, documents built and signed, resolver implemented for file and HTTPS sources, and a registry that serves the document at `GET /did/pangea/<id>` | The method is written and runs. It is not registered with the W3C DID Extensions registry — that submission is handled separately from this repository — it is not self-certifying, and no DID Core conformance is claimed. |
 | `did_document_url` published to IPFS (R-005) | field carried, always null | No IPFS publishing yet. |
-| `issuing_registry`, on-chain revocation | null and an informational URL | No registry (S4/S5). |
+| `issuing_registry`, on-chain revocation | `oap.home_registry` in C1 and `passport_meta.issuing_registry`, bound to the registry that serves the DID document; revocation by a status list credential | A registry exists and one home per DID makes the claim checkable (§16.1). Nothing is on-chain, and there is no chain. |
 | ZK proofs (`zk_security_proof`, `zk_economic_proof`) | fields accepted, never produced or verified | Out of scope. |
 | Nested VCs per C2 credential with `vc_signature` | carried as data, never verified | The layer credential is the signature that counts. |
-| Field-level selective disclosure (BBS+/SD-JWT) | layer-level disclosure, plus tier credentials for the one field that matters most (§14) | No ZK library, and no group arithmetic beyond Ed25519. A tier credential hides the client behind a commitment an authority signs; it does not hide arbitrary fields of a credential. |
+| Field-level selective disclosure (BBS+/SD-JWT) | layer-level disclosure, plus tier credentials for the one field that matters most (§13) | No ZK library, and no group arithmetic beyond Ed25519. A tier credential hides the client behind a commitment an authority signs; it does not hide arbitrary fields of a credential. |
 | `Fresh(C7) <= 5 min` inside `Valid()` | opt-in check, off by default | A passport lives 90 days; its live layer does not. |
-| Live monitoring feed for C7 (R-027) | C7 is a credential like any other, usually self-issued | No monitors exist yet; the trust level says so. |
-| Registry-anchored issuer identity | issuer identity rests on its own card | Nothing else is available offline (S5). |
+| Live monitoring feed for C7 (R-027) | C7 is a credential like any other, usually self-issued; a registry's log records its own registrations, revocations and deactivations (§16.4) | There is no feed of live C7 assertions. What a monitor can now compare is what registries said about DIDs, which is a different thing, and the trust level still says what C7 is worth. |
+| Registry-anchored issuer identity | offline, issuer identity rests on its own card; online, a verifier can require the issuer to be registered at a registry on its own chain (§16) | Offline there is nothing to check a card against. Federated verification adds a registry's word about the issuer, and the chain says who vouches for that registry. |
 | On-chain revocation | status list credentials checked at verification time (§9.1) | A list is a signed credential a verifier fetches; nothing is on-chain, and there is no chain. |
 | Reputation calibration and transfer | `ported_reputation` carried as data | Out of scope. |
 | Cross-layer consistency (R-023) | not implemented | S3. |
 | Merkle version chain (R-035) | `previous_version_hash` chains passports, no Merkle root | S5. |
-| Completed work recorded by the registry in C4 | a two-party work agreement and a client-issued completion attestation (§12) | The paper puts completed work in C4 and names the registry as its issuer; no registry exists. Rather than leave the layer empty or let the agent fill it about itself, v0.3 records work as what it actually is: a claim by the client. |
+| Completed work recorded by the registry in C4 | a two-party work agreement and a client-issued completion attestation (§12) | The paper puts completed work in C4 and names the registry as its issuer. A registry exists, but it records DIDs rather than completed work, and having it issue C4 would make one operator the authority over what work happened. So v0.3 records work as what it actually is: a claim by the client. |
 
 ## 11. Security considerations
 
 **A role claim is not an accreditation.** `role-attested` proves that a DID other than the
-subject signed a layer in the mandated role. It does not prove that DID is a guild, a
-guard or a registry: the issuer card is self-signed, and there is no registry to check it
-against. Until S5, treat `role-attested` as "someone else signed this", not as "an
-authority confirmed it". A verifier that needs more must keep its own list of trusted
-issuer DIDs — which is exactly the policy layer v0.3 does not have.
+subject signed a layer in the mandated role. It does not prove that DID is a guild, a guard or
+a registry. An issuer card is self-signed, and a registration is not a vetting: a registry
+records what was presented and verifies that it verifies, nothing more (§14.2). So treat
+`role-attested` as "someone else signed this", not as "an authority confirmed it". A verifier
+that needs more has to decide who to trust: its own list of issuer DIDs, or a registry on its
+own federation chain, whose trust list is that operator's policy and no one else's (§16.1).
+
+**A card is not a credential unless somebody the verifier trusts handed it over.** Section 7.1 is
+the rule; this is why it exists. A `did:pangea` identifier is a hash of entropy, so a card can
+prove only that its own key produced it, and anyone can produce one for anyone's DID. Offline,
+with only the passport, a third-party layer is therefore worth `peer-attested`. The registry path
+is what changes that: a card out of a registry's record came from a source the verifier chose.
+The residual, stated rather than hidden: a verifier that is handed a card map by its caller is
+trusting the caller, and no signature check inside the library can tell a forged card from a real
+one.
+
+**A registration is authorised, not merely self-consistent.** `POST /register` requires a proof of
+possession: a JWS by the DID's verification key over the passport it registers, with a short
+expiry. A first registration is authorised by the key in the C1 it presents — all a `did:pangea`
+can prove about itself — and replacing a record needs a key in the card that record already holds,
+so only the holder can rotate its own registration. Without that, a record could be taken over by
+anyone with a passport of their own, and every passport that DID ever issued would break with it.
+
+**Revocation is only as good as the party that publishes the list.** A status entry must name a
+list its issuer or its home registry publishes; a list the subject signed about itself is refused,
+because a subject can always clear its own bit. A verifier that is handed a list from somewhere
+else is being told what that somewhere else wants it to believe.
+
+**A verifier does not fetch what a passport tells it to.** A status list is read only from an
+origin the trust walk actually reached. Otherwise a submitted credential is a request-forgery
+primitive aimed at whatever the verifier can reach, cloud metadata included.
+
+**Equivocation is provable, not prevented.** A DID's holder can sign two passports naming two
+homes, and a registry can answer two callers differently. A monitor that compares registries'
+signed logs produces a proof, and a verifier handed that proof refuses (§16.4). Without a
+monitor, and without the proof, nothing notices: the log proves what a registry said, not that
+it said everything.
 
 **Self-assertion is not truth.** No check in §8 is about accuracy. A verifier that accepts
 a weak passport learns "this key asserts these claims about itself, unchanged since
@@ -476,14 +534,14 @@ evidence — from their passports, or from the registry, which is where this bec
 * It does not make an unattested worker look worse: an empty work record is reported as
   "no completion attestations on record", not as a failure.
 
-## 14. Selective disclosure: tier without identity
+## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
 client's DID to every verifier is not an acceptable price for that, so v0.4 adds one
 disclosure mechanism, scoped to the question a verifier actually asks: *was this worker
 vouched for by a client of at least this tier?*
 
-### 14.1 The mechanism
+### 13.1 The mechanism
 
 A **tier authority** — a party the verifier already trusts, and in the finished system the
 registry — issues an `OAPTierCredential`:
@@ -507,7 +565,7 @@ binding, the tier against the verifier's requirement, the commitment's shape, th
 attestation binding, and the validity window. It has no parameter for a client DID, because it
 has no use for one.
 
-### 14.2 Why not BBS+ or an SD-JWT
+### 13.2 Why not BBS+ or an SD-JWT
 
 BBS+ would let the holder disclose arbitrary fields of a credential without revealing the
 issuer. It needs a pairing-friendly curve and a library this repository does not have, and
@@ -520,7 +578,7 @@ So the mechanism is a commitment plus an authority that already knows the answer
 same verifier experience with primitives already present — and it costs what it looks like it
 costs, which the next section states.
 
-### 14.3 What it does not protect
+### 13.3 What it does not protect
 
 * **The authority is trusted absolutely.** It knows which client is behind the commitment and
   can lie about the tier. A verifier is trusting that party, not cryptography, when it accepts
@@ -538,23 +596,27 @@ costs, which the next section states.
 * **It is one field, not arbitrary disclosure.** A verifier that wants to see the task, the
   price or the dates cannot: those are not in the tier credential at all.
 
-## 15. The registry
+## 14. The registry
 
 `src/registry.ts` is a running service: `oap registry serve --dir <dir> --port 8080`.
 
-### 15.1 What it does
+### 14.1 What it does
 
 | Route | Meaning |
 | --- | --- |
 | `GET /health` | the registry's DID, its status list id, and how many records it holds |
 | `GET /did/pangea/<id>` | the registered DID document — the HTTPS resolution profile of `DID-METHOD-PANGEA.md` §5.2 |
 | `GET /statuslist` | the registry's status list credential, served as the JWS itself |
+| `GET /trustlist` | the registry's trust list credential: the registries whose registrations it accepts (§16) |
 | `GET /card` | the registry's own C1 credential, which a verifier needs to check the signature on that list |
+| `GET /log` | the registration log: every registration, revocation and deactivation, with the signed tree head that covers it (§16.4) |
+| `GET /log/head` | the signed tree head alone: `tree_size`, `root`, and the JWS over them |
+| `GET /log/entry/<i>` | one entry with the audit path that proves it is in the tree the head covers |
 | `GET /registry`, `GET /registry/<did>` | the records, without the credential material |
 | `POST /register` | register an agent or an issuer: a passport plus a DID document signed by the agent |
-| `POST /verify` | verify a passport online (§15.3) |
+| `POST /verify` | verify a passport online (§14.3), optionally with equivocation evidence (§16.4) |
 | `POST /revoke` | revoke a DID; requires the admin token from the store directory |
-| `POST /deactivate` | take a DID out of circulation for good; requires the admin token (§15.5) |
+| `POST /deactivate` | take a DID out of circulation for good; requires the admin token (§14.5) |
 | `POST /status/reserve` | assign this DID its bit in the status list, before there is a passport to register |
 
 Registration is open, and it requires a passport that declares a status entry naming this
@@ -565,12 +627,13 @@ bit is reserved first (`POST /status/reserve`), because the passport must declar
 is issued, before there is anything to register.
 
 A record holds the DID, its kind, its claimed issuer role, the passport hash, the hash over
-the credentials it was registered with, its C1 credential, its signed DID document and the bit
-it owns in the status list.
+the credentials it was registered with, its C1 credential, its signed DID document, the bit it
+owns in the status list, and the registry that speaks for it — which is the registry that
+holds the record, because registration refuses a passport that names another one (§16.3).
 Re-registering the same DID replaces the record and keeps its index, so a revoked DID stays
 revoked until an operator clears it.
 
-### 15.2 What "registered" means
+### 14.2 What "registered" means
 
 It means the registry has seen a passport that verifies and a DID document whose proof checks
 out, and it has stored them. It does **not** mean the owner was vetted, that the DID belongs
@@ -579,7 +642,7 @@ choice: a registry that gates entry needs an authority, and inventing one would 
 service the thing the papers say does not exist yet. The word to use is "known", not
 "trusted".
 
-### 15.3 Online verification
+### 14.3 Online verification
 
 `POST /verify` runs the whole offline verification and adds the two things only a registry
 can:
@@ -604,13 +667,16 @@ themselves (`credentials_hash`), and verification recomputes it and reports
 register the passport you intend to present. A record written before this existed carries no
 binding, and is reported as `subject_bound: false` rather than assumed to match.
 
-### 15.4 What it does not do
+### 14.4 What it does not do
 
-* **No TLS.** Run it behind a proxy. There is a per-client rate limit (§15.4), and it is not
-  a defence against a distributed client. The admin token is a bearer token in a file with
-  mode 0600; it is not a user system, and there is one of them.
-* **No federation and no replication.** One process, one JSON file, one list. Two registries
-  do not know about each other.
+* **No client identity on the transport.** TLS is served when it is configured (§14.6), but
+  there are no client certificates, so a registry cannot tell one verifier from another and
+  authorisation is the admin token rather than a caller. The admin token is a bearer token in a
+  file with mode 0600; it is not a user system, and there is one of them. The per-client rate
+  limit (§14.7) is a guard against a runaway script, not a defence against a distributed one.
+* **No replication.** One process, one JSON file, one list. Federation (§16) lets several
+  registries hold different DIDs and lets a verifier walk from one it trusts to the one that
+  speaks for a DID; it does not copy records between them, and there is no aggregate view.
 * **No revocation of registrations by anyone but the operator**, and no appeal, no expiry, no
   re-verification of stored passports as they age.
 * **Storage is a JSON file replaced atomically on every write.** Phase 6 puts a database
@@ -618,7 +684,7 @@ binding, and is reported as `subject_bound: false` rather than assumed to match.
 * **It is not a trust anchor.** A verifier that trusts this registry trusts the operator's
   decision to accept registrations, which is exactly as strong as that operator.
 
-### 15.5 Deactivation, and why it is not just a flag
+### 14.5 Deactivation, and why it is not just a flag
 
 Deactivation is terminal, and it is enforced on four surfaces rather than recorded on one:
 
@@ -642,18 +708,64 @@ reissuing it with the entry — `oap registry register --status-entry-out` gives
 `oap renew --status` puts it in C1, which the agent signs itself. The quickstart in the README
 walks through it.
 
-### 15.4 Rate limiting
+### 14.6 TLS
 
-`POST` and `GET` are both counted, per source address, in a fixed one-minute window:
-120 requests a minute by default, `--rate-limit <n>` to change it, `--no-rate-limit` to remove
-it. A client over the limit gets `429` with a `retry-after` header and a body naming the limit.
-Two honest limits: the count is per source address, so behind a proxy every client looks like
-the proxy, and a fixed window lets a client spend a full window's budget twice in a row across
-a boundary. It is a guard against a runaway script, not a defence against a distributed one.
+The server speaks HTTPS when it is given a certificate and a key, and the clients it uses to
+reach other registries take a CA:
 
-## 16. Storage and the browser surface
+| Flag | Where | What it does |
+| --- | --- | --- |
+| `--tls-cert <pem> --tls-key <pem>` | `oap registry serve` | serve HTTPS on the same port; every URL the registry prints and publishes becomes `https://…` |
+| `--ca <pem>` | `oap registry serve`, `oap verify`, `oap monitor`, `oap registry trustlist`, `oap registry register`, `oap registry revoke`, `oap registry status-entry` | trust this authority (or bundle) for the registries this process fetches |
+| `--require-https` | `oap registry serve` | refuse a registry endpoint that is not `https://`, naming it |
 
-### 16.1 Two backends, one interface
+`--require-https` is the one that matters for federation, because a federated verification
+fetches URLs that other registries named. A registry started with it will not make a plain-http
+request: a trust list naming a plain-http registry fails closed at that entry, with the URL in
+the message, instead of quietly reading a channel anyone on the path can rewrite.
+
+`--ca` is not "skip verification". A certificate that does not chain to an authority the process
+was given, or that does not match the host, is a refusal. `test/tls.test.ts` proves both halves:
+a registry served over HTTPS with a self-signed certificate verifies end to end when the
+certificate is passed as `--ca`, and the same verification fails closed without it. The fixtures
+in `test/fixtures/tls/` are a throwaway self-signed certificate for `127.0.0.1` (SAN
+`IP:127.0.0.1`, valid to 2028) with the `openssl` line that produced them in its README.
+
+What this does not do: no client certificates, so the transport says nothing about who is
+calling; no rotation, no OCSP, no HSTS; and nothing here checks that a registry's host is the
+host its operator meant beyond the certificate chain. Redirects are followed to a bound of five,
+and a redirect that changes scheme is refused rather than followed, because that is the one
+redirect that silently removes the transport.
+
+### 14.7 Rate limiting
+
+`POST` and `GET` are both counted, per client, in a sliding window: at most 120 requests in any
+60 seconds by default (`--rate-limit <n>`, `--no-rate-limit` to remove it). Sliding and not
+fixed: the window is the last 60 seconds from now, so a client cannot spend one budget just
+before a minute boundary and a second just after it, which is the burst a fixed window allows.
+A client over the limit gets `429`, a `retry-after` header, and a body carrying
+`retry_after_seconds` and `limit`.
+
+The client key is the socket's address, unless the request arrived from a proxy this registry was
+told to believe:
+
+| `--trusted-proxy` | Behaviour |
+| --- | --- |
+| not given (the default) | `X-Forwarded-For` is ignored entirely. A client that sets it changes nothing. |
+| addresses or ranges, comma-separated (`10.0.0.0/8`, `::1`) | the header is read only when the socket peer is in the list, and then the client is the rightmost hop that is not itself a trusted proxy |
+
+The default is the part that carries the security: an unconfigured registry cannot be lied to
+about who is calling, because it never reads the header. A list entry that is not an address or a
+range stops the process at start-up with the bad entry in the message, so a typo is a failure to
+start rather than a silent fall back to trusting the header.
+
+The honest limits: the counter is in memory and per process, so a restart forgets it and two
+processes do not share it; and this is a guard against a runaway script, not a defence against a
+distributed client. Both are stated here rather than solved here.
+
+## 15. Storage and the browser surface
+
+### 15.1 Two backends, one interface
 
 `RegistryBackend` is what the server needs: `get`, `all`, `register`, `revoke`, plus the
 registry's own identity and admin token. Two implementations ship:
@@ -668,7 +780,7 @@ ships with Node 22 and is flagged experimental there — no dependency, and the 
 stated rather than buried. There is no migration path between the two: pick one when you
 start. Neither is designed for more than one writer process.
 
-### 16.2 The browser surface
+### 15.2 The browser surface
 
 The registry serves plain HTML at `/ui`, with no framework and no client-side JavaScript:
 
@@ -685,3 +797,199 @@ What the UI is not: an account system. There is no login, no session, no way to 
 revoke from the browser. Registration and revocation stay on the command line and behind the
 admin token, because a browser form that anyone can reach would be an open door into a
 service that is supposed to record signed statements.
+
+## 16. Federation
+
+v0.4 of the registry (Phase 5) was one process that knew everything about the DIDs it held, and
+nothing about anyone else's. That is enough to prove a registry can run and not enough to be
+useful between operators. This section specifies how several registries coexist without any of
+them becoming the authority over another, and without two of them being able to disagree about
+the same DID.
+
+### 16.1 The model
+
+Three rules, and one of them is the only thing that makes the other two safe.
+
+**One home per DID.** A passport names the registry that speaks for its DID, in the `oap.home_registry`
+claim of its own C1 credential — signed by the subject, because where an identity lives is a
+claim about the identity. `passport_meta.issuing_registry` carries the same value, and the DID
+document carries it as `oap.home_registry`. A registry MUST refuse to register a passport that
+names a different registry as its home (409), and MUST refuse a passport whose metadata and C1
+disagree, or whose document names a different home than the passport does (422). Verification
+MUST refuse a document, served at the DID's home, that names another home.
+
+**A signed trust list per registry.** Every registry publishes a credential at `GET /trustlist`,
+signed with the key its own card publishes, naming the registries whose registrations it
+accepts, each with the URL it is reached at. A verifier holds a set of **anchors** — registries
+it trusts directly, with their URLs — and walks the lists from them, breadth first, to a
+configured depth. A registry that no list on the chain names is not acceptable, and the refusal
+names the registry and says why.
+
+**No propagation of revocation.** A credential declares where its status lives (§9.1); with a
+home in the picture that list is the home registry's own, and a verifier checks that it is
+(`status-home`, §16.3) rather than trusting the declaration. A revocation therefore needs to
+travel nowhere: the verifier reads it from the registry that recorded it.
+
+### 16.2 Why this model, and what was rejected
+
+The mechanics are OpenID Federation 1.0 (Final, 17 February 2026): a relying party chooses its
+trust anchors, an anchor issues signed statements about subordinates, statements carry
+constraints that bound what a subordinate may delegate (`max_path_length`), and the relying
+party resolves and verifies the chain itself. That is the property this design needed most: a
+verifier decides locally, from proofs it checked, without asking a central authority whether
+something is good.
+
+Every alternative below was considered against three properties, and each was rejected on one
+of them:
+
+| Model | What it gives | Property it fails |
+| --- | --- | --- |
+| **eIDAS trusted lists / List of Trusted Lists** (ETSI TS 119 612; the EU LOTL, `TSLType …/EUlistofthelists`) | a signed list of pointers to the lists that matter, and a legal framework behind each entry | *A verifier decides without a central authority.* The LOTL has one publisher, the Commission, and every verifier in the union follows that root. |
+| **DNS delegation** (RFC 1034 §4.2) | exactly one authoritative zone per name, so two servers cannot disagree | *Two registries cannot disagree about one DID* is met only because the name is hierarchical. A `did:pangea` identifier is a hash with no parent, so there is nothing to delegate from and no parent to be authoritative about the delegation. |
+| **KERI, and GLEIF's vLEI built on it** (KERI IETF draft: at most one valid KEL per identifier, duplicity evidence; vLEI: a GLEIF root AID with delegated QVI AIDs) | the strongest answer to equivocation: a validator can *prove* two conflicting key histories | *A verifier decides without a central authority* (vLEI has a single root), and structurally, KERI's one-log rule needs an identifier derived from key state. `did:pangea` commits to entropy only, deliberately (§3), so it has no key-event log that could be unique. Its lesson is kept in a cheaper form: a log per *registry* with signed tree heads (§16.4) proves what a registry said about a DID, which is the equivocation this design actually has to answer. |
+| **Certificate Transparency** (RFC 9162) | append-only Merkle logs plus monitors, so misissuance is detectable after the fact | *Two registries cannot disagree about one DID.* CT does not say who is authoritative for a name; it records what was issued. Its mechanics are adopted where they buy something specific: a Merkle log and signed tree heads per registry, and a monitor that turns two registries claiming one DID into a checkable proof (§16.4), plus a monotonic `serial` on every trust list (§16.3) so a rolled-back list is caught. |
+| **ToIP Trust Registry Query Protocol v2.0** (approved December 2025) | a read-only query protocol for "is this entity authorised by this authority for this action", explicitly designed to carry authority statements produced by other systems, naming X.509 hierarchies, OpenID Federation and EBSI trust chains as examples | Nothing — it is not a trust model. It is the query surface a registry can put in front of the statements this section defines, and it is left as a later binding rather than reimplemented here. |
+| **DIF Universal Resolver** | resolution across many DID methods through drivers | *Two registries cannot disagree about one DID.* It aggregates sources; whichever driver answers, answers. That is the opposite of one authority per identifier. |
+| **OpenID Federation 1.0 as it stands** | everything above: anchors, signed statements, constraints, local verification | *Two registries cannot disagree about one DID.* The specification deliberately allows an entity to belong to several federations with several superiors, so two federations may hold different statements about one entity without either being wrong. The single-home rule (§16.1) is the addition that closes it, and it is the only place this design departs from OpenID Federation's model. |
+
+The walk direction is also a deliberate departure. OpenID Federation resolves from the leaf
+upward, using `authority_hints` the entity publishes about its superiors. Here the walk starts
+at the verifier's anchors and goes *down*. The property that decided it: a verifier that walks
+upward must fetch URLs an untrusted party named, so a hostile passport chooses what the verifier
+contacts. Walking down, the only registries contacted are the ones a trusted registry named.
+
+### 16.3 What runs
+
+| Surface | Behaviour |
+| --- | --- |
+| `oap issue --home-registry <did>`, or a `--status` file written by `oap registry status-entry` (which carries the registry DID) | puts `oap.home_registry` in C1 and `passport_meta.issuing_registry` in the passport |
+| `POST /register` | refuses a passport naming another registry as its home (409), a passport whose metadata and C1 disagree, and a document whose home differs from the passport's (422) |
+| `GET /trustlist` | the registry's signed trust list; a new `serial` on every republication, persisted so a restart cannot reset it |
+| `oap registry trustlist --url <u>` | prints a registry's trust list, verified against its own card |
+| `oap verify <passport> --registry <did@url>[,…] [--max-chain-depth N] [--seen-serials <file>]` | federated verification: locate the home through the anchors, then check it |
+| `POST /verify` on a registry | the same, with the registry itself as the anchor: a passport homed elsewhere is acceptable only if the registry's own trust list names that home; `equivocation_proofs` in the body are checked against the registries' own cards (§16.4) |
+| `oap monitor --registry <did@url>[,…] [--out <proofs.json>] [--state <file>] [--ca <pem>]` | compares the registries' signed logs, verifies every proof before writing it, and exits 1 when it finds one (§16.4) |
+| `oap verify … --equivocation-proof <file>` | the same federated verification, refusing when a proof naming this DID verifies; it needs `--registry`, because checking a proof means reaching the registries that signed it |
+| `--trust <did@url>[,…]`, `--trust-file <json>` on `oap registry serve` | what the registry publishes in its trust list |
+
+Federated verification reports seven checks beyond the offline ones:
+
+| Check | Rule |
+| --- | --- |
+| `home-registry` | the passport names a home, and `passport_meta.issuing_registry` is the claim C1 signs |
+| `registry-chain` | a trust list reachable from the verifier's anchors names the home registry, within `maxChainDepth` and within each listing registry's `max_path_length` |
+| `home-registry-identity` | the URL the chain gives answers `/health` with the same registry DID, and its card verifies against its own signature |
+| `home-resolution` | the DID resolves at that registry, the document it gets there names the same home, and it is not reported deactivated |
+| `home-binding` | the registry holds a record for the DID whose `credentials_hash` is this passport's: not merely *a* passport from that DID |
+| `status-home` | the passport declares a status entry, and that entry names the home registry's own status list |
+| `equivocation` | no proof naming this DID verifies: `skipped` when none was supplied, `pass` when the proof is about another DID, `fail` and a refusal when one proves two homes (§16.4) |
+
+`max_path_length` on a trust-list entry is OpenID Federation's constraint, applied per entry:
+how many levels *below* the listed registry the listing registry stands behind. The default is
+0 — "I vouch for this registry, not for whoever it names" — so a chain through a listed registry
+requires the listing registry to have said so.
+
+The `serial` is Certificate Transparency's lesson in the cheap form: it is monotonic per
+registry, signed inside the list, and a verifier that remembers the last serial it saw refuses a
+lower one. `--seen-serials <file>` keeps that memory across runs of the command line. A repeated
+identical serial is not a rollback: it is the same policy, served twice.
+
+### 16.4 Proving equivocation: the log, the monitor, the proof
+
+The single-home rule (§16.1) is a rule that registries and verifiers keep. It does not stop a
+DID's holder from signing two passports that name two different homes and registering each at its
+home, and it does not stop a registry from answering two callers differently. This section is
+what turns that from something a careful observer might notice into a proof anyone can be handed
+and check.
+
+**Every registry keeps a log.** Each registration, revocation and deactivation appends an entry,
+and the registry publishes a signed tree head over the entries:
+
+| Surface | What it is |
+| --- | --- |
+| `GET /log` | the entries, each with its leaf hash, and the head that covers them |
+| `GET /log/head` | `tree_size`, `root`, and a JWS by the registry's own key over `{iss, tree_size, root, iat}` |
+| `GET /log/entry/<i>` | one entry, with the audit path that puts it in the tree the head covers |
+
+The tree is RFC 9162's (§2.1.1): a leaf is `SHA3-256(0x00 ‖ canonical(entry))`, an interior node
+is `SHA3-256(0x01 ‖ left ‖ right)`. The domain separation is load-bearing — a leaf can never be
+read as a node — so a log cannot be made to prove an entry that was never written into it. The
+head carries no expiry, deliberately: it is a statement about what happened at `iat`, and a
+signature over a past statement does not go stale.
+
+**A monitor compares registries.** `oap monitor --registry <did@url>[,…]` reads the card and the
+log of every registry it is given, checks each log against the head that registry signed, and
+finds every DID that appears as a registration in two of them. For each one it builds an
+`OAPEquivocationProof`: two signed heads, the entry under each, and the audit path for each
+entry. It verifies every proof before writing it, so the file contains proofs that check out or
+nothing. `--state <file>` makes the run repeatable: handed the state a previous run wrote, the
+monitor also refuses an entry it saw before that has since changed or disappeared, which is how a
+registry that edits its own history is caught.
+
+**A verifier handed a proof refuses.** Federated verification adds the `equivocation` check:
+
+| What was supplied | Check | Effect |
+| --- | --- | --- |
+| nothing | `skipped`, with a message saying the verifier did not check | no change |
+| a proof that verifies, about another DID | `pass` | no change |
+| a proof that verifies, about this DID | `fail` | the passport is invalid, and the refusal names both registries and both tree sizes |
+| a proof that does not verify | `skipped`, with the reasons | no change: a proof that does not check out is not evidence |
+
+Both heads are checked against the cards of the registries that signed them, and both entries
+against those heads with their audit paths, so a forged proof cannot make a verifier refuse an
+honest passport, and a proof edited to point at a different DID stops verifying. A registry
+checks the evidence itself on `POST /verify` rather than believing its caller, and it checks it
+on both the local and the federated path — a DID this registry hosts can be equivocated
+elsewhere.
+
+**What the log gives, exactly.** A signed head with an inclusion proof proves *what a registry
+said, and when*. The entry cannot be denied later without the signature failing. Two registries'
+heads covering the same DID under different homes is a proof that depends on neither registry's
+cooperation nor anyone's word.
+
+**What the log does not give.** A log proves what a registry said, not that it said everything. A
+registry can leave an entry out of its log, and a head over a log that omits it is perfectly
+valid. It can run two logs and show one to each visitor, or one to a monitor and another to
+everyone else. What catches those is a monitor that sees both, and a monitor sees only what it is
+shown. So the property this section delivers is exact, and it is worth stating in the negative
+too: a DID holder's equivocation is **provable** by anyone who compares the logs, but it is not
+**prevented**, and it is not **noticed by default** — somebody has to run a monitor, against both
+registries, and nothing in this version makes that automatic, pays for it, or gossips its
+findings to other monitors.
+
+There is also no compact consistency proof. The monitor compares the leaf hashes it saw last time
+with the ones it sees now, which means it fetches the whole log; a log too large to fetch cannot
+be monitored this way, and the incremental consistency proofs RFC 9162 defines for exactly that
+case are not implemented.
+
+### 16.5 What this does not give you
+
+* **The trust list is a policy, and every operator sets their own.** Nothing here makes two
+  operators agree, and nothing makes a trust list correct or well-chosen. It makes each
+  verifier's decision explicit, signed, and checkable after the fact.
+* **A malicious home registry can lie about its own registrations.** It can serve a document, a
+  record and a status list that are internally consistent and still false. The chain says who
+  vouches for that registry; it does not make the registry honest. Containment is what the design
+  offers: such a registry can only lie about DIDs homed there, only to verifiers whose anchors
+  name it, and only until it is removed from one trust list. Its log makes it *accountable* — an
+  entry it published cannot be denied — but a consistent lie is still a lie.
+* **A registry's identity rests on its own card.** A registry DID is a `did:pangea` like any
+  other, so its card is self-signed; the chain binds a URL to that DID and TLS binds the host
+  (§14.6). There is no root above the anchors, because a root is the central authority this
+  design exists to avoid.
+* **Equivocation is provable, and only when somebody looks.** A DID's holder can still sign two
+  passports naming two homes and register each at its home; a registry can still run two logs.
+  Both are caught by a monitor that compares logs (§16.4), and the proof it produces refuses the
+  passport at any verifier given it. Neither is prevented: a registry that accepts the second
+  registration is not stopped, a verifier that is handed no proof does not look, and there is no
+  gossip between monitors, so two monitors can be shown two different logs. This is the largest
+  gap left, and it is now a gap in *detection coverage* rather than in *evidence*.
+* **Nothing is cached, gossiped or aggregated.** A verifier reads the home registry live, every
+  time. An outage is a refusal, not a stale answer, and there is no way for one registry to learn
+  what another holds.
+* **Transport and rate limits are per process.** TLS is served and can be required (§14.6), and
+  every registry rate-limits its own clients (§14.7); there is no rate limit across a federation,
+  no caching layer in front of a registry, and no freshness policy for a cached registry answer,
+  because there is no cache.
+* **TRQP is not implemented.** §16.2 says why the statements here would be the natural thing to
+  serve over it, and nothing in this version does.

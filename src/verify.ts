@@ -6,6 +6,7 @@ import { hashOf } from "./canonical.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
 import { findKey } from "./identity.js";
+import { verifyRegistryCard } from "./registry-card.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
@@ -78,6 +79,11 @@ export interface VerifyResult {
   layers: LayerVerdict[];
   /** Derived reading of the completion attestations the passport carries. */
   work: WorkRecordVerdict;
+  /**
+   * The registry this passport names as its DID's home, when its own C1 credential says so.
+   * Offline verification only reads the claim; federation is what checks the registry.
+   */
+  homeRegistry: string | null;
   passportHash: string | null;
   issuedAt: string | null;
   validUntil: string | null;
@@ -85,6 +91,12 @@ export interface VerifyResult {
 
 export interface VerifyOptions {
   revocations?: RevocationList | null;
+  /**
+   * Cards the verifier got from a source it trusts (a registry's record, its own list), by DID.
+   * A card in `passport.issuers` is the presenter's word and cannot lift a layer to
+   * `role-attested` on its own.
+   */
+  trustedCards?: Record<string, string>;
   /**
    * Where to fetch status lists from. When a credential declares one and this is absent,
    * verification fails: an unchecked credential is not a clean one.
@@ -128,17 +140,30 @@ function humanDuration(seconds: number): string {
 
 interface LayerContext {
   subjectC1: C1CoreIdentity | null;
+  /** The home registry the passport's own C1 names, if any. */
+  homeRegistry: string | null;
+  /** Issuers whose card came with the passport rather than from a source this verifier trusts. */
+  presenterCards: Set<string>;
   issuerCards: Record<string, string>;
   /** Every DID whose card this verification can see, including the subject's own. */
   cards: Record<string, string>;
 }
 
 /** Resolve the public key a credential's kid names: the subject's own archive, or an issuer card's. */
-function resolveSignerKey(
+/**
+ * The key a layer credential names, resolved from a card that has to prove itself.
+ *
+ * A card is somebody's C1 credential, and the only thing a `did:pangea` card can prove is that
+ * the key inside it produced it. So it is verified as a credential — signature against the key
+ * its own archive names — before a single byte of it is used to check a layer. Without that,
+ * the card is attacker-chosen material: the DID in it, the key in it, and therefore the key the
+ * layer signature is checked against (SECURITY-REVIEW §1).
+ */
+async function resolveSignerKey(
   ctx: LayerContext,
   kid: string,
   issuerDid: string,
-): { publicKeyMultibase: string; keyId: string } | { error: string } {
+): Promise<{ publicKeyMultibase: string; keyId: string } | { error: string }> {
   let did: string;
   let fragment: string;
   try {
@@ -158,16 +183,13 @@ function resolveSignerKey(
     if (!cardCredential) {
       return { error: `no issuer card for ${did}, so its key cannot be resolved offline` };
     }
-    try {
-      const payload = decodeLayerCredential(cardCredential);
-      const c1 = payload.layer as C1CoreIdentity;
-      if (payload.oap.layer !== "C1_core_identity" || payload.iss !== did || payload.sub !== did) {
-        return { error: `issuer card for ${did} is not that DID's own C1 credential` };
-      }
-      card = c1;
-    } catch {
-      return { error: `issuer card for ${did} is unreadable` };
+    const verified = await verifyRegistryCard(cardCredential, did);
+    if (!verified.valid || verified.card === null) {
+      return {
+        error: `the issuer card for ${did} does not verify, so its key cannot be trusted: ${verified.errors.join("; ")}`,
+      };
     }
+    card = verified.card.payload;
   }
 
   const record = findKey(card, fragment);
@@ -259,7 +281,7 @@ async function verifyLayerCredential(
     );
   }
 
-  const resolved = resolveSignerKey(ctx, header.kid, payload.iss);
+  const resolved = await resolveSignerKey(ctx, header.kid, payload.iss);
   if ("error" in resolved) {
     fail("issuer-key", resolved.error);
     return verdict;
@@ -350,6 +372,10 @@ async function verifyLayerCredential(
       entry: status,
       fetcher: options.statusFetcher,
       ctx: { cards: ctx.cards },
+      subjectDid,
+      // Only the subject's own credential is bound to its home registry's list: a layer a guild
+      // signed declares the guild's list, which is the guild's business.
+      ...(payload.iss === subjectDid ? { homeRegistry: ctx.homeRegistry } : {}),
       now: options.now,
       clockSkewSeconds: options.skew,
       ...(options.maxStatusListAgeSeconds !== undefined
@@ -367,6 +393,27 @@ async function verifyLayerCredential(
     subjectDid,
     issuerRole: verdict.issuerRole ?? "agent",
   });
+  // A card that came with the passport is the presenter's word. `did:pangea` commits to entropy
+  // and not to a key, so nothing binds a card to the DID it names except a source the verifier
+  // trusts - which means a presenter-supplied card can carry a signature that checks out and
+  // still be nobody's. Such a layer is worth "peer-attested": somebody signed it, and this
+  // verifier cannot say who. A card from a trusted source (a registry's record, a verifier's own
+  // list, the caller's `trustedCards`) lifts it back to "role-attested".
+  const presenterOnly = ctx.presenterCards.has(payload.iss) && payload.iss !== subjectDid;
+  if (presenterOnly && verdict.trust === "role-attested") {
+    skip(
+      "issuer-card-source",
+      `the card for ${payload.iss} came with the passport, and nothing binds a card to a DID except a source the verifier trusts: this layer is worth "peer-attested", not "role-attested"`,
+    );
+    verdict.trust = "peer-attested";
+  } else if (presenterOnly) {
+    pass(
+      "issuer-card-source",
+      `the card for ${payload.iss} came with the passport; this layer is ${verdict.trust} whatever the card says`,
+    );
+  } else {
+    pass("issuer-card-source", `the card for ${payload.iss} came from a source this verifier trusts`);
+  }
   verdict.valid = verdict.checks.every((check) => check.status !== "fail");
   return verdict;
 }
@@ -402,6 +449,7 @@ export async function verifyPassport(
     subject: null,
     layers: [],
     work: summarizeWorkRecord([]),
+    homeRegistry: null,
     passportHash: null,
     issuedAt: null,
     validUntil: null,
@@ -460,8 +508,26 @@ export async function verifyPassport(
   result.issuedAt = doc.passport_meta.issued_at;
   result.validUntil = doc.passport_meta.valid_until;
 
+  // The home registry is a claim the subject signs in C1, read once here: the status check and
+  // the registry-binding check both need it, and neither should read it differently.
+  const homeRegistry = (() => {
+    try {
+      const home = (decodeLayerCredential(c1Credential).oap as { home_registry?: unknown }).home_registry;
+      return typeof home === "string" ? home : null;
+    } catch {
+      return null;
+    }
+  })();
+  // Cards that came with the passport are the presenter's word: a `did:pangea` identifier commits
+  // to entropy, so nothing binds a card to a DID except a source the verifier trusts. A layer
+  // attested by a presenter-supplied card is therefore capped below `role-attested` unless the
+  // caller passes the same card as trusted input (SECURITY-REVIEW 1, spec 11).
+  const presenterCards = new Set(Object.keys(doc.issuers ?? {}));
+  for (const did of Object.keys(options.trustedCards ?? {})) presenterCards.delete(did);
   const ctx: LayerContext = {
     subjectC1,
+    presenterCards,
+    homeRegistry,
     issuerCards: doc.issuers ?? {},
     cards: { ...(doc.issuers ?? {}), [subjectDid]: c1Credential },
   };
@@ -527,20 +593,53 @@ export async function verifyPassport(
 
   const issued = result.layers.filter((l) => l.present && l.issuedAt).map((l) => Date.parse(l.issuedAt as string));
   const expiries = result.layers.filter((l) => l.present && l.expiresAt).map((l) => Date.parse(l.expiresAt as string));
-  const expectedIssued = new Date(Math.min(...issued)).toISOString();
-  const expectedUpdated = new Date(Math.max(...issued)).toISOString();
-  const expectedValidUntil = new Date(Math.min(...expiries)).toISOString();
-  if (
-    doc.passport_meta.issued_at !== expectedIssued ||
-    doc.passport_meta.last_updated !== expectedUpdated ||
-    doc.passport_meta.valid_until !== expectedValidUntil
-  ) {
+  // A passport whose credentials carry no `iat`/`exp` cannot have its dates checked against
+  // anything, and `Math.min()` of nothing is `Infinity`, which `toISOString()` throws on: an
+  // attacker could turn any verification into an exception with one credential (SECURITY-REVIEW
+  // §5). No usable dates is a failed check, not a crash.
+  if (issued.length === 0 || expiries.length === 0) {
     fail(
       "meta-consistency",
-      `passport_meta dates do not match the layer credentials (expected ${expectedIssued} / ${expectedUpdated} / ${expectedValidUntil})`,
+      "no layer credential carries a usable iat/exp, so passport_meta cannot be checked against them",
     );
   } else {
-    pass("meta-consistency", `valid until ${expectedValidUntil}`);
+    const expectedIssued = new Date(Math.min(...issued)).toISOString();
+    const expectedUpdated = new Date(Math.max(...issued)).toISOString();
+    const expectedValidUntil = new Date(Math.min(...expiries)).toISOString();
+    if (
+      doc.passport_meta.issued_at !== expectedIssued ||
+      doc.passport_meta.last_updated !== expectedUpdated ||
+      doc.passport_meta.valid_until !== expectedValidUntil
+    ) {
+      fail(
+        "meta-consistency",
+        `passport_meta dates do not match the layer credentials (expected ${expectedIssued} / ${expectedUpdated} / ${expectedValidUntil})`,
+      );
+    } else {
+      pass("meta-consistency", `valid until ${expectedValidUntil}`);
+    }
+  }
+
+  // --- the home registry claim (federation) --------------------------------
+  // Where an identity lives is a claim the subject signs in C1. `passport_meta` is a summary
+  // nobody signs, so the two have to agree, or a bearer could point a passport at a friendlier
+  // registry without touching a credential.
+  const signedHome = homeRegistry;
+  const declaredHome = doc.passport_meta.issuing_registry ?? null;
+  if (signedHome === null && declaredHome === null) {
+    skip("registry-binding", "the passport names no home registry: it is a single-registry passport, verifiable offline only");
+  } else if (signedHome === null) {
+    fail(
+      "registry-binding",
+      `passport_meta names ${declaredHome} as the home registry, but the passport's own C1 credential names none`,
+    );
+  } else if (declaredHome !== signedHome) {
+    fail(
+      "registry-binding",
+      `passport_meta names ${declaredHome ?? "no registry"} as the home registry, but C1 names ${signedHome}`,
+    );
+  } else {
+    pass("registry-binding", `home registry ${signedHome}, as C1 signs it`);
   }
 
   if (Date.parse(doc.passport_meta.valid_until) + skew * 1000 < now.getTime()) {
@@ -607,6 +706,13 @@ export async function verifyPassport(
         fail("update-proof", "update proof does not chain from previous_version_hash");
       } else if (proof.next !== doc.passport_meta.passport_hash) {
         fail("update-proof", "update proof does not name this passport's hash");
+      } else if (typeof proof.exp !== "number" || !Number.isFinite(proof.exp)) {
+        fail("update-proof", "update proof has no exp, so it would authorise this update for ever");
+      } else if (proof.exp * 1000 + skew * 1000 < now.getTime()) {
+        fail(
+          "update-proof",
+          `update proof expired at ${new Date(proof.exp * 1000).toISOString()}: an old proof must not authorise a new update`,
+        );
       } else {
         const record = findKey(subjectC1, fragment);
         if (!record || record.role !== "assertion") {
@@ -775,6 +881,14 @@ export async function verifyPassport(
     } else if (trust === "self-asserted") {
       strong = false;
       reasons.push(`${layer} is self-asserted: the agent signed its own claim`);
+    } else if (trust !== "role-attested") {
+      // Somebody signed it, and this verifier cannot say who: the card came with the passport
+      // (spec 7, 11). "Strong" is reserved for a layer attested by a party the verifier can
+      // identify from a source other than the presenter.
+      strong = false;
+      reasons.push(
+        `${layer} is ${trust}: its issuer's card came with the passport, so nothing ties that card to the DID it names`,
+      );
     } else if (!verdict.valid) {
       strong = false;
       reasons.push(`${layer} is attested but did not verify`);
@@ -793,6 +907,8 @@ export async function verifyPassport(
   result.strengthReasons = strong
     ? ["C2, C3 and C4 are each attested by a party other than the agent."]
     : [...reasons, "Treat every self-asserted claim as the agent's own account of itself."];
+
+  result.homeRegistry = signedHome;
 
   const anyFail = checks.some((c) => c.status === "fail") || brokenLayers.length > 0;
   const revocationSkipped = checks.find((c) => c.id === "revocation")?.status === "skipped";

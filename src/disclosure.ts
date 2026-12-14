@@ -34,6 +34,7 @@ import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./did
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { findKey } from "./identity.js";
+import { verifyRegistryCard } from "./registry-card.js";
 import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type IsoDateTime } from "./types.js";
 import type { CheckResult } from "./verify.js";
 
@@ -281,18 +282,22 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
     fail("authority-key", `no C1 credential for ${payload.iss}, so its key cannot be resolved offline`);
     return verdict;
   }
+  const verifiedCard = await verifyRegistryCard(card, payload.iss);
+  if (!verifiedCard.valid || verifiedCard.card === null) {
+    fail(
+      "authority-key",
+      `the card for ${payload.iss} does not verify, so the authority's key cannot be trusted: ${verifiedCard.errors.join("; ")}`,
+    );
+    return verdict;
+  }
   try {
-    const cardPayload = decodeLayerCredential(card);
-    if (cardPayload.oap.layer !== "C1_core_identity" || cardPayload.iss !== payload.iss) {
-      fail("authority-key", `the card for ${payload.iss} is not that DID's own C1 credential`);
-      return verdict;
-    }
+    const cardPayload = verifiedCard.card;
     const { did, fragment } = parseKeyId(header.kid as string);
     if (did !== payload.iss) {
       fail("authority-key", `kid names ${did} but the credential is issued by ${payload.iss}`);
       return verdict;
     }
-    const record = findKey(cardPayload.layer as C1CoreIdentity, fragment);
+    const record = findKey(cardPayload.payload, fragment);
     if (!record) {
       fail("authority-key", `key ${fragment} is not in ${payload.iss}'s archive`);
       return verdict;

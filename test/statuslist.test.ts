@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import test from "node:test";
 import {
   assemblePassport,
@@ -38,6 +39,22 @@ import {
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
+
+/** A real HTTP server answering one status, so the fetcher is tested against the wire. */
+async function withListServer<T>(status: number, body: string, run: (url: string) => Promise<T>): Promise<T> {
+  const server = createServer((_request, response) => {
+    response.writeHead(status, { "content-type": "application/vc+jwt" });
+    response.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  try {
+    return await run(`http://127.0.0.1:${port}/statuslist`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
@@ -411,18 +428,14 @@ test("file and http fetchers behave: a file round-trips, 404 is a miss, 500 is a
     rmSync(dir, { recursive: true, force: true });
   }
 
-  const ok = new HttpStatusListFetcher({
-    fetchImpl: (async () => new Response(list, { status: 200 })) as typeof fetch,
-  });
-  assert.equal(await ok.fetch("https://example.test/list"), list);
-  const missing = new HttpStatusListFetcher({
-    fetchImpl: (async () => new Response("", { status: 404 })) as typeof fetch,
-  });
-  assert.equal(await missing.fetch("https://example.test/list"), null);
-  const broken = new HttpStatusListFetcher({
-    fetchImpl: (async () => new Response("", { status: 500 })) as typeof fetch,
-  });
-  await assert.rejects(() => broken.fetch("https://example.test/list"), /500/);
+  const ok = await withListServer(200, list, async (url) => new HttpStatusListFetcher().fetch(url));
+  assert.equal(ok, list);
+  const missing = await withListServer(404, "", async (url) => new HttpStatusListFetcher().fetch(url));
+  assert.equal(missing, null);
+  await assert.rejects(
+    () => withListServer(500, "", async (url) => new HttpStatusListFetcher().fetch(url)),
+    /500/,
+  );
 });
 
 test("a chain fetcher falls through to the source that has the list", async () => {
