@@ -788,6 +788,11 @@ binding, and is reported as `subject_bound: false` rather than assumed to match.
   speaks for a DID; it does not copy records between them, and there is no aggregate view.
 * **No revocation of registrations by anyone but the operator**, and no appeal, no expiry, no
   re-verification of stored passports as they age.
+* **Every write takes the directory lock, and the lock can be abandoned.** The JSON store's
+  mutators all re-read under a lock file and write the whole state, so two processes on one
+  directory cannot revert each other's revocation or roll the serials back. A lock file left by a
+  process that died is treated as abandoned after 30 seconds and removed; a live one makes the
+  second writer wait five seconds and then fail, loudly, rather than write over it.
 * **Storage is a JSON file replaced atomically on every write.** Phase 6 puts a database
   behind the same interface; nothing here is designed for concurrent writers.
 * **It is not a trust anchor, and it is not the root of anything.** A verifier that trusts this
