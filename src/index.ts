@@ -159,6 +159,22 @@ export {
 } from "./work.js";
 export { formatVerifyReport, summarize, trustTable } from "./report.js";
 export {
+  didDocumentForRegistration,
+  REGISTRY_ADMIN_FILE,
+  REGISTRY_FILE,
+  REGISTRY_KEYS_FILE,
+  RegistryClient,
+  RegistryStore,
+  shortHash,
+  startRegistryServer,
+  verifyOnline,
+  type RegistryKind,
+  type RegistryRecord,
+  type RegistryServerOptions,
+  type RegistryState,
+  type RunningRegistry,
+} from "./registry.js";
+export {
   clientCommitment,
   decodeTierCredential,
   DEFAULT_TIER_VALIDITY_SECONDS,

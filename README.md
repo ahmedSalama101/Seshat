@@ -38,7 +38,10 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
    check it against the client's own key. A worker cannot attest itself.
 8. Selective disclosure: a tier authority signs "this worker was vouched for by a gold-tier
    client" over a commitment, so the verifier learns the tier and never the client.
-9. A written DID method and a resolver: `docs/DID-METHOD-PANGEA.md` specifies `did:pangea`
+9. A registry that runs: `oap registry serve` registers agents and issuers, serves DID
+   documents at `/did/pangea/<id>`, publishes a status list, and verifies passports online,
+   filling in issuer cards the presenter did not ship.
+10. A written DID method and a resolver: `docs/DID-METHOD-PANGEA.md` specifies `did:pangea`
    end to end, and `PangeaResolver` turns an identifier into a signed DID document from a
    file or an HTTPS source, refusing any document that does not prove itself.
 
@@ -46,7 +49,7 @@ to prove the idea runs, not to be deployed. **v0.3 is not production software**;
 
 ```bash
 npm install        # one runtime dependency
-npm test           # 97 tests: library, resolver, status lists, disclosure and CLI
+npm test           # 106 tests: library, resolver, status lists, disclosure, registry and CLI
 npm run demo       # two agents, seven issuers, one offline verdict
 npm run demo:work  # the work loop: agreement, attestation, passport update
 ```
@@ -215,10 +218,10 @@ console.log(result.headline);   // VALID — weak identity: nothing outside the 
 Every item below is a deliberate omission, not an oversight. `docs/SPEC.md` §10 lists each
 with what it would take.
 
-* **No registry, on-chain or otherwise.** That is why verification is offline. It also
-  means an issuer's identity rests on its own card: `role-attested` proves *someone else*
-  signed a layer in the mandated role, not that the signer is a guild. A verifier that
-  needs more must keep its own list of trusted issuer DIDs.
+* **The registry is single-node and open.** It runs, and it makes issuer cards and revocation
+  reachable, but it has no TLS, no rate limiting, no federation, and registration is open by
+  design: "registered" means "known here", not "vetted". An issuer's identity still rests on
+  its own card unless a verifier decides to trust this particular registry.
 * **Revocation is checked, but it does not propagate by itself.** A credential can carry a
   status list entry, and the verifier fetches the signed list at verification time and fails
   closed when it cannot. What is missing is freshness beyond the list's own expiry, any push
@@ -273,12 +276,13 @@ src/work.ts        work agreements, completion attestations, the work record
 src/didresolver.ts did:pangea DID documents, proofs, file and HTTPS sources, resolution
 src/statuslist.ts  revocation status lists, fail-closed checks, file and HTTPS fetchers
 src/disclosure.ts  tier credentials: a client commitment an authority signs
+src/registry.ts    the registry service: store, routes, online verification, client
 src/cli.ts         oap keygen | issue | renew | verify | inspect | revoke | demo | work | did
-                   | statuslist | tier
+                   | statuslist | tier | registry
 src/sample.ts      sample layer payloads, shared by demo and tests
 demo/agents.ts     two agents, two code paths, one exchange
 demo/work.ts       the work loop, two identities, no network
-test/              97 tests
+test/              106 tests
 docs/SPEC.md       the specification
 docs/DID-METHOD-PANGEA.md  the did:pangea DID method
 ```

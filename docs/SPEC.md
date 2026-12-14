@@ -522,3 +522,60 @@ costs, which the next section states.
   tier credential that is not revoked stays good until it expires.
 * **It is one field, not arbitrary disclosure.** A verifier that wants to see the task, the
   price or the dates cannot: those are not in the tier credential at all.
+
+## 15. The registry
+
+`src/registry.ts` is a running service: `oap registry serve --dir <dir> --port 8080`.
+
+### 15.1 What it does
+
+| Route | Meaning |
+| --- | --- |
+| `GET /health` | the registry's DID, its status list id, and how many records it holds |
+| `GET /did/pangea/<id>` | the registered DID document — the HTTPS resolution profile of `DID-METHOD-PANGEA.md` §5.2 |
+| `GET /statuslist` | the registry's status list credential |
+| `GET /registry`, `GET /registry/<did>` | the records, without the credential material |
+| `POST /register` | register an agent or an issuer: a passport plus a DID document signed by the agent |
+| `POST /verify` | verify a passport online (§15.3) |
+| `POST /revoke` | revoke a DID; requires the admin token from the store directory |
+
+Registration is open. A record holds the DID, its kind, its claimed issuer role, the passport
+hash, its C1 credential, its signed DID document and the bit it owns in the status list.
+Re-registering the same DID replaces the record and keeps its index, so a revoked DID stays
+revoked until an operator clears it.
+
+### 15.2 What "registered" means
+
+It means the registry has seen a passport that verifies and a DID document whose proof checks
+out, and it has stored them. It does **not** mean the owner was vetted, that the DID belongs
+to a company, or that anything about the agent is true. Open registration is a deliberate
+choice: a registry that gates entry needs an authority, and inventing one would make this
+service the thing the papers say does not exist yet. The word to use is "known", not
+"trusted".
+
+### 15.3 Online verification
+
+`POST /verify` runs the whole offline verification and adds the two things only a registry
+can:
+
+1. **Issuer cards the presenter did not ship.** Every layer's issuer is looked up; if the
+   passport carries no card for it and the registry has the issuer's C1, the card is added
+   before verification. That is what makes a passport from a stranger checkable.
+2. **Whether the parties are known here.** The subject must be registered and not revoked,
+   every issuer must be registered and not revoked, and the status list must check out.
+
+The response carries the offline verdict alongside the registry's facts, so a caller can see
+which part failed: the cryptography, or the registry's knowledge.
+
+### 15.4 What it does not do
+
+* **No TLS and no rate limiting.** Run it behind a proxy. The admin token is a bearer token in
+  a file with mode 0600; it is not a user system, and there is one of them.
+* **No federation and no replication.** One process, one JSON file, one list. Two registries
+  do not know about each other.
+* **No revocation of registrations by anyone but the operator**, and no appeal, no expiry, no
+  re-verification of stored passports as they age.
+* **Storage is a JSON file replaced atomically on every write.** Phase 6 puts a database
+  behind the same interface; nothing here is designed for concurrent writers.
+* **It is not a trust anchor.** A verifier that trusts this registry trusts the operator's
+  decision to accept registrations, which is exactly as strong as that operator.

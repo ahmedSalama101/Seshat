@@ -16,6 +16,7 @@
  *   oap did document|resolve                     did:pangea DID documents
  *   oap statuslist create|revoke|show            revocation status lists
  *   oap tier issue|verify                        selective disclosure of a client tier
+ *   oap registry serve|register|revoke|verify    the running registry
  */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -23,6 +24,9 @@ import { dirname, join, resolve } from "node:path";
 import {
   addRevocation,
   assemblePassport,
+  didDocumentForRegistration,
+  RegistryClient,
+  startRegistryServer,
   decodeTierCredential,
   describeTierVerdict,
   issueTierCredential,
@@ -69,6 +73,7 @@ import {
   type LayerPayload,
   type PassportEnvelope,
   type CompletionOutcome,
+  type IssuerRole as IssuerRoleType,
   type RevocationList,
   type SampleProfile,
   type WorkAgreement,
@@ -110,6 +115,12 @@ const USAGE = `oap — Open Agent Passport v0.3
                                                    vouch for a client's tier without naming it
   oap tier verify --credential <f> --authority <passport> [--worker <passport>]
                  [--tier gold]                     check a tier credential, offline
+  oap registry serve --dir <dir> [--port 8080]     run the registry
+  oap registry register --url <u> --passport <p> --keys <id> [--kind issuer] [--role guild]
+                                                   register an agent or an issuer
+  oap registry revoke --url <u> --dir <dir> --did <did> [--reason <text>]
+                                                   revoke a registered DID (admin token)
+  oap registry verify --url <u> --passport <p>     verify a passport against the registry
 
 Draft format:
   { "agent_name": "Scribe", "agent_version": "1.2.0", "creator_did": "did:pangea:...",
@@ -584,6 +595,104 @@ async function cmdDidResolve(args: Args): Promise<number> {
   return result.didDocument ? 0 : 1;
 }
 
+async function cmdRegistryServe(args: Args): Promise<number> {
+  const dir = requireFlag(args, "dir");
+  const portFlag = flagString(args, "port");
+  const registry = await startRegistryServer({
+    dir,
+    ...(portFlag ? { port: Number(portFlag) } : {}),
+  });
+  process.stdout.write(`registry listening on ${registry.url}\n`);
+  process.stdout.write(`registry did     ${registry.registryDid}\n`);
+  process.stdout.write(`status list      ${registry.listId}\n`);
+  process.stdout.write(`store            ${dir}\n`);
+  process.stdout.write("routes: GET /health /did/pangea/<id> /statuslist /registry /registry/<did>\n");
+  process.stdout.write("        POST /register /verify /revoke (admin token)\n");
+  await new Promise<void>((resolve) => {
+    const stop = () => resolve();
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  });
+  await registry.close();
+  return 0;
+}
+
+async function cmdRegistryRegister(args: Args): Promise<number> {
+  const url = requireFlag(args, "url");
+  const passportPath = requireFlag(args, "passport");
+  const keysPath = requireFlag(args, "keys");
+  const identity = loadIdentity(keysPath);
+  const passport = readPassport(passportPath);
+  const document = await didDocumentForRegistration(passport, identity);
+  const role = flagString(args, "role");
+  const result = await new RegistryClient(url).register({
+    passport,
+    didDocument: document,
+    kind: flagString(args, "kind") === "issuer" ? "issuer" : "agent",
+    ...(role ? { issuerRole: role as IssuerRoleType } : {}),
+  });
+  process.stdout.write(`${JSON.stringify(result.body, null, 2)}\n`);
+  return result.status === 201 ? 0 : 1;
+}
+
+async function cmdRegistryRevoke(args: Args): Promise<number> {
+  const url = requireFlag(args, "url");
+  const dir = requireFlag(args, "dir");
+  const did = requireFlag(args, "did");
+  const token = readText(join(dir, "admin.token"));
+  const result = await new RegistryClient(url).revoke(did, token, flagString(args, "reason") ?? undefined);
+  process.stdout.write(`${JSON.stringify(result.body, null, 2)}\n`);
+  return result.status === 200 ? 0 : 1;
+}
+
+async function cmdRegistryVerify(args: Args): Promise<number> {
+  const url = requireFlag(args, "url");
+  const passportPath = requireFlag(args, "passport");
+  const body = (await new RegistryClient(url).verify(readPassport(passportPath))) as {
+    valid: boolean;
+    offline: { headline: string; status: string; errors: string[] };
+    registry: {
+      subject_registered: boolean;
+      subject_revoked: boolean;
+      unknown_issuers: string[];
+      cards_added: string[];
+      issuers: { did: string; registered: boolean; revoked: boolean; role: string | null }[];
+    };
+  };
+  process.stdout.write(`VERDICT   ${body.valid ? "VALID online" : "NOT VALID online"}\n`);
+  process.stdout.write(`offline   ${body.offline.headline} (${body.offline.status})\n`);
+  process.stdout.write(`subject   registered=${body.registry.subject_registered} revoked=${body.registry.subject_revoked}\n`);
+  for (const issuer of body.registry.issuers) {
+    process.stdout.write(`issuer    ${issuer.did} registered=${issuer.registered} revoked=${issuer.revoked} role=${issuer.role ?? "-"}\n`);
+  }
+  if (body.registry.cards_added.length > 0) {
+    process.stdout.write(`cards     ${body.registry.cards_added.length} issuer card(s) supplied by the registry\n`);
+  }
+  if (body.registry.unknown_issuers.length > 0) {
+    process.stdout.write(`unknown   ${body.registry.unknown_issuers.join(", ")}\n`);
+  }
+  for (const error of body.offline.errors) process.stdout.write(`offline   ${error}\n`);
+  return body.valid ? 0 : 1;
+}
+
+async function cmdRegistry(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  switch (sub) {
+    case "serve":
+      return await cmdRegistryServe(rest);
+    case "register":
+      return await cmdRegistryRegister(rest);
+    case "revoke":
+      return await cmdRegistryRevoke(rest);
+    case "verify":
+      return await cmdRegistryVerify(rest);
+    default:
+      process.stderr.write(`unknown registry command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
+      return 1;
+  }
+}
+
 async function cmdTierIssue(args: Args): Promise<number> {
   const keysPath = requireFlag(args, "keys");
   const outPath = requireFlag(args, "out");
@@ -824,6 +933,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdStatuslist(args);
     case "tier":
       return await cmdTier(args);
+    case "registry":
+      return await cmdRegistry(args);
     case "help":
     case "--help":
     case "-h":
