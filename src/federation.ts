@@ -705,6 +705,11 @@ export class RegistryDirectory {
 export interface FederatedVerifyOptions extends FederationFetchOptions {
   /** The registries this verifier trusts directly. */
   anchors: RegistryEndpoint[];
+  /**
+   * Extra registries whose equivocation evidence this verifier accepts, on top of the anchors and
+   * the chain it walks. A proof from anywhere else proves nothing (SECURITY-REVIEW-2 1).
+   */
+  trustedRegistries?: Set<string> | string[];
   maxChainDepth?: number;
   now?: Date;
   clockSkewSeconds?: number;
@@ -745,6 +750,8 @@ export interface FederatedVerifyResult {
     credentials_match: boolean;
     deactivated: boolean;
     revoked: boolean;
+    /** The home registry reports that somebody else has claimed this DID and been refused. */
+    contested: boolean;
     status_list: string | null;
   } | null;
 }
@@ -990,6 +997,11 @@ export async function verifyFederatedPassport(
   const evidence = await checkEquivocationEvidence({
     subjectDid,
     proofs: options.equivocationProofs ?? [],
+    trustedRegistries: new Set([
+      ...(options.anchors ?? []).map((anchor) => anchor.did),
+      ...chain,
+      ...(options.trustedRegistries ?? []),
+    ]),
     ...(options.ca !== undefined ? { ca: options.ca } : {}),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     now,
@@ -1030,6 +1042,7 @@ export async function verifyFederatedPassport(
         ? null
         : {
             subject_registered_at_home: true,
+            contested: record.contested === true,
             credentials_match:
               typeof record.credentials_hash === "string" && record.credentials_hash === credentialsHash(passport),
             deactivated: record.deactivated === true,

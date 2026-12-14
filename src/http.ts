@@ -22,6 +22,7 @@
 
 import { request as nodeHttpRequest, type IncomingHttpHeaders } from "node:http";
 import { request as nodeHttpsRequest } from "node:https";
+import { rootCertificates } from "node:tls";
 import { URL } from "node:url";
 
 export class HttpError extends Error {
@@ -38,21 +39,34 @@ export interface HttpRequestOptions {
   /** Sent as `accept`, so a registry can answer with the representation the caller wants. */
   accept?: string;
   /**
-   * One or more PEM certificate authorities to trust *in addition to* the system store.
+   * One or more PEM certificate authorities to trust, *added to* the system store.
    *
    * This is what makes registry-to-registry TLS work with a private CA, and what the tests use
-   * with a self-signed certificate. Passing `ca` does not disable the system store; a caller
-   * that wants only its own CA passes `rejectUnauthorized` style behaviour by using a CA that
-   * signs everything it accepts.
+   * with a self-signed certificate. In Node, passing `ca` replaces the default trust store for
+   * that request, so this module concatenates the caller's authorities with `tls.rootCertificates`:
+   * a registry told to trust a private CA still trusts public certificates, which is what a
+   * federation mixing the two needs. (SECURITY-REVIEW-2 8: the comment claimed this and the code
+   * did not do it.) To trust only your own authority, pass it and nothing else from a caller that
+   * wants that; `ca` here means "and also".)
    */
   ca?: string | string[];
   /** Milliseconds before the request is abandoned. Default 5000. */
   timeoutMs?: number;
   /** How many redirects to follow. Default 5. `0` refuses to follow any. */
   maxRedirects?: number;
+  /** The largest response this client will buffer. Default 8 MiB; anything bigger fails closed. */
+  maxBytes?: number;
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+}
+
+const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The system's own roots, plus whatever the caller supplied: `ca` replaces the store in Node. */
+function withSystemRoots(ca: string | string[]): string[] {
+  const supplied = Array.isArray(ca) ? ca : [ca];
+  return [...rootCertificates, ...supplied];
 }
 
 export interface HttpResponse {
@@ -73,6 +87,7 @@ const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_MAX_REDIRECTS = 5;
 
 function single(url: string, options: HttpRequestOptions): Promise<HttpResponse> {
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   return new Promise<HttpResponse>((resolve, reject) => {
     let parsed: URL;
     try {
@@ -100,11 +115,23 @@ function single(url: string, options: HttpRequestOptions): Promise<HttpResponse>
             : {}),
           ...(options.headers ?? {}),
         },
-        ...(isHttps && options.ca !== undefined ? { ca: options.ca } : {}),
+        ...(isHttps && options.ca !== undefined ? { ca: withSystemRoots(options.ca) } : {}),
       },
       (response) => {
         const chunks: Buffer[] = [];
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        let received = 0;
+        response.on("data", (chunk: Buffer) => {
+          received += chunk.length;
+          // A hostile registry can answer with any size it likes, and every caller here buffers
+          // the body: the status fetcher, the DID source, and above all the monitor, which reads
+          // whole logs. A cap fails closed instead (SECURITY-REVIEW-2 7).
+          if (received > maxBytes) {
+            response.destroy();
+            reject(new HttpError(`${url}: response is larger than ${maxBytes} bytes`));
+            return;
+          }
+          chunks.push(chunk);
+        });
         response.on("end", () => {
           resolve({
             status: response.statusCode ?? 0,

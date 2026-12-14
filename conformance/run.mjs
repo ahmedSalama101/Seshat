@@ -17,6 +17,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 
+// The implementation, so a change in it fails this suite. The independent recomputation below
+// catches a change in the vectors; these imports catch a change in the code the vectors describe.
+// Build first: `npm run conformance` does that.
+const impl = await import("../dist/src/index.js");
+
 const dir = join(process.cwd(), "conformance", "vectors");
 const sha3 = (bytes) => createHash("sha3-256").update(bytes).digest("hex");
 
@@ -43,6 +48,12 @@ function verifyJws(jws, publicJwk) {
 const checks = {
   "layer-hash": (vector) => {
     const problems = [];
+    if (impl.hashOf(vector.payload) !== vector.expected) {
+      problems.push("the implementation's hashOf disagrees with the vector");
+    }
+    if (impl.canonicalize(vector.payload) !== vector.canonical) {
+      problems.push("the implementation's canonicalize disagrees with the vector");
+    }
     if (canonicalize(vector.payload) !== vector.canonical) problems.push("canonical JSON differs");
     const hash = sha3(Buffer.from(canonicalize(vector.payload), "utf8"));
     if (hash !== vector.expected) problems.push(`hash is ${hash}, expected ${vector.expected}`);
@@ -57,6 +68,9 @@ const checks = {
   },
   "status-list-encoding": (vector) => {
     const problems = [];
+    if (impl.encodeBitstring(Buffer.from(vector.bytes_hex, "hex")) !== vector.encoded) {
+      problems.push("the implementation's encodeBitstring disagrees with the vector");
+    }
     const bytes = Buffer.from(vector.bytes_hex, "hex");
     for (const index of vector.set) {
       const bit = bytes[index >> 3] & (0x80 >> (index & 7));
@@ -86,6 +100,9 @@ const checks = {
   },
   "passport-hash": (vector) => {
     const problems = [];
+    if (impl.passportHashFrom(vector.layer_hashes) !== vector.expected) {
+      problems.push("the implementation's passportHashFrom disagrees with the vector");
+    }
     if (canonicalize(vector.layer_hashes) !== vector.canonical) problems.push("canonical JSON differs");
     const hash = sha3(Buffer.from(canonicalize(vector.layer_hashes), "utf8"));
     if (hash !== vector.expected) problems.push(`hash is ${hash}, expected ${vector.expected}`);
@@ -100,13 +117,23 @@ const checks = {
     if (canonicalize(rest) !== vector.signing_input) problems.push("the signing input is not the canonical document");
     return problems;
   },
-  "trust-list": (vector) => {
+  "trust-list": async (vector) => {
     const problems = [];
     const payload = Buffer.from(vector.jws.split(".")[1] ?? "", "base64url").toString("utf8");
     if (payload !== vector.signing_input) problems.push("the JWS does not cover the stated bytes");
     if (!verifyJws(vector.jws, vector.public_key_jwk)) problems.push("the JWS does not verify");
     const parsed = JSON.parse(vector.signing_input);
-    if (parsed.oap?.serial !== vector.serial) problems.push("the serial in the payload differs");
+    if (parsed.credentialSubject?.serial !== vector.serial) problems.push("the serial in the payload differs");
+    // The point of this vector: a trust list this implementation accepts must be one a second
+    // implementation can produce, and a change to the shape must fail here.
+    const verdict = await impl.verifyTrustListCredential({
+      credential: vector.jws,
+      issuerCard: vector.issuer_card,
+      expectedIssuer: parsed.iss,
+      now: new Date(parsed.iat * 1000),
+    });
+    if (!verdict.valid) problems.push(`the implementation refuses its own trust list: ${verdict.errors.join("; ")}`);
+    if (verdict.serial !== vector.serial) problems.push("the implementation read a different serial");
     return problems;
   },
 };
@@ -127,7 +154,10 @@ checks["negative-card-wrong-key"] = (vector) => {
   const card = JSON.parse(Buffer.from(vector.card_jws.split(".")[1] ?? "", "base64url").toString("utf8"));
   const archiveKey = card.layer.key_archive.find((entry) => entry.role === "verification");
   if (archiveKey.public_key_multibase !== vector.archive_key_multibase) problems.push("the archive key differs");
-  const archiveJwk = { kty: "OKP", crv: "Ed25519", x: archiveKey.public_key_multibase.slice(1) };
+  // base58btc decoding is the implementation's job here; what this vector checks is that the card
+  // does not verify against the key it lists, and that it does verify against the key it was
+  // signed with.
+  const archiveJwk = impl.publicJwkFromMultibase(archiveKey.public_key_multibase);
   if (verifyJws(vector.card_jws, archiveJwk)) {
     problems.push("the card verifies against the key in its own archive, so this vector proves nothing");
   }
@@ -154,7 +184,7 @@ for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sor
     process.stdout.write(`FAIL ${file}: unknown vector kind ${JSON.stringify(vector.kind)}\n`);
     continue;
   }
-  const problems = check(vector);
+  const problems = await check(vector);
   if (problems.length === 0) {
     process.stdout.write(`PASS ${file} (${vector.kind})\n`);
   } else {

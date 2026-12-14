@@ -10,10 +10,10 @@
       {
         "key_id": "verification-1",
         "role": "verification",
-        "public_key_multibase": "zrBu9BRkybKPUMds4vqjYjsfmSevWT5IbKZLk7ToeoUI"
+        "public_key_multibase": "z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs"
       }
     ]
   },
-  "canonical": "{\"agent_name\":\"Conformance\",\"agent_version\":\"1.0.0\",\"creator_did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"key_archive\":[{\"key_id\":\"verification-1\",\"public_key_multibase\":\"zrBu9BRkybKPUMds4vqjYjsfmSevWT5IbKZLk7ToeoUI\",\"role\":\"verification\"}]}",
-  "expected": "81a0ef405db7ab68d1260efd47395c3026898ab85d798b4e55cd8df049e9d195"
+  "canonical": "{\"agent_name\":\"Conformance\",\"agent_version\":\"1.0.0\",\"creator_did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"key_archive\":[{\"key_id\":\"verification-1\",\"public_key_multibase\":\"z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs\",\"role\":\"verification\"}]}",
+  "expected": "11abd3c183af6f1bb686cf2a7bf788a04e0a7ad1ca80c58ecb371d3233e28896"
 }

@@ -188,6 +188,8 @@ export interface RegistryBackend {
   bumpTrustListSerial(): number;
   /** The append-only log, in order. */
   logEntries(): LogEntry[];
+  /** Append one entry to the log. */
+  appendLog(entry: LogEntry): void;
 }
 
 /** A tiny persistent store: one JSON file, replaced atomically. */
@@ -255,7 +257,7 @@ export class RegistryStore implements RegistryBackend {
   }
 
   /** Append one entry. Written with the record change, so a crash cannot register without logging. */
-  private appendLog(entry: LogEntry): void {
+  appendLog(entry: LogEntry): void {
     const log = this.state.log ?? [];
     log.push(entry);
     this.state.log = log;
@@ -1096,7 +1098,14 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "GET" && path.startsWith("/log/entry/")) {
-          const index = Number(path.slice("/log/entry/".length));
+          const raw = path.slice("/log/entry/".length);
+          if (!/^[0-9]+$/.test(raw)) {
+            return json(response, {
+              status: 400,
+              body: { error: "a log entry is addressed by its decimal index", index: raw },
+            });
+          }
+          const index = Number(raw);
           const entries = store.logEntries();
           if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
             return json(response, { status: 404, body: { error: "no such log entry", index } });
@@ -1187,6 +1196,9 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               ...record,
               did_document: record.did_document.id,
               c1_credential: undefined,
+              // A contest is somebody else's claim on this DID that was refused. It stays in the
+              // log, and a verifier that reads the record is told the record is disputed.
+              contested: store.logEntries().some((entry) => entry.type === "contest" && entry.did === did),
             },
           });
         }
@@ -1286,15 +1298,37 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             did: subject,
             passport: body.passport,
             authorizingCard: previous?.c1_credential ?? c1,
+            didDocument: body.did_document,
+            kind,
+            issuerRole: body.issuer_role ?? null,
             now: clock(),
           });
           if (!possession.valid) {
+            if (previous) {
+              // A DID is public, so somebody else can arrive first with a passport of their own.
+              // The record stays, and the competing claim is written into the log where it can be
+              // seen: a contested DID is a fact about the record, not a quiet 409 (SECURITY-REVIEW-2 5).
+              store.appendLog({
+                type: "contest",
+                registry: store.registryDid,
+                did: subject,
+                at: clock().toISOString(),
+                reason: `a registration was refused because it was not signed by a key in the card this DID is registered under: ${possession.errors.join("; ")}`,
+              });
+              return json(response, {
+                status: 409,
+                body: {
+                  error: `${subject} is already registered, and only a key in the card it is registered under can replace that record: ${possession.errors.join("; ")}`,
+                  possession: possession.errors,
+                  contested: true,
+                  note: "this claim has been recorded in the registry's log as a contest: the DID now reads as contested, and a verifier that checks this registry is told so",
+                },
+              });
+            }
             return json(response, {
-              status: previous ? 409 : 403,
+              status: 403,
               body: {
-                error: previous
-                  ? `${subject} is already registered, and only a key in the card it is registered under can replace that record: ${possession.errors.join("; ")}`
-                  : `the proof of possession does not authorise this registration: ${possession.errors.join("; ")}`,
+                error: `the proof of possession does not authorise this registration: ${possession.errors.join("; ")}`,
                 possession: possession.errors,
               },
             });
@@ -1479,6 +1513,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               // acceptable here only if this registry's own trust list names that home.
               {
                 anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
+                trustedRegistries: (options.trust ?? []).map((entry) => entry.did),
                 ...(options.maxTrustChainDepth !== undefined ? { maxChainDepth: options.maxTrustChainDepth } : {}),
                 ...(options.ca !== undefined ? { ca: options.ca } : {}),
                 ...(options.requireHttps ? { requireHttps: true } : {}),
@@ -1589,7 +1624,17 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "GET" && path.startsWith("/ui/agent/")) {
-          const did = decodeURIComponent(path.slice("/ui/agent/".length));
+          let did: string;
+          try {
+            did = decodeURIComponent(path.slice("/ui/agent/".length));
+          } catch {
+            return html(
+              response,
+              400,
+              "Bad request",
+              '<h1>That is not a DID</h1><p>The identifier in the path is not valid percent-encoding.</p><p><a href="/ui">back</a></p>',
+            );
+          }
           const record = store.get(did);
           if (!record) return html(response, 404, "Not found", "<h1>Not registered here</h1><p><a href=\"/ui\">back</a></p>");
           return html(
@@ -1610,6 +1655,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
 
         return json(response, { status: 404, body: { error: "no such route", path, method } });
       } catch (error) {
+        // A malformed request is the caller's mistake, not a server fault: 400, and 413 when the
+        // body is what was too big. A 500 tells a caller to retry, which turns one bad request
+        // into a loop (SECURITY-REVIEW-2 6).
+        if (error instanceof PassportError) {
+          const status = /too large/i.test(error.message) ? 413 : 400;
+          return json(response, { status, body: { error: error.message } });
+        }
         return json(response, {
           status: 500,
           body: { error: error instanceof Error ? error.message : "unexpected error" },
@@ -1650,6 +1702,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
 export interface OnlineFederationOptions {
   /** The registries this verifier trusts directly. For the registry itself, that is itself. */
   anchors: RegistryEndpoint[];
+  /**
+   * The registries this one publishes in its own trust list. Their equivocation evidence counts
+   * here: a registry that accepts a peer's registrations also accepts its log (SECURITY-REVIEW-2 1).
+   */
+  trustedRegistries?: string[];
   maxChainDepth?: number;
   /** Kept across verifications to catch a registry rolling its trust list back. */
   seenSerials?: Map<string, number>;
@@ -1664,6 +1721,8 @@ export interface OnlineVerdict {
   offline: VerifyResult;
   registry: {
     subject_registered: boolean;
+    /** Somebody else has claimed this DID and been refused: the record is disputed. */
+    subject_contested: boolean;
     subject_revoked: boolean;
     subject_deactivated: boolean;
     /** Whether this registry holds a binding for the subject's passport at all. */
@@ -1725,6 +1784,7 @@ export async function verifyOnline(
         offline,
         registry: {
           subject_registered: false,
+          subject_contested: false,
           subject_revoked: false,
           subject_deactivated: false,
           subject_bound: false,
@@ -1762,6 +1822,13 @@ export async function verifyOnline(
       ...(federation.ca !== undefined ? { ca: federation.ca } : {}),
       ...(federation.requireHttps ? { requireHttps: true } : {}),
       ...(policy.equivocationProofs ? { equivocationProofs: policy.equivocationProofs } : {}),
+      // A proof only counts from a registry this verifier accepts: its anchors, and the chain it
+      // walked. Anything else is a stranger's own log (SECURITY-REVIEW-2 1).
+      trustedRegistries: new Set([
+        store.registryDid,
+        ...federation.anchors.map((anchor) => anchor.did),
+        ...(federation.trustedRegistries ?? []),
+      ]),
       now,
       // This registry's own list is answered in process; a list published by the passport's
       // home registry is fetched over HTTP, which is the only way it can be reached.
@@ -1777,8 +1844,46 @@ export async function verifyOnline(
         : {}),
     });
 
+    // "Every issuer is known" is half of online verification (SPEC 14.3), and the federated path
+    // used to skip it: a passport its own home refuses was accepted through a trust list
+    // (SECURITY-REVIEW-2 3). Ask the home registry which of these issuers it holds.
+    const issuerDids = federated.offline.layers
+      .filter((layer) => layer.present && typeof layer.issuer === "string")
+      .map((layer) => layer.issuer as string)
+      .filter((did, index, all) => all.indexOf(did) === index && did !== federated.offline.subject?.did);
+    let unknownIssuers: string[] = [];
+    let issuerRecords: {
+      did: string;
+      registered: boolean;
+      revoked: boolean;
+      role: IssuerRole | null;
+    }[] = [];
+    if (federated.home_url !== null) {
+      try {
+        const listed = await httpRequest(`${federated.home_url.replace(/\/+$/, "")}/registry`, {
+          accept: "application/json",
+          ...(federation.ca !== undefined ? { ca: federation.ca } : {}),
+        });
+        const records = listed.status === 200 ? (JSON.parse(listed.body) as { did?: unknown; revoked?: unknown; issuer_role?: unknown }[]) : [];
+        const known = new Map(records.map((record) => [String(record.did), record]));
+        issuerRecords = issuerDids.map((did) => {
+          const record = known.get(did);
+          return {
+            did,
+            registered: record !== undefined,
+            revoked: record?.revoked === true,
+            role: typeof record?.issuer_role === "string" ? (record.issuer_role as IssuerRole) : null,
+          };
+        });
+        unknownIssuers = issuerRecords.filter((entry) => !entry.registered).map((entry) => entry.did);
+      } catch (error) {
+        unknownIssuers = issuerDids;
+        void error;
+      }
+    }
+
     return {
-      valid: federated.valid,
+      valid: federated.valid && unknownIssuers.length === 0 && !issuerRecords.some((entry) => entry.revoked),
       evidence: {
         checked: federated.evidence.checked,
         refused: federated.evidence.refused,
@@ -1787,12 +1892,14 @@ export async function verifyOnline(
       offline: federated.offline,
       registry: {
         subject_registered: federated.registry?.subject_registered_at_home ?? false,
+        // The home registry is the one that can know: a contest is a fact about its record.
+        subject_contested: federated.registry?.contested ?? false,
         subject_revoked: federated.registry?.revoked ?? false,
         subject_deactivated: federated.registry?.deactivated ?? false,
         subject_bound: federated.registry !== null,
         credentials_match: federated.registry?.credentials_match ?? false,
         home_registry: federated.home_registry ?? home,
-        issuers: [],
+        issuers: issuerRecords,
         unknown_issuers: [],
         cards_added: [],
       },
@@ -1831,6 +1938,8 @@ export async function verifyOnline(
   // The registry verifies the passport it was given. `passport_hash` cannot tell two
   // passports from one DID apart, because it is derived from the payloads; the credentials
   // hash can.
+  const subjectContested =
+    subjectDid !== "" && store.logEntries().some((entry) => entry.type === "contest" && entry.did === subjectDid);
   const subjectBound = typeof subjectRecord?.credentials_hash === "string" && subjectRecord.credentials_hash !== "";
   const credentialsMatch = subjectBound && subjectRecord?.credentials_hash === credentialsHash(passport);
 
@@ -1848,11 +1957,20 @@ export async function verifyOnline(
   const evidence = await checkEquivocationEvidence({
     subjectDid,
     proofs: policy.equivocationProofs ?? [],
+    trustedRegistries: new Set([
+      store.registryDid,
+      ...((federation?.anchors ?? []).map((anchor) => anchor.did) as string[]),
+      ...(federation?.trustedRegistries ?? []),
+    ]),
     ...(federation?.ca !== undefined ? { ca: federation.ca } : {}),
     now,
   });
 
   const unknown = issuers.filter((issuer) => !issuer.registered).map((issuer) => issuer.did);
+  // A contest does NOT make a passport invalid: anyone can file one by attempting a registration
+  // with a key the record does not hold, so treating it as a refusal would hand every stranger a
+  // denial of service (SECURITY-REVIEW-2 5, and the same lesson as its finding 1). It is reported,
+  // and the operator decides.
   const valid =
     offline.valid &&
     !evidence.refused &&
@@ -1873,6 +1991,7 @@ export async function verifyOnline(
     offline,
     registry: {
       subject_registered: subjectRecord !== null,
+      subject_contested: subjectContested,
       subject_revoked: subjectRecord?.revoked ?? false,
       subject_deactivated: subjectRecord?.deactivated ?? false,
       subject_bound: subjectBound,
@@ -1942,6 +2061,10 @@ export class RegistryClient {
     possession?: string;
   }): Promise<{ status: number; body: Record<string, unknown> }> {
     const carried = (input.didDocument as { oap_possession?: unknown }).oap_possession;
+    const { oap_possession: _carriedProof, ...document } = input.didDocument as DidDocument & {
+      oap_possession?: string;
+    };
+    void _carriedProof;
     // The proof that came with the document was signed when the document was built, so it is the
     // one to send: signing a fresh one here would stamp a different clock than the caller's.
     const possession =
@@ -1952,6 +2075,9 @@ export class RegistryClient {
           ? await registrationPossession({
               passport: input.passport,
               identity: input.identity,
+              didDocument: document,
+              kind: input.kind ?? "agent",
+              issuerRole: input.issuerRole ?? null,
               homeRegistry: input.passport.passport_meta.issuing_registry ?? null,
             })
           : undefined);
@@ -1960,10 +2086,6 @@ export class RegistryClient {
         "register needs a proof of possession: pass identity (the DID's keys) so one can be signed, use didDocumentForRegistration, or pass possession",
       );
     }
-    const { oap_possession: _carried, ...document } = input.didDocument as DidDocument & {
-      oap_possession?: string;
-    };
-    void _carried;
     const result = await this.call("POST", "/register", {
       passport: input.passport,
       did_document: document,
@@ -2034,6 +2156,11 @@ export async function didDocumentForRegistration(
   passport: PassportEnvelope,
   identity: AgentIdentity,
   now: Date = new Date(),
+  /**
+   * What the registration will say this DID is. The possession proof is signed here, so the role
+   * has to be known here too: a proof that does not name the role cannot authorise one.
+   */
+  options?: { kind?: "agent" | "issuer"; issuerRole?: string | null },
 ): Promise<DidDocument> {
   const c1 = decodeLayerCredential(passport.credentials.C1_core_identity as string).layer as C1CoreIdentity;
   if (c1.did !== identity.did) {
@@ -2064,6 +2191,9 @@ export async function didDocumentForRegistration(
   const possession = await registrationPossession({
     passport,
     identity,
+    didDocument: document,
+    kind: options?.kind ?? "agent",
+    issuerRole: options?.issuerRole ?? null,
     homeRegistry: signedHome,
     now,
   });

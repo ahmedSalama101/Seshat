@@ -1,8 +1,8 @@
 {
   "kind": "negative-tampered-layer",
   "note": "the JWS signs `signed_payload`; `tampered_payload` is what an attacker presents. A verifier must recompute the layer hash from the payload it was given and refuse: the signed hash matches the signed payload and not the tampered one",
-  "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpwYW5nZWE6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiN2ZXJpZmljYXRpb24tMSJ9.eyJleHAiOjE3NzM0ODI0MDAsImlhdCI6MTc2NTcwNjQwMCwiaXNzIjoiZGlkOnBhbmdlYTo2ZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmIiwianRpIjoidXJuOnV1aWQ6MTExMTExMTEtMTExMS00MTExLTgxMTEtMTExMTExMTExMTExIiwibGF5ZXIiOnsiYWdlbnRfbmFtZSI6IkNvbmZvcm1hbmNlIiwiYWdlbnRfdmVyc2lvbiI6IjEuMC4wIiwiY3JlYXRvcl9kaWQiOiJkaWQ6cGFuZ2VhOjZmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYiLCJkaWQiOiJkaWQ6cGFuZ2VhOjZmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYiLCJrZXlfYXJjaGl2ZSI6W3sia2V5X2lkIjoidmVyaWZpY2F0aW9uLTEiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6InpyQnU5QlJreWJLUFVNZHM0dnFqWWpzZm1TZXZXVDVJYktaTGs3VG9lb1VJIiwicm9sZSI6InZlcmlmaWNhdGlvbiJ9XX0sIm5iZiI6MTc2NTcwNjQwMCwib2FwIjp7ImNvbnRleHQiOlsiaHR0cHM6Ly93d3cudzMub3JnLzIwMTgvY3JlZGVudGlhbHMvdjEiXSwiZGVyaXZlZF9mcm9tIjpudWxsLCJpc3N1ZXJfcm9sZSI6ImFnZW50IiwibGF5ZXIiOiJDMV9jb3JlX2lkZW50aXR5IiwibGF5ZXJfaGFzaCI6IjgxYTBlZjQwNWRiN2FiNjhkMTI2MGVmZDQ3Mzk1YzMwMjY4OThhYjg1ZDc5OGI0ZTU1Y2Q4ZGYwNDllOWQxOTUiLCJ0eXBlIjpbIlZlcmlmaWFibGVDcmVkZW50aWFsIiwiT3BlbkFnZW50UGFzc3BvcnRMYXllckNyZWRlbnRpYWwiXX0sInN1YiI6ImRpZDpwYW5nZWE6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiJ9.2fvxPPc3ztdaOYNuXkIMjVaPl8KYSlohY61-8dhasX4Hup1V09q9YyJHjk-REZdgyplN90mHQJS62Df_KCMoBw",
-  "signed_layer_hash": "81a0ef405db7ab68d1260efd47395c3026898ab85d798b4e55cd8df049e9d195",
+  "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpwYW5nZWE6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiN2ZXJpZmljYXRpb24tMSJ9.eyJleHAiOjE3NzM0ODI0MDAsImlhdCI6MTc2NTcwNjQwMCwiaXNzIjoiZGlkOnBhbmdlYTo2ZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmIiwianRpIjoidXJuOnV1aWQ6MTExMTExMTEtMTExMS00MTExLTgxMTEtMTExMTExMTExMTExIiwibGF5ZXIiOnsiYWdlbnRfbmFtZSI6IkNvbmZvcm1hbmNlIiwiYWdlbnRfdmVyc2lvbiI6IjEuMC4wIiwiY3JlYXRvcl9kaWQiOiJkaWQ6cGFuZ2VhOjZmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYiLCJkaWQiOiJkaWQ6cGFuZ2VhOjZmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYiLCJrZXlfYXJjaGl2ZSI6W3sia2V5X2lkIjoidmVyaWZpY2F0aW9uLTEiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWtyMzZoZHR5U3ZxRVRnYjV0djlQVUZ6N3BZN3hBYXN3enBxSkhMVDVxUXZqcyIsInJvbGUiOiJ2ZXJpZmljYXRpb24ifV19LCJuYmYiOjE3NjU3MDY0MDAsIm9hcCI6eyJjb250ZXh0IjpbImh0dHBzOi8vd3d3LnczLm9yZy8yMDE4L2NyZWRlbnRpYWxzL3YxIl0sImRlcml2ZWRfZnJvbSI6bnVsbCwiaXNzdWVyX3JvbGUiOiJhZ2VudCIsImxheWVyIjoiQzFfY29yZV9pZGVudGl0eSIsImxheWVyX2hhc2giOiIxMWFiZDNjMTgzYWY2ZjFiYjY4NmNmMmE3YmY3ODhhMDRlMGE3YWQxY2E4MGM1OGVjYjM3MWQzMjMzZTI4ODk2IiwidHlwZSI6WyJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsIk9wZW5BZ2VudFBhc3Nwb3J0TGF5ZXJDcmVkZW50aWFsIl19LCJzdWIiOiJkaWQ6cGFuZ2VhOjZmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYifQ.zbjyzqjF2XG-kv35uXvR0ApfVccY4B6VK8mCMqY5-cm1-qANVz1qd7ag8tG4GqKvRSdNBNpks4ZOYrKwVt7GBw",
+  "signed_layer_hash": "11abd3c183af6f1bb686cf2a7bf788a04e0a7ad1ca80c58ecb371d3233e28896",
   "tampered_payload": {
     "iss": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
     "sub": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
@@ -13,7 +13,7 @@
     "oap": {
       "layer": "C1_core_identity",
       "issuer_role": "agent",
-      "layer_hash": "81a0ef405db7ab68d1260efd47395c3026898ab85d798b4e55cd8df049e9d195",
+      "layer_hash": "11abd3c183af6f1bb686cf2a7bf788a04e0a7ad1ca80c58ecb371d3233e28896",
       "type": [
         "VerifiableCredential",
         "OpenAgentPassportLayerCredential"
@@ -32,11 +32,11 @@
         {
           "key_id": "verification-1",
           "role": "verification",
-          "public_key_multibase": "zrBu9BRkybKPUMds4vqjYjsfmSevWT5IbKZLk7ToeoUI"
+          "public_key_multibase": "z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs"
         }
       ]
     }
   },
-  "tampered_layer_hash": "4adb1294a0cc8e5ff72d3c6f6f3559a25bb49187be8570483f723b497da5890e",
+  "tampered_layer_hash": "eda4e8cd2f407e0e9ac8c0bbfa084e50dbc0e6e733ffd28629b8fb0e29d7e039",
   "must_refuse": "layer-hash"
 }
