@@ -254,4 +254,104 @@ writeFileSync(
   )}\n`,
 );
 
-process.stdout.write(`wrote 8 vectors to ${dir}\n`);
+// ---------------------------------------------------------------------------
+// Negative vectors: what a verifier must refuse. These are the ones a second
+// implementation is most likely to get wrong, because the signature still checks out.
+// ---------------------------------------------------------------------------
+
+const otherSeed = createHash("sha256").update("oap conformance vector key v2").digest();
+const otherPrivate = createPrivateKey({
+  key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), otherSeed]),
+  format: "der",
+  type: "pkcs8",
+});
+const otherPublic = createPublicKey(otherPrivate);
+const otherPublicJwk = otherPublic.export({ format: "jwk" });
+const otherMultibase = `z${Buffer.from(otherPublic.export({ format: "der", type: "spki" }).subarray(-32)).toString("base64url")}`;
+
+function signedBy(key, payload, kid, typ) {
+  const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ, kid })).toString("base64url");
+  const body = Buffer.from(canonicalize(payload)).toString("base64url");
+  const signature = sign(null, Buffer.from(`${header}.${body}`, "utf8"), key);
+  return `${header}.${body}.${signature.toString("base64url")}`;
+}
+
+// 9. A layer whose payload was edited after signing.
+const signedPayload = JSON.parse(JSON.stringify(credentialPayload));
+const tampered = JSON.parse(JSON.stringify(credentialPayload));
+tampered.layer.agent_name = "Somebody Else";
+writeFileSync(
+  join(dir, "negative-tampered-layer.json"),
+  `${JSON.stringify(
+    {
+      kind: "negative-tampered-layer",
+      note: "the JWS signs `signed_payload`; `tampered_payload` is what an attacker presents. A verifier must recompute the layer hash from the payload it was given and refuse: the signed hash matches the signed payload and not the tampered one",
+      jws: jws(signedPayload, `${DID}#verification-1`, "JWT"),
+      signed_layer_hash: sha3(canonicalize(signedPayload.layer)),
+      tampered_payload: tampered,
+      tampered_layer_hash: sha3(canonicalize(tampered.layer)),
+      must_refuse: "layer-hash",
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+// 10. A card for a DID, signed by a key that is not in the card's archive.
+const cardPayload = {
+  iss: DID,
+  sub: DID,
+  jti: "urn:uuid:22222222-2222-4222-8222-222222222222",
+  iat: 1765706400,
+  nbf: 1765706400,
+  exp: 1773482400,
+  oap: { layer: "C1_core_identity", issuer_role: "agent", layer_hash: sha3(canonicalize(layer)) },
+  layer: {
+    ...layer,
+    key_archive: [{ key_id: "verification-1", role: "verification", public_key_multibase: publicKeyMultibase }],
+  },
+};
+writeFileSync(
+  join(dir, "negative-card-wrong-key.json"),
+  `${JSON.stringify(
+    {
+      kind: "negative-card-wrong-key",
+      note: "the card names the DID and lists the archive key, but it was signed with `signing_key_jwk`, which is not in that archive. A verifier must refuse it: a card proves only what the key inside it signed, and this one was signed by somebody else",
+      card_jws: signedBy(otherPrivate, cardPayload, `${DID}#verification-1`, "JWT"),
+      did: DID,
+      archive_key_multibase: publicKeyMultibase,
+      signing_key_jwk: otherPublicJwk,
+      signing_key_multibase: otherMultibase,
+      must_refuse: "issuer-card-signature",
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+// 11. A status list signed by the DID it is about.
+const subjectList = {
+  iss: DID,
+  sub: DID,
+  iat: 1765706400,
+  exp: 1765792800,
+  oap: { type: ["VerifiableCredential", "OpenAgentPassportStatusList"], statusPurpose: "revocation" },
+  credentialSubject: { id: `${DID}#statuslist`, type: "BitstringStatusList", statusPurpose: "revocation", encodedList },
+};
+writeFileSync(
+  join(dir, "negative-status-list-self-signed.json"),
+  `${JSON.stringify(
+    {
+      kind: "negative-status-list-self-signed",
+      note: "the list's signature is valid and its issuer is the DID the list is about. A verifier must refuse it as a revocation check: a subject can always publish a list that clears its own bit",
+      status_list_jws: jws(subjectList, `${DID}#verification-1`, "JWT"),
+      subject_did: DID,
+      signing_key_jwk: publicJwk,
+      must_refuse: "status-list-issuer-is-subject",
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+process.stdout.write(`wrote 11 vectors to ${dir}\n`);
