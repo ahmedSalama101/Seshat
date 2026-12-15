@@ -102,6 +102,7 @@ async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
  * verified against its own key, the cap is lifted, and the passport reaches
  * "VALID — strong identity".
  */
+// Closed by #37 (1979f93) for the cap and #41 (bcd69a4) for the key resolution: the card the verifier chose is the one that verifies the layer.
 test("poc: a passport's own card for a trusted issuer reaches strong identity", async () => {
   const guild = generateAgentIdentity();
   const guard = generateAgentIdentity();
@@ -213,6 +214,7 @@ test("poc: a passport's own card for a trusted issuer reaches strong identity", 
  * invalidates everything that key ever signed. The failure is reported as "key verification-1
  * is not in ...'s key archive", which is also not true: it is in the archive, retired.
  */
+// Closed by #37 (1979f93) and #39 (b90f130): the signer key resolves at the credential own iat, not at the wall clock.
 test("poc: a layer signed before its issuer rotated the key stops verifying after the rotation", async () => {
   const guild = generateAgentIdentity();
   const guildCard = await cardFor(guild, "Guild");
@@ -282,6 +284,7 @@ test("poc: a layer signed before its issuer rotated the key stops verifying afte
  * document's own signer writes. A holder of a retired assertion key (a thief, after the honest
  * holder rotated it away) omits `oap` and the document verifies and resolves.
  */
+// Closed by #37 (1979f93): retirement comes from a key record the verifier holds, never from the document.
 test("poc: a document that omits oap.retired_keys puts a retired key back into assertionMethod", async () => {
   const agent = generateAgentIdentity();
   const c1 = sampleC1(agent, SAMPLE_SCRIBE, NOW);
@@ -344,6 +347,7 @@ test("poc: a document that omits oap.retired_keys puts a retired key back into a
  * without one, with the reason. The code was right and the specification was incomplete: a proof
  * with no expiry authorises a supersession for ever.
  */
+// Closed by #42 (5ae81be): SPEC 3 now requires exp, and check 9 refuses a proof without one.
 test("an update proof without exp is refused, and SPEC 3 now requires one", async () => {
   const agent = generateAgentIdentity();
   const c1 = sampleC1(agent, SAMPLE_SCRIBE, NOW);
@@ -401,6 +405,7 @@ test("an update proof without exp is refused, and SPEC 3 now requires one", asyn
  * monotonicity rule in its MUST list, so a list built from the specification carries one. The code
  * already refused a list without it; what was wrong was the specification.
  */
+// Closed by #42 (5ae81be): SPEC 9.1 now requires serial and states the monotonicity rule.
 test("a status list with no serial is refused, and SPEC 9.1 now requires one", async () => {
   const issuer = generateAgentIdentity();
   const card = await cardFor(issuer, "List Issuer");
@@ -442,6 +447,7 @@ test("a status list with no serial is refused, and SPEC 9.1 now requires one", a
  * shipped (skipped, with the reason), and a card from a source the verifier chose is verified as a
  * credential before its key is used. Check 8 in SPEC 8 now says exactly that.
  */
+// Closed by #43 (052c48c): a card the passport shipped cannot vouch for an attestation it also shipped.
 test("a creator attestation cannot be proved by a card the presenter also supplied", async () => {
   const agent = generateAgentIdentity();
   const passport = await passportFor(agent);
@@ -498,6 +504,7 @@ test("a creator attestation cannot be proved by a card the presenter also suppli
  * at all, so a tier credential cannot be revoked: it is good until it expires whatever the
  * authority publishes afterwards.
  */
+// OPEN: a tier credential still has no revocation path. Waiting on the owner decision.
 test("poc: a revoked tier credential still verifies, because nothing reads its status entry", async () => {
   const authority = generateAgentIdentity();
   const authorityCard = await cardFor(authority, "Authority");
@@ -572,6 +579,7 @@ test("poc: a revoked tier credential still verifies, because nothing reads its s
  * revocation check was skipped and the status-list check did not pass, which includes a declared
  * list the caller told it to skip (`allowUncheckedRevocation`, `--allow-unchecked-revocation`).
  */
+// Closed by #44 (d0dccad): the README now names both ways exit 2 happens.
 test("poc: a declared status list that was explicitly skipped still reports valid-unchecked", async () => {
   const agent = generateAgentIdentity();
   const passport = await assemblePassport({
@@ -623,6 +631,7 @@ test("poc: a declared status list that was explicitly skipped still reports vali
  *     `resolveAttestationKey` resolves any key in the client's archive, so an attestation signed
  *     with the assertion key verifies.
  */
+// Closed by #50 (ae92ced): all five MUSTs are enforced, each with a test.
 test("the C1 and DID-document MUSTs are enforced, not merely stated", async () => {
   const agent = generateAgentIdentity();
   const c1 = sampleC1(agent, SAMPLE_SCRIBE, NOW);
