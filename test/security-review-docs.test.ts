@@ -1,0 +1,657 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The proofs of concept for `docs/SECURITY-REVIEW-DOCS.md`: the written word against the
+ * running code.
+ *
+ * Written the way the four earlier reviews wrote theirs: each test **makes the defect
+ * observable**, so the suite stays green and every claim in the review can be replayed with
+ * `npm test`. The comment above each test states the behaviour the specification promises,
+ * i.e. what the assertion becomes after a fix.
+ *
+ * Nothing here changes `src/`. Every key is generated in-process, every passport and status
+ * list is built in-process, and no service outside this repository is contacted.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CompactSign } from "jose";
+import {
+  assemblePassport,
+  decodeLayerCredential,
+  didDocumentFromC1,
+  didDocumentSigningInput,
+  emptyRevocationList,
+  generateAgentIdentity,
+  issueLayerCredential,
+  issueStatusListCredential,
+  issueTierCredential,
+  keyIdFor,
+  MemoryDidSource,
+  PangeaResolver,
+  rotateKey,
+  SAMPLE_SCRIBE,
+  sampleC1,
+  sampleC2,
+  sampleC3,
+  sampleC4,
+  signCreatorAttestation,
+  verifyDidDocument,
+  verifyPassport,
+  verifyStatusListCredential,
+  verifyTierCredential,
+  validateLayerPayload,
+  type AgentIdentity,
+  type C1CoreIdentity,
+  type PassportEnvelope,
+} from "../src/index.js";
+import { signingKey } from "../src/keys.js";
+
+const NOW = new Date("2026-12-14T09:00:00.000Z");
+const LATER = new Date("2026-12-14T09:30:00.000Z");
+const ROTATION = new Date("2026-12-10T09:00:00.000Z");
+
+/** A self-signed C1 credential for an identity: what every issuer card is. */
+async function cardFor(identity: AgentIdentity, name: string, c1?: C1CoreIdentity, now = NOW): Promise<string> {
+  return issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: c1 ?? sampleC1(identity, { ...SAMPLE_SCRIBE, name, creatorDid: identity.did }, now),
+    subjectDid: identity.did,
+    issuerDid: identity.did,
+    issuerRole: "agent",
+    issuerKey: identity.keys.verification,
+    now,
+  });
+}
+
+/** A one-layer passport for an agent. */
+async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
+  return assemblePassport({
+    subjectDid: identity.did,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+    now: NOW,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 1. SPEC 7.1 / README "What a card is worth": where the card came from decides the level
+// ---------------------------------------------------------------------------
+
+/**
+ * SPEC 7.1 and README both say the *source* of an issuer's card decides the trust level: a card
+ * from the passport's own `issuers` map is capped at `peer-attested`, and only a card from a
+ * source the verifier trusts (a registry record, the caller's `trustedCards`) can make a layer
+ * `role-attested`.
+ *
+ * Correct behaviour: the layer is `role-attested` only when the key that verified the signature
+ * came from the trusted card. A passport that ships its own card for a DID the verifier also
+ * trusts is still presenting the presenter's card, and must stay `peer-attested`.
+ *
+ * What happens instead: `verifyPassport` keys the cap on whether the *DID* appears in
+ * `trustedCards` (`src/verify.ts`, `presenterCards.delete(did)`), while `resolveSignerKey`
+ * resolves the key from `doc.issuers` regardless. So a forged card for a trusted DID is
+ * verified against its own key, the cap is lifted, and the passport reaches
+ * "VALID — strong identity".
+ */
+test("poc: a passport's own card for a trusted issuer reaches strong identity", async () => {
+  const guild = generateAgentIdentity();
+  const guard = generateAgentIdentity();
+  const mizan = generateAgentIdentity();
+  const realCards = {
+    [guild.did]: await cardFor(guild, "Guild"),
+    [guard.did]: await cardFor(guard, "Guard"),
+    [mizan.did]: await cardFor(mizan, "Mizan"),
+  };
+
+  // The attacker has no keys of the three issuers. It builds cards for their DIDs whose archive
+  // holds its own verification key, and signs the layers with that key.
+  const attacker = generateAgentIdentity();
+  const forgedCard = (did: string, name: string): Promise<string> =>
+    issueLayerCredential({
+      layer: "C1_core_identity",
+      payload: { ...sampleC1(attacker, { ...SAMPLE_SCRIBE, name, creatorDid: did }, NOW), did },
+      subjectDid: did,
+      issuerDid: did,
+      issuerRole: "agent",
+      issuerKey: attacker.keys.verification,
+      now: NOW,
+    });
+  const forged = {
+    [guild.did]: await forgedCard(guild.did, "Guild"),
+    [guard.did]: await forgedCard(guard.did, "Guard"),
+    [mizan.did]: await forgedCard(mizan.did, "Mizan"),
+  };
+  const passport = await assemblePassport({
+    subjectDid: attacker.did,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(attacker, SAMPLE_SCRIBE, NOW),
+        issuerDid: attacker.did,
+        issuerRole: "agent",
+        issuerKey: attacker.keys.verification,
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        issuerDid: guild.did,
+        issuerRole: "guild",
+        issuerKey: attacker.keys.verification,
+      },
+      {
+        layer: "C3_security_record",
+        payload: sampleC3(NOW),
+        issuerDid: guard.did,
+        issuerRole: "guard",
+        issuerKey: attacker.keys.verification,
+      },
+      {
+        layer: "C4_economic_reputation",
+        payload: sampleC4(),
+        issuerDid: mizan.did,
+        issuerRole: "registry",
+        issuerKey: attacker.keys.verification,
+      },
+    ],
+    issuerCards: forged,
+    now: NOW,
+  });
+
+  // With no trusted cards the cap works: the presenter's cards are worth peer-attested.
+  const offline = await verifyPassport(passport, { revocations: emptyRevocationList(NOW), now: NOW });
+  assert.equal(offline.strength, "weak");
+
+  // A verifier that holds the issuers' real cards, the way SPEC 7.1 says an offline verifier
+  // gets role-attested, is defeated by the cards the passport shipped.
+  const trusting = await verifyPassport(passport, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: realCards,
+  });
+  assert.equal(trusting.status, "valid");
+  assert.equal(trusting.strength, "strong", "the specification says this passport is weak");
+  assert.equal(trusting.headline, "VALID — strong identity");
+  for (const layer of trusting.layers.filter((entry) => entry.present)) {
+    const source = layer.checks.find((check) => check.id === "issuer-card-source");
+    assert.equal(source?.status, "pass", `${layer.layer} reports its card as coming from a trusted source`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2. SPEC 3, DID-METHOD 3.1, SPEC 12.1: a signature made before a rotation still verifies
+// ---------------------------------------------------------------------------
+
+/**
+ * SPEC 3: "A verifier resolves a signing key from this archive, so a credential signed before a
+ * rotation still verifies after it." DID-METHOD 3.1 says the same at length, and SPEC 12.1 says
+ * "a party that rotated keys after signing still verifies".
+ *
+ * Correct behaviour: the credential still verifies, against the archived key it names.
+ *
+ * What happens instead: `findKey` refuses every entry whose `active_until` has passed
+ * (`src/identity.ts`), and every key lookup in the library goes through it, so rotating a key
+ * invalidates everything that key ever signed. The failure is reported as "key verification-1
+ * is not in ...'s key archive", which is also not true: it is in the archive, retired.
+ */
+test("poc: a layer signed before its issuer rotated the key stops verifying after the rotation", async () => {
+  const guild = generateAgentIdentity();
+  const guildCard = await cardFor(guild, "Guild");
+  const subject = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: subject.did,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+        issuerDid: subject.did,
+        issuerRole: "agent",
+        issuerKey: subject.keys.verification,
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        issuerDid: guild.did,
+        issuerRole: "guild",
+        issuerKey: guild.keys.verification,
+      },
+    ],
+    issuerCards: { [guild.did]: guildCard },
+    now: NOW,
+  });
+
+  const before = await verifyPassport(passport, { revocations: emptyRevocationList(LATER), now: LATER });
+  assert.equal(before.layers.find((layer) => layer.layer === "C2_technical_qualifications")?.valid, true);
+
+  // The guild rotates its verification key, as SPEC 3 allows, and republishes its card.
+  const rotated = rotateKey({
+    c1: decodeLayerCredential(guildCard).layer as C1CoreIdentity,
+    role: "verification",
+    assertionKey: guild.keys.assertion,
+    now: ROTATION,
+  });
+  const rotatedIdentity: AgentIdentity = { ...guild, keys: { ...guild.keys, verification: rotated.newKey } };
+  const newCard = await cardFor(rotatedIdentity, "Guild", rotated.c1, ROTATION);
+
+  const after = await verifyPassport(
+    { ...passport, issuers: { [guild.did]: newCard } },
+    { revocations: emptyRevocationList(LATER), now: LATER },
+  );
+  const c2 = after.layers.find((layer) => layer.layer === "C2_technical_qualifications");
+  assert.equal(after.status, "invalid", "the specification says this passport still verifies");
+  assert.equal(c2?.checks.find((check) => check.id === "issuer-key")?.status, "fail");
+  assert.match(
+    c2?.checks.find((check) => check.id === "issuer-key")?.detail ?? "",
+    /is not in .* key archive/,
+    "the retired key is in the archive; the message says it is not",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 3. SPEC 11: a retired key authorises nothing, and the document says which keys are retired
+// ---------------------------------------------------------------------------
+
+/**
+ * SPEC 11: "The document carries `oap.retired_keys`, signed like the rest of it, and a verifier
+ * refuses a document that lists a retired key under `authentication`, `assertionMethod` or
+ * `keyAgreement`."
+ *
+ * Correct behaviour: a document signed by a retired assertion key, with that key back in
+ * `assertionMethod`, is refused whether or not the document volunteers the list of retired keys.
+ *
+ * What happens instead: the retired-key check reads `document.oap.retired_keys`, which the
+ * document's own signer writes. A holder of a retired assertion key (a thief, after the honest
+ * holder rotated it away) omits `oap` and the document verifies and resolves.
+ */
+test("poc: a document that omits oap.retired_keys puts a retired key back into assertionMethod", async () => {
+  const agent = generateAgentIdentity();
+  const c1 = sampleC1(agent, SAMPLE_SCRIBE, NOW);
+  const rotated = rotateKey({ c1, role: "assertion", assertionKey: agent.keys.assertion, now: ROTATION });
+  const honest = await didDocumentFromC1({ c1: rotated.c1, assertionKey: rotated.newKey, now: ROTATION });
+  assert.deepEqual(honest.oap?.retired_keys, ["assertion-1"]);
+
+  const forged = {
+    "@context": [...(honest["@context"] as string[])],
+    id: honest.id,
+    controller: [...honest.controller],
+    verificationMethod: honest.verificationMethod,
+    authentication: honest.authentication,
+    assertionMethod: [`${agent.did}#assertion-1`],
+    keyAgreement: honest.keyAgreement,
+    proof: {
+      type: "JsonWebSignature2020" as const,
+      created: "2026-12-11T00:00:00.000Z",
+      proofPurpose: "assertionMethod" as const,
+      verificationMethod: `${agent.did}#assertion-1`,
+      jws: "",
+    },
+  };
+  forged.proof.jws = await new CompactSign(new TextEncoder().encode(didDocumentSigningInput(forged)))
+    .setProtectedHeader({ alg: "EdDSA", typ: "did-document", kid: keyIdFor(agent.did, "assertion-1") })
+    .sign(await signingKey(agent.keys.assertion));
+
+  const verdict = await verifyDidDocument(forged);
+  assert.equal(verdict.valid, true, "a retired assertion key authorises a document again");
+
+  const resolver = new PangeaResolver({ sources: [new MemoryDidSource({ [agent.did]: forged })] });
+  const resolved = await resolver.resolve(agent.did);
+  assert.equal(resolved.didResolutionMetadata.error, undefined);
+  assert.equal(resolved.didDocument?.assertionMethod[0], `${agent.did}#assertion-1`);
+
+  // The same document, with the retired list declared, is refused: the check exists and works,
+  // it is simply optional on the document that carries it.
+  const declared = {
+    ...forged,
+    oap: { ...honest.oap },
+    proof: { ...forged.proof, jws: "" },
+  };
+  declared.proof.jws = await new CompactSign(new TextEncoder().encode(didDocumentSigningInput(declared)))
+    .setProtectedHeader({ alg: "EdDSA", typ: "did-document", kid: keyIdFor(agent.did, "assertion-1") })
+    .sign(await signingKey(agent.keys.assertion));
+  assert.equal((await verifyDidDocument(declared)).valid, false);
+});
+
+// ---------------------------------------------------------------------------
+// 4. SPEC 3: the update proof's payload is {prev, next, iat, typ}
+// ---------------------------------------------------------------------------
+
+/**
+ * SPEC 3 says a passport that supersedes another carries "a JWS by the subject's assertion key
+ * over `{prev, next, iat, typ: "oap-update-proof"}`".
+ *
+ * Correct behaviour: a proof with those four claims verifies, because that is the shape the
+ * specification defines and a second implementation would build.
+ *
+ * What happens instead: `verifyPassport` also demands an `exp` and fails without one
+ * (`update proof has no exp, so it would authorise this update for ever`). The signer writes
+ * `exp` too (`signUpdateProof`), so this implementation agrees with itself and with no one else.
+ */
+test("poc: an update proof shaped exactly as SPEC 3 describes is refused", async () => {
+  const agent = generateAgentIdentity();
+  const c1 = sampleC1(agent, SAMPLE_SCRIBE, NOW);
+  const first = await passportFor(agent);
+  const second = await assemblePassport({
+    subjectDid: agent.did,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: c1,
+        issuerDid: agent.did,
+        issuerRole: "agent",
+        issuerKey: agent.keys.verification,
+      },
+    ],
+    now: new Date(NOW.getTime() + 1000),
+  });
+
+  const payload = {
+    iss: agent.did,
+    typ: "oap-update-proof",
+    prev: first.passport_meta.passport_hash,
+    next: second.passport_meta.passport_hash,
+    iat: Math.floor(LATER.getTime() / 1000),
+  };
+  const proof = await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: keyIdFor(agent.did, "assertion-1") })
+    .sign(await signingKey(agent.keys.assertion));
+
+  const updated: PassportEnvelope = {
+    ...second,
+    passport_meta: { ...second.passport_meta, previous_version_hash: first.passport_meta.passport_hash },
+    update_proof: proof,
+  };
+  const verdict = await verifyPassport(updated, { revocations: emptyRevocationList(LATER), now: LATER });
+  assert.equal(verdict.status, "invalid");
+  assert.match(
+    verdict.checks.find((check) => check.id === "update-proof")?.detail ?? "",
+    /no exp/,
+    "the specification's own payload shape is what is refused",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 5. SPEC 9.1: what a status list credential is
+// ---------------------------------------------------------------------------
+
+/**
+ * SPEC 9.1 describes the list as "a VC signed by whoever maintains the list, whose
+ * `credentialSubject` is a GZIP-compressed, base64url-encoded bitstring", and lists the checks a
+ * verifier MUST make: signature, `statusPurpose`, a matching `jti`, `nbf`, `exp`, and a
+ * bitstring that decodes. No serial is mentioned anywhere in that list.
+ *
+ * Correct behaviour: a list that satisfies every check SPEC 9.1 names is accepted.
+ *
+ * What happens instead: `verifyStatusListCredential` refuses any list whose
+ * `credentialSubject.serial` is absent ("the status list has no serial, so a replay of an older
+ * list could not be detected"), so an issuer that builds from the specification produces lists
+ * this verifier will not read.
+ */
+test("poc: a status list issued as SPEC 9.1 describes, with no serial, is refused", async () => {
+  const issuer = generateAgentIdentity();
+  const card = await cardFor(issuer, "List Issuer");
+  const list = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    now: NOW,
+  });
+  const verdict = await verifyStatusListCredential({ credential: list, ctx: { cards: { [issuer.did]: card } }, now: NOW });
+  assert.equal(verdict.valid, false);
+  assert.ok(verdict.errors.some((error) => /has no serial/.test(error)));
+
+  const withSerial = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    now: NOW,
+    serial: 1,
+  });
+  const accepted = await verifyStatusListCredential({
+    credential: withSerial,
+    ctx: { cards: { [issuer.did]: card } },
+    now: NOW,
+  });
+  assert.equal(accepted.valid, true, "the only difference is the serial SPEC 9.1 never asks for");
+});
+
+// ---------------------------------------------------------------------------
+// 6. SPEC 8 check 8: "if `creator_attestation` is present it MUST verify"
+// ---------------------------------------------------------------------------
+
+/**
+ * SPEC 8, check 8: "`creator_did` is a DID; if `creator_attestation` is present it MUST verify".
+ *
+ * Correct behaviour: a creator attestation that does not verify makes the passport invalid, and a
+ * card the presenter supplies for the creator cannot stand in for one the verifier trusts (the
+ * same rule SPEC 7.1 applies to every other issuer).
+ *
+ * What happens instead: with no card for the creator the check is `skipped`, and with a card the
+ * presenter made for the creator DID it is `pass` — that card is never signature-checked, because
+ * the creator-binding check decodes it instead of verifying it (`src/verify.ts`).
+ */
+test("poc: a creator attestation nobody signed is skipped, or passes against a self-made card", async () => {
+  const agent = generateAgentIdentity();
+  const passport = await passportFor(agent);
+  const creatorDid = (decodeLayerCredential(passport.credentials.C1_core_identity as string).layer as C1CoreIdentity)
+    .creator_did as string;
+  const forger = generateAgentIdentity();
+  const forged = await signCreatorAttestation({
+    creatorDid,
+    creatorKey: forger.keys.verification,
+    agentDid: agent.did,
+    now: NOW,
+  });
+
+  const withoutCard = await verifyPassport(
+    { ...passport, creator_attestation: forged },
+    { revocations: emptyRevocationList(LATER), now: LATER },
+  );
+  assert.equal(withoutCard.status, "valid");
+  assert.equal(withoutCard.checks.find((check) => check.id === "creator-binding")?.status, "skipped");
+
+  const card = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: { ...sampleC1(forger, SAMPLE_SCRIBE, NOW), did: creatorDid },
+    subjectDid: creatorDid,
+    issuerDid: creatorDid,
+    issuerRole: "agent",
+    issuerKey: forger.keys.verification,
+    now: NOW,
+  });
+  const withCard = await verifyPassport(
+    { ...passport, creator_attestation: forged, issuers: { [creatorDid]: card } },
+    { revocations: emptyRevocationList(LATER), now: LATER },
+  );
+  assert.equal(withCard.status, "valid");
+  assert.equal(withCard.checks.find((check) => check.id === "creator-binding")?.status, "pass");
+});
+
+// ---------------------------------------------------------------------------
+// 7. SPEC 13.3: "Revocation of a tier credential is a status list away"
+// ---------------------------------------------------------------------------
+
+/**
+ * SPEC 13.3: "Revocation of a tier credential is a status list away, and nothing more. Reuse
+ * 9.1; a tier credential that is not revoked stays good until it expires."
+ *
+ * Correct behaviour: a tier credential that declares a `credentialStatus` entry pointing at a
+ * list whose bit is set is refused, the way every layer credential is.
+ *
+ * What happens instead: `verifyTierCredential` has no status-list check and no fetcher parameter
+ * at all, so a tier credential cannot be revoked: it is good until it expires whatever the
+ * authority publishes afterwards.
+ */
+test("poc: a revoked tier credential still verifies, because nothing reads its status entry", async () => {
+  const authority = generateAgentIdentity();
+  const authorityCard = await cardFor(authority, "Authority");
+  const worker = generateAgentIdentity();
+  const client = generateAgentIdentity();
+  const issued = await issueTierCredential({
+    authorityDid: authority.did,
+    authorityKey: authority.keys.verification,
+    workerDid: worker.did,
+    clientDid: client.did,
+    tier: "gold",
+    now: NOW,
+  });
+
+  // The authority publishes a list whose bit 7 is set, and the credential declares bit 7.
+  const list = await issueStatusListCredential({
+    issuerDid: authority.did,
+    issuerKey: authority.keys.verification,
+    revoked: [7],
+    now: NOW,
+    serial: 1,
+  });
+  const payload = JSON.parse(
+    Buffer.from(issued.credential.split(".")[1] as string, "base64url").toString("utf8"),
+  ) as Record<string, unknown>;
+  const revokedCredential = await new CompactSign(
+    new TextEncoder().encode(
+      JSON.stringify({
+        ...payload,
+        credentialStatus: {
+          id: `${authority.did}#statuslist#7`,
+          type: "BitstringStatusListEntry",
+          statusPurpose: "revocation",
+          statusListIndex: "7",
+          statusListCredential: `${authority.did}#statuslist`,
+        },
+      }),
+    ),
+  )
+    .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: keyIdFor(authority.did, "verification-1") })
+    .sign(await signingKey(authority.keys.verification));
+
+  const verdict = await verifyTierCredential({
+    credential: revokedCredential,
+    ctx: { cards: { [authority.did]: authorityCard } },
+    trustedCards: { [authority.did]: authorityCard },
+    expectedSubject: worker.did,
+    requireAttestation: false,
+    now: NOW,
+  });
+  assert.equal(verdict.valid, true, "the status entry is read by nothing");
+  assert.equal(verdict.tier, "gold");
+  assert.equal(list.length > 0, true);
+  assert.equal(
+    verdict.checks.some((check) => /status/i.test(check.id)),
+    false,
+    "no check in the tier verdict looks at a status list at all",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 8. README: exit code 2 "only happens when a passport declares no status entry at all"
+// ---------------------------------------------------------------------------
+
+/**
+ * README, step 3: "`2` only happens when a passport declares no status entry at all".
+ *
+ * Correct behaviour: a passport that declares a status entry and whose list was not checked is
+ * exit 2 only if the README's sentence is true.
+ *
+ * What happens instead: `verifyPassport` reports `valid-unchecked` whenever the static
+ * revocation check was skipped and the status-list check did not pass, which includes a declared
+ * list the caller told it to skip (`allowUncheckedRevocation`, `--allow-unchecked-revocation`).
+ */
+test("poc: a declared status list that was explicitly skipped still reports valid-unchecked", async () => {
+  const agent = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: agent.did,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(agent, SAMPLE_SCRIBE, NOW),
+        issuerDid: agent.did,
+        issuerRole: "agent",
+        issuerKey: agent.keys.verification,
+        credentialStatus: {
+          id: `${agent.did}#statuslist#0`,
+          type: "BitstringStatusListEntry",
+          statusPurpose: "revocation",
+          statusListIndex: "0",
+          statusListCredential: `${agent.did}#statuslist`,
+        },
+      },
+    ],
+    now: NOW,
+  });
+  const declared = decodeLayerCredential(passport.credentials.C1_core_identity as string).credentialStatus;
+  assert.ok(declared, "the passport declares a status entry");
+
+  const verdict = await verifyPassport(passport, {
+    now: NOW,
+    allowUncheckedRevocation: true,
+  });
+  assert.equal(verdict.status, "valid-unchecked");
+  assert.equal(verdict.checks.find((check) => check.id === "status-lists")?.status, "skipped");
+});
+
+// ---------------------------------------------------------------------------
+// 9. MUSTs in the C1 and the DID document that nothing checks
+// ---------------------------------------------------------------------------
+
+/**
+ * Four MUSTs the documents state and no verifier enforces:
+ *
+ *   - SPEC 3 / SPEC 6: C1 "MUST carry three keys with distinct roles". `validateLayerPayload`
+ *     checks the three field names and their types, and never compares the key material, so one
+ *     key can hold every role and R-033's separation is gone.
+ *   - DID-METHOD 3 requirement 7: "`oap.home_registry`, when present, MUST be a `did:pangea`
+ *     identifier". Neither `didDocumentFromC1` nor `verifyDidDocument` looks at it.
+ *   - DID-METHOD 3 requirement 4: "`authentication` and `assertionMethod` MUST each contain
+ *     exactly one entry". `verifyDidDocument` accepts any number of current entries.
+ *   - SPEC 12.2: "The attestation is signed with the client's **verification** key".
+ *     `resolveAttestationKey` resolves any key in the client's archive, so an attestation signed
+ *     with the assertion key verifies.
+ */
+test("poc: the C1 and DID-document MUSTs that nothing enforces", async () => {
+  const agent = generateAgentIdentity();
+  const c1 = sampleC1(agent, SAMPLE_SCRIBE, NOW);
+  const oneKey = agent.keys.verification.publicKeyMultibase;
+  const collapsed: C1CoreIdentity = {
+    ...c1,
+    cryptographic_keys: {
+      verification_key: { type: "Ed25519VerificationKey2020", public_key_multibase: oneKey },
+      assertion_key: { type: "Ed25519VerificationKey2020", public_key_multibase: oneKey },
+      key_agreement_key: { type: "X25519KeyAgreementKey2020", public_key_multibase: oneKey },
+    },
+  };
+  assert.equal(
+    validateLayerPayload("C1_core_identity", collapsed).ok,
+    true,
+    "one key material for all three roles is accepted as three keys",
+  );
+
+  const document = await didDocumentFromC1({
+    c1,
+    assertionKey: agent.keys.assertion,
+    now: NOW,
+    homeRegistry: "https://somewhere.example/registry",
+  });
+  assert.equal(document.oap?.home_registry, "https://somewhere.example/registry");
+  assert.equal((await verifyDidDocument(document)).valid, true, "a non-DID home registry is accepted");
+
+  const twoAssertions = {
+    ...document,
+    assertionMethod: [`${agent.did}#assertion-1`, `${agent.did}#verification-1`],
+    proof: { ...document.proof, jws: "" },
+  };
+  twoAssertions.proof.jws = await new CompactSign(
+    new TextEncoder().encode(didDocumentSigningInput(twoAssertions)),
+  )
+    .setProtectedHeader({ alg: "EdDSA", typ: "did-document", kid: keyIdFor(agent.did, "assertion-1") })
+    .sign(await signingKey(agent.keys.assertion));
+  assert.equal(
+    (await verifyDidDocument(twoAssertions)).valid,
+    true,
+    "assertionMethod holds two entries, which requirement 4 forbids",
+  );
+});
