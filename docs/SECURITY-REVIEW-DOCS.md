@@ -321,6 +321,13 @@ gold tier, re-signed with a `credentialStatus` at bit 7 of a list whose bit 7 is
 **Fix.** Either wire `checkStatusEntry` into `verifyTierCredential` the way `verifyLayerCredential`
 does it, or say in §13.3 that a tier credential has no revocation path in v0.4.
 
+**Closed** by `05e9c54` (#59): the second route, the hard one. `checkStatusEntry` is wired in the
+way the layer path wires it, the entry checked is the one the credential carries, and a verifier
+given no way to reach a declared list refuses instead of passing. §13.3 now describes what the
+code does, including the one rule that runs the other way: here the authority may sign the list
+about itself, because an authority withdrawing its own statement is the mechanism. The PoC test
+asserts the refusal, and `test/tier-revocation.test.ts` holds the six other properties.
+
 ---
 
 ## 8. Medium — the README's headline demo output is not what the demo prints
@@ -768,7 +775,7 @@ written, false at this commit).
 | S193 | 13.3 | "A verifier that cannot check the completion does not learn which one it is" | TRUE | salted pointer |
 | S194 | 13.3 | "The client has to cooperate" | TRUE | |
 | S195 | 13.3 | "The completion behind a tier is checked, not weighed" | TRUE | |
-| S196 | 13.3 (727) | "Revocation of a tier credential is a status list away, and nothing more" | FALSE | finding 7 |
+| S196 | 13.3 (727) | "Revocation of a tier credential is a status list away, and nothing more" | NOW TRUE | finding 7, closed by `05e9c54` (#59): the sentence was rewritten to describe the check |
 | S197 | 13.3 | "It is one field, not arbitrary disclosure" | TRUE | |
 | S198 | 14 | "`src/registry.ts` is a running service: `oap registry serve --dir <dir> --port 8080`" | TRUE | ran it |
 | S199 | 14.1 | "`GET /health` — the registry's DID, its status list id, and how many records it holds" | IMPRECISE | it reports counts by kind, not a total |
