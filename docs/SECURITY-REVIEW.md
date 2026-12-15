@@ -127,6 +127,17 @@ signature over the new passport's hash by the previous C1's verification or asse
 registration must be a one-time act with an explicit rotation path. "The passport verifies" is not
 an authorisation.
 
+**Closed, reopened, and closed again.** The first closure required the proof of possession to be
+signed by a key in the record's card. A later pass then made rotation registrable by the *new* key,
+on the strength of a card the caller shipped, and that reopened this finding in full: the card only
+has to be a self-issued C1 for the same DID string, which anyone can mint, so a stranger could
+retire the record's key in a card of its own and replace the record. Reproduced in the ninth pass
+with nothing but the public DID, the public status index and the registry's DID - no victim key at
+any step. The successor path is gone: a rotation is reported by the key being replaced, which signs
+a statement that commits to the new card by hash, so the record is what says the new key follows the
+old one. Tests: "a self-issued card cannot hand a DID's key to a successor the record never named",
+and "poc: after a rotation the rotated key cannot re-register the DID, and the retired key can".
+
 ---
 
 ## 3. High — the subject chooses its own revocation authority

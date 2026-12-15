@@ -207,6 +207,14 @@ rotation registrable by the new key and unregistrable by the old one, which is w
 of this finding need. Until `active_until` means something (finding 1), no check here can be
 made to hold.
 
+**The bracketed half was implemented and was wrong.** "By a key that the new card proves is its
+successor" cannot work: the new card is supplied by the caller and a self-issued C1 for any DID
+string is mintable by anyone, so the succession was proved by the attacker's own material and
+reopened the takeover in `SECURITY-REVIEW.md` finding 2 (ninth pass, reproduced end to end). What
+holds is the first half alone: a re-registration is authorised by a key the record holds, and a
+rotation is reported by the key being replaced, which signs a statement committing to the new card
+by hash.
+
 ---
 
 ## 3. High — a status list has no serial, so an older list replays a revocation away
