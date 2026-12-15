@@ -1326,6 +1326,13 @@ case are not implemented.
   registration is not stopped, a verifier that is handed no proof does not look, and there is no
   gossip between monitors, so two monitors can be shown two different logs. This is the largest
   gap left, and it is now a gap in *detection coverage* rather than in *evidence*.
+* **Only the registries on the walk are consulted.** A verifier asks the registries its anchors and
+  the trust lists reach, and no others. An issuer whose card is held by a registry that is not on
+  that walk is never asked about itself, so a party homed beside an anchor is as unknown to this
+  verifier as one homed anywhere else. The verdict names the registries it asked
+  (`registries_asked`) rather than leaving a reader to assume every party was consulted; asking
+  further would multiply the requests a passport can cause and would mean trusting registries the
+  verifier never chose.
 * **Nothing is cached, gossiped or aggregated.** A verifier reads the home registry live, every
   time. An outage is a refusal, not a stale answer, and there is no way for one registry to learn
   what another holds.
