@@ -1180,7 +1180,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       : (options.acceptedAttesters ?? [store.registryDid]);
 
   const refreshMs = (options.statusListRefreshSeconds ?? 60) * 1000;
-  let cachedList: { credential: string; issuedAt: number; fingerprint: string } | null = null;
+  let cachedList: { credential: string; issuedAt: number; fingerprint: string; serial: number } | null = null;
+  // One signing at a time, and a serial that never goes backwards. Two concurrent requests used to
+  // take two serials and the cache kept whichever signing finished last, so a list with a lower
+  // serial could be served after one with a higher serial, and a verifier holding the higher one
+  // refused the registry's own list as a replay for the whole refresh window (ninth pass, finding 3).
+  let listSigning: Promise<unknown> = Promise.resolve();
+  let highestListSerial = 0;
 
   const listFingerprint = (): string =>
     store
@@ -1194,45 +1200,68 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     // One bit per DID, set for a revoked or a deactivated record: both mean "do not rely on
     // this credential", and the list is the only way a verifier that holds no registry
     // connection learns it.
-    const fingerprint = listFingerprint();
-    const now = clock();
-    if (cachedList && cachedList.fingerprint === fingerprint && now.getTime() - cachedList.issuedAt < refreshMs) {
-      return cachedList.credential;
-    }
-    const credential = await issueStatusListCredential({
-      issuerDid: identity.did,
-      issuerKey: identity.keys.verification,
-      id: listId(),
-      revoked: fingerprint === "" ? [] : fingerprint.split(",").map(Number),
-      serial: store.bumpStatusListSerial(),
-      now,
+    //
+    // Everything below runs under `listSigning`, one caller at a time, so a second reader that
+    // arrives while a list is being signed waits and then finds the cache warm instead of signing a
+    // second list. The serial is taken past the highest one already served, so even a restart that
+    // lost the cache cannot serve a serial a verifier has already seen.
+    const signed = listSigning.then(async () => {
+      const fingerprint = listFingerprint();
+      const now = clock();
+      if (cachedList && cachedList.fingerprint === fingerprint && now.getTime() - cachedList.issuedAt < refreshMs) {
+        return cachedList.credential;
+      }
+      let serial = store.bumpStatusListSerial();
+      while (serial <= highestListSerial) serial = store.bumpStatusListSerial();
+      const credential = await issueStatusListCredential({
+        issuerDid: identity.did,
+        issuerKey: identity.keys.verification,
+        id: listId(),
+        revoked: fingerprint === "" ? [] : fingerprint.split(",").map(Number),
+        serial,
+        now,
+      });
+      highestListSerial = serial;
+      cachedList = { credential, issuedAt: clock().getTime(), fingerprint, serial };
+      return credential;
     });
-    cachedList = { credential, issuedAt: now.getTime(), fingerprint };
-    return credential;
+    listSigning = signed.catch(() => undefined);
+    return await signed;
   };
 
   // The trust list is re-signed when it ages past the refresh window, and every signature
   // takes the next serial, so a verifier that remembers the last one it saw can tell a
   // rollback from a republication.
-  let cachedTrustList: { credential: string; issuedAt: number } | null = null;
+  let cachedTrustList: { credential: string; issuedAt: number; serial: number } | null = null;
+  let trustListSigning: Promise<unknown> = Promise.resolve();
+  let highestTrustListSerial = 0;
   const trustListCredential = async (): Promise<string> => {
+    // The same two rules as the status list, for the same reason: a trust list's serial is what
+    // lets a verifier tell a rollback from a republication, so it cannot go backwards either.
+    const signed = trustListSigning.then(async () => {
     const now = clock();
     if (cachedTrustList && now.getTime() - cachedTrustList.issuedAt < refreshMs) {
       return cachedTrustList.credential;
     }
+    let serial = store.bumpTrustListSerial();
+    while (serial <= highestTrustListSerial) serial = store.bumpTrustListSerial();
     const credential = await issueTrustListCredential({
       issuerDid: identity.did,
       issuerKey: identity.keys.verification,
       id: trustListId(),
-      serial: store.bumpTrustListSerial(),
+      serial,
       registries: trustedRegistries,
       now,
       ...(options.trustListValiditySeconds !== undefined
         ? { validForSeconds: options.trustListValiditySeconds }
         : {}),
     });
-    cachedTrustList = { credential, issuedAt: now.getTime() };
+    highestTrustListSerial = serial;
+    cachedTrustList = { credential, issuedAt: now.getTime(), serial };
     return credential;
+    });
+    trustListSigning = signed.catch(() => undefined);
+    return await signed;
   };
 
   // The signed tree head over the registration log. Re-signed only when the log moves, so the
