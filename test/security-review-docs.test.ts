@@ -340,14 +340,11 @@ test("poc: a document that omits oap.retired_keys puts a retired key back into a
  * SPEC 3 says a passport that supersedes another carries "a JWS by the subject's assertion key
  * over `{prev, next, iat, typ: "oap-update-proof"}`".
  *
- * Correct behaviour: a proof with those four claims verifies, because that is the shape the
- * specification defines and a second implementation would build.
- *
- * What happens instead: `verifyPassport` also demands an `exp` and fails without one
- * (`update proof has no exp, so it would authorise this update for ever`). The signer writes
- * `exp` too (`signUpdateProof`), so this implementation agrees with itself and with no one else.
+ * Closed in the document: SPEC 3 now carries `exp` in the payload and check 9 refuses a proof
+ * without one, with the reason. The code was right and the specification was incomplete: a proof
+ * with no expiry authorises a supersession for ever.
  */
-test("poc: an update proof shaped exactly as SPEC 3 describes is refused", async () => {
+test("an update proof without exp is refused, and SPEC 3 now requires one", async () => {
   const agent = generateAgentIdentity();
   const c1 = sampleC1(agent, SAMPLE_SCRIBE, NOW);
   const first = await passportFor(agent);
@@ -386,7 +383,7 @@ test("poc: an update proof shaped exactly as SPEC 3 describes is refused", async
   assert.match(
     verdict.checks.find((check) => check.id === "update-proof")?.detail ?? "",
     /no exp/,
-    "the specification's own payload shape is what is refused",
+    "a proof that never expires authorises a supersession for ever, and SPEC 3 now says exp is required",
   );
 });
 
@@ -400,14 +397,11 @@ test("poc: an update proof shaped exactly as SPEC 3 describes is refused", async
  * verifier MUST make: signature, `statusPurpose`, a matching `jti`, `nbf`, `exp`, and a
  * bitstring that decodes. No serial is mentioned anywhere in that list.
  *
- * Correct behaviour: a list that satisfies every check SPEC 9.1 names is accepted.
- *
- * What happens instead: `verifyStatusListCredential` refuses any list whose
- * `credentialSubject.serial` is absent ("the status list has no serial, so a replay of an older
- * list could not be detected"), so an issuer that builds from the specification produces lists
- * this verifier will not read.
+ * Closed in the document: SPEC 9.1 now requires `credentialSubject.serial` and names the
+ * monotonicity rule in its MUST list, so a list built from the specification carries one. The code
+ * already refused a list without it; what was wrong was the specification.
  */
-test("poc: a status list issued as SPEC 9.1 describes, with no serial, is refused", async () => {
+test("a status list with no serial is refused, and SPEC 9.1 now requires one", async () => {
   const issuer = generateAgentIdentity();
   const card = await cardFor(issuer, "List Issuer");
   const list = await issueStatusListCredential({
@@ -430,7 +424,7 @@ test("poc: a status list issued as SPEC 9.1 describes, with no serial, is refuse
     ctx: { cards: { [issuer.did]: card } },
     now: NOW,
   });
-  assert.equal(accepted.valid, true, "the only difference is the serial SPEC 9.1 never asks for");
+  assert.equal(accepted.valid, true, "the only difference is the serial, which SPEC 9.1 now requires");
 });
 
 // ---------------------------------------------------------------------------
