@@ -1290,12 +1290,19 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   // One memory per server: the highest status-list serial seen from each issuer, so a list that
   // was published before a revocation cannot be replayed at this registry.
   const seenStatusListSerials = new Map<string, number>();
-  // The caller's own list of attesting parties wins; otherwise this registry's configuration;
-  // otherwise only itself. Never a global default.
-  const acceptedFor = (supplied: unknown): string[] =>
-    Array.isArray(supplied) && supplied.every((entry) => typeof entry === "string")
-      ? (supplied as string[]).slice(0, 100)
-      : (options.acceptedAttesters ?? [store.registryDid]);
+  // Whose list of attesting parties decides `accepted`. The operator's policy is the ceiling: a
+  // caller may narrow it and never widen it. Before this the body's `accepted_attesters` replaced
+  // the operator's list outright, so the party being verified could name its own voucher and turn
+  // `accepted: false` into `accepted: true` with one field - the registry's policy was whatever the
+  // last unauthenticated caller said it was (twelfth pass). The answer carries the set used and who
+  // chose it, because a verdict that cannot say whose policy produced it is a verdict about nobody.
+  const operatorAccepted: string[] = options.acceptedAttesters ?? [store.registryDid];
+  const acceptedFor = (supplied: unknown): { set: string[]; source: string } => {
+    const operatorSet = { set: operatorAccepted, source: "operator" };
+    if (!Array.isArray(supplied) || !supplied.every((entry) => typeof entry === "string")) return operatorSet;
+    const narrowed = (supplied as string[]).slice(0, 100).filter((did) => operatorAccepted.includes(did));
+    return { set: narrowed, source: narrowed.length === (supplied as string[]).length ? "caller-narrowed" : "caller-narrowed-by-policy" };
+  };
 
   // A contest is a fact about a DID that somebody tried to take it over. It is also a log entry an
   // unauthenticated caller can cause at will, and the log is the only equivocation detection the
@@ -2382,10 +2389,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           }
           return json(response, {
             status: 200,
-            body: await verifyOnline(
+            body: await (async () => {
+              const accepted = acceptedFor(body.accepted_attesters);
+              const passport = body.passport as PassportEnvelope;
+              const verdict = await verifyOnline(
               store,
               fetcher,
-              body.passport,
+              passport,
               clock(),
               registryCard,
               {
@@ -2396,7 +2406,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                   ? { equivocationProofs: body.equivocation_proofs }
                   : {}),
                 seenStatusListSerials,
-                acceptedAttesters: acceptedFor(body.accepted_attesters),
+                acceptedAttesters: accepted.set,
               },
               // This registry is its own trust anchor: a passport homed elsewhere is
               // acceptable here only if this registry's own trust list names that home.
@@ -2407,7 +2417,14 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                 ...(options.ca !== undefined ? { ca: options.ca } : {}),
                 ...(options.requireHttps ? { requireHttps: true } : {}),
               },
-            ),
+              );
+              return {
+                ...verdict,
+                accepted_attesters: accepted.set,
+                accepted_attesters_source: accepted.source,
+                accepted_attesters_policy: operatorAccepted,
+              };
+            })(),
           });
         }
 
@@ -2468,7 +2485,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                   ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
                   : {}),
                 seenStatusListSerials,
-                acceptedAttesters: acceptedFor(undefined),
+                acceptedAttesters: acceptedFor(undefined).set,
               },
               {
                 anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
