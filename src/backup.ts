@@ -14,15 +14,31 @@
  * than compression.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
 
 export const BACKUP_FORMAT = "oap-registry-backup-v1";
 
 /** Files a registry directory holds that are state, and files that are a lock or a scratch copy. */
-const SKIP = new Set(["registry.lock"]);
+const SKIP = new Set(["registry.lock", "registry.serve.lock"]);
+/** The file whose absence makes a restore a new identity rather than a restore. */
+const KEYS_FILE = "registry.keys.json";
+/** A registry's store, one backend per directory. */
+const STORE_FILES = ["registry.json", "registry.sqlite", "registry.sqlite-wal", "registry.sqlite-shm"];
 const SKIP_PATTERN = /\.tmp$/;
 
 export interface BackupFile {
@@ -69,6 +85,16 @@ export function backupRegistryDirectory(dir: string, options: { now?: Date } = {
       }
     }
   }
+  // The SQLite backend keeps the DID in a table, so for it the DID is read from the keys the
+  // registry derives it from: the same value, without opening a database from a backup tool.
+  if (registryDid === "" && names.includes(KEYS_FILE)) {
+    try {
+      const keys = JSON.parse(readFileSync(join(dir, KEYS_FILE), "utf8")) as { did?: unknown };
+      registryDid = typeof keys.did === "string" ? keys.did : "";
+    } catch {
+      registryDid = "";
+    }
+  }
   return {
     format: BACKUP_FORMAT,
     created_at: (options.now ?? new Date()).toISOString(),
@@ -111,19 +137,105 @@ export function restoreRegistryBackup(
       throw new PassportError(`${file.name}: the bytes do not hash to the digest the backup recorded`);
     }
   }
+  // A restore that writes a directory without the registry's own keys is not a restore: the next
+  // process mints a new key pair, the DID moves, and every card a verifier cached for that DID stops
+  // matching. So the keys and a store are both required, and the backup may not hold two stores.
+  const names = new Set(backup.files.map((file) => file.name));
+  if (!names.has(KEYS_FILE)) {
+    throw new PassportError(
+      `this backup holds no ${KEYS_FILE}, so restoring it would mint a new identity and every card a verifier has cached for this registry would stop matching`,
+    );
+  }
+  const stores = STORE_FILES.filter((name) => names.has(name));
+  if (stores.length === 0) {
+    throw new PassportError(`this backup holds no registry store (${STORE_FILES.join(" or ")}), so there is nothing to restore`);
+  }
+  if (names.has("registry.json") && names.has("registry.sqlite")) {
+    throw new PassportError(
+      "this backup holds both registry.json and registry.sqlite: one directory is one backend, and a restore cannot guess which of the two the registry was serving",
+    );
+  }
+  if (typeof backup.registry_did !== "string" || !backup.registry_did.startsWith("did:pangea:")) {
+    throw new PassportError(`this backup does not name the registry's DID (${JSON.stringify(backup.registry_did)})`);
+  }
+  // Restoring under a running registry leaves it answering from a mix of the old state in memory and
+  // the new state on disk, so a fresh lock file refuses the restore the same way it refuses a write.
+  const serveLock = join(dir, "registry.serve.lock");
+  if (existsSync(serveLock)) {
+    let pid = "";
+    try {
+      pid = readFileSync(serveLock, "utf8").trim();
+    } catch {
+      pid = "";
+    }
+    throw new PassportError(
+      `${dir} is being served by a running registry${pid ? ` (pid ${pid})` : ""}: stop it first, or the restore leaves it answering from a mix of the old state in memory and the new state on disk`,
+    );
+  }
+  const lock = join(dir, "registry.lock");
+  if (existsSync(lock)) {
+    let age = Number.POSITIVE_INFINITY;
+    try {
+      age = Date.now() - statSync(lock).mtimeMs;
+    } catch {
+      age = 0;
+    }
+    if (age < 30_000) {
+      throw new PassportError(
+        `${dir} holds a registry lock ${Math.round(age / 1000)}s old: a registry is running on this directory, and restoring under it would leave it answering from a mix of the old state and the new. Stop it first`,
+      );
+    }
+  }
   if (existsSync(dir) && !options.force) {
     const existing = readdirSync(dir).filter((name) => name === "registry.json" || name === "registry.sqlite");
     if (existing.length > 0) {
       throw new PassportError(`${dir} already holds ${existing.join(", ")}: pass --force to replace it`);
     }
   }
+  // Write into a scratch directory beside the target, fsync, then rename each file into place, so a
+  // failure half way leaves the target as it was instead of a directory with some of the old files
+  // and some of the new (SECURITY-REVIEW-OPS 5).
   mkdirSync(dir, { recursive: true });
+  const scratch = join(dirname(dir), `.${basename(dir)}.restore-${process.pid}`);
+  const rollback = join(scratch, "rollback");
+  mkdirSync(rollback, { recursive: true });
   let bytes = 0;
-  for (const file of backup.files) {
-    const data = Buffer.from(String(file.data), "base64");
-    writeFileSync(join(dir, file.name), data, { mode: 0o600 });
-    bytes += data.length;
+  const written: string[] = [];
+  try {
+    for (const file of backup.files) {
+      const data = Buffer.from(String(file.data), "base64");
+      const path = join(scratch, file.name);
+      writeFileSync(path, data, { mode: 0o600 });
+      const fd = openSync(path, "r+");
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      bytes += data.length;
+    }
+    for (const file of backup.files) {
+      const target = join(dir, file.name);
+      if (existsSync(target)) renameSync(target, join(rollback, file.name));
+      renameSync(join(scratch, file.name), target);
+      written.push(file.name);
+    }
+    // A store of the other backend left behind would be the one a process opens, and the restore
+    // would look successful while the registry served nothing (SECURITY-REVIEW-OPS 6).
+    for (const name of STORE_FILES) {
+      if (!names.has(name) && existsSync(join(dir, name))) {
+        renameSync(join(dir, name), join(rollback, name));
+      }
+    }
+  } catch (error) {
+    for (const name of written) {
+      rmSync(join(dir, name), { force: true });
+      if (existsSync(join(rollback, name))) renameSync(join(rollback, name), join(dir, name));
+    }
+    rmSync(scratch, { recursive: true, force: true });
+    throw error;
   }
+  rmSync(scratch, { recursive: true, force: true });
   return { files: backup.files.length, bytes, registry_did: backup.registry_did };
 }
 

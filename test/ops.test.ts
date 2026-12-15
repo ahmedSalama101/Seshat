@@ -139,10 +139,11 @@ test("a restore refuses to replace a store unless it is told to", () => {
   const target = mkdtempSync(join(tmpdir(), "oap-restore-force-"));
   try {
     writeFileSync(join(dir, "registry.json"), JSON.stringify({ registry_did: DID, records: {} }));
+    writeFileSync(join(dir, "registry.keys.json"), JSON.stringify({ did: DID }));
     const backup = backupRegistryDirectory(dir);
     restoreRegistryBackup(backup, target);
     assert.throws(() => restoreRegistryBackup(backup, target), /pass --force to replace it/);
-    assert.equal(restoreRegistryBackup(backup, target, { force: true }).files, 1);
+    assert.equal(restoreRegistryBackup(backup, target, { force: true }).files, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(target, { recursive: true, force: true });
