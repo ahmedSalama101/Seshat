@@ -56,7 +56,7 @@ test("a JSON registry backs up and restores, and the restored one serves the sam
     assert.equal(backup.registry_did, first.registryDid);
     assert.ok(backup.files.some((file) => file.name === "registry.keys.json"), "the registry's own keys are in it");
 
-    const result = restoreRegistryBackup(backup, restoredDir);
+    const result = await restoreRegistryBackup(backup, restoredDir);
     assert.equal(result.registry_did, first.registryDid);
     await first.close();
 
@@ -87,7 +87,7 @@ test("a SQLite registry backs up and restores, and the restored one serves the s
     assert.equal((await new RegistryClient(first.url).reserve(DID)).status, 200);
     const backup = backupRegistryDirectory(dir);
     assert.ok(backup.files.some((file) => file.name === "registry.sqlite"), "the database is in it");
-    restoreRegistryBackup(backup, restoredDir);
+    await restoreRegistryBackup(backup, restoredDir);
     await first.close();
 
     const second = await serve(restoredDir, { store: new SqliteRegistryStore({ dir: restoredDir }) });
@@ -106,7 +106,7 @@ test("a SQLite registry backs up and restores, and the restored one serves the s
   }
 });
 
-test("a backup whose bytes do not match its digests is refused, and nothing is written", () => {
+test("a backup whose bytes do not match its digests is refused, and nothing is written", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-backup-tamper-"));
   const target = mkdtempSync(join(tmpdir(), "oap-restore-tamper-"));
   try {
@@ -121,7 +121,7 @@ test("a backup whose bytes do not match its digests is refused, and nothing is w
         return { ...file, data: bytes.toString("base64") };
       }),
     };
-    assert.throws(() => restoreRegistryBackup(tampered, target), /do not hash to the digest/);
+    await assert.rejects(async () => await restoreRegistryBackup(tampered, target), /do not hash to the digest/);
     assert.deepEqual(
       backup.files.map((file) => file.name),
       ["registry.json"],
@@ -134,16 +134,16 @@ test("a backup whose bytes do not match its digests is refused, and nothing is w
   }
 });
 
-test("a restore refuses to replace a store unless it is told to", () => {
+test("a restore refuses to replace a store unless it is told to", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-backup-force-"));
   const target = mkdtempSync(join(tmpdir(), "oap-restore-force-"));
   try {
     writeFileSync(join(dir, "registry.json"), JSON.stringify({ registry_did: DID, records: {} }));
     writeFileSync(join(dir, "registry.keys.json"), JSON.stringify({ did: DID }));
     const backup = backupRegistryDirectory(dir);
-    restoreRegistryBackup(backup, target);
-    assert.throws(() => restoreRegistryBackup(backup, target), /pass --force to replace it/);
-    assert.equal(restoreRegistryBackup(backup, target, { force: true }).files, 2);
+    await restoreRegistryBackup(backup, target);
+    await assert.rejects(async () => await restoreRegistryBackup(backup, target), /pass --force to replace it/);
+    assert.equal((await restoreRegistryBackup(backup, target, { force: true })).files, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(target, { recursive: true, force: true });
@@ -268,7 +268,7 @@ test("the store a backup produces is one an operator can read", () => {
   }
 });
 
-test("the registry's identity is not in a backup under a name a restore could traverse out of", () => {
+test("the registry's identity is not in a backup under a name a restore could traverse out of", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-backup-traverse-"));
   const target = mkdtempSync(join(tmpdir(), "oap-restore-traverse-"));
   try {
@@ -278,7 +278,7 @@ test("the registry's identity is not in a backup under a name a restore could tr
       ...backup,
       files: backup.files.map((file) => ({ ...file, name: "../escape.json" })),
     };
-    assert.throws(() => restoreRegistryBackup(escaping, target), /not a plain name/);
+    await assert.rejects(async () => await restoreRegistryBackup(escaping, target), /not a plain name/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(target, { recursive: true, force: true });

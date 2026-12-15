@@ -28,6 +28,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
 
@@ -110,17 +112,52 @@ export interface RestoreResult {
 }
 
 /**
+ * The DID a store's own bytes say it is, or null when this runtime cannot read that store.
+ *
+ * `registry.json` is JSON and says `registry_did`. The SQLite store keeps the same value in its
+ * `meta` table, which needs `node:sqlite` to read: where that module does not exist (Node 20), this
+ * returns null rather than pretending, and the caller says so in its result.
+ */
+async function readStoreDid(file: RegistryBackup["files"][number]): Promise<string | null> {
+  const bytes = Buffer.from(String(file.data), "base64");
+  if (file.name === "registry.json") {
+    try {
+      const state = JSON.parse(bytes.toString("utf8")) as { registry_did?: unknown };
+      return typeof state.registry_did === "string" ? state.registry_did : null;
+    } catch {
+      throw new PassportError("the backup's registry.json is not readable, so the DID it holds cannot be checked");
+    }
+  }
+  if (file.name !== "registry.sqlite") return null;
+  const sqlite = await import("node:sqlite").catch(() => null);
+  if (sqlite === null) return null;
+  const temp = join(tmpdir(), `oap-restore-check-${randomUUID()}.sqlite`);
+  try {
+    writeFileSync(temp, bytes, { mode: 0o600 });
+    const db = new sqlite.DatabaseSync(temp, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT value FROM meta WHERE key = 'registry_did'").get() as { value?: unknown } | undefined;
+      return typeof row?.value === "string" ? row.value : null;
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+/**
  * Write a backup back into a directory.
  *
  * Refuses a directory that already holds a store unless `force` is set: a restore is a
  * replacement, and replacing a live registry by accident is not something a `--force`-less command
  * should be able to do.
  */
-export function restoreRegistryBackup(
+export async function restoreRegistryBackup(
   backup: RegistryBackup,
   dir: string,
   options: { force?: boolean } = {},
-): RestoreResult {
+): Promise<RestoreResult> {
   if (backup === null || typeof backup !== "object" || backup.format !== BACKUP_FORMAT) {
     throw new PassportError(`not an ${BACKUP_FORMAT} file`);
   }
@@ -172,18 +209,37 @@ export function restoreRegistryBackup(
   // B's keys restores, prints A, and then serves as A while publishing B's card: the DID a verifier
   // sees comes from the store, the keys that sign come from the other file (INTEROP review 3, F5).
   const keysFile = backup.files.find((file) => file.name === KEYS_FILE);
+  let keysDid: string | null = null;
   if (keysFile) {
     try {
       const keys = JSON.parse(Buffer.from(String(keysFile.data), "base64").toString("utf8")) as { did?: unknown };
-      if (typeof keys.did === "string" && keys.did !== backup.registry_did) {
+      if (typeof keys.did === "string") keysDid = keys.did;
+      if (keysDid !== null && keysDid !== backup.registry_did) {
         throw new PassportError(
-          `this backup pairs a store for ${backup.registry_did} with keys for ${keys.did}: one directory is one registry, and restoring it would serve one DID while signing as another`,
+          `this backup pairs a store for ${backup.registry_did} with keys for ${keysDid}: one directory is one registry, and restoring it would serve one DID while signing as another`,
         );
       }
     } catch (error) {
       if (error instanceof PassportError) throw error;
       throw new PassportError(`the backup's ${KEYS_FILE} is not readable: ${error instanceof Error ? error.message : "?"}`);
     }
+  }
+
+  // The DID the *store* says it is, read out of the store's own bytes. Comparing the keys to
+  // `backup.registry_did` alone compared them to the backup's claim: setting the claim to match the
+  // keys brought the original defect back, because nothing ever read the store. The bytes that
+  // catch it are already here, so they are read (SECURITY-REVIEW-2 F5).
+  const storeFile = backup.files.find((file) => file.name === (names.has("registry.json") ? "registry.json" : "registry.sqlite"));
+  const storeDid = storeFile ? await readStoreDid(storeFile) : null;
+  if (storeDid !== null && storeDid !== backup.registry_did) {
+    throw new PassportError(
+      `this backup says it is for ${backup.registry_did}, but its store is ${storeDid}'s: the claim and the store disagree, and the store is what the restored registry would serve`,
+    );
+  }
+  if (storeDid !== null && keysDid !== null && storeDid !== keysDid) {
+    throw new PassportError(
+      `this backup pairs a store for ${storeDid} with keys for ${keysDid}: one directory is one registry, and restoring it would serve one DID while signing as another`,
+    );
   }
 
   // Restoring under a running registry leaves it answering from a mix of the old state in memory and
@@ -237,10 +293,35 @@ export function restoreRegistryBackup(
       throw new PassportError(`${dir} already holds ${existing.join(", ")}: pass --force to replace it`);
     }
   }
+  // Take the directory lock for the whole restore, atomically. Checking for a lock and then writing
+  // without one left a window where a registry started mid-restore and served a directory with some
+  // of the old files and some of the new (SECURITY-REVIEW-2 F7). `wx` is the acquisition: if another
+  // process holds it, this fails instead of racing.
+  mkdirSync(dir, { recursive: true });
+  const restoreLock = join(dir, "registry.lock");
+  try {
+    writeFileSync(restoreLock, `${process.pid}`, { flag: "wx", mode: 0o600 });
+  } catch {
+    throw new PassportError(
+      `${dir} holds a registry lock another process took while this restore was checking it: a registry is running on this directory, and restoring under it would leave it answering from a mix of the old state and the new. Stop it first`,
+    );
+  }
+  try {
+    return await writeRestore(backup, dir, options);
+  } finally {
+    rmSync(restoreLock, { force: true });
+  }
+}
+
+/** The write half of a restore, run while the directory lock is held. */
+async function writeRestore(
+  backup: RegistryBackup,
+  dir: string,
+  options: { force?: boolean },
+): Promise<RestoreResult> {
   // Write into a scratch directory beside the target, fsync, then rename each file into place, so a
   // failure half way leaves the target as it was instead of a directory with some of the old files
   // and some of the new (SECURITY-REVIEW-OPS 5).
-  mkdirSync(dir, { recursive: true });
   const scratch = join(dirname(dir), `.${basename(dir)}.restore-${process.pid}`);
   const rollback = join(scratch, "rollback");
   mkdirSync(rollback, { recursive: true });
@@ -267,8 +348,9 @@ export function restoreRegistryBackup(
     }
     // A store of the other backend left behind would be the one a process opens, and the restore
     // would look successful while the registry served nothing (SECURITY-REVIEW-OPS 6).
+    const restored = new Set(backup.files.map((file) => file.name));
     for (const name of STORE_FILES) {
-      if (!names.has(name) && existsSync(join(dir, name))) {
+      if (!restored.has(name) && existsSync(join(dir, name))) {
         renameSync(join(dir, name), join(rollback, name));
       }
     }
