@@ -59,7 +59,16 @@ export function formatPolicy(policy: VerifyPolicy): string[] {
  */
 export function formatVerifyReport(result: VerifyResult, options: { verbose?: boolean } = {}): string {
   const lines: string[] = [];
-  lines.push(`VERDICT  ${result.status === "invalid" ? STATUS_LABEL.invalid : result.headline}`);
+  // The word at the top carries the unchecked fact rather than leaving it to the line below: a
+  // verdict that says VALID on one line and "lists skipped yes" three rows down reads as a clean
+  // passport to anyone skimming (twelfth pass).
+  const headline =
+    result.status === "valid-unchecked"
+      ? `${STATUS_LABEL["valid-unchecked"]} — ${result.headline.replace(/^VALID — /, "")}`
+      : result.status === "invalid"
+        ? STATUS_LABEL.invalid
+        : result.headline;
+  lines.push(`VERDICT  ${headline}`);
   if (result.status === "valid-unchecked") lines.push("         (revocation was not checked: no list supplied)");
   if (result.subject) {
     lines.push(`SUBJECT  ${result.subject.did}`);

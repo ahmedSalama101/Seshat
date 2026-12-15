@@ -1262,10 +1262,14 @@ async function verifyPassportUnguarded(
   result.homeRegistry = signedHome;
 
   const anyFail = checks.some((c) => c.status === "fail") || brokenLayers.length > 0;
-  const revocationSkipped = checks.find((c) => c.id === "revocation")?.status === "skipped";
+  // The word at the top has to say whether revocation was checked at all. A local list that passed
+  // is a revocation check; a status list that passed is a revocation check; anything else leaves the
+  // passport `valid-unchecked`, whatever else about it verified. Leaving that to a line three rows
+  // further down was the shape this pass set out to remove (twelfth pass).
+  const revocationChecked = checks.find((c) => c.id === "revocation")?.status === "pass";
   const statusListsChecked = checks.find((c) => c.id === "status-lists")?.status === "pass";
   result.valid = !anyFail;
-  result.status = anyFail ? "invalid" : revocationSkipped && !statusListsChecked ? "valid-unchecked" : "valid";
+  result.status = anyFail ? "invalid" : revocationChecked || statusListsChecked ? "valid" : "valid-unchecked";
 
   if (result.status === "invalid") {
     result.headline = "INVALID";
