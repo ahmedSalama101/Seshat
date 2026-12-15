@@ -26,3 +26,23 @@ test("a seeded sequence of registry operations breaks none of the four invariant
     assert.equal(result.steps.length, 30, `seed ${seed} ran every step`);
   }
 });
+
+test("a restore that does not apply the backup is caught after the registry comes back", async () => {
+  // The restore op: a registration in flight of a DID the registry has never held, a backup taken
+  // while that write may hold the lock, the registry stopped, the backup restored over the
+  // directory, the registry restarted, and the state compared with the backup. The comparison is
+  // what makes the op worth having, so this test holds the op to the property: the state after the
+  // restart is the backup's, and a run whose restore does not apply it fails with the DID the
+  // backup never held. Detection was proved by making `restoreRegistryBackup` skip the store: seed
+  // 1 fails at its restore step with "the registry holds <did>, which the backup did not".
+  const result = await runStatefulFuzz({ seed: 4, steps: 40 });
+  assert.equal(
+    result.failures.length,
+    0,
+    result.failures.map((failure) => `${failure.invariant}: ${failure.message}`).join("; "),
+  );
+  assert.ok(
+    result.steps.some((step) => step.op === "restore"),
+    `seed 4 never reached a restore: ${result.steps.map((step) => step.op).join(", ")}`,
+  );
+});
