@@ -1281,3 +1281,111 @@ test("the registries asked are named once each", async () => {
     await fed.close();
   }
 });
+
+test("the party the verifier chose can vouch, and the verdict says where each card came from", async () => {
+  // Q1, fourth pass: the walk verified every reached registry's card and threw it away except the
+  // home's, so the anchor's own vouch was skipped for want of a card the verifier already had. An
+  // issuer whose only vouchers are outside the chain was unreachable, and nothing said why.
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const clientA = new RegistryClient(a.url);
+    const guild = await passportHomedAt(a, { name: "Guild" });
+    const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, NOW, { kind: "issuer", issuerRole: "guild" });
+    assert.equal((await clientA.register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status, 201);
+    assert.ok([200, 201].includes((await clientA.vouchAnchor(guild.identity.did, adminToken(a.store.dir), "guild")).status));
+
+    const clientB = new RegistryClient(b.url);
+    const subject = generateAgentIdentity();
+    const reserved = await clientB.reserve(subject.did);
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number) },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
+      ],
+      issuerCards: { [guild.identity.did]: guild.passport.credentials.C1_core_identity as string },
+    });
+    const document = await didDocumentForRegistration(passport, subject, NOW);
+    assert.equal((await clientB.register({ passport, didDocument: document })).status, 201);
+
+    const result = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.deepEqual(result.vouched, [{ issuer: guild.identity.did, voucher: a.registryDid }], "the anchor's own vouch counts");
+    assert.equal(result.card_sources[a.registryDid], "walk", "and the anchor's card came from the walk, not from a registry below it");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a registry cannot answer for a card of a DID it holds no record for", async () => {
+  // Q2, fourth pass: any registry on the chain could answer for any other. On a three-hop chain the
+  // registry below answered for the registry above, and a forged card plus a matching vouch put a
+  // middle registry's name on a layer it never signed.
+  const fed = federation();
+  const http = await import("node:http");
+  let front: import("node:http").Server | null = null;
+  try {
+    const b = await fed.start();
+    const middle = await fed.start([endpointOf(b)]);
+    const forger = generateAgentIdentity();
+    const { issueLayerCredential } = await import("../src/index.js");
+    const forgedCard = await issueLayerCredential({
+      layer: "C1_core_identity",
+      payload: { ...sampleC1(forger, { ...SAMPLE_SCRIBE, name: "Middle", creatorDid: forger.did }, NOW), did: middle.registryDid },
+      subjectDid: middle.registryDid,
+      issuerDid: middle.registryDid,
+      issuerRole: "agent",
+      issuerKey: forger.keys.verification,
+      now: NOW,
+    });
+    const upstream = new URL(b.url);
+    front = http.createServer((request, response) => {
+      const url = request.url ?? "";
+      if (url === `/card/${middle.registryDid}`) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ did: middle.registryDid, c1_credential: forgedCard }));
+        return;
+      }
+      const proxied = http.request(
+        { host: upstream.hostname, port: upstream.port, path: url, method: request.method, headers: request.headers },
+        (answer) => {
+          response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(response);
+        },
+      );
+      request.pipe(proxied);
+    });
+    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    const address = front.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    // The home, as the chain reaches it, is the front: it answers for everything honestly except a
+    // card for the middle registry's DID, which it holds no record for.
+    const lyingHome = await fed.start([endpointOf(middle)]);
+    const client = new RegistryClient(lyingHome.url);
+    const subject = generateAgentIdentity();
+    const reserved = await client.reserve(subject.did);
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: lyingHome.registryDid,
+      layers: [
+        { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(lyingHome.listId, reserved.body.status_list_index as number) },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: middle.registryDid, issuerRole: "guild", issuerKey: forger.keys.verification },
+      ],
+    });
+    // Not registered: this test is about where a card comes from, and the registration checks would
+    // only add a second reason for the verdict to refuse.
+    const result = await verifyFederatedPassport(passport, { anchors: [endpointOf(lyingHome)], now: NOW });
+    assert.notEqual(
+      result.card_sources[middle.registryDid],
+      lyingHome.registryDid,
+      "a registry that holds no record for a DID cannot be the source of that DID's card",
+    );
+  } finally {
+    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    await fed.close();
+  }
+});

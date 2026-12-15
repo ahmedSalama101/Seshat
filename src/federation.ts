@@ -609,6 +609,15 @@ export class RegistryDirectory {
     }
   }
 
+  /** Whether this registry holds a registration record for a DID, from `GET /registry/<did>`. */
+  async holdsRecord(endpoint: RegistryEndpoint, did: string): Promise<boolean> {
+    this.checkTransport(endpoint);
+    const response = await request(`${endpoint.url}/registry/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
+    if (response.status === 404) return false;
+    if (response.status !== 200) throw new PassportError(`${endpoint.url}/registry/<did> answered ${response.status}`);
+    return true;
+  }
+
   async issuerCard(endpoint: RegistryEndpoint, did: string): Promise<string | null> {
     this.checkTransport(endpoint);
     const response = await request(`${endpoint.url}/card/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
@@ -849,6 +858,8 @@ export interface FederatedVerifyResult {
    * every party was consulted (SECURITY-REVIEW-2 F3).
    */
   registries_asked: string[];
+  /** Where each card this verification used came from: `caller`, `home-registry`, `walk`, or the DID of the registry that answered for a third party's card. */
+  card_sources: Record<string, string>;
   /** Requests this verification made to registries, so a caller can see the work a passport bought. */
   requests: number;
   offline: VerifyResult;
@@ -1126,13 +1137,6 @@ export async function verifyFederatedPassport(
   // never passed here, so the allow-list was inert on every path except the registry's own: a
   // passport chose what the verifier fetched, which is a request-forgery primitive aimed at
   // whatever the verifier can reach (SECURITY-REVIEW-PRIVACY-DOS 2).
-  const cards: Record<string, string> = { ...(options.issuerCards ?? {}) };
-  if (homeCard) cards[homeCard.did] = homeCard.c1_credential;
-
-  // Every registry the walk actually reached is a source this verifier chose, and each one is asked
-  // for the card of every third-party issuer in the passport. Asking only the subject's home left an
-  // issuer homed elsewhere with its card unrequested, which made "three separate parties" mean "one
-  // registry holding all four DIDs" (INTEROP review 3, F3).
   // One entry per registry. `reachedEndpoints` already ends with the home (the walk appends the
   // endpoint it located), and pushing it again asked every issuer twice and reported one registry too
   // many in `registries_asked` (SECURITY-REVIEW-2, third pass).
@@ -1143,6 +1147,30 @@ export async function verifyFederatedPassport(
   if (home !== null && homeUrl !== null && !reached.some((endpoint) => endpoint.did === home)) {
     reached.push(registryEndpoint(home, homeUrl));
   }
+
+  const cards: Record<string, string> = { ...(options.issuerCards ?? {}) };
+  if (homeCard) cards[homeCard.did] = homeCard.c1_credential;
+  // Every registry the walk reached, with the card the walk verified for it. These were fetched and
+  // thrown away except the home's, so the party the verifier itself chose could not vouch: the
+  // anchor's own vouch was skipped because `cards[anchorDid]` was undefined (fourth pass, Q1).
+  const cardSources: Record<string, string> = {};
+  for (const did of Object.keys(options.issuerCards ?? {})) cardSources[did] = "caller";
+  if (homeCard) cardSources[homeCard.did] = "home-registry";
+  for (const endpoint of reached) {
+    if (cards[endpoint.did] !== undefined) continue;
+    try {
+      const card = await directory.card(endpoint);
+      cards[endpoint.did] = card.c1_credential;
+      cardSources[endpoint.did] = "walk";
+    } catch {
+      // A registry that cannot answer for its own card vouches for nothing.
+    }
+  }
+
+  // Every registry the walk actually reached is a source this verifier chose, and each one is asked
+  // for the card of every third-party issuer in the passport. Asking only the subject's home left an
+  // issuer homed elsewhere with its card unrequested, which made "three separate parties" mean "one
+  // registry holding all four DIDs" (INTEROP review 3, F3).
   const fetchedCards: Record<string, string> = {};
   const issuers = new Set<string>();
   // Only the seven layers a passport has, never every key in the object. A passport carrying forty
@@ -1172,9 +1200,12 @@ export async function verifyFederatedPassport(
       requestBudget.left -= 1;
       requestBudget.used += 1;
       try {
+        // Only a registry that holds a record for this DID may answer for its card (fourth pass, Q2).
+        if (!(await directory.holdsRecord(endpoint, issuer))) continue;
         const card = await directory.issuerCard(endpoint, issuer);
         if (card !== null) {
           fetchedCards[issuer] = card;
+          cardSources[issuer] = endpoint.did;
           break;
         }
       } catch {
@@ -1283,6 +1314,7 @@ export async function verifyFederatedPassport(
     errors,
     vouched,
     registries_asked: reached.map((endpoint) => endpoint.did),
+    card_sources: cardSources,
     requests: requestBudget.used,
     offline,
     registry:
