@@ -242,3 +242,20 @@ test("a restore holds the directory lock, and leaves none behind", async () => {
     rmSync(target, { recursive: true, force: true });
   }
 });
+
+test("a restore says whether it could compare the store's own DID", async () => {
+  // The comment on readStoreDid promised the caller is told when node:sqlite is missing and the check
+  // could not run. Nothing told the caller. The result carries the fact now, so a restore on Node 20
+  // over a SQLite backup says "the identity check did not run" instead of leaving it to be assumed.
+  const honest = backupOf({
+    "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
+    "registry.keys.json": JSON.stringify({ did: DID }),
+  });
+  const target = mkdtempSync(join(tmpdir(), "oap-restore-checked-"));
+  try {
+    const result = await restoreRegistryBackup(honest, target);
+    assert.equal(result.identity_checked_against_store, true, "a JSON store's DID is read and compared");
+  } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
+});

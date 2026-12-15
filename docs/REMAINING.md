@@ -28,7 +28,7 @@ counterpart.
    another user is taken over.
 3. **F7 - restore takes no lock.** `src/backup.ts` restore path: a registry starting during a
    restore is not excluded.
-4. **F3 - a sibling registry is never asked.** `src/federation.ts` (the chain walk): an issuer homed
+4. **F3 - a sibling registry is never asked.** *Closed: `registries_asked` names the registries consulted, the CLI prints ASKED, and SPEC 16.5 states the limit.* `src/federation.ts` (the chain walk): an issuer homed
    at an anchor's sibling registry is never consulted, because the walk to the home does not visit
    it. Either ask it, or say in `docs/SPEC.md` that only registries on the walk are consulted, and
    make the verdict name which registries were asked.
@@ -46,6 +46,22 @@ counterpart.
    image's `CMD` and `OAP_HEALTHCHECK_URL`, so a tree whose `CMD` said 8081 and whose `ENV` said
    8080, with compose on 9443 and its probe on 8443, still passed all the deployment tests. The
    static comparisons the reviewer names are missing.
+
+## Closed since this list was written
+
+F5, F6, F7 (restore), F3 (registries asked), N3 (tier list issuer), N4 (public URL), N6 (README),
+N7 (image defaults), the duplicate home in `registries_asked`, and the `readStoreDid` disclosure that
+`RestoreResult` did not carry. The docs index is done as `docs/POC-INDEX.md`. What is still open is
+the accepted-voucher rule below.
+
+## The rule a vouch has to satisfy
+
+A vouch counts only when the verifier holds the voucher's card from its own walk, and only when the
+voucher is not struck. On the federated path that means a registry the walk reached; a guild's vouch
+cannot be checked against anything but the serving registry's word, so it does not count. Whether that
+is the right default - what a verifier accepts without being told, what a flag should let an operator
+add, and what each choice costs in reachability against forgery - is a protocol decision for the owner
+and is not made here.
 
 ## Docs index
 
