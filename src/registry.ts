@@ -1122,8 +1122,24 @@ function enrichWithKnownCards(
  * a store. That is deliberate — the point of this phase is that the service runs, not that a
  * framework was chosen.
  */
+/**
+ * A file a running registry holds for its whole life.
+ *
+ * The store's own lock is only held during a write, so an idle registry looks exactly like a stopped
+ * one on disk. A restore under a running registry leaves it answering from a mix of the old state in
+ * memory and the new state on the filesystem, and this file is what lets the restore refuse instead
+ * of hoping (SECURITY-REVIEW-OPS 6).
+ */
+export const REGISTRY_SERVE_LOCK = "registry.serve.lock";
+
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
   const store: RegistryBackend = options.store ?? new RegistryStore({ dir: options.dir });
+  const serveLock = join(options.dir, REGISTRY_SERVE_LOCK);
+  try {
+    writeFileSync(serveLock, `${process.pid}\n`, { mode: 0o600 });
+  } catch {
+    // A read-only directory is the store's problem to report, not this file's.
+  }
   // One number for "how many DIDs can this registry hold": the list is published at the same
   // size reservations are bounded by, so an assigned index always has a bit.
   const capacity = options.maxRegistrations ?? statusListCapacity;
@@ -2334,6 +2350,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       return draining;
     },
     close: async (closeOptions?: { timeoutMs?: number; delayMs?: number }) => {
+      try {
+        rmSync(serveLock, { force: true });
+      } catch {
+        // Closing must not fail because a lock file could not be removed.
+      }
       // Draining is announced before the listener closes, and the delay is what makes the
       // announcement usable: for that window the port still answers, so a load balancer polling
       // `/ready` sees 503 and stops routing here. Without it the socket is gone the instant the
