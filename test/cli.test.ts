@@ -564,3 +564,42 @@ test("issue names the home registry the status file came from", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a thin verification prints what it rested on, in counts an operator can read", async () => {
+  // Twelfth pass: the JSON having the truth is not enough if the person reading the report does not.
+  // One self-issued layer, no anchors, no attesters, no freshness policy, revocation not checked:
+  // every number the verdict rested on is printed, and none of them is dressed up as a judgement.
+  const dir = workspace();
+  try {
+    const who = generateAgentIdentity();
+    const passport = await assemblePassport({
+      subjectDid: who.did,
+      now: new Date(),
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(who, SAMPLE_SCRIBE, new Date()),
+          issuerDid: who.did,
+          issuerRole: "agent",
+          issuerKey: who.keys.verification,
+        },
+      ],
+    });
+    const passportPath = join(dir, "thin.json");
+    writeFileSync(passportPath, JSON.stringify(passport, null, 2));
+
+    const run = oap(["verify", passportPath, "--allow-unchecked-revocation"]);
+    assert.equal(run.status, 2, run.stdout + run.stderr);
+    assert.match(run.stdout, /VERDICT {2}VALID — weak identity/);
+    assert.match(run.stdout, /^ANCHOR {6}none$/m);
+    assert.match(run.stdout, /^ATTESTERS {3}none \(source none\)$/m);
+    assert.match(run.stdout, /^POLICY {6}chain depth none, freshness none, oldest list none, rollback memory none$/m);
+    assert.match(run.stdout, /^STATUS {6}local revocation list no, status lists no, lists skipped yes$/m);
+    // The card source is a claim, and says so.
+    assert.match(run.stdout, /^CARDS {7}caller-asserted: none$/m);
+    // And nothing in it reads as strong.
+    assert.equal(/WHY STRONG|strong identity/.test(run.stdout), false, run.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
