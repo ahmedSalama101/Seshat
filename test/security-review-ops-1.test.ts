@@ -11,7 +11,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -63,4 +63,33 @@ test("no Authorization header is not the admin token, even when the file holds o
     await running.close();
   }
   void RegistryClient;
+});
+
+test("--require-https refuses plain HTTP for everything but the probes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-require-https-"));
+  const running = await startRegistryServer({ dir, port: 0, now: () => NOW, requireHttps: true });
+  try {
+    // The probes stay open, so a container healthcheck needs no certificate.
+    assert.equal((await fetch(`${running.url}/health`)).status, 200);
+    assert.equal((await fetch(`${running.url}/ready`)).status, 200);
+    // Everything else is refused rather than served in cleartext, admin routes included.
+    const admin = await fetch(`${running.url}/revoke`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, REGISTRY_ADMIN_FILE), "utf8").trim()}` },
+      body: JSON.stringify({ did: DID, reason: "test" }),
+    });
+    assert.equal(admin.status, 403);
+    assert.match(await admin.text(), /requires HTTPS/);
+    assert.equal((await fetch(`${running.url}/statuslist`)).status, 403);
+  } finally {
+    await running.close();
+  }
+  // Without the flag the same registry serves plain HTTP, so the refusal is the flag and not the
+  // absence of a certificate.
+  const open = await startRegistryServer({ dir: mkdtempSync(join(tmpdir(), "oap-open-http-")), port: 0, now: () => NOW });
+  try {
+    assert.equal((await fetch(`${open.url}/statuslist`)).status, 200);
+  } finally {
+    await open.close();
+  }
 });
