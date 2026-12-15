@@ -180,3 +180,51 @@ test("the image's own CMD and probe agree, and CI runs the image without overrid
   assert.ok(bare, "a CI step runs the image with no command override, so the defaults are executed");
   assert.equal(bare?.[1], served, "and on the port the image's own CMD serves on");
 });
+
+test("a registry that requires TLS does not publish a cleartext URL, and says what it binds", async () => {
+  // SECURITY-REVIEW-2 N4. Two defects in one place: `--public-url http://` was accepted beside
+  // `--require-https`, so a registry could claim to require TLS while publishing cleartext status
+  // and trust list identifiers; and the banner printed the published URL where a reader expects the
+  // address it is listening on.
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const cli = join(process.cwd(), "dist", "src", "cli.js");
+  const dir = mkdtempSync(join(tmpdir(), "oap-public-url-"));
+  const refused = spawnSync(
+    process.execPath,
+    [cli, "registry", "serve", "--dir", dir, "--port", "0", "--public-url", "http://registry.example.org", "--require-https"],
+    { encoding: "utf8", timeout: 30000 },
+  );
+  assert.equal(refused.status, 1, "the combination is refused before the server starts");
+  assert.match(refused.stderr, /is cleartext and --require-https refuses cleartext/);
+
+  // And the banner separates the two: a bind address, and the published URL when there is one.
+  const { spawn } = await import("node:child_process");
+  const child = spawn(
+    process.execPath,
+    [cli, "registry", "serve", "--dir", dir, "--port", "0", "--public-url", "https://registry.example.org"],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  child.on("error", () => undefined);
+  const banner = await new Promise<string>((resolve) => {
+    let seen = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      seen += chunk.toString("utf8");
+      if (seen.includes("(admin token)")) {
+        child.kill("SIGTERM");
+        resolve(seen);
+      }
+    });
+  });
+  await new Promise<void>((resolve) => {
+    if (child.exitCode !== null) return resolve();
+    const timer = setTimeout(() => resolve(), 5000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  assert.match(banner, /^registry listening on http:\/\/127\.0\.0\.1:\d+/m, "the bind address, not the published URL");
+  assert.match(banner, /^public url\s+https:\/\/registry\.example\.org$/m, "and the published URL on its own line");
+});

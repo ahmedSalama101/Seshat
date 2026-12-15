@@ -838,6 +838,13 @@ export interface FederatedVerifyResult {
   errors: string[];
   /** The vouches that counted: which party vouched for which issuer, after checking the signature. */
   vouched: { issuer: string; voucher: string }[];
+  /**
+   * The registries this verification actually asked. A verifier consults the registries the walk
+   * reached and nothing else, so an issuer homed at a registry off the walk is never asked about
+   * itself: the verdict says which registries were asked rather than leaving a reader to assume
+   * every party was consulted (SECURITY-REVIEW-2 F3).
+   */
+  registries_asked: string[];
   /** Requests this verification made to registries, so a caller can see the work a passport bought. */
   requests: number;
   offline: VerifyResult;
@@ -1266,6 +1273,7 @@ export async function verifyFederatedPassport(
     checks,
     errors,
     vouched,
+    registries_asked: reached.map((endpoint) => endpoint.did),
     requests: requestBudget.used,
     offline,
     registry:
