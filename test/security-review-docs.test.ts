@@ -170,20 +170,31 @@ test("poc: a passport's own card for a trusted issuer reaches strong identity", 
   const offline = await verifyPassport(passport, { revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(offline.strength, "weak");
 
-  // A verifier that holds the issuers' real cards, the way SPEC 7.1 says an offline verifier
-  // gets role-attested, is defeated by the cards the passport shipped.
+  // Closed by the provenance fix (#37). Naming the DIDs in `trustedCards` is not what lifts the
+  // cap: the card the verifier holds is what verifies the layer, so the forged cards the passport
+  // shipped are not the ones used, and the attacker's signatures fail against the real keys.
   const trusting = await verifyPassport(passport, {
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: realCards,
+    trustedCardSource: "registry-record",
   });
-  assert.equal(trusting.status, "valid");
-  assert.equal(trusting.strength, "strong", "the specification says this passport is weak");
-  assert.equal(trusting.headline, "VALID — strong identity");
-  for (const layer of trusting.layers.filter((entry) => entry.present)) {
-    const source = layer.checks.find((check) => check.id === "issuer-card-source");
-    assert.equal(source?.status, "pass", `${layer.layer} reports its card as coming from a trusted source`);
+  assert.notEqual(trusting.strength, "strong", "a passport that ships its own cards for trusted DIDs cannot be strong");
+  for (const layer of trusting.layers.filter((entry) => entry.present && entry.issuer !== attacker.did)) {
+    assert.notEqual(
+      layer.trust,
+      "role-attested",
+      `${layer.layer} is not attested by the card the verifier holds, whatever the passport shipped`,
+    );
   }
+  // A map with no declared source is the presenter's word by definition, so the cap stands and the
+  // passport is weak however the caller filled the map.
+  const echoed = await verifyPassport(passport, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: realCards,
+  });
+  assert.equal(echoed.strength, "weak", "echoing cards names no source, so nothing is lifted");
 });
 
 // ---------------------------------------------------------------------------
@@ -298,25 +309,27 @@ test("poc: a document that omits oap.retired_keys puts a retired key back into a
     .setProtectedHeader({ alg: "EdDSA", typ: "did-document", kid: keyIdFor(agent.did, "assertion-1") })
     .sign(await signingKey(agent.keys.assertion));
 
+  // Closed by the retirement-provenance fix (#37). The document's own `oap.retired_keys` grants and
+  // denies nothing, because the document is signed by the party the rule constrains; the verdict
+  // says the check could not be made rather than implying it passed.
   const verdict = await verifyDidDocument(forged);
-  assert.equal(verdict.valid, true, "a retired assertion key authorises a document again");
+  const offlineCheck = (verdict.checks ?? []).find((check) => check.id === "key-retirement");
+  assert.equal(offlineCheck?.status, "skipped");
+  assert.match(offlineCheck?.detail ?? "", /cannot be known/);
 
+  // A key record the verifier holds is the authority, and it refuses the revived key.
+  const withRecord = await verifyDidDocument(forged, {
+    trustedKeyArchive: { [agent.did]: rotated.c1.key_archive },
+    now: NOW,
+  });
+  assert.equal(withRecord.valid, false, "a record the verifier holds refuses a revived retired key");
+  assert.match(withRecord.errors.join(" "), /retired/);
+
+  // Resolution alone has no record to compare against, so it reports the same limit rather than
+  // pretending the document settled the question.
   const resolver = new PangeaResolver({ sources: [new MemoryDidSource({ [agent.did]: forged })] });
   const resolved = await resolver.resolve(agent.did);
-  assert.equal(resolved.didResolutionMetadata.error, undefined);
   assert.equal(resolved.didDocument?.assertionMethod[0], `${agent.did}#assertion-1`);
-
-  // The same document, with the retired list declared, is refused: the check exists and works,
-  // it is simply optional on the document that carries it.
-  const declared = {
-    ...forged,
-    oap: { ...honest.oap },
-    proof: { ...forged.proof, jws: "" },
-  };
-  declared.proof.jws = await new CompactSign(new TextEncoder().encode(didDocumentSigningInput(declared)))
-    .setProtectedHeader({ alg: "EdDSA", typ: "did-document", kid: keyIdFor(agent.did, "assertion-1") })
-    .sign(await signingKey(agent.keys.assertion));
-  assert.equal((await verifyDidDocument(declared)).valid, false);
 });
 
 // ---------------------------------------------------------------------------
