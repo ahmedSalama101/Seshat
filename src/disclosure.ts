@@ -715,6 +715,12 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
       // DID clearing its own bit is self-serving. Here the reverse holds. The authority withdrawing
       // its own statement is the mechanism itself, and the list it named is the list it chose when
       // it issued the credential.
+      //
+      // `homeRegistry` is the authority, which is the one comparison that matters: only the authority
+      // that issued this credential may withdraw it. Without it a credential could name a list signed
+      // by the worker itself, and the worker's bit would be the one that counts - the shape the layer
+      // path refuses outright (SECURITY-REVIEW-2 N3).
+      homeRegistry: payload.iss,
       now,
       clockSkewSeconds: skew,
       ...(options.maxStatusListAgeSeconds !== undefined
