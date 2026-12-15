@@ -562,6 +562,12 @@ export interface StatusCheckResult {
   listId: string;
   index: number | null;
   detail: string;
+  /**
+   * How old the list was when it was checked, in seconds, when one was read. The verifier measured
+   * this to apply its freshness policy and used to throw it away, so a verdict could not print it
+   * (twelfth pass).
+   */
+  ageSeconds?: number;
 }
 
 export interface CheckStatusOptions {
@@ -686,6 +692,7 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
     options.cache?.set(listId, verdict);
   }
 
+  const ageSeconds = verdict.list && Number.isFinite(verdict.list.ageSeconds) ? verdict.list.ageSeconds : undefined;
   if (!verdict.valid || !verdict.list) {
     return {
       state: "invalid",
@@ -748,8 +755,8 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
   try {
     const revoked = bitAt(verdict.list.bits, index);
     return revoked
-      ? { state: "revoked", listId, index, detail: `revoked: bit ${index} of ${listId} is set` }
-      : { state: "valid", listId, index, detail: `not revoked: bit ${index} of ${listId} is clear` };
+      ? { ...(ageSeconds !== undefined ? { ageSeconds } : {}), state: "revoked", listId, index, detail: `revoked: bit ${index} of ${listId} is set` }
+      : { ...(ageSeconds !== undefined ? { ageSeconds } : {}), state: "valid", listId, index, detail: `not revoked: bit ${index} of ${listId} is clear` };
   } catch (error) {
     return {
       state: "invalid",
