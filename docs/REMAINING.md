@@ -23,11 +23,12 @@ counterpart.
    `registry.json` or the SQLite store. Setting the claim to match the keys brings the original
    defect back: restore succeeds, serves A, signs as B. Compare against the DID read out of the
    store itself.
-2. **F6 - a live lock held by another user reads as dead.** `src/backup.ts` (the lock's owner check,
+2. **F6 - a live lock held by another user reads as dead.** *Closed: EPERM is read as alive now.* `src/backup.ts` (the lock's owner check,
    `process.kill(owner, 0)`) treats `EPERM` as "not running", so a lock held by a live process of
    another user is taken over.
-3. **F7 - restore takes no lock.** `src/backup.ts` restore path: a registry starting during a
-   restore is not excluded.
+3. **F7 - restore takes no lock.** *Closed in two steps: the restore now takes the lock, and the
+   lock follows the RUNBOOK's staleness rule (`STALE_LOCK_MS`), so an abandoned lock no longer
+   refuses every restore for ever. The concurrent case is still not directly tested.*
 4. **F3 - a sibling registry is never asked.** `src/federation.ts` (the chain walk): an issuer homed
    at an anchor's sibling registry is never consulted, because the walk to the home does not visit
    it. Either ask it, or say in `docs/SPEC.md` that only registries on the walk are consulted, and

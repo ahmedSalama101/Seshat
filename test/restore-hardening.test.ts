@@ -242,3 +242,26 @@ test("a restore holds the directory lock, and leaves none behind", async () => {
     rmSync(target, { recursive: true, force: true });
   }
 });
+
+test("an abandoned lock does not refuse every restore for ever", async () => {
+  // The RUNBOOK says a lock older than 30 seconds is abandoned and removed. The O_EXCL acquisition
+  // left that rule as dead code above it, so a lock a crashed restore left behind refused every
+  // restore until somebody deleted it by hand - the opposite of what the runbook promises.
+  const honest = backupOf({
+    "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
+    "registry.keys.json": JSON.stringify({ did: DID }),
+  });
+  const target = mkdtempSync(join(tmpdir(), "oap-restore-stale-"));
+  try {
+    const lock = join(target, "registry.lock");
+    writeFileSync(lock, "999999", { mode: 0o600 });
+    const { utimesSync } = await import("node:fs");
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(lock, old, old);
+    const result = await restoreRegistryBackup(honest, target);
+    assert.equal(result.registry_did, DID, "an hour-old lock is abandoned, and the restore goes ahead");
+    assert.throws(() => readFileSync(lock), "and the restore still releases the lock it took");
+  } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
+});
