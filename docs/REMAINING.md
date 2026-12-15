@@ -79,6 +79,7 @@ verification.
 
 | MEDIUM: the equivocation veto | A first registration at any registry is authorised by a key in the card it presents, so a listed registry could register any DID with a card of its own, pair it with the genuine entry at the DID's home, and get the passport refused by everyone who trusted it: the trust meant "I accept registrations homed there" and bought "that registry can refuse any DID in the ecosystem" | `src/log.ts` - `possessionAuthorisesDID`: a claim counts only when the record carries the `possession` that registered it and that proof verifies against the card the verifier holds for the DID from its home; `src/registry.ts` and `src/registry-db.ts` keep that proof on the record and serve it; `checkEquivocationEvidence` reports `skipped` with the reason when a claim is unauthorised, and refuses only on an authorised one; `src/federation.ts` supplies the card | "a registry's fabricated registration of a DID does not refuse that DID's passport" - on the previous build the honest passport is refused, here it verifies and the check says `skipped`; the two existing two-home tests still refuse, because both of their registrations are signed by the DID's own key |
 | docs: the tenth pass's three prose items | An equivocation proof read as a verdict rather than a claim by two registries; rotation described without saying it is a race; `commitment_version` implied to be checkable | `docs/SPEC.md` 16.4 and 16.5, 11, and the `oap.commitment_version` row in 13 | the prose itself; no run |
+| a file-level timeout with nothing failing in it | `test/security-fixes.test.ts` timed out at the runner's 120s limit twice on a loaded node 20 runner with no failing assertion and no reproduction locally, which is a test waiting on something unbounded rather than a flake. The file had two such waits: `server.close()`, which does not settle while a keep-alive connection is open, and a listener's `listen`/`close` callbacks with no bound at all | `test/security-fixes.test.ts` - `within()` bounds the registry teardown in `withRegistry` and both listener calls; the listener ends its connections before closing, so the callback cannot wait on a socket the registry left behind. Landed in `9c0ddf8` | the waits are bounded, so a stall fails the test that stalled and names the wait. Which of the two hung on CI is not proved, and `9c0ddf8` does not claim it: no reproduction locally, and the file runs in about a second here |
 
 ## Eleventh pass
 
@@ -102,7 +103,23 @@ verification.
 | the flag was named for something it does not do | `allowPresenterChosenStatusList` read as "accept a list I did not expect" and meant "do not check the list at all", so an operator reading it would not go looking for a skip | `src/verify.ts` - renamed `allowUncheckedStatusList`, documented as a skip that leaves the passport `valid-unchecked`; `docs/SPEC.md` 11 and `README.md` | the rename and the prose; no behaviour change, and the suite is unchanged |
 | item 2 withdrawn | The reviewer's probe supplied an empty local revocation list alongside `allowUncheckedRevocation`, and a passing local list sets the revocation check to `pass`, so `valid` was the code's own arithmetic | no change | measured both ways: with no local list the flag gives `valid-unchecked` |
 
+## Found by running the suite
+
+Not a review pass: a defect the suite itself reported on 2026-12-15, recorded here because the fix
+is only durable if the reason it went red is written down.
+
+| Finding | What was wrong | Where the fix lives | What proves it |
+| --- | --- | --- | --- |
+| a CLI test expired a day after the clock its fixture was frozen at | `test/federation.test.ts` runs every registry on a clock frozen at `NOW` (2026-12-14T10:00Z), which is what makes the assertions deterministic. One test in the file reads those registries with the real clock - it spawns `oap verify`, which has no way to be told an instant - and a registry on that clock signs a trust list and a status list valid for 24 hours, so on 2026-12-15 the test failed with "the trust list expired at 2026-12-15T10:00:00.000Z" and the suite read 367/368 with nothing in the tree changed. From 2026-12-15T10:00Z on the old build fails on every run, not only that day | `test/federation.test.ts` - `federation(now)` hands the fixture its clock and still defaults to the frozen `NOW`; the CLI test starts its registries on the instant it began (`AT`) and signs everything in that test at that instant | that test: on the build before, 367/368 at 17:17 EET with the trust list named; after, `node --test dist/test/federation.test.js` is 37/37 and the whole suite is 368/368 on node 22. No other test in the suite reads a frozen-clock registry with the real clock: the three `verifyFederatedPassport` calls that omit `now` are in `test/security-review-privacy-dos.test.ts` and assert fetch counts, not validity |
+
 ## Open
+
+**The rule this leaves behind, for whoever writes the next fixture.** A fixture may freeze a clock,
+and every assertion that reads it must be told the same instant. Anything that reads it with the real
+clock - a spawned CLI, a child process, a fetch against a running server - is a time bomb, because
+the artefacts a registry signs are valid for hours, not for ever. Give the fixture the instant its
+reader uses (`federation(now)` in `test/federation.test.ts` does) rather than freezing it at a date
+that only agrees with the calendar until it does not.
 
 **The voucher rule, which is a decision for the owner.** Today a vouch counts only when the verifier
 holds the voucher's card from its own walk, and only when the voucher is not struck. On the federated

@@ -23,8 +23,14 @@ route must be one the DID's own keys exercise rather than one a registry can exe
 `oap.commitment_version` is a report rather than a check, because checking it needs the client's DID
 (13).
 
-## Still open
+## The file-level timeout, and what closed it
 
-A file-level timeout in `test/security-fixes.test.js` on a loaded node 20 runner, twice, with no
-failing assertion and no reproduction locally. It is treated as a test waiting on something
-unbounded rather than a flake, and the walk for it is recorded in `docs/REMAINING.md`.
+A file-level timeout in `test/security-fixes.test.ts` on a loaded node 20 runner, twice, with no
+failing assertion and no reproduction locally. It was treated as a test waiting on something
+unbounded rather than a flake. The walk found two: `server.close()`, which does not settle while a
+keep-alive connection is open, and a listener's `listen`/`close` callbacks with no bound at all.
+
+Closed by `9c0ddf8`: `test/security-fixes.test.ts` bounds the registry teardown and both listener
+calls through `within`, so a stall fails the test that stalled and names what it waited for instead
+of taking the file down silently. The commit does not claim to have proved which of the two waits
+hung on CI, only that neither can now. Recorded in `docs/REMAINING.md`, tenth pass.
