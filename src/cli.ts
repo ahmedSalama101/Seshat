@@ -1080,6 +1080,14 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   if (publicUrlFlag !== null && !/^https?:\/\/[^\s]+$/.test(publicUrlFlag)) {
     throw new Error(`--public-url must be an http(s) URL, got ${JSON.stringify(publicUrlFlag)}`);
   }
+  // A registry that requires TLS and publishes a cleartext URL is telling the world to reach it the
+  // one way it refuses, and its status list and trust list identifiers inherit the scheme
+  // (SECURITY-REVIEW-2 N4).
+  if (flagBool(args, "require-https") && publicUrlFlag !== null && publicUrlFlag.startsWith("http://")) {
+    throw new Error(
+      `--public-url ${publicUrlFlag} is cleartext and --require-https refuses cleartext: the identifiers this registry publishes would point at a scheme it does not serve`,
+    );
+  }
   const useSqlite = flagString(args, "db") === "sqlite";
   const rateFlag = flagString(args, "rate-limit");
   const noRateLimit = flagBool(args, "no-rate-limit");
@@ -1205,7 +1213,13 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     ...(requireHttps ? { requireHttps: true } : {}),
     ...(maxRegistrationsFlag !== null ? { maxRegistrations: Number(maxRegistrationsFlag) } : {}),
   });
-  process.stdout.write(`registry listening on ${registry.url}${tls ? " (HTTPS)" : ""}\n`);
+  // The bind address and the published URL are two different things: with --public-url the registry
+  // serves one address and publishes another, and a banner that prints only the published URL reads
+  // as the address it is listening on (SECURITY-REVIEW-2 N4).
+  const boundPort = portFlag === null ? 8080 : Number(portFlag);
+  const boundHost = hostFlag ?? "127.0.0.1";
+  process.stdout.write(`registry listening on ${tls ? "https" : "http"}://${boundHost}:${boundPort}${tls ? " (HTTPS)" : ""}\n`);
+  if (publicUrlFlag !== null) process.stdout.write(`public url       ${registry.url}\n`);
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
   process.stdout.write(`status list      ${registry.listId}\n`);
   process.stdout.write(`store            ${dir} (${useSqlite ? "sqlite" : "json file"})\n`);

@@ -688,7 +688,8 @@ with what it would take.
   inside a transaction, the update proof checks `exp`, a DID document's proof key must be under the
   document's DID, and `statusListIndex` is a strict decimal string. What is still open is listed in
   the reviews' follow-ups, not hidden here: `oap verify` has no flag for supplying trusted cards
-  offline, and a tier credential cannot be revoked.
+  offline. A tier credential can be revoked, but only if the authority that issued it wrote a status
+  entry into it (SPEC 13.3).
 * **Not hardened beyond that.** No timing analysis, and no second implementation to check this one
   against. The JSON store takes a lock file, so two processes on one directory serialise rather than
   overwrite each other, but two writers on one directory is still not a supported deployment. Three
