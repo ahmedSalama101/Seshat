@@ -501,6 +501,13 @@ test("malformed requests answer 4xx", async () => {
     assert.equal(badJson.status, 400);
     const badIndex = await fetch(`${registry.url}/log/entry/1e0`);
     assert.equal(badIndex.status, 400);
+    // Ninth pass, low: `/vouches/` decoded its DID outside a try, so a malformed escape answered 500
+    // with the internal message "URI malformed" while `/card/`, `/registry/` and `/ui/agent/` all
+    // guarded theirs. A malformed request is the caller's error, not the registry's.
+    const badVouch = await fetch(`${registry.url}/vouches/%E0%A4%A`);
+    assert.equal(badVouch.status, 400, "a malformed percent-escape in /vouches is a 400, not a 500");
+    const badVouchBody = (await badVouch.json()) as { error?: string };
+    assert.doesNotMatch(String(badVouchBody.error), /URI malformed/, "and it does not leak the internal message");
     const head = await fetch(`${registry.url}/health`, { method: "HEAD" });
     assert.equal(head.status, 200);
   });
