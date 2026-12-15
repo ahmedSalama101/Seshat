@@ -73,7 +73,7 @@ import { checkEquivocationEvidence, type EquivocationProof } from "./log.js";
 import { credentialsHash, decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
 import { HttpStatusListFetcher, type StatusListFetcher } from "./statuslist.js";
-import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
+import { verifyPassport, type CheckResult, type VerifyPolicy, type VerifyResult } from "./verify.js";
 import { verifyIssuerVouch } from "./vouch.js";
 import { LAYER_KEYS, VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStatus, type PassportEnvelope } from "./types.js";
 
@@ -894,6 +894,8 @@ export interface FederatedVerifyResult {
    * every party was consulted (SECURITY-REVIEW-2 F3).
    */
   registries_asked: string[];
+  /** What this verification rested on: anchors, chain depth, voucher and attester sources, freshness. */
+  policy: VerifyPolicy;
   /** Where each card this verification used came from: `caller`, `home-registry`, `walk`, or the DID of the registry that answered for a third party's card. */
   card_sources: Record<string, string>;
   /**
@@ -1324,6 +1326,9 @@ export async function verifyFederatedPassport(
   // vouches in existence (SECURITY-REVIEW-2 N1). So each vouch is verified against the voucher's own
   // card - the card the same registry holds for that voucher - and it only counts when the voucher
   // is a party this verifier accepts.
+  const anchorDids = (Array.isArray(options.anchors) ? options.anchors : [options.anchors])
+    .map((anchor) => anchor.did)
+    .filter((did): did is string => typeof did === "string");
   const acceptedVouchers = new Set<string>(
     options.acceptedVouchers === undefined ? reached.map((endpoint) => endpoint.did) : [...options.acceptedVouchers],
   );
@@ -1417,6 +1422,21 @@ export async function verifyFederatedPassport(
     vouched,
     registries_asked: reached.map((endpoint) => endpoint.did),
     card_sources: cardSources,
+    // What the verification rested on, on this path: the anchors the verifier chose, how far it let
+    // the walk go, and where the voucher set came from. The voucher default is the registries the
+    // walk reached, so the set that judges vouchers is derived from the walk it judges - a fact the
+    // verdict reports rather than one it hides (twelfth pass).
+    policy: {
+      ...offline.policy,
+      anchors: anchorDids,
+      chain_depth_allowed: options.maxChainDepth ?? null,
+      accepted_vouchers: {
+        source: options.acceptedVouchers === undefined ? "walk-reached" : "caller",
+        set: [...acceptedVouchers],
+      },
+      accepted_attesters: offline.policy.accepted_attesters,
+      trusted_card_source: offline.policy.trusted_card_source,
+    },
     requests: {
       ...counts,
       total: counts.walk + counts.issuer_cards + counts.vouches + counts.status,
