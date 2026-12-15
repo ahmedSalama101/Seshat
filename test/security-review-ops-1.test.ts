@@ -137,6 +137,9 @@ test("the startup banner lists every route the server answers", async () => {
   const child = spawn(process.execPath, [cli, "registry", "serve", "--dir", dir, "--port", "0"], {
     stdio: ["ignore", "pipe", "pipe"],
   });
+  // A kill that races the child's own exit emits 'error' on the handle, and an unhandled one fails
+  // the whole test file after every assertion in it has passed.
+  child.on("error", () => undefined);
   const banner = await new Promise<string>((resolve, reject) => {
     let seen = "";
     const timer = setTimeout(() => {
@@ -145,14 +148,24 @@ test("the startup banner lists every route the server answers", async () => {
     }, 15000);
     child.stdout.on("data", (chunk: Buffer) => {
       seen += chunk.toString("utf8");
-      if (seen.includes("routes:")) {
+      // Wait for the last line of the banner, not the first mention of routes: the banner is
+      // written in several chunks, so resolving on "routes:" read a partial banner and failed on
+      // Node 24 for a route that was printed a write later.
+      if (seen.includes("(admin token)")) {
         clearTimeout(timer);
         child.kill("SIGTERM");
         resolve(seen);
       }
     });
   });
-  await new Promise((resolve) => child.once("exit", resolve));
+  await new Promise<void>((resolve) => {
+    if (child.exitCode !== null) return resolve();
+    const timer = setTimeout(() => resolve(), 5000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
   for (const route of ["/ready", "/metrics", "/card/<did>", "/status/reserve", "/status/release", "/vouch", "/vouches/<did>"]) {
     assert.ok(banner.includes(route), `the banner does not name ${route}`);
   }
