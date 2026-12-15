@@ -310,6 +310,8 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
   const steps: FuzzStep[] = [];
   const failures: FuzzFailure[] = [];
   const subjects: Subject[] = [];
+  /** DIDs that only ever reserve a bit, so the reservation path is exercised on its own. */
+  const bystanders: { did: string; index: number }[] = [];
 
   const pick = <T>(items: T[]): T => items[Math.floor(random() * items.length)] as T;
 
@@ -326,6 +328,55 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
     for (let index = 0; index < options.steps; index += 1) {
       const step: FuzzStep = { index, op: "none", detail: "" };
       let subject: Subject;
+      const wantsReservation = random() < 0.25;
+      if (wantsReservation) {
+        const step: FuzzStep = { index, op: "reserve", detail: "" };
+        const fresh = generateAgentIdentity();
+        const reserved = await client.reserve(fresh.did);
+        step.status = reserved.status;
+        if (reserved.status === 200) {
+          const slot = reserved.body.status_list_index as number;
+          bystanders.push({ did: fresh.did, index: slot });
+          step.detail = `${fresh.did} got ${slot}`;
+        } else {
+          step.refused = refusalOf(reserved.body);
+        }
+        steps.push(step);
+        options.onStep?.(step);
+        continue;
+      }
+      if (random() < 0.2 && bystanders.length > 0) {
+        const step: FuzzStep = { index, op: "release", detail: "" };
+        const target = bystanders.shift() as { did: string; index: number };
+        const released = await client.releaseReservation(target.did, registry.store.adminToken);
+        step.status = released.status;
+        if (released.status === 200) {
+          // The bit it held is not handed back out: a reused index resurrects the credential that
+          // used it, which is what the ninth pass closed.
+          const again = await client.reserve(target.did);
+          const reused = again.status === 200 ? (again.body.status_list_index as number) : null;
+          step.detail = `released ${target.index}, re-reserved ${String(reused)}`;
+          if (reused === target.index) {
+            failures.push({
+              seed: options.seed,
+              step: index,
+              invariant: "5 an index is never handed out twice",
+              message: `${target.did} released index ${target.index} and was handed it again`,
+              history: [...steps, step],
+            });
+            steps.push(step);
+            options.onStep?.(step);
+            break;
+          }
+          if (reused !== null) bystanders.push({ did: target.did, index: reused });
+        } else {
+          step.refused = refusalOf(released.body);
+        }
+        steps.push(step);
+        options.onStep?.(step);
+        continue;
+      }
+
       const living = subjects.filter((candidate) => candidate.alive);
       if (living.length === 0) {
         subject = await newSubject();
@@ -344,6 +395,39 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
       step.detail = subject.identity.did;
       const after = fetchRecord(subject.identity.did);
       const served = await fetchServed(subject.identity.did);
+      // 5. An index is never handed out twice. The ninth pass found the capacity bug here: an index
+      // reused resurrects the credential that used it, revoked bit and all.
+      const taken = new Map<number, string>();
+      for (const record of registry.store.all()) {
+        const other = taken.get(record.status_list_index);
+        if (other !== undefined && other !== record.did) {
+          failures.push({
+            seed: options.seed,
+            step: index,
+            invariant: "5 an index is never handed out twice",
+            message: `${other} and ${record.did} both hold index ${record.status_list_index}`,
+            history: [...steps, step],
+          });
+          break;
+        }
+        taken.set(record.status_list_index, record.did);
+      }
+      for (const bystander of bystanders) {
+        const other = taken.get(bystander.index);
+        if (other !== undefined && other !== bystander.did) {
+          failures.push({
+            seed: options.seed,
+            step: index,
+            invariant: "5 an index is never handed out twice",
+            message: `${other} and ${bystander.did} both hold index ${bystander.index}`,
+            history: [...steps, step],
+          });
+          break;
+        }
+        taken.set(bystander.index, bystander.did);
+      }
+      if (failures.length > 0) break;
+
       const broken = checkInvariants({
         subject,
         before,
