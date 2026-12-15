@@ -160,3 +160,23 @@ test("the compose healthcheck can trust the certificate it is mounted", () => {
   assert.match(compose, /https:\/\/127\.0\.0\.1:8443\/ready/, "the probe is over TLS");
   assert.match(compose, /NODE_EXTRA_CA_CERTS:\s*\/tls\/fullchain\.pem/, "and the mounted CA is trusted");
 });
+
+test("the image's own CMD and probe agree, and CI runs the image without overriding them", () => {
+  // SECURITY-REVIEW-2 N7: every container job overrode the image's CMD and OAP_HEALTHCHECK_URL, so
+  // the defaults the Dockerfile ships were never executed. A tree whose CMD said 8081 and whose ENV
+  // said 8080 still passed every deployment test.
+  const dockerfile = read("Dockerfile");
+  const cmd = /^CMD \[(.*)\]$/m.exec(dockerfile)?.[1] ?? "";
+  const served = /"--port",\s*"(\d+)"/.exec(cmd)?.[1];
+  assert.ok(served, "the image's CMD names a port");
+  const probe = /^ENV OAP_HEALTHCHECK_URL=(\S+)$/m.exec(dockerfile)?.[1];
+  assert.ok(probe, "the image's probe target has a default");
+  const probed = new URL(probe as string);
+  assert.equal(probed.port, served, `the image serves on ${served} and its own probe fetches ${probed.port}`);
+  assert.equal(probed.protocol, "http:", "and the default CMD serves plain HTTP, so the default probe does too");
+
+  const workflow = read(join(".github", "workflows", "ci.yml"));
+  const bare = /docker run -d --name \S+ -p (\d+):\d+ oap-registry:ci\s*\n/.exec(workflow);
+  assert.ok(bare, "a CI step runs the image with no command override, so the defaults are executed");
+  assert.equal(bare?.[1], served, "and on the port the image's own CMD serves on");
+});
