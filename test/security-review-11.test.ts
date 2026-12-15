@@ -19,12 +19,13 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
   assemblePassport,
+  backupRegistryDirectory,
   didDocumentForRegistration,
   registrationPossession,
   renewPassport,
@@ -416,5 +417,40 @@ test("a registration refuses a proof signed for another registry, and takes the 
     assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
   } finally {
     await fed.close();
+  }
+});
+
+test("a backup taken while a writer holds the lock refuses instead of copying a moment that never existed", async () => {
+  // The question the eleventh pass asked about backups: what happens when one is taken while a
+  // writer holds the lock. Before this, nothing: `backupRegistryDirectory` took no lock, copied each
+  // file at its own instant and returned. For the JSON store that is one file replaced by rename, so
+  // a copy is a whole version; for the SQLite store it is three files (the database, its WAL and its
+  // shared memory), and three instants can describe a database that never existed.
+  const dir = mkdtempSync(join(tmpdir(), "oap-backup-lock-"));
+  try {
+    writeFileSync(join(dir, "registry.keys.json"), "{}");
+    writeFileSync(join(dir, "registry.json"), "{}");
+    const lock = openSync(join(dir, "registry.lock"), "wx");
+    try {
+      const started = Date.now();
+      await assert.rejects(
+        async () => backupRegistryDirectory(dir),
+        /registry\.lock has been held for 5s: another process is writing to this registry directory/,
+        "a backup does not copy a directory a writer is in the middle of changing",
+      );
+      assert.ok(Date.now() - started >= 4500, "it waited for the writer before refusing");
+    } finally {
+      closeSync(lock);
+      rmSync(join(dir, "registry.lock"), { force: true });
+    }
+
+    // And once the writer is gone the same call takes a whole snapshot, under the lock it now holds.
+    const backup = backupRegistryDirectory(dir);
+    assert.deepEqual(
+      backup.files.map((file) => file.name),
+      ["registry.json", "registry.keys.json"],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

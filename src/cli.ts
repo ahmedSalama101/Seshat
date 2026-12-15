@@ -1279,9 +1279,12 @@ async function cmdRegistryServe(args: Args): Promise<number> {
 }
 
 /**
- * Back up a registry directory. The registry does not have to be stopped, but the files are copied
- * one at a time, so a write that lands between two of them is not in the backup: stop it, or accept
- * that the backup is of a moment that may be a few milliseconds old.
+ * Back up a registry directory.
+ *
+ * The registry does not have to be stopped: the copy is taken under the directory's write lock, so
+ * it is a snapshot of a quiescent directory. A writer that holds the lock for five seconds makes the
+ * backup refuse and name the lock rather than copy a moment that never existed - for the SQLite
+ * store that is the difference between a database and three files copied at three instants.
  */
 async function cmdRegistryBackup(args: Args): Promise<number> {
   const dir = requireFlag(args, "dir");
