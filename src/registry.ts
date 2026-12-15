@@ -1134,12 +1134,7 @@ export const REGISTRY_SERVE_LOCK = "registry.serve.lock";
 
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
   const store: RegistryBackend = options.store ?? new RegistryStore({ dir: options.dir });
-  const serveLock = join(options.dir, REGISTRY_SERVE_LOCK);
-  try {
-    writeFileSync(serveLock, `${process.pid}\n`, { mode: 0o600 });
-  } catch {
-    // A read-only directory is the store's problem to report, not this file's.
-  }
+
   // One number for "how many DIDs can this registry hold": the list is published at the same
   // size reservations are bounded by, so an assigned index always has a bit.
   const capacity = options.maxRegistrations ?? statusListCapacity;
@@ -2340,6 +2335,40 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     })();
   };
 
+  const serveLock = join(options.dir, REGISTRY_SERVE_LOCK);
+  // One registry per directory, and the lock says whose. A lock whose process is gone is stale and
+  // taken over; a lock whose process is alive is another registry serving this directory, which is
+  // refused rather than silently made to share (INTEROP review 3, F6).
+  const serveToken = randomUUID();
+  if (existsSync(serveLock)) {
+    let owner = 0;
+    try {
+      owner = Number(readFileSync(serveLock, "utf8").trim().split(":")[0]);
+    } catch {
+      owner = 0;
+    }
+    // A live process is serving this directory, whether or not it is this one: two servers in one
+    // process are still two writers on one store.
+    const alive = owner > 0 && (() => {
+      try {
+        process.kill(owner, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    if (alive) {
+      throw new PassportError(
+        `${options.dir} is already being served by process ${owner}: two registries on one directory would overwrite each other's records`,
+      );
+    }
+  }
+  try {
+    writeFileSync(serveLock, `${process.pid}:${serveToken}\n`, { mode: 0o600 });
+  } catch {
+    // A read-only directory is the store's problem to report, not this file's.
+  }
+
   const server: HttpServer | HttpsServer = options.tls
     ? createHttpsServer({ cert: options.tls.cert, key: options.tls.key }, handler)
     : createServer(handler);
@@ -2369,7 +2398,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     },
     close: async (closeOptions?: { timeoutMs?: number; delayMs?: number }) => {
       try {
-        rmSync(serveLock, { force: true });
+        // Only if it is still ours: a second registry that took over a stale lock must not have its
+        // lock deleted by the process it replaced (INTEROP review 3, F6).
+        const contents = readFileSync(serveLock, "utf8").trim();
+        if (contents === `${process.pid}:${serveToken}`) rmSync(serveLock, { force: true });
       } catch {
         // Closing must not fail because a lock file could not be removed.
       }

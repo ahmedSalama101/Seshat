@@ -141,12 +141,22 @@ export function restoreRegistryBackup(
   // process mints a new key pair, the DID moves, and every card a verifier cached for that DID stops
   // matching. So the keys and a store are both required, and the backup may not hold two stores.
   const names = new Set(backup.files.map((file) => file.name));
+  // A backup that names one file twice would have the second write land on the rollback copy of the
+  // first, so a restore would leave the directory holding the wrong bytes (INTEROP review 3, F7).
+  if (names.size !== backup.files.length) {
+    throw new PassportError("this backup names the same file twice: one name, one file");
+  }
   if (!names.has(KEYS_FILE)) {
     throw new PassportError(
       `this backup holds no ${KEYS_FILE}, so restoring it would mint a new identity and every card a verifier has cached for this registry would stop matching`,
     );
   }
-  const stores = STORE_FILES.filter((name) => names.has(name));
+  // `registry.sqlite-wal` alone is a write-ahead log with no database behind it: restoring it gives a
+  // directory with no store at all, and the next process starts an empty registry that carries the
+  // right DID (INTEROP review 3, F8).
+  const stores = STORE_FILES.filter((name) => name === "registry.json" || name === "registry.sqlite").filter((name) =>
+    names.has(name),
+  );
   if (stores.length === 0) {
     throw new PassportError(`this backup holds no registry store (${STORE_FILES.join(" or ")}), so there is nothing to restore`);
   }
@@ -158,6 +168,24 @@ export function restoreRegistryBackup(
   if (typeof backup.registry_did !== "string" || !backup.registry_did.startsWith("did:pangea:")) {
     throw new PassportError(`this backup does not name the registry's DID (${JSON.stringify(backup.registry_did)})`);
   }
+  // The store and the keys have to describe the same registry. A backup that pairs A's records with
+  // B's keys restores, prints A, and then serves as A while publishing B's card: the DID a verifier
+  // sees comes from the store, the keys that sign come from the other file (INTEROP review 3, F5).
+  const keysFile = backup.files.find((file) => file.name === KEYS_FILE);
+  if (keysFile) {
+    try {
+      const keys = JSON.parse(Buffer.from(String(keysFile.data), "base64").toString("utf8")) as { did?: unknown };
+      if (typeof keys.did === "string" && keys.did !== backup.registry_did) {
+        throw new PassportError(
+          `this backup pairs a store for ${backup.registry_did} with keys for ${keys.did}: one directory is one registry, and restoring it would serve one DID while signing as another`,
+        );
+      }
+    } catch (error) {
+      if (error instanceof PassportError) throw error;
+      throw new PassportError(`the backup's ${KEYS_FILE} is not readable: ${error instanceof Error ? error.message : "?"}`);
+    }
+  }
+
   // Restoring under a running registry leaves it answering from a mix of the old state in memory and
   // the new state on disk, so a fresh lock file refuses the restore the same way it refuses a write.
   const serveLock = join(dir, "registry.serve.lock");
@@ -183,6 +211,23 @@ export function restoreRegistryBackup(
     if (age < 30_000) {
       throw new PassportError(
         `${dir} holds a registry lock ${Math.round(age / 1000)}s old: a registry is running on this directory, and restoring under it would leave it answering from a mix of the old state and the new. Stop it first`,
+      );
+    }
+  }
+  // `--force` means "replace this store", not "throw away this identity". A directory holding a
+  // registry.keys.json for another DID is a registry somebody is running; its identity is not the
+  // backup's to overwrite (INTEROP review 3, F9).
+  const targetKeys = join(dir, KEYS_FILE);
+  if (existsSync(targetKeys)) {
+    let existingDid = "";
+    try {
+      existingDid = String((JSON.parse(readFileSync(targetKeys, "utf8")) as { did?: unknown }).did ?? "");
+    } catch {
+      existingDid = "";
+    }
+    if (existingDid !== "" && existingDid !== backup.registry_did) {
+      throw new PassportError(
+        `${dir} holds the keys of ${existingDid}, and this backup is for ${backup.registry_did}: move that directory aside rather than overwriting another registry's identity`,
       );
     }
   }
@@ -234,6 +279,18 @@ export function restoreRegistryBackup(
     }
     rmSync(scratch, { recursive: true, force: true });
     throw error;
+  }
+  // A rename is atomic against an exception, and against a crash it is only as durable as the
+  // directory entry, so the directory is fsynced once the files are in place (INTEROP review 3, F7).
+  try {
+    const dirFd = openSync(dir, "r");
+    try {
+      fsyncSync(dirFd);
+    } finally {
+      closeSync(dirFd);
+    }
+  } catch {
+    // A filesystem that will not open a directory for fsync still got the renames.
   }
   rmSync(scratch, { recursive: true, force: true });
   return { files: backup.files.length, bytes, registry_did: backup.registry_did };
