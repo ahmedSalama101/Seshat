@@ -303,8 +303,10 @@ its own key. So the trust level depends on where the card came from:
   passes — is what makes it `role-attested`, and what makes a passport `strong`.
 
 The honest consequence: offline, with only the passport in hand, no third-party layer is
-`role-attested`. `docs/SPEC.md` §7.1 states it, and `oap verify --registry` is the way to get the
-registry's own card for the issuer.
+`role-attested`. `docs/SPEC.md` §7.1 states it, and `oap verify --registry` is the online way out: it
+reaches the home registry, fetches a card for each third-party issuer from `GET /card/<did>`, and
+verifies with those cards as a source it chose, which is what lets a federated verdict say who
+signed.
 
 ## When two registries claim the same DID
 
