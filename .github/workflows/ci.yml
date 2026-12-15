@@ -50,6 +50,12 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -sha256 -days 1 -nodes \
             -keyout deploy/tls/privkey.pem -out deploy/tls/fullchain.pem \
             -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          # The image runs as its own user, not as root, so a key only the runner can read is a key
+          # the container cannot open: the first run with the flag fixed failed on
+          # "EACCES: permission denied, open '/tls/privkey.pem'". This is a throwaway certificate for
+          # one run; a real deployment hands the file to the user the registry runs as, which
+          # docs/DEPLOYMENT.md states.
+          chmod 0444 deploy/tls/privkey.pem deploy/tls/fullchain.pem
 
       - name: Build the image
         run: docker build -t oap-registry:ci .

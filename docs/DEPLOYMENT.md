@@ -9,7 +9,13 @@ from a private CA with `NODE_EXTRA_CA_CERTS` pointing at it, waits for the image
 `HEALTHCHECK` to report healthy, and fetches `/health` through that CA. The first real build failed
 on a `COPY test ./test` that `.dockerignore` excluded, which is why `test/dockerfile.test.ts` now
 holds the Dockerfile's `COPY` sources, `.dockerignore` and the build's tsconfig in agreement.
-`docker-compose.yml` is still **not run by CI**: nothing here has started it. What *is* proved
+`docker-compose.yml` is still **not run by CI**: nothing here has started it.
+
+**The container reads its own TLS files, as its own user.** The image runs as `oap`, not as root, so
+a private key that only the operator can read is a key the registry cannot open: the first CI run
+that got this far failed with `EACCES: permission denied, open '/tls/privkey.pem'`. Give the mounted
+key to that user, or make it readable by it (`chown` it to the container's uid, or `chmod 0640` with
+a matching group). The CI job uses a throwaway certificate and `chmod 0444` for one run. What *is* proved
 without a container is the deployment they describe: `scripts/prove-deployment.sh` starts a registry from a clean directory with TLS from
 files on disk, over a persistent directory, and checks that it serves, that it refuses plain HTTP,
 that a request id comes back and appears in the log, that it drains cleanly on SIGTERM, that it
