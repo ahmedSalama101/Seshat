@@ -1342,7 +1342,13 @@ authorised the copy's claim would hand every trusted registry a veto over every 
 one `GET` and one write. The verifier also compares what the record publishes - the passport hash,
 the DID document hash, the kind and the role - so a copy cannot be republished as a registration the
 DID never signed for, and a statement that names no home authorises nothing, because it says as much
-about one registry as another. The
+about one registry as another.
+**An upgrade is not retroactive.** A record written before the proof was kept carries none, and a
+claim about it is unauthorised, so two registries holding such a record are reported by a monitor
+and refuse nothing: a verifier cannot tell a DID's own second registration from a registry's
+fabrication, and it declines to guess. The direction is right - a missing proof caps a claim rather
+than convicting a DID - but it is silent, and existing records stay un-equivocatable until the DID
+re-registers. The
 `equivocation` check says `skipped`, with the reason, when a claim is unauthorised rather than
 refusing on it. Without the first, anybody can make a throwaway registry,
 log an entry naming somebody else's DID, and make every verifier that accepts evidence refuse an
@@ -1393,7 +1399,9 @@ case are not implemented.
   The proof says two registries disagree; it does not say which one is right, and a verifier that
   accepts evidence from a registry has accepted its ability to make claims about DIDs. What bounds
   those claims is that a registration counts as evidence only when it was authorised by a key the
-  DID holds (§16.4), so a listed registry cannot refuse an honest DID by registering it once.
+  DID holds (§16.4), so a listed registry cannot refuse an honest DID by registering it once. The
+  cost is the other way: a record written before that proof was kept authorises nothing, so a DID
+  registered before the upgrade is un-equivocatable until it re-registers.
 * **A malicious home registry can lie about its own registrations.** It can serve a document, a
   record and a status list that are internally consistent and still false. The chain says who
   vouches for that registry; it does not make the registry honest. Containment is what the design

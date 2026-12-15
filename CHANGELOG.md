@@ -114,6 +114,23 @@ fix, and named in the review document that found it.
 * **A malformed credential threw instead of refusing** (fuzz 7): plain-text names are refused, and
   the four verifiers are total — every input produces a verdict.
 
+### Changed — what an upgraded registry refuses, and what it stops refusing
+
+Both directions matter to an operator upgrading a live registry, and neither is visible until a DID
+breaks or a monitor goes quiet.
+
+* **A card whose archive names one `key_id` twice, or two current keys for one role, is refused**
+  (tenth and eleventh passes). `findKey` and `currentKey` answer the same question differently on
+  such a card, and `didDocumentFromC1` cannot build a document from it. **A DID holding one stops
+  verifying at an upgraded registry until it registers a card with a clean archive** — one key per
+  id, and one current key per role. Registration is the way to replace it, which needs a key the
+  record already holds.
+* **A record written before the possession proof was kept authorises nothing for equivocation**
+  (§16.4). A monitor still reports two registries holding one DID, and the evidence refuses
+  nothing, because the verifier cannot tell the DID's own second registration from a registry's
+  fabrication. The direction is right - a missing proof caps a claim rather than convicting a DID -
+  but it is silent: **existing records stay un-equivocatable until the DID re-registers.**
+
 ### Changed — contract
 
 * **The tier commitment is `oap-tier-v2`** (from `oap-tier-v1`). v2 binds the authority and the
