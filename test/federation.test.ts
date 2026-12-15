@@ -1389,3 +1389,440 @@ test("a registry cannot answer for a card of a DID it holds no record for", asyn
     await fed.close();
   }
 });
+
+test("an honest passport with one unverifiable layer is not accused of tampering", async () => {
+  // R1, fifth pass: the layer's hash was recorded only if its layer-hash check passed, and that check
+  // runs after the signer's key is resolved - so one layer whose issuer card the verifier lacks left
+  // the recomputed passport hash short, and an untouched passport failed `passport-hash`. That reads
+  // as tampering to anyone holding the report.
+  const { verifyPassport } = await import("../src/index.js");
+  const guild = generateAgentIdentity();
+  const guard = generateAgentIdentity();
+  const subject = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: subject.did,
+    now: NOW,
+    layers: [
+      { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification },
+      { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.did, issuerRole: "guild", issuerKey: guild.keys.verification },
+      { layer: "C3_security_record", payload: sampleC3(NOW), issuerDid: guard.did, issuerRole: "guard", issuerKey: guard.keys.verification },
+    ],
+    // No card for the guild: the verifier cannot resolve its key, so C2 cannot be checked.
+    issuerCards: {},
+  });
+  const result = await verifyPassport(passport, { now: NOW });
+  const hashCheck = result.checks.find((check) => check.id === "passport-hash");
+  assert.equal(hashCheck?.status, "pass", "the passport's own bytes are intact, and the verdict must say so");
+  assert.equal(result.checks.find((check) => check.id === "layer-credentials")?.status, "fail", "the unverifiable layer is still a failure");
+});
+
+test("the reported request count is the requests the verifier made, not one per attempt", async () => {
+  // Fifth pass, R3: the issuer loop charges one unit per registry it tries but makes two requests
+  // there - the record check and then the card - so a passport that cost 23 requests was reported
+  // as 12. The count exists so an operator can see what a passport bought, and a number about half
+  // the truth is worse than no number.
+  const http = await import("node:http");
+  const fed = federation();
+  const fronts: import("node:http").Server[] = [];
+  /** A front that records every path it forwards and answers nothing itself. */
+  const countingFront = async (target: string) => {
+    const upstream = new URL(target);
+    const paths: string[] = [];
+    const front = http.createServer((request, response) => {
+      paths.push(request.url ?? "");
+      const proxied = http.request(
+        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
+        (answer) => {
+          response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(response);
+        },
+      );
+      request.pipe(proxied);
+    });
+    await new Promise<void>((resolve) => front.listen(0, "127.0.0.1", resolve));
+    fronts.push(front);
+    const address = front.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    return { url: `http://127.0.0.1:${port}`, paths };
+  };
+  try {
+    const b = await fed.start();
+    // Both registries are reached through a front, including the home: the walk takes the home's URL
+    // from the anchor's trust list, so the trust entry has to name the front too or the home's card
+    // lookups never pass a counter.
+    const frontB = await countingFront(b.url);
+    const a = await fed.start([registryEndpoint(b.registryDid, frontB.url)]);
+    const frontA = await countingFront(a.url);
+
+    // One issuer, homed and registered at the home registry: the anchor holds no record for it, so
+    // it is asked once and the home is asked twice (record, then card).
+    const guild = await passportHomedAt(b, { name: "Guild" });
+    const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, NOW, {
+      kind: "issuer",
+      issuerRole: "guild",
+    });
+    assert.equal(
+      (await new RegistryClient(b.url).register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status,
+      201,
+    );
+    const subject = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+          issuerDid: subject.did,
+          issuerRole: "agent",
+          issuerKey: subject.keys.verification,
+          credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number),
+        },
+        {
+          layer: "C2_technical_qualifications",
+          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          issuerDid: guild.identity.did,
+          issuerRole: "guild",
+          issuerKey: guild.identity.keys.verification,
+        },
+      ],
+    });
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW) })).status, 201);
+
+    const before = { a: frontA.paths.length, b: frontB.paths.length };
+    const result = await verifyFederatedPassport(passport, {
+      anchors: [registryEndpoint(a.registryDid, frontA.url)],
+      statusListOrigins: new Set([new URL(b.url).origin]),
+      now: NOW,
+    });
+    // Counted at the registries, over the two paths the count is about and for the issuer only, so
+    // the walk (which asks about the subject), the trust lists and the status list cannot inflate it.
+    const guildPath = encodeURIComponent(guild.identity.did);
+    const served = [...frontA.paths.slice(before.a), ...frontB.paths.slice(before.b)].filter(
+      (path) => path === `/registry/${guildPath}` || path === `/card/${guildPath}` || path === `/vouches/${guildPath}`,
+    );
+    // The anchor holds no record for the guild: one record check. The home holds the record and the
+    // card: two. Each is asked once about a vouch: two. Five requests, and the verdict has to say
+    // five - before this fix it said four, because the home's record check and card fetch were one
+    // charge.
+    assert.equal(served.length, 5, `the registries served ${served.length} lookups: ${served.join(", ")}`);
+    assert.equal(
+      result.requests,
+      served.length,
+      `the verdict reported ${result.requests} requests for the ${served.length} the registries served`,
+    );
+  } finally {
+    for (const front of fronts) await new Promise<void>((resolve) => front.close(() => resolve()));
+    await fed.close();
+  }
+});
+
+test("a card the passport shipped is labelled as the passport's, not left without a source", async () => {
+  // Fifth pass: `card_sources` named the caller, the home registry and the walk, and a card out of
+  // the passport's own `issuers` map had no entry at all. The absence read as "no card", which is
+  // the one thing the label exists to tell apart from "a card nobody chose".
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const guild = generateAgentIdentity();
+    const guildCard = await (await import("../src/index.js")).issueLayerCredential({
+      layer: "C1_core_identity",
+      payload: sampleC1(guild, { ...SAMPLE_SCRIBE, name: "Guild" }, NOW),
+      subjectDid: guild.did,
+      issuerDid: guild.did,
+      issuerRole: "agent",
+      issuerKey: guild.keys.verification,
+      now: NOW,
+    });
+    const subject = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+          issuerDid: subject.did,
+          issuerRole: "agent",
+          issuerKey: subject.keys.verification,
+          credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number),
+        },
+        {
+          layer: "C2_technical_qualifications",
+          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          issuerDid: guild.did,
+          issuerRole: "guild",
+          issuerKey: guild.keys.verification,
+        },
+      ],
+      // Shipped in the passport itself. The guild is registered nowhere, so no registry on the walk
+      // holds a record for it and no verifier-chosen source can answer for the card.
+      issuerCards: { [guild.did]: guildCard },
+    });
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW) })).status, 201);
+
+    const result = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(
+      result.card_sources[guild.did],
+      "passport",
+      `the only card for ${guild.did} came from the passport, and card_sources says ${JSON.stringify(result.card_sources)}`,
+    );
+    // A card the holder shipped is the holder's word: it caps the layer at peer-attested, and the
+    // label is what lets a reader see that is why.
+    assert.equal(result.offline.layers.find((layer) => layer.layer === "C2_technical_qualifications")?.trust, "peer-attested");
+    assert.notEqual(result.offline.strength, "strong", "a card the holder shipped is not a party the verifier chose");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a registry's own card without a DID is refused, and so is a card for somebody else", async () => {
+  // Fifth pass: `directory.card()` only checked that `did`, if present, was a string, so a card with
+  // no `did` at all was accepted and the binding to the endpoint was left to whoever read it next.
+  // `issuerCard()` had no DID check at all, so a registry could answer for one DID with a card
+  // verifying for another.
+  const http = await import("node:http");
+  const { RegistryDirectory } = await import("../src/index.js");
+  const { issueLayerCredential } = await import("../src/index.js");
+  const registryDid = generateAgentIdentity();
+  const otherDid = generateAgentIdentity();
+  const otherCard = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: sampleC1(otherDid, { ...SAMPLE_SCRIBE, name: "Somebody else" }, NOW),
+    subjectDid: otherDid.did,
+    issuerDid: otherDid.did,
+    issuerRole: "agent",
+    issuerKey: otherDid.keys.verification,
+    now: NOW,
+  });
+  let mode: "no-did" | "wrong-card" = "no-did";
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    if ((request.url ?? "").startsWith("/card/")) {
+      // The card asked for is `otherDid`, and this answers with a card that verifies for the DID in
+      // the path only when mode is "no-did", where the card is somebody else's under a false label.
+      response.end(JSON.stringify({ did: mode === "no-did" ? undefined : registryDid.did, c1_credential: otherCard }));
+      return;
+    }
+    response.end(JSON.stringify({ c1_credential: otherCard }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    const endpoint = registryEndpoint(registryDid.did, `http://127.0.0.1:${port}`);
+    const directory = new RegistryDirectory({ anchors: [endpoint], now: () => NOW });
+    await assert.rejects(
+      () => directory.card(endpoint),
+      /belongs to undefined, not/,
+      "a registry card with no `did` field is refused instead of bound by whoever reads it",
+    );
+    mode = "wrong-card";
+    await assert.rejects(
+      () => directory.issuerCard(endpoint, otherDid.did === registryDid.did ? otherDid.did : generateAgentIdentity().did),
+      /does not verify for/,
+      "a registry answering for one DID with a card that verifies for another is refused",
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("a card the verifier already holds is not replaced by a registry below it", async () => {
+  // Fifth pass, R4: the Q2 row claimed "a registry cannot answer for a card of a DID it holds no
+  // record for", which is false as written - `holdsRecord` is a registration record, and a registry
+  // with a record for a DID can still answer with any card it likes. What actually holds is this: a
+  // card the verifier already has is never replaced by an answer from further down the walk, because
+  // the issuer loop skips an issuer it already holds a card for. Drop that skip and the loop asks the
+  // home registry, which can answer with a forged card that verifies for the guild's DID under a key
+  // the guild never used, and the layer fails.
+  const http = await import("node:http");
+  const { issueLayerCredential } = await import("../src/index.js");
+  const fed = federation();
+  let front: import("node:http").Server | null = null;
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const guild = await passportHomedAt(b, { name: "Guild" });
+    const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, NOW, {
+      kind: "issuer",
+      issuerRole: "guild",
+    });
+    assert.equal(
+      (await new RegistryClient(b.url).register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status,
+      201,
+    );
+    const guildCard = guild.passport.credentials.C1_core_identity as string;
+
+    // A card for the guild's DID, self-signed by a key the guild never used. It verifies for that
+    // DID, which is exactly why a verifier that lets it in is lost.
+    const attacker = generateAgentIdentity();
+    const forgedPayload = sampleC1(attacker, { ...SAMPLE_SCRIBE, name: "Guild" }, NOW);
+    forgedPayload.did = guild.identity.did;
+    const forged = await issueLayerCredential({
+      layer: "C1_core_identity",
+      payload: forgedPayload,
+      subjectDid: guild.identity.did,
+      issuerDid: guild.identity.did,
+      issuerRole: "agent",
+      issuerKey: attacker.keys.verification,
+      now: NOW,
+    });
+
+    const upstream = new URL(b.url);
+    const guildCardPath = `/card/${encodeURIComponent(guild.identity.did)}`;
+    front = http.createServer((request, response) => {
+      if (request.url === guildCardPath) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ did: guild.identity.did, c1_credential: forged }));
+        return;
+      }
+      const proxied = http.request(
+        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
+        (answer) => {
+          response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(response);
+        },
+      );
+      request.pipe(proxied);
+    });
+    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    const address = front.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    // The walk reaches the home through the front, so the front is what the issuer loop would ask.
+    const aThroughFront = await fed.start([registryEndpoint(b.registryDid, `http://127.0.0.1:${port}`)]);
+
+    const subject = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+          issuerDid: subject.did,
+          issuerRole: "agent",
+          issuerKey: subject.keys.verification,
+          credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number),
+        },
+        {
+          layer: "C2_technical_qualifications",
+          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          issuerDid: guild.identity.did,
+          issuerRole: "guild",
+          issuerKey: guild.identity.keys.verification,
+        },
+      ],
+    });
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW) })).status, 201);
+
+    // The verifier holds the guild's real card from the caller, and the home - through the front -
+    // would answer with the forged one.
+    const result = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(aThroughFront)],
+      issuerCards: { [guild.identity.did]: guildCard },
+      statusListOrigins: new Set([new URL(b.url).origin]),
+      now: NOW,
+    });
+    assert.equal(result.valid, true, `the forged card was let in: ${result.errors.join("; ")}`);
+    assert.equal(result.card_sources[guild.identity.did], "caller", "the card that counted is the one the verifier named");
+    assert.equal(
+      result.offline.layers.find((layer) => layer.layer === "C2_technical_qualifications")?.trust,
+      "role-attested",
+      "the guild's own key verified the layer, which only the real card can do",
+    );
+  } finally {
+    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    await fed.close();
+  }
+});
+
+test("the federated report a person reads says where each card came from", async () => {
+  // Fifth pass, R2: `card_sources` reached `--json` and nothing else, so the human report a reader
+  // actually looks at never said which card was the verifier's and which came with the passport -
+  // the distinction the README leans on when it explains what makes a layer role-attested.
+  // `spawn`, not `spawnSync`: the registries this run talks to live in this process, and a
+  // synchronous spawn would block the event loop that has to answer the CLI's requests.
+  const { spawn } = await import("node:child_process");
+  const { writeFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const CLI = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const guild = await passportHomedAt(b, { name: "Guild" });
+    const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, NOW, {
+      kind: "issuer",
+      issuerRole: "guild",
+    });
+    assert.equal(
+      (await new RegistryClient(b.url).register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status,
+      201,
+    );
+    const subject = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+          issuerDid: subject.did,
+          issuerRole: "agent",
+          issuerKey: subject.keys.verification,
+          credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number),
+        },
+        {
+          layer: "C2_technical_qualifications",
+          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          issuerDid: guild.identity.did,
+          issuerRole: "guild",
+          issuerKey: guild.identity.keys.verification,
+        },
+      ],
+    });
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW) })).status, 201);
+
+    const dir = mkdtempSync(join(tmpdir(), "oap-cli-cards-"));
+    try {
+      const path = join(dir, "passport.json");
+      writeFileSync(path, JSON.stringify(passport));
+      const run = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+        const child = spawn(process.execPath, [CLI, "verify", path, "--registry", `${a.registryDid}@${a.url}`], {
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+        child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+        child.on("error", reject);
+        child.on("close", (status) => resolve({ status, stdout, stderr }));
+      });
+      assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+      assert.match(run.stdout, /^CARD .* from home-registry$/m, `the home registry's card is named in the report:\n${run.stdout}`);
+      assert.match(
+        run.stdout,
+        /^CARD .* from walk$/m,
+        `and so is the card the walk fetched for the anchor:\n${run.stdout}`,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } finally {
+    await fed.close();
+  }
+});
