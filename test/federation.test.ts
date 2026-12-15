@@ -1164,3 +1164,103 @@ test("a registry on the chain cannot mint a card and a vouch for the anchor's DI
     await fed.close();
   }
 });
+
+test("a vouch counts only from a party whose card the verifier holds, and not from a struck voucher", async () => {
+  // The third pass, and the hole my own commit message claimed to have closed: the vouch was still
+  // checked against a card fetched from the registry that served it, so a guild could be vouched for
+  // by anybody the serving registry cared to name. A voucher must be a party whose card the verifier
+  // holds from its own walk, and a struck voucher vouches for nobody.
+  const fed = federation();
+  const http = await import("node:http");
+  let front: import("node:http").Server | null = null;
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const client = new RegistryClient(b.url);
+    const { issueIssuerVouch } = await import("../src/index.js");
+
+    const guild = await passportHomedAt(b, { name: "Guild" });
+    const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, NOW, { kind: "issuer", issuerRole: "guild" });
+    assert.equal((await client.register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status, 201);
+    const stranger = await passportHomedAt(b, { name: "A Stranger" });
+    const strangerDocument = await didDocumentForRegistration(stranger.passport, stranger.identity, NOW, { kind: "agent" });
+    assert.equal((await client.register({ passport: stranger.passport, didDocument: strangerDocument })).status, 201);
+
+    const subject = generateAgentIdentity();
+    const reserved = await client.reserve(subject.did);
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number) },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
+      ],
+      issuerCards: { [guild.identity.did]: guild.passport.credentials.C1_core_identity as string },
+    });
+    const document = await didDocumentForRegistration(passport, subject, NOW);
+    assert.equal((await client.register({ passport, didDocument: document })).status, 201);
+
+    // 1. A registered agent vouches for the guild. The verifier is told to accept that agent, and it
+    // still must not count: it holds no card for the agent from its own walk, so there is nothing to
+    // check the signature against but the serving registry's word.
+    const agentVouch = await issueIssuerVouch({
+      voucher: stranger.identity,
+      voucherCard: stranger.passport.credentials.C1_core_identity as string,
+      subjectDid: guild.identity.did,
+      role: "guild",
+      now: NOW,
+    });
+    assert.equal((await client.vouch(agentVouch)).status, 201);
+    const fromAgent = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], acceptedVouchers: [stranger.identity.did], now: NOW });
+    assert.deepEqual(fromAgent.vouched, [], "a vouch from a party whose card the walk never fetched does not count");
+
+    // 2. The home registry's own vouch is the one the walk can check, and it counts.
+    assert.ok([200, 201].includes((await client.vouchAnchor(guild.identity.did, adminToken(b.store.dir), "guild")).status));
+    const fromRegistry = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.deepEqual(fromRegistry.vouched, [{ issuer: guild.identity.did, voucher: b.registryDid }]);
+
+    // 3. The same registry's vouch, served with a strike against it, counts for nothing.
+    const homeCardResponse = await fetch(`${b.url}/card`);
+    const homeCard = ((await homeCardResponse.json()) as { c1_credential: string }).c1_credential;
+    const registryVouch = await issueIssuerVouch({
+      voucher: b.store.identity,
+      voucherCard: homeCard,
+      subjectDid: guild.identity.did,
+      role: "guild",
+      now: NOW,
+    });
+    const upstream = new URL(b.url);
+    front = http.createServer((request, response) => {
+      if ((request.url ?? "").startsWith("/vouches/")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({ vouches: [{ voucher: b.registryDid, role: "guild", vouch: registryVouch, voucher_strikes: 1 }], attested_by: [] }),
+        );
+        return;
+      }
+      const proxied = http.request(
+        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
+        (answer) => {
+          response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(response);
+        },
+      );
+      request.pipe(proxied);
+    });
+    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    const address = front.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    const fronted = await fed.start([registryEndpoint(b.registryDid, `http://127.0.0.1:${port}`)]);
+    const struck = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(fronted)],
+      statusListOrigins: new Set([new URL(b.url).origin]),
+      now: NOW,
+    });
+    assert.deepEqual(struck.vouched, [], "a struck voucher vouches for nobody");
+    assert.notEqual(struck.offline.strength, "strong");
+  } finally {
+    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    await fed.close();
+  }
+});

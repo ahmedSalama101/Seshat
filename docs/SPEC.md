@@ -963,7 +963,10 @@ nothing was deployed when that changed, so this is a change to the format rather
 registry vouch for an issuer itself. `GET /vouches/<did>` returns every vouch for a subject - the
 signed JWS itself, not only who it says vouched - with each voucher's strike count and whether it
 counts. A federated verifier checks each JWS against the voucher's card as it holds it from its own
-walk, and ignores a vouch whose voucher is struck. The record is a `vouch` entry in the log, so
+walk, and ignores a vouch whose voucher is struck. **A voucher must therefore be a party whose card
+the verifier holds**: on the federated path that is the registries the walk reached, because those are
+the cards it fetched and verified. A vouch from anybody else - a guild, a client, a registry off the
+walk - cannot be checked against anything but the serving registry's word, and is not counted. The record is a `vouch` entry in the log, so
 anyone holding the log recomputes the book without the registry.
 
 Refused: a vouch by a DID not registered here (422), a DID vouching for itself (422), a vouch
