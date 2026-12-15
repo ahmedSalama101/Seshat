@@ -577,6 +577,20 @@ export class RegistryDirectory {
    * (SECURITY-REVIEW-DOCS 17). A 404 means the registry does not hold that DID, which is not an
    * error - the layer is simply capped.
    */
+  /** Who a registry says has vouched for a DID, from `GET /vouches/<did>`. */
+  async attestedBy(endpoint: RegistryEndpoint, did: string): Promise<string[]> {
+    this.checkTransport(endpoint);
+    const response = await request(`${endpoint.url}/vouches/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
+    if (response.status === 404) return [];
+    if (response.status !== 200) throw new PassportError(`${endpoint.url}/vouches/<did> answered ${response.status}`);
+    try {
+      const body = JSON.parse(response.text) as { attested_by?: unknown };
+      return Array.isArray(body.attested_by) ? body.attested_by.filter((entry): entry is string => typeof entry === "string") : [];
+    } catch {
+      throw new PassportError(`${endpoint.url}/vouches/<did> did not answer with JSON`);
+    }
+  }
+
   async issuerCard(endpoint: RegistryEndpoint, did: string): Promise<string | null> {
     this.checkTransport(endpoint);
     const response = await request(`${endpoint.url}/card/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
@@ -888,6 +902,8 @@ export async function verifyFederatedPassport(
   let home: string | null = null;
   let homeUrl: string | null = null;
   let chain: string[] = [];
+  /** The registries the walk actually reached: the endpoints behind `chain` and the home. */
+  const reachedEndpoints: RegistryEndpoint[] = [];
   let homeCard: RegistryCard | null = null;
   let health: RegistryHealth | null = null;
   let record: Record<string, unknown> | null = null;
@@ -925,6 +941,7 @@ export async function verifyFederatedPassport(
       // Every registry this walk actually reached is an origin a status list may be read from,
       // and nothing else is: the chain is the only place a trusted URL comes from.
       for (const entry of [...located.chain, located.endpoint]) {
+        reachedEndpoints.push(entry);
         try {
           listOrigins.add(new URL(entry.url).origin);
         } catch {
@@ -1076,35 +1093,61 @@ export async function verifyFederatedPassport(
   // whatever the verifier can reach (SECURITY-REVIEW-PRIVACY-DOS 2).
   const cards: Record<string, string> = { ...(options.issuerCards ?? {}) };
   if (homeCard) cards[homeCard.did] = homeCard.c1_credential;
-  // Each third-party issuer's card, fetched from the registry the walk reached. A card the verifier
-  // fetched from a source it chose is what lets a layer be role-attested: without this the documented
-  // online route could never report more than weak, because every card in the passport is the
-  // presenter's word (SECURITY-REVIEW-DOCS 17).
-  const fetchedCards: Record<string, string> = {};
-  if (home !== null && homeUrl !== null) {
-    const issuers = new Set<string>();
-    for (const key of Object.keys(passport.credentials)) {
-      const credential = passport.credentials[key as keyof typeof passport.credentials];
-      if (typeof credential !== "string") continue;
-      try {
-        const iss = decodeLayerCredential(credential).iss;
-        if (typeof iss === "string" && iss !== subjectDid) issuers.add(iss);
-      } catch {
-        // A credential this verifier cannot read is reported by the offline verdict, not here.
-      }
-    }
-    for (const issuer of issuers) {
-      if (cards[issuer] !== undefined) continue;
-      try {
-        const card = await directory.issuerCard(registryEndpoint(home, homeUrl), issuer);
-        if (card !== null) fetchedCards[issuer] = card;
-      } catch {
-        // A registry that cannot answer for one issuer leaves that layer capped, which is the
-        // honest outcome: the check is reported per layer, not swallowed.
-      }
-    }
-    for (const [did, card] of Object.entries(fetchedCards)) cards[did] = card;
+
+  // Every registry the walk actually reached is a source this verifier chose, and each one is asked
+  // for the card of every third-party issuer in the passport. Asking only the subject's home left an
+  // issuer homed elsewhere with its card unrequested, which made "three separate parties" mean "one
+  // registry holding all four DIDs" (INTEROP review 3, F3).
+  const reached: RegistryEndpoint[] = [...reachedEndpoints];
+  if (home !== null && homeUrl !== null && !reached.some((endpoint) => endpoint.did === home)) {
+    reached.push(registryEndpoint(home, homeUrl));
   }
+  const fetchedCards: Record<string, string> = {};
+  const issuers = new Set<string>();
+  for (const key of Object.keys(passport.credentials)) {
+    const credential = passport.credentials[key as keyof typeof passport.credentials];
+    if (typeof credential !== "string") continue;
+    try {
+      const iss = decodeLayerCredential(credential).iss;
+      if (typeof iss === "string" && iss !== subjectDid) issuers.add(iss);
+    } catch {
+      // A credential this verifier cannot read is reported by the offline verdict, not here.
+    }
+  }
+  for (const issuer of issuers) {
+    if (cards[issuer] !== undefined) continue;
+    for (const endpoint of reached) {
+      try {
+        const card = await directory.issuerCard(endpoint, issuer);
+        if (card !== null) {
+          fetchedCards[issuer] = card;
+          break;
+        }
+      } catch {
+        // One registry that cannot answer does not stop the next from being asked.
+      }
+    }
+  }
+  for (const [did, card] of Object.entries(fetchedCards)) cards[did] = card;
+
+  // Strong means the parties that attested C2, C3 and C4 are parties somebody vouched for, not
+  // merely DIDs a registry has heard of (ADR 0004). The registry's own `/verify` has the vouch book
+  // in front of it; a federated verifier has to ask, and `/vouches/<did>` is what it asks.
+  const attestedIssuers = new Set<string>();
+  for (const issuer of issuers) {
+    for (const endpoint of reached) {
+      try {
+        const attestedBy = await directory.attestedBy(endpoint, issuer);
+        if (attestedBy.length > 0) {
+          attestedIssuers.add(issuer);
+          break;
+        }
+      } catch {
+        // A registry that does not answer for a DID vouches for nothing about it.
+      }
+    }
+  }
+
   const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}), ...cards } };
   const offline = await verifyPassport(enriched, {
     statusLists:
@@ -1116,9 +1159,18 @@ export async function verifyFederatedPassport(
           })
         : options.statusLists,
     now,
-    ...(Object.keys(fetchedCards).length > 0
-      ? { trustedCards: fetchedCards, trustedCardSource: "registry-record" as const }
+    // Every card here came from a registry the walk reached or from the caller, which is a source
+    // the verifier chose - including the home registry's own card, which it fetched and whose DID it
+    // checked against `/health`. Leaving the home card out capped the most natural arrangement, a
+    // home that signs C4, at peer-attested and printed a line about the passport shipping it
+    // (INTEROP review 3, F2).
+    ...(Object.keys(cards).length > 0
+      ? { trustedCards: cards, trustedCardSource: "registry-record" as const }
       : {}),
+    // Always passed, even when empty: "strong" is a claim that somebody vouched for the parties
+    // that attested, and a verifier that cannot check it must not award it (ADR 0004, INTEROP
+    // review 3 F1).
+    attestedIssuers,
     ...(options.clockSkewSeconds !== undefined ? { clockSkewSeconds: options.clockSkewSeconds } : {}),
     ...(options.maxStatusListAgeSeconds !== undefined
       ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
