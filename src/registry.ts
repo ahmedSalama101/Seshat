@@ -2061,6 +2061,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           }
           const vouch = await issueIssuerVouch({
             voucher: store.identity,
+            voucherCard: registryCard,
             subjectDid: subject.did,
             role: typeof body?.role === "string" ? body.role : null,
             now: clock(),

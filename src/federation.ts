@@ -586,7 +586,7 @@ export class RegistryDirectory {
    * The vouch itself is a compact JWS, so it is returned and checked against the voucher's own key
    * (SECURITY-REVIEW-2 N1).
    */
-  async vouchesFor(endpoint: RegistryEndpoint, did: string): Promise<{ voucher: string; vouch: string }[]> {
+  async vouchesFor(endpoint: RegistryEndpoint, did: string): Promise<{ voucher: string; vouch: string; strikes: number }[]> {
     this.checkTransport(endpoint);
     const response = await request(`${endpoint.url}/vouches/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
     if (response.status === 404) return [];
@@ -595,11 +595,15 @@ export class RegistryDirectory {
       const body = JSON.parse(response.text) as { vouches?: unknown };
       if (!Array.isArray(body.vouches)) return [];
       return body.vouches
-        .map((entry) => entry as { voucher?: unknown; vouch?: unknown })
-        .filter((entry): entry is { voucher: string; vouch: string } =>
+        .map((entry) => entry as { voucher?: unknown; vouch?: unknown; voucher_strikes?: unknown })
+        .filter((entry): entry is { voucher: string; vouch: string; voucher_strikes?: unknown } =>
           typeof entry.voucher === "string" && typeof entry.vouch === "string",
         )
-        .map((entry) => ({ voucher: entry.voucher, vouch: entry.vouch }));
+        .map((entry) => ({
+          voucher: entry.voucher,
+          vouch: entry.vouch,
+          strikes: typeof entry.voucher_strikes === "number" ? entry.voucher_strikes : 0,
+        }));
     } catch {
       throw new PassportError(`${endpoint.url}/vouches/<did> did not answer with JSON`);
     }
@@ -1193,7 +1197,7 @@ export async function verifyFederatedPassport(
       if (requestBudget.left <= 0) break;
       requestBudget.left -= 1;
       requestBudget.used += 1;
-      let vouches: { voucher: string; vouch: string }[];
+      let vouches: { voucher: string; vouch: string; strikes: number }[];
       try {
         vouches = await directory.vouchesFor(endpoint, issuer);
       } catch {

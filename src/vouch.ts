@@ -22,7 +22,7 @@ import { signingKey } from "./keys.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { isDateSeconds } from "./time.js";
 import type { AgentIdentity } from "./types.js";
-import { canonicalize } from "./canonical.js";
+import { canonicalize, sha3_256Hex } from "./canonical.js";
 
 export const ISSUER_VOUCH_TYPE = "oap-issuer-vouch";
 
@@ -34,10 +34,28 @@ export interface VouchStatement {
   sub: string;
   role: string | null;
   iat: number;
+  /**
+   * SHA3-256 of the voucher's own C1 credential: the card it says it is.
+   *
+   * Without it a vouch is a claim to be somebody, checked against a card fetched from whoever served
+   * the vouch - so a registry the verifier trusts can mint a C1 for an anchor's DID and a vouch
+   * claiming to be that anchor, and the verifier has no way to tell. With it, the vouch names the
+   * exact card the voucher holds, and a verifier that already has that card from its own walk
+   * compares the two. A vouch that does not name the card the verifier holds does not count
+   * (SECURITY-REVIEW-2 N1, third pass).
+   */
+  card_hash: string;
+}
+
+/** The digest a vouch commits to: the voucher's own card, as the verifier holds it. */
+export function vouchCardHash(card: string): string {
+  return sha3_256Hex(card);
 }
 
 export async function issueIssuerVouch(options: {
   voucher: AgentIdentity;
+  /** The voucher's own C1 credential, which the statement commits to. */
+  voucherCard: string;
   subjectDid: string;
   role?: string | null;
   now?: Date;
@@ -48,6 +66,7 @@ export async function issueIssuerVouch(options: {
     sub: options.subjectDid,
     role: options.role ?? null,
     iat: Math.floor((options.now ?? new Date()).getTime() / 1000),
+    card_hash: vouchCardHash(options.voucherCard),
   };
   const key = await signingKey(options.voucher.keys.verification);
   return await new CompactSign(new TextEncoder().encode(canonicalize(statement)))
@@ -92,12 +111,24 @@ export async function verifyIssuerVouch(options: {
     if (!isDidPangea(statement.iss) || !isDidPangea(statement.sub)) errors.push("voucher and subject must be did:pangea identifiers");
     if (statement.iss === statement.sub) errors.push("a DID cannot vouch for itself: that is a claim, not a vouch");
     if (!isDateSeconds(statement.iat)) errors.push("the vouch has no usable iat");
+    if (typeof statement.card_hash !== "string" || statement.card_hash.length !== 64) {
+      errors.push("the vouch names no card hash, so it commits to nothing a verifier can compare");
+    }
     if (errors.length > 0) return verdict;
 
     const header = decodeCredentialHeader(options.vouch);
     const card = await verifyRegistryCard(options.voucherCard, statement.iss);
     if (!card.valid || card.card === null) {
       errors.push(`the voucher's card does not verify: ${card.errors.join("; ")}`);
+      return verdict;
+    }
+    // The vouch has to name this card. A vouch that names another card was made against a card this
+    // verifier does not hold, which is the difference between "the anchor vouched" and "somebody
+    // minted a card for the anchor's DID and vouched with it".
+    if (statement.card_hash !== vouchCardHash(options.voucherCard)) {
+      errors.push(
+        "the vouch names a card this verifier does not hold for the voucher: the card it commits to is not the card in hand",
+      );
       return verdict;
     }
     const { did, fragment } = parseKeyId(String(header.kid));
