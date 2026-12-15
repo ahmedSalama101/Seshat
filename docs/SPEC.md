@@ -1342,7 +1342,9 @@ authorised the copy's claim would hand every trusted registry a veto over every 
 one `GET` and one write. The verifier also compares what the record publishes - the passport hash,
 the DID document hash, the kind and the role - so a copy cannot be republished as a registration the
 DID never signed for, and a statement that names no home authorises nothing, because it says as much
-about one registry as another.
+about one registry as another. A registry refuses at the door for the same reason: a registration
+whose proof names another home is answered `409`, so a claim that could never be evidence is not
+written into a log it does not belong to.
 **An upgrade is not retroactive.** A record written before the proof was kept carries none, and a
 claim about it is unauthorised, so two registries holding such a record are reported by a monitor
 and refuse nothing: a verifier cannot tell a DID's own second registration from a registry's

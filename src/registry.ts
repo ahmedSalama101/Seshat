@@ -2034,6 +2034,21 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             });
           }
 
+          // The proof has to be signed for this registry. A statement naming another home is a
+          // claim about a home this registry is not, and storing it would put a record in the log
+          // the DID never authorised here - the raw material for the copy attack the verifier now
+          // refuses, refused at the door instead (eleventh pass).
+          if (possession.homeRegistry !== null && possession.homeRegistry !== store.registryDid) {
+            return json(response, {
+              status: 409,
+              body: {
+                error: `the proof of possession was signed for ${possession.homeRegistry}, not for this registry (${store.registryDid}): a registration here is authorised by a statement naming this registry as its home`,
+                possession_home: possession.homeRegistry,
+                registry: store.registryDid,
+              },
+            });
+          }
+
           // One home per DID. Accepting a passport that names another registry as its home
           // would create exactly the disagreement federation exists to prevent, and accepting
           // one whose metadata and C1 disagree would host a passport no verifier will take.

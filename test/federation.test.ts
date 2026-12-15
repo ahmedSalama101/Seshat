@@ -265,7 +265,13 @@ test("a DID cannot be registered in two places: a foreign home is refused", asyn
     // The same passport offered to A: A is not this DID's home, so A refuses to speak for it.
     const foreign = await registerAt(a, homed);
     assert.equal(foreign.status, 409, JSON.stringify(foreign.body));
-    assert.match(String(foreign.body.error), /names .* as its home registry, but this registry is/);
+    // Two refusals stand in the way and either is right: the possession proof is signed for B, and
+    // the passport names B. Since the eleventh pass the proof is checked first, because a statement
+    // signed for another home should never reach the record (eleventh pass, registration at the door).
+    assert.match(
+      String(foreign.body.error),
+      /signed for .*not for this registry|names .* as its home registry, but this registry is/,
+    );
     assert.equal(await new RegistryClient(a.url).document(homed.identity.did), null);
   } finally {
     await fed.close();
