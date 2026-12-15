@@ -63,8 +63,17 @@ interface Federation {
   close(): Promise<void>;
 }
 
-/** Registries started from separate directories: separate keys, separate admin tokens. */
-function federation(): Federation {
+/**
+ * Registries started from separate directories: separate keys, separate admin tokens.
+ *
+ * `now` is the clock every registry here runs on. It defaults to the frozen `NOW` the assertions
+ * verify at, which is what makes the fixture deterministic. A test whose reader is the real clock
+ * - the CLI, which cannot be told an instant - has to hand in the instant it started at instead:
+ * a registry on the frozen clock signs trust lists and status lists that expire 24 hours after
+ * `NOW`, so such a reader is reading artefacts from a day that has already passed, and this file's
+ * CLI test went red on 2026-12-15 with nothing in the tree having changed.
+ */
+function federation(now: () => Date = () => NOW): Federation {
   const dirs: string[] = [];
   const registries: RunningRegistry[] = [];
   return {
@@ -74,7 +83,7 @@ function federation(): Federation {
       const registry = await startRegistryServer({
         dir,
         port: 0,
-        now: () => NOW,
+        now,
         ...(trust.length > 0 ? { trust } : {}),
       });
       registries.push(registry);
@@ -105,21 +114,22 @@ interface Homed {
  */
 async function passportHomedAt(
   home: RunningRegistry,
-  options: { identity?: AgentIdentity; name?: string } = {},
+  options: { identity?: AgentIdentity; name?: string; now?: Date } = {},
 ): Promise<Homed> {
   const identity = options.identity ?? generateAgentIdentity();
+  const at = options.now ?? NOW;
   const reserved = await new RegistryClient(home.url).reserve(identity.did);
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   assert.equal(reserved.body.registry_did, home.registryDid);
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
     subjectDid: identity.did,
-    now: NOW,
+    now: at,
     homeRegistry: home.registryDid,
     layers: [
       {
         layer: "C1_core_identity",
-        payload: sampleC1(identity, options.name ? { ...SAMPLE_SCRIBE, name: options.name } : SAMPLE_SCRIBE, NOW),
+        payload: sampleC1(identity, options.name ? { ...SAMPLE_SCRIBE, name: options.name } : SAMPLE_SCRIBE, at),
         issuerDid: identity.did,
         issuerRole: "agent",
         issuerKey: identity.keys.verification,
@@ -127,7 +137,7 @@ async function passportHomedAt(
       },
     ],
   });
-  const document = await didDocumentForRegistration(passport, identity, NOW);
+  const document = await didDocumentForRegistration(passport, identity, at);
   return { identity, passport, document, index };
 }
 
@@ -1770,12 +1780,17 @@ test("the federated report a person reads says where each card came from", async
   const { writeFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const CLI = fileURLToPath(new URL("../src/cli.js", import.meta.url));
-  const fed = federation();
+  // The reader here is the CLI, which verifies at the real clock and has no way to be told an
+  // instant, so this test's registries run on the instant it started rather than on the frozen
+  // NOW: a registry on NOW signs a trust list and a status list that expire 24 hours after it, and
+  // this test went red on 2026-12-15 for that reason alone, with nothing in the tree changed.
+  const AT = new Date();
+  const fed = federation(() => AT);
   try {
     const b = await fed.start();
     const a = await fed.start([endpointOf(b)]);
-    const guild = await passportHomedAt(b, { name: "Guild" });
-    const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, NOW, {
+    const guild = await passportHomedAt(b, { name: "Guild", now: AT });
+    const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, AT, {
       kind: "issuer",
       issuerRole: "guild",
     });
@@ -1788,12 +1803,12 @@ test("the federated report a person reads says where each card came from", async
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const passport = await assemblePassport({
       subjectDid: subject.did,
-      now: NOW,
+      now: AT,
       homeRegistry: b.registryDid,
       layers: [
         {
           layer: "C1_core_identity",
-          payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+          payload: sampleC1(subject, SAMPLE_SCRIBE, AT),
           issuerDid: subject.did,
           issuerRole: "agent",
           issuerKey: subject.keys.verification,
@@ -1801,14 +1816,14 @@ test("the federated report a person reads says where each card came from", async
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, AT),
           issuerDid: guild.identity.did,
           issuerRole: "guild",
           issuerKey: guild.identity.keys.verification,
         },
       ],
     });
-    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW) })).status, 201);
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, AT) })).status, 201);
 
     const dir = mkdtempSync(join(tmpdir(), "oap-cli-cards-"));
     try {
