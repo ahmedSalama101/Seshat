@@ -1013,3 +1013,51 @@ test("the verdict names the registries it asked, and a registry off the walk is 
     await fed.close();
   }
 });
+
+test("a vouch that names a card the verifier does not hold does not count", async () => {
+  // SECURITY-REVIEW-2, third pass: the vouch was verified against a card fetched from the registry
+  // that served the vouch, so a registry the anchor lists could mint a C1 for the anchor's DID and a
+  // vouch claiming to be the anchor. The vouch now commits to the card hash the voucher holds, and a
+  // verifier compares it against the card it already has from its own walk.
+  const { issueIssuerVouch, verifyIssuerVouch, vouchCardHash } = await import("../src/index.js");
+  const { issueLayerCredential, sampleC1, SAMPLE_SCRIBE } = await import("../src/index.js");
+  const cardFor = async (identity: ReturnType<typeof generateAgentIdentity>, name: string): Promise<string> =>
+    await issueLayerCredential({
+      layer: "C1_core_identity",
+      payload: sampleC1(identity, { ...SAMPLE_SCRIBE, name, creatorDid: identity.did }, NOW),
+      subjectDid: identity.did,
+      issuerDid: identity.did,
+      issuerRole: "agent",
+      issuerKey: identity.keys.verification,
+      now: NOW,
+    });
+  const anchor = generateAgentIdentity();
+  const anchorCard = await cardFor(anchor, "The Anchor");
+  const forger = generateAgentIdentity();
+  const forgedCard = await cardFor(forger, "The Anchor");
+  assert.notEqual(vouchCardHash(forgedCard), vouchCardHash(anchorCard), "two cards, two hashes");
+
+  // A vouch signed by the forger's key, committing to the forger's card, offered as the anchor's.
+  const forged = await issueIssuerVouch({
+    voucher: forger,
+    voucherCard: forgedCard,
+    subjectDid: generateAgentIdentity().did,
+    now: NOW,
+  });
+  const verdict = await verifyIssuerVouch({ vouch: forged, voucherCard: anchorCard });
+  assert.equal(verdict.valid, false, "checked against the anchor's real card, a forged vouch proves nothing");
+  assert.match(
+    verdict.errors.join("; "),
+    /names a card this verifier does not hold|does not verify|could not be read/,
+    "the anchor's card is not the forger's card, so the vouch cannot be checked against it",
+  );
+
+  // And the honest shape still works: the same vouch against the card it names.
+  const honest = await issueIssuerVouch({
+    voucher: forger,
+    voucherCard: forgedCard,
+    subjectDid: generateAgentIdentity().did,
+    now: NOW,
+  });
+  assert.equal((await verifyIssuerVouch({ vouch: honest, voucherCard: forgedCard })).valid, true);
+});
