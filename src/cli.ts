@@ -1265,7 +1265,7 @@ async function cmdRegistryRestore(args: Args): Promise<number> {
   const from = requireFlag(args, "from");
   const dir = requireFlag(args, "dir");
   const backup = JSON.parse(readText(from)) as RegistryBackup;
-  const result = restoreRegistryBackup(backup, dir, { force: flagBool(args, "force") });
+  const result = await restoreRegistryBackup(backup, dir, { force: flagBool(args, "force") });
   process.stdout.write(`restored ${result.files} file(s), ${result.bytes} bytes, into ${dir}\n`);
   process.stdout.write(`registry ${result.registry_did || "(no DID in the backup)"}\n`);
   process.stdout.write("every file's bytes hash to the digest the backup recorded\n");

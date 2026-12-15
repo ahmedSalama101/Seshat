@@ -44,22 +44,20 @@ function backupOf(files: Record<string, string>): RegistryBackup {
   return backup;
 }
 
-test("a backup with no registry keys is refused, because restoring it would mint a new identity", () => {
+test("a backup with no registry keys is refused, because restoring it would mint a new identity", async () => {
   const backup = backupOf({ "registry.json": JSON.stringify({ registry_did: DID, records: {} }) });
-  assert.throws(
-    () => restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-nokeys-"))),
+  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-nokeys-"))),
     /holds no registry\.keys\.json/,
   );
 });
 
-test("a backup holding both stores is refused, because a directory is one backend", () => {
+test("a backup holding both stores is refused, because a directory is one backend", async () => {
   const backup = backupOf({
     "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
     "registry.sqlite": "not really a database",
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
-  assert.throws(
-    () => restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-both-"))),
+  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-both-"))),
     /both registry\.json and registry\.sqlite/,
   );
 });
@@ -72,7 +70,7 @@ test("a restore under a running registry is refused", async () => {
     const backup = backupRegistryDirectory(source);
     // The live registry holds the lock, so a restore into its directory is refused rather than
     // leaving it answering from a mix of the old state in memory and the new state on disk.
-    assert.throws(() => restoreRegistryBackup(backup, live.store.dir), /running registry/);
+    await assert.rejects(async () => await restoreRegistryBackup(backup, live.store.dir), /running registry/);
   } finally {
     await second.close();
     await live.close();
@@ -89,7 +87,7 @@ test("restoring one backend into a directory that holds the other leaves one sto
     // The target already holds a JSON store, which the SQLite-backed backup would leave in place:
     // the registry would start on registry.json and serve nothing.
     writeFileSync(join(target, "registry.json"), JSON.stringify({ registry_did: `did:pangea:${"b".repeat(64)}`, records: {} }));
-    const result = restoreRegistryBackup(backup, target, { force: true });
+    const result = await restoreRegistryBackup(backup, target, { force: true });
     assert.equal(result.registry_did, did);
     assert.throws(() => readFileSync(join(target, "registry.json")), "the other backend's store is moved out of the way");
   } finally {
@@ -99,7 +97,7 @@ test("restoring one backend into a directory that holds the other leaves one sto
   }
 });
 
-test("a backup pairing one registry's store with another registry's keys is refused", () => {
+test("a backup pairing one registry's store with another registry's keys is refused", async () => {
   const didA = `did:pangea:${"a".repeat(64)}`;
   const didB = `did:pangea:${"b".repeat(64)}`;
   // A's records, B's keys: restoring this serves A while signing as B.
@@ -107,36 +105,33 @@ test("a backup pairing one registry's store with another registry's keys is refu
     "registry.json": JSON.stringify({ registry_did: didA, records: {} }),
     "registry.keys.json": JSON.stringify({ did: didB }),
   });
-  assert.throws(
-    () => restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-mixed-identity-")), { force: true }),
+  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-mixed-identity-")), { force: true }),
     /pairs a store for .* with keys for/,
   );
 });
 
-test("a backup that names the same file twice is refused", () => {
+test("a backup that names the same file twice is refused", async () => {
   const backup = backupOf({
     "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
   const doubled: RegistryBackup = { ...backup, files: [...backup.files, backup.files[0] as (typeof backup.files)[number]] };
-  assert.throws(
-    () => restoreRegistryBackup(doubled, mkdtempSync(join(tmpdir(), "oap-restore-dupe-"))),
+  await assert.rejects(async () => await restoreRegistryBackup(doubled, mkdtempSync(join(tmpdir(), "oap-restore-dupe-"))),
     /names the same file twice/,
   );
 });
 
-test("a backup whose only store is a write-ahead log is refused", () => {
+test("a backup whose only store is a write-ahead log is refused", async () => {
   const backup = backupOf({
     "registry.sqlite-wal": "a write-ahead log with no database behind it",
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
-  assert.throws(
-    () => restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-wal-"))),
+  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-wal-"))),
     /holds no registry store/,
   );
 });
 
-test("--force does not overwrite another registry's identity", () => {
+test("--force does not overwrite another registry's identity", async () => {
   const other = `did:pangea:${"c".repeat(64)}`;
   const backup = backupOf({
     "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
@@ -144,7 +139,7 @@ test("--force does not overwrite another registry's identity", () => {
   });
   const target = mkdtempSync(join(tmpdir(), "oap-restore-other-identity-"));
   writeFileSync(join(target, "registry.keys.json"), JSON.stringify({ did: other }));
-  assert.throws(() => restoreRegistryBackup(backup, target, { force: true }), /holds the keys of .* move that directory aside/);
+  await assert.rejects(async () => await restoreRegistryBackup(backup, target, { force: true }), /holds the keys of .* move that directory aside/);
 });
 
 test("a second registry on one directory is refused, and a stale lock is taken over", async () => {
@@ -169,4 +164,81 @@ test("a second registry on one directory is refused, and a stale lock is taken o
     await second.close();
   }
   assert.throws(() => readFileSync(join(dir, "registry.serve.lock")), "closing removes its own lock");
+});
+
+/** Re-seal one file of a backup after editing it, so the digests still match. */
+function reseal(backup: RegistryBackup, name: string, edit: (body: string) => string): RegistryBackup {
+  return {
+    ...backup,
+    files: backup.files.map((file) => {
+      if (file.name !== name) return file;
+      const bytes = Buffer.from(edit(Buffer.from(String(file.data), "base64").toString("utf8")), "utf8");
+      const { createHash } = createRequire(import.meta.url)("node:crypto") as typeof import("node:crypto");
+      // The repository hashes with sha3-256; node:crypto spells it shake256 with a length, so the
+      // digest is taken the way the backup takes it.
+      const digest = createHash("sha3-256").update(bytes.toString("base64")).digest("hex");
+      return { ...file, data: bytes.toString("base64"), bytes: bytes.length, sha3_256: digest };
+    }),
+  };
+}
+
+test("a backup whose claim matches its keys but not its store is refused", async () => {
+  // SECURITY-REVIEW-2 F5: the keys were compared to `backup.registry_did`, which is the backup's own
+  // claim. Setting the claim to match the keys brought the defect back, because nothing read the DID
+  // out of the store - and the store is what the restored registry serves.
+  const other = `did:pangea:${"b".repeat(64)}`;
+  const honest = backupOf({
+    "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
+    "registry.keys.json": JSON.stringify({ did: DID }),
+  });
+  const forged = reseal(
+    reseal({ ...honest, registry_did: other }, "registry.keys.json", () => JSON.stringify({ did: other })),
+    "registry.json",
+    (body) => body,
+  );
+  await assert.rejects(
+    async () => await restoreRegistryBackup(forged, mkdtempSync(join(tmpdir(), "oap-restore-claim-"))),
+    /its store is .*: the claim and the store disagree/,
+  );
+});
+
+test("a serve lock held by another user's live process is not taken over", async () => {
+  // SECURITY-REVIEW-2 F6: process.kill(owner, 0) throws EPERM for a live process owned by somebody
+  // else, and reading that as "not running" let a second registry take the directory. pid 1 is the
+  // one process that is certainly alive and certainly not this user's.
+  const dir = mkdtempSync(join(tmpdir(), "oap-serve-lock-"));
+  try {
+    writeFileSync(join(dir, "registry.serve.lock"), "1:someone-else\n");
+    // If it does start, close it before failing: a server this test did not expect would otherwise
+    // keep the run open instead of reporting.
+    let started: Awaited<ReturnType<typeof startRegistryServer>> | null = null;
+    await assert.rejects(async () => {
+      started = await startRegistryServer({ dir, port: 0 });
+    }, /already being served by process 1/);
+    if (started !== null) await (started as Awaited<ReturnType<typeof startRegistryServer>>).close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a restore holds the directory lock, and leaves none behind", async () => {
+  // SECURITY-REVIEW-2 F7: restore took no lock, so a registry starting mid-restore served a mix of
+  // the old files and the new. A fresh lock refuses the restore, and a successful one releases it.
+  const honest = backupOf({
+    "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
+    "registry.keys.json": JSON.stringify({ did: DID }),
+  });
+  const target = mkdtempSync(join(tmpdir(), "oap-restore-lock-"));
+  try {
+    writeFileSync(join(target, "registry.lock"), String(process.pid), { mode: 0o600 });
+    await assert.rejects(async () => await restoreRegistryBackup(honest, target), /holds a registry lock/);
+    rmSync(join(target, "registry.lock"), { force: true });
+    await restoreRegistryBackup(honest, target);
+    assert.throws(
+      () => readFileSync(join(target, "registry.lock")),
+      "the restore releases the lock it took, or the next start would find a stale one",
+    );
+  } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
 });
