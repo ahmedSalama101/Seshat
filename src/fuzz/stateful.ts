@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keyRefusal } from "../identity.js";
 import { readFileSync } from "node:fs";
+
 import {
   assemblePassport,
   didDocumentForRegistration,
@@ -41,6 +42,8 @@ import {
   statusEntry,
   backupRegistryDirectory,
   decodeLayerCredential,
+  decodeBitstring,
+  bitAt,
   restoreRegistryBackup,
   verifyEquivocationProof,
   RegistryClient,
@@ -317,6 +320,8 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
   const subjects: Subject[] = [];
   /** DIDs that only ever reserve a bit, so the reservation path is exercised on its own. */
   const bystanders: { did: string; index: number }[] = [];
+  /** The last status list read, so a serial that goes backwards or a bit that clears is caught. */
+  let lastList: { serial: number | null; set: Set<number> } | null = null;
 
   const pick = <T>(items: T[]): T => items[Math.floor(random() * items.length)] as T;
 
@@ -548,6 +553,60 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
       }
       if (failures.length > 0) break;
 
+      // 7. A published status list never goes backwards: its serial only increases, and a bit set
+      // for a revoked DID is never cleared. A verifier that remembers a serial refuses a lower one,
+      // and a cleared bit is a revocation undone in the only place a verifier without a registry
+      // connection can see it.
+      const listAnswer = await fetch(`${registry.url}/statuslist`);
+      if (listAnswer.status === 200) {
+        // The list is served as the credential itself, and its bitstring is gzipped base64url.
+        const credential = await listAnswer.text();
+        let payload: { credentialSubject?: { serial?: unknown; encodedList?: unknown } } = {};
+        try {
+          payload = JSON.parse(Buffer.from(credential.split(".")[1] ?? "", "base64url").toString("utf8")) as typeof payload;
+        } catch {
+          payload = {};
+        }
+        const serial = typeof payload.credentialSubject?.serial === "number" ? payload.credentialSubject.serial : null;
+        const set = new Set<number>();
+        if (typeof payload.credentialSubject?.encodedList === "string") {
+          try {
+            // The protocol's own decoder, not a second one: a hand-rolled bit reader here would be
+            // checking a different bitstring from the one a verifier checks.
+            const bits = decodeBitstring(payload.credentialSubject.encodedList);
+            for (let bit = 0; bit < bits.length * 8; bit += 1) {
+              if (bitAt(bits, bit)) set.add(bit);
+            }
+          } catch {
+            // An unreadable bitstring is the credential's business, not this check's.
+          }
+        }
+        if (lastList !== null) {
+          const cleared = [...lastList.set].filter((bit) => !set.has(bit));
+          if (cleared.length > 0) {
+            failures.push({
+              seed: options.seed,
+              step: index,
+              invariant: "7 a published status list never goes backwards",
+              message: `bit ${cleared[0]} was set and is now clear: a revocation was undone in the list`,
+              history: [...steps],
+            });
+            break;
+          }
+          if (lastList.serial !== null && serial !== null && serial < lastList.serial) {
+            failures.push({
+              seed: options.seed,
+              step: index,
+              invariant: "7 a published status list never goes backwards",
+              message: `the serial went from ${lastList.serial} to ${serial}`,
+              history: [...steps],
+            });
+            break;
+          }
+        }
+        lastList = { serial, set };
+      }
+
       const broken = checkInvariants({
         subject,
         before,
@@ -597,7 +656,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
 
       async function runOne(current: Subject): Promise<string> {
         const choices = current.registered
-          ? ["rotate", "revoke", "deactivate", "re-register", "rewrite-card", "rewrite-card", "duplicate-key"]
+          ? ["rotate", "revoke", "deactivate", "re-register", "rewrite-card", "rewrite-card", "duplicate-key", "status"]
           : ["register", "register", "register"];
         const choice = pick(choices);
         if (choice === "register" || choice === "re-register") {
@@ -661,6 +720,13 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
           step.status = result.status;
           if (result.status === 200) current.alive = false;
           return `deactivate (${result.status})`;
+        }
+        if (choice === "status") {
+          // Read the published list: the serial and the bits are checked after every step, so this
+          // op is what forces a re-sign when nothing else has changed the list.
+          const answer = await fetch(`${registry.url}/statuslist`);
+          step.status = answer.status;
+          return `status (${answer.status})`;
         }
         if (choice === "duplicate-key") {
           // The archive a resolver cannot read: one key id naming two keys. The schema refuses it,

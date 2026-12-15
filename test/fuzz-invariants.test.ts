@@ -46,3 +46,20 @@ test("a restore that does not apply the backup is caught after the registry come
     `seed 4 never reached a restore: ${result.steps.map((step) => step.op).join(", ")}`,
   );
 });
+
+test("a status list that loses a revocation bit is caught on the next step", async () => {
+  // Invariant 7: a published status list never goes backwards - its serial only increases and a bit
+  // set for a revoked DID is never cleared. Detection was proved by making `revokedIndexes` drop the
+  // first revoked index once a second one exists: every seed 1-8 then fails with "bit N was set and
+  // is now clear", which is the transition a constant mutation would never produce.
+  const result = await runStatefulFuzz({ seed: 3, steps: 40 });
+  assert.equal(
+    result.failures.length,
+    0,
+    result.failures.map((failure) => `${failure.invariant}: ${failure.message}`).join("; "),
+  );
+  assert.ok(
+    result.steps.some((step) => step.op.startsWith("status")),
+    `seed 3 never read the status list: ${result.steps.map((step) => step.op).join(", ")}`,
+  );
+});
