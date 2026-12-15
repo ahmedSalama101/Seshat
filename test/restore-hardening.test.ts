@@ -243,6 +243,23 @@ test("a restore holds the directory lock, and leaves none behind", async () => {
   }
 });
 
+test("a restore says whether it could compare the store's own DID", async () => {
+  // The comment on readStoreDid promised the caller is told when node:sqlite is missing and the check
+  // could not run. Nothing told the caller. The result carries the fact now, so a restore on Node 20
+  // over a SQLite backup says "the identity check did not run" instead of leaving it to be assumed.
+  const honest = backupOf({
+    "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
+    "registry.keys.json": JSON.stringify({ did: DID }),
+  });
+  const target = mkdtempSync(join(tmpdir(), "oap-restore-checked-"));
+  try {
+    const result = await restoreRegistryBackup(honest, target);
+    assert.equal(result.identity_checked_against_store, true, "a JSON store's DID is read and compared");
+  } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
 test("an abandoned lock does not refuse every restore for ever", async () => {
   // The RUNBOOK says a lock older than 30 seconds is abandoned and removed. The O_EXCL acquisition
   // left that rule as dead code above it, so a lock a crashed restore left behind refused every

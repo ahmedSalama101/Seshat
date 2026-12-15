@@ -110,6 +110,13 @@ export interface RestoreResult {
   files: number;
   bytes: number;
   registry_did: string;
+  /**
+   * Whether the DID inside the store could be read and compared with the keys. False when the store
+   * is SQLite and this runtime has no `node:sqlite` (Node 20), where the comparison cannot be made:
+   * the restore still happens, and the caller is told the check did not run rather than being left
+   * to assume it did.
+   */
+  identity_checked_against_store: boolean;
 }
 
 /**
@@ -232,6 +239,7 @@ export async function restoreRegistryBackup(
   // catch it are already here, so they are read (SECURITY-REVIEW-2 F5).
   const storeFile = backup.files.find((file) => file.name === (names.has("registry.json") ? "registry.json" : "registry.sqlite"));
   const storeDid = storeFile ? await readStoreDid(storeFile) : null;
+  const identityChecked = storeDid !== null;
   if (storeDid !== null && storeDid !== backup.registry_did) {
     throw new PassportError(
       `this backup says it is for ${backup.registry_did}, but its store is ${storeDid}'s: the claim and the store disagree, and the store is what the restored registry would serve`,
@@ -317,7 +325,7 @@ export async function restoreRegistryBackup(
     }
   }
   try {
-    return await writeRestore(backup, dir, options);
+    return await writeRestore(backup, dir, options, identityChecked);
   } finally {
     rmSync(restoreLock, { force: true });
   }
@@ -328,6 +336,7 @@ async function writeRestore(
   backup: RegistryBackup,
   dir: string,
   options: { force?: boolean },
+  identityChecked: boolean,
 ): Promise<RestoreResult> {
   // Write into a scratch directory beside the target, fsync, then rename each file into place, so a
   // failure half way leaves the target as it was instead of a directory with some of the old files
@@ -385,7 +394,12 @@ async function writeRestore(
     // A filesystem that will not open a directory for fsync still got the renames.
   }
   rmSync(scratch, { recursive: true, force: true });
-  return { files: backup.files.length, bytes, registry_did: backup.registry_did };
+  return {
+    files: backup.files.length,
+    bytes,
+    registry_did: backup.registry_did,
+    identity_checked_against_store: identityChecked,
+  };
 }
 
 /** Remove a directory's store, for a test or an operator who means it. */
