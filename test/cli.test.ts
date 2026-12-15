@@ -590,7 +590,7 @@ test("a thin verification prints what it rested on, in counts an operator can re
 
     const run = oap(["verify", passportPath, "--allow-unchecked-revocation"]);
     assert.equal(run.status, 2, run.stdout + run.stderr);
-    assert.match(run.stdout, /VERDICT {2}VALID — weak identity/);
+    assert.match(run.stdout, /VERDICT {2}VALID \(revocation unchecked\) — weak identity/);
     assert.match(run.stdout, /^ANCHOR {6}none$/m);
     assert.match(run.stdout, /^ATTESTERS {3}none \(source none\)$/m);
     assert.match(run.stdout, /^POLICY {6}chain depth none, freshness none, oldest list none, rollback memory none$/m);
