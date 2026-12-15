@@ -1,0 +1,7 @@
+{
+  "kind": "canonicalisation",
+  "note": "parse `input_json` as JSON, canonicalise it per RFC 8785, and compare with `canonical`; `expected` is lowercase hex of SHA3-256 over the UTF-8 bytes of `canonical`. The input pins the three places a language serialiser disagrees with RFC 8785: numbers take the ECMAScript form (1.0 is 1, -0.0 is 0, 1e-7 stays 1e-7, 1e-6 becomes 0.000001, 1e21 becomes 1e+21), strings are UTF-8 with only the five short escapes, and object keys sort by UTF-16 code units, so the astral key sorts before U+FFFF",
+  "input_json": "{\"name\":\"Scribé\",\"\\uffff\":1,\"😀\":2,\"score\":1.0,\"zero\":-0.0,\"tiny\":1e-7,\"micro\":1e-6,\"big\":1e21,\"list\":[1.5,-0.0],\"nested\":{\"b\":1,\"a\":2}}",
+  "canonical": "{\"big\":1e+21,\"list\":[1.5,0],\"micro\":0.000001,\"name\":\"Scribé\",\"nested\":{\"a\":2,\"b\":1},\"score\":1,\"tiny\":1e-7,\"zero\":0,\"😀\":2,\"￿\":1}",
+  "expected": "454ef84f8f21c2dd2eff3df81b00eea7fac6ef61f071d59dbfc63f2117701811"
+}
