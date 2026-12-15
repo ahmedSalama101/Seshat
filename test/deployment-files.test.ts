@@ -228,3 +228,39 @@ test("a registry that requires TLS does not publish a cleartext URL, and says wh
   assert.match(banner, /^registry listening on http:\/\/127\.0\.0\.1:\d+/m, "the bind address, not the published URL");
   assert.match(banner, /^public url\s+https:\/\/registry\.example\.org$/m, "and the published URL on its own line");
 });
+
+test("restore says whether it could check the store's DID, and can answer in JSON", async () => {
+  // Q3, fourth pass: the documented command printed a line identical to a run where the comparison
+  // happened, even on Node 20 where it cannot. A restore now says which of the two it did, and
+  // --json carries the same fact.
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const cli = join(process.cwd(), "dist", "src", "cli.js");
+  const source = mkdtempSync(join(tmpdir(), "oap-restore-cli-"));
+  const target = mkdtempSync(join(tmpdir(), "oap-restore-cli-out-"));
+  const did = `did:pangea:${"c".repeat(64)}`;
+  writeFileSync(join(source, "registry.json"), JSON.stringify({ registry_did: did, records: {} }));
+  writeFileSync(join(source, "registry.keys.json"), JSON.stringify({ did }));
+  const backup = spawnSync(process.execPath, [cli, "registry", "backup", "--dir", source, "--out", join(source, "backup.json")], {
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  assert.equal(backup.status, 0, backup.stderr);
+
+  const plain = spawnSync(process.execPath, [cli, "registry", "restore", "--from", join(source, "backup.json"), "--dir", target], {
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /^identity\s+/m, "the line that says whether the store was checked");
+
+  const json = spawnSync(
+    process.execPath,
+    [cli, "registry", "restore", "--from", join(source, "backup.json"), "--dir", target, "--json", "--force"],
+    { encoding: "utf8", timeout: 30000 },
+  );
+  assert.equal(json.status, 0, json.stderr);
+  const parsed = JSON.parse(json.stdout) as { identity_checked_against_store?: boolean };
+  assert.equal(parsed.identity_checked_against_store, true, "and the machine-readable answer says the same");
+});
