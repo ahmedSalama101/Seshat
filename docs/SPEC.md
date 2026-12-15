@@ -328,6 +328,17 @@ and the bit order together, and it is normative where this sentence and it disag
 A list SHOULD hold at least 131072 bits and SHOULD expire within a day: a stale list is a
 stale answer.
 
+**A registry's list grows; `--max-registrations` does not bound it.** Two numbers, and a registry
+reports both: `--max-registrations` bounds how many records and unexpired reservations the registry
+holds **at once**, and the status list is sized to carry every index it has ever handed out, in
+whole blocks of `--status-list-capacity` bits (default 131072, a multiple of 8). A released
+reservation frees the live slot and never its index, because a credential issued with that index may
+still be in the world and reusing it would resurrect that credential; the list therefore grows a
+block when the highest index reaches the end of one, with a higher `serial`, and every earlier
+credential still resolves. A registry that reaches `--max-registrations` live records refuses the
+next one with `507` and a message naming the limit and the block size - an operator's bound, not a
+silent cliff. What no registry can do is promise the same index twice.
+
 A verifier MUST, at verification time:
 
 1. fetch the list named by `statusListCredential`;

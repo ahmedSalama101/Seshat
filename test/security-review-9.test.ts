@@ -16,6 +16,7 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   assemblePassport,
+  decodeBitstring,
   decodeStatusListCredential,
   didDocumentForRegistration,
   didDocumentFromC1,
@@ -34,7 +35,12 @@ const NOW = new Date("2026-12-14T10:00:00.000Z");
 
 async function withRegistry<T>(
   body: (registry: RunningRegistry, clock: { set(at: Date): void }) => Promise<T>,
-  options: { maxRegistrations?: number; statusListRefreshSeconds?: number } = {},
+  options: {
+    maxRegistrations?: number;
+    statusListRefreshSeconds?: number;
+    statusListCapacity?: number;
+    reservationTtlSeconds?: number;
+  } = {},
 ): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "oap-review9-"));
   let now = NOW;
@@ -49,6 +55,8 @@ async function withRegistry<T>(
     ...(options.statusListRefreshSeconds !== undefined
       ? { statusListRefreshSeconds: options.statusListRefreshSeconds }
       : {}),
+    ...(options.statusListCapacity !== undefined ? { statusListCapacity: options.statusListCapacity } : {}),
+    ...(options.reservationTtlSeconds !== undefined ? { reservationTtlSeconds: options.reservationTtlSeconds } : {}),
   });
   try {
     return await body(registry, {
@@ -201,4 +209,53 @@ test("five hundred unauthorised registrations against one DID do not fill the lo
     assert.deepEqual(monitored.errors, [], `the monitor could not read the log: ${monitored.errors.join("; ")}`);
     assert.equal(monitored.checked.length, 1);
   });
+});
+
+test("a released reservation frees the live slot and never the index, and the list grows to carry it", async () => {
+  // Ninth pass, finding 5: releasing a reservation on its TTL freed the reservation count but not
+  // the index counter, so `--max-registrations` stopped bounding after one TTL period and the list
+  // could not carry the indices that kept being handed out. Reusing a freed index is not the fix -
+  // it would resurrect the credential that used it - so the list grows in blocks instead, and the
+  // live bound stays a bound on live records.
+  await withRegistry(
+    async (registry, clock) => {
+      const reserve = async (n: number) => {
+        const did = `did:pangea:${n.toString(16).padStart(64, "0")}`;
+        const response = await new RegistryClient(registry.url).reserve(did);
+        return { status: response.status, index: response.body.status_list_index as number | undefined, body: response.body };
+      };
+      const listSize = async (): Promise<number> => {
+        const text = await (await fetch(`${registry.url}/statuslist`)).text();
+        const payload = decodeStatusListCredential(text);
+        return decodeBitstring(payload.credentialSubject.encodedList).length * 8;
+      };
+
+      const first: number[] = [];
+      for (let n = 0; n < 8; n += 1) {
+        const reserved = await reserve(n);
+        assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+        first.push(reserved.index as number);
+      }
+      assert.deepEqual(first, [0, 1, 2, 3, 4, 5, 6, 7], "eight reservations take the first eight bits");
+      assert.equal(await listSize(), 8, "a block of eight carries eight indices");
+
+      // The live bound still bounds: eight live records is the limit.
+      const overLimit = await reserve(99);
+      assert.equal(overLimit.status, 507, JSON.stringify(overLimit.body));
+      assert.match(String(overLimit.body.error), /which is its limit \(--max-registrations 8\)/);
+
+      // Past the TTL the reservations are released, the live slot is free again - and the index
+      // counter does not go back, so the next DID gets bit eight and the list has to grow.
+      clock.set(new Date(NOW.getTime() + 901_000));
+      const afterTtl = await reserve(8);
+      assert.equal(afterTtl.status, 200, JSON.stringify(afterTtl.body));
+      assert.equal(afterTtl.index, 8, "the released index is not reused: bit eight, not bit zero");
+      assert.equal(await listSize(), 16, "and the list grew a block to carry it");
+
+      const indexes = [...first, afterTtl.index as number];
+      assert.equal(new Set(indexes).size, indexes.length, "no index is ever handed out twice");
+      assert.ok(Math.max(...indexes) < (await listSize()), "every index handed out has a bit in the list");
+    },
+    { maxRegistrations: 8, statusListCapacity: 8, reservationTtlSeconds: 900 },
+  );
 });
