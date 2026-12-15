@@ -69,9 +69,13 @@ jobs:
             [ "$status" = "healthy" ] && break
             sleep 2
           done
-          if ! docker inspect --format '{{.State.Health.Status}}' oap-registry | grep -q healthy; then
-            echo "the container never reported healthy; its own log follows"
-            docker logs oap-registry
+          # The container's own log, always: a red run should explain itself. `grep -qx`, not
+          # `grep -q`, because "unhealthy" contains "healthy" and a looser match passes a container
+          # that never came up.
+          echo "container log:"
+          docker logs oap-registry
+          if ! docker inspect --format '{{.State.Health.Status}}' oap-registry | grep -qx healthy; then
+            echo "the container never reported healthy"
             docker rm -f oap-registry
             exit 1
           fi
