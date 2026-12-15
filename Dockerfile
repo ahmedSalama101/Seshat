@@ -14,13 +14,14 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json ./
-# The build compiles what tsconfig includes, which is src, demo and test: src/cli.ts imports
-# ../demo/work.js for `oap work demo`, so a stage that copies only src fails to typecheck. Copying
-# the three directories the compiler is told about is what makes the stage match the build.
+# src/cli.ts imports ../demo/work.js for `oap work demo`, so a stage that copies only src fails to
+# typecheck. The image build compiles src and demo through tsconfig.image.json, which is exactly the
+# set of directories copied here: the repository tsconfig also includes test/, and .dockerignore
+# keeps test/ out of the build context, so a COPY of it cannot resolve (the first real build failed
+# on precisely that).
 COPY src ./src
 COPY demo ./demo
-COPY test ./test
-RUN npm run build
+RUN npm run build:image
 
 FROM node:22-alpine AS runtime
 WORKDIR /app
