@@ -51,7 +51,7 @@ import { CompactSign, compactVerify } from "jose";
 import { canonicalize } from "./canonical.js";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { httpRequest } from "./http.js";
-import { findKey } from "./identity.js";
+import { findKey, instantOf } from "./identity.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
 import { verifyRegistryCard } from "./registry-card.js";
@@ -317,7 +317,7 @@ async function verifyTreeHeadUnguarded(options: {
       } else {
         const { did, fragment } = parseKeyId(header.kid);
         if (did !== issuer) errors.push(`kid names ${did} but the head is issued by ${issuer}`);
-        const record = findKey(card.layer as C1CoreIdentity, fragment);
+        const record = findKey(card.layer as C1CoreIdentity, fragment, { at: instantOf(payload.iat) });
         if (!record) {
           errors.push(`key ${fragment} is not in ${issuer}'s archive`);
         } else {

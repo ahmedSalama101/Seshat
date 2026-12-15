@@ -200,7 +200,13 @@ test("rotating the assertion key keeps the DID and archives the old key", () => 
   assert.equal(rotated.newKey.keyId, "assertion-2");
   assert.equal(currentKey(rotated.c1, "assertion")?.key_id, "assertion-2");
   assert.equal(rotated.c1.key_archive.length, 4, "the retired key stays in the archive");
-  const retired = findKey(rotated.c1, "assertion-1");
+  const afterRotation = new Date(NOW.getTime() + DAY);
+  const retired = findKey(rotated.c1, "assertion-1", { at: afterRotation, includeRetired: true });
+  assert.equal(
+    findKey(rotated.c1, "assertion-1", { at: afterRotation }),
+    null,
+    "the retired key resolves for nothing after it was retired",
+  );
   assert.ok(retired?.active_until, "the retired key is closed off, not deleted");
   assert.equal(retired?.public_key_multibase, identity.keys.assertion.publicKeyMultibase);
   assert.equal(rotated.c1.key_rotation_history.length, 1);

@@ -33,7 +33,7 @@ import { canonicalize, duplicateMemberName, hashOf } from "./canonical.js";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
-import { findKey } from "./identity.js";
+import { findKey, instantOf } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { TRUST_RANK } from "./layers.js";
 import {
@@ -392,7 +392,15 @@ export async function verifyWorkAgreement(
       fail(`signature:${role}`, `the ${role}'s signature header is unreadable: ${error instanceof Error ? error.message : "?"}`);
       continue;
     }
-    const record = findKey(card, fragment);
+    const agreementIat = (() => {
+      try {
+        const payload = JSON.parse(Buffer.from(signature.jws.split(".")[1] ?? "", "base64url").toString("utf8")) as { iat?: unknown };
+        return typeof payload.iat === "number" ? payload.iat : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+    const record = findKey(card, fragment, { at: instantOf(agreementIat) });
     if (!record || record.role !== "assertion") {
       fail(`signature:${role}`, `${fragment} is not an assertion key of ${did}`);
       continue;
@@ -705,7 +713,7 @@ export async function verifyCompletionAttestation(
     pass("not-self-issued", "issued by a party other than the worker");
   }
 
-  const resolved = await resolveAttestationKey(options.ctx, header.kid, payload.iss);
+  const resolved = await resolveAttestationKey(options.ctx, header.kid, payload.iss, instantOf(payload.iat));
   if ("error" in resolved) {
     fail("issuer-key", resolved.error);
     return verdict;
@@ -796,6 +804,8 @@ async function resolveAttestationKey(
   ctx: WorkKeyContext,
   kid: string,
   issuerDid: string,
+  /** The instant the attestation was signed: a key retired since still signed it. */
+  at: Date,
 ): Promise<{ publicKeyMultibase: string; keyId: string } | { error: string }> {
   let did: string;
   let fragment: string;
@@ -807,7 +817,7 @@ async function resolveAttestationKey(
   if (did !== issuerDid) return { error: `kid names ${did} but iss is ${issuerDid}` };
   const card = await c1For(ctx, did);
   if (!card) return { error: `no verified C1 credential for ${did}, so its key cannot be resolved offline` };
-  const record = findKey(card, fragment);
+  const record = findKey(card, fragment, { at });
   if (!record) return { error: `key ${fragment} is not in ${did}'s key archive` };
   return { publicKeyMultibase: record.public_key_multibase, keyId: record.key_id };
 }
