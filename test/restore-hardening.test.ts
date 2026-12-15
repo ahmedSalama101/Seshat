@@ -11,6 +11,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,15 @@ import {
   startRegistryServer,
   type RegistryBackup,
 } from "../src/index.js";
+
+const sqliteUnavailable = (() => {
+  try {
+    createRequire(import.meta.url)("node:sqlite");
+    return false;
+  } catch {
+    return "the sqlite backend needs node:sqlite, which ships with Node 22.5 and later";
+  }
+})();
 
 const NOW = new Date("2026-12-14T09:00:00.000Z");
 const DID = `did:pangea:${"a".repeat(64)}`;
@@ -69,7 +79,7 @@ test("a restore under a running registry is refused", async () => {
   }
 });
 
-test("restoring one backend into a directory that holds the other leaves one store, and it serves", async () => {
+test("restoring one backend into a directory that holds the other leaves one store, and it serves", { skip: sqliteUnavailable }, async () => {
   const source = mkdtempSync(join(tmpdir(), "oap-restore-sqlite-"));
   const from = await startRegistryServer({ dir: source, port: 0, now: () => NOW, store: new SqliteRegistryStore({ dir: source }) });
   const target = mkdtempSync(join(tmpdir(), "oap-restore-mixed-"));
