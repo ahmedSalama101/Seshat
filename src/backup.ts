@@ -32,7 +32,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
-import { readServeLock, STALE_LOCK_MS } from "./registry.js";
+import { readServeLock, STALE_LOCK_MS, withRegistryDirectoryLock } from "./registry.js";
 
 export const BACKUP_FORMAT = "oap-registry-backup-v1";
 
@@ -60,8 +60,22 @@ export interface RegistryBackup {
   files: BackupFile[];
 }
 
+/**
+ * Copy a registry directory into one file.
+ *
+ * The copy is taken under the directory's write lock. Without it a write that lands between two
+ * files is in neither the backup nor the registry: the JSON store is one file replaced by rename, so
+ * a single copy is one whole version, but a SQLite store is `registry.sqlite` plus its WAL and
+ * shared-memory files, and copying those at three instants can describe a database that never
+ * existed. With the lock the backup is a snapshot of a quiescent directory, or it refuses by name
+ * because a writer has held the lock for five seconds (eleventh pass).
+ */
 export function backupRegistryDirectory(dir: string, options: { now?: Date } = {}): RegistryBackup {
   if (!existsSync(dir)) throw new PassportError(`${dir} does not exist`);
+  return withRegistryDirectoryLock(dir, () => backupUnderLock(dir, options));
+}
+
+function backupUnderLock(dir: string, options: { now?: Date } = {}): RegistryBackup {
   const names = readdirSync(dir)
     .filter((name) => !SKIP.has(name) && !SKIP_PATTERN.test(name))
     .filter((name) => statSync(join(dir, name)).isFile())
