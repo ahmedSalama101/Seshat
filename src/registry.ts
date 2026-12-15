@@ -1337,6 +1337,26 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     response.setHeader("x-request-id", requestId);
     void (async () => {
       try {
+        // `--require-https` was parsed, validated and passed along, and then never consulted: a
+        // registry started with it served plain HTTP and the admin token travelled in cleartext
+        // while three documents promised otherwise (SECURITY-REVIEW-OPS 2). The probes stay open so
+        // a container healthcheck works without a certificate; nothing else does.
+        if (options.requireHttps) {
+          const path = (request.url ?? "/").split("?")[0] ?? "/";
+          const tls = (request.socket as { encrypted?: boolean }).encrypted === true;
+          const forwarded = request.headers["x-forwarded-proto"];
+          const viaProxy = typeof forwarded === "string" && forwarded.split(",")[0]?.trim() === "https";
+          if (!tls && !viaProxy && path !== "/health" && path !== "/ready") {
+            json(response, {
+              status: 403,
+              body: {
+                error:
+                  "this registry requires HTTPS: the request arrived over plain HTTP, so a token or a credential would travel in cleartext",
+              },
+            });
+            return;
+          }
+        }
         if (limiter) {
           // Wall-clock time, not the registry's data clock: this is about how fast someone is
           // knocking, and a frozen clock would freeze the window with it.
