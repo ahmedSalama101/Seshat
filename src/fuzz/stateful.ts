@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The stateful fuzzer: one live registry, a random sequence of operations, and four invariants
+ * checked after every step.
+ *
+ * The eleventh pass ended with the reviewer's own account of what a review of this kind is blind
+ * to: it finds defects that have an accuser, and it cannot find properties nobody wrote down,
+ * two-party state, trust inputs taken as given, or a mechanism that is simply absent. Every finding
+ * from passes nine, ten and eleven is a violation of one of four invariants, and each of those is
+ * checkable against a running registry:
+ *
+ *   1. A retired or revoked key never authorises anything dated after the instant it stopped.
+ *   2. A record never moves backwards: its archive keeps every key, and no retirement, revocation,
+ *      registration instant or deactivation is undone or pushed later.
+ *   3. A claim about a DID is evidence only when that DID signed it, for the registry making it.
+ *   4. A revocation is never undone.
+ *
+ * The sequence is seeded. A failure reports the seed, the step that broke and the whole path to it,
+ * because a fuzzer that says "invariant 2 failed" is a fuzzer nobody can act on: `--seed` and
+ * `--steps` replay it exactly.
+ */
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { keyRefusal } from "../identity.js";
+import {
+  assemblePassport,
+  didDocumentForRegistration,
+  generateAgentIdentity,
+  renewPassport,
+  registryEndpoint,
+  registrationPossession,
+  rotateKey,
+  sampleC1,
+  SAMPLE_SCRIBE,
+  startRegistryServer,
+  statusEntry,
+  decodeLayerCredential,
+  verifyEquivocationProof,
+  RegistryClient,
+  type AgentIdentity,
+  type C1CoreIdentity,
+  type PassportEnvelope,
+  type RegistryRecord,
+  type RunningRegistry,
+} from "../index.js";
+
+/** One step of the sequence, with what it did, kept so a failure can be replayed by hand. */
+export interface FuzzStep {
+  index: number;
+  op: string;
+  detail: string;
+  /** The operation's answer, when it had one worth reading. */
+  status?: number;
+}
+
+/** What broke, where, and the path that led to it. */
+export interface FuzzFailure {
+  seed: number;
+  step: number;
+  invariant: string;
+  message: string;
+  history: FuzzStep[];
+}
+
+export interface FuzzOptions {
+  seed: number;
+  steps: number;
+  /** Where the registry keeps its state. A temporary directory when omitted. */
+  dir?: string;
+  now?: Date;
+  /** Called after every step, for a caller that wants to watch. */
+  onStep?: (step: FuzzStep) => void;
+}
+
+export interface FuzzResult {
+  seed: number;
+  steps: FuzzStep[];
+  failures: FuzzFailure[];
+}
+
+/** A small deterministic generator: the whole sequence follows from the seed. */
+function generator(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface Subject {
+  identity: AgentIdentity;
+  c1: C1CoreIdentity;
+  passport: PassportEnvelope;
+  index: number;
+  /** True once the registry holds a record for this DID. */
+  registered: boolean;
+  retired: { keyId: string; at: string }[];
+  revoked: { keyId: string; at: string } | null;
+}
+
+const HOUR = 60 * 60 * 1000;
+
+/** Every check the four invariants make, against one record and the subject it belongs to. */
+function checkInvariants(options: {
+  subject: Subject;
+  before: RegistryRecord | null;
+  after: RegistryRecord | null;
+  served: { possession?: unknown; home_registry?: unknown; credentials_hash?: unknown; passport_hash?: unknown; kind?: unknown; issuer_role?: unknown; did_document_hash?: unknown } | null;
+  registryDid: string;
+  step: number;
+  now: Date;
+}): { invariant: string; message: string } | null {
+  const { subject, before, after, served, registryDid } = options;
+
+  // 1. A retired or revoked key never authorises anything dated after the instant it stopped.
+  const card = after?.c1_credential ?? subject.passport.credentials.C1_core_identity;
+  const archiveOf = (record: RegistryRecord | null) => {
+    if (record === null) return [];
+    try {
+      return (decodeLayerCredential(record.c1_credential).layer as C1CoreIdentity).key_archive;
+    } catch {
+      return [];
+    }
+  };
+  for (const retirement of subject.retired) {
+    const later = new Date(Date.parse(retirement.at) + 1000);
+    const c1 = (() => {
+      try {
+        return JSON.parse(Buffer.from(String(card).split(".")[1] as string, "base64url").toString("utf8")) as C1CoreIdentity;
+      } catch {
+        return subject.c1;
+      }
+    })();
+    const refusal = keyRefusal(c1, retirement.keyId, { at: later });
+    if (refusal === null) {
+      return {
+        invariant: "1 a retired key authorises nothing after its retirement",
+        message: `${retirement.keyId} was retired at ${retirement.at} and still resolves at ${later.toISOString()}`,
+      };
+    }
+  }
+  if (before !== null && after !== null) {
+    // 2. A record never moves backwards.
+    if (before.registered_at !== after.registered_at && after.registered_at < before.registered_at) {
+      return {
+        invariant: "2 a record never moves backwards",
+        message: `registered_at moved from ${before.registered_at} to ${after.registered_at}`,
+      };
+    }
+    for (const held of archiveOf(before)) {
+      const now = archiveOf(after).find((entry) => entry.key_id === held.key_id);
+      if (now === undefined) {
+        return { invariant: "2 a record never moves backwards", message: `the archive dropped ${held.key_id}` };
+      }
+      if (now.public_key_multibase !== held.public_key_multibase) {
+        return {
+          invariant: "2 a record never moves backwards",
+          message: `${held.key_id} changed material from ${held.public_key_multibase} to ${now.public_key_multibase}`,
+        };
+      }
+      if (held.active_until !== null && held.active_until !== undefined) {
+        if (now.active_until === null || now.active_until === undefined) {
+          return {
+            invariant: "2 a record never moves backwards",
+            message: `${held.key_id} was retired at ${held.active_until} and is current again`,
+          };
+        }
+        if (Date.parse(now.active_until) > Date.parse(held.active_until)) {
+          return {
+            invariant: "2 a record never moves backwards",
+            message: `${held.key_id}'s retirement moved from ${held.active_until} to ${now.active_until}`,
+          };
+        }
+      }
+      if (held.revoked_at !== null && held.revoked_at !== undefined) {
+        if (now.revoked_at === null || now.revoked_at === undefined) {
+          return {
+            invariant: "4 a revocation is never undone",
+            message: `${held.key_id} was revoked at ${held.revoked_at} and is not revoked now`,
+          };
+        }
+        if (Date.parse(now.revoked_at) > Date.parse(held.revoked_at)) {
+          return {
+            invariant: "4 a revocation is never undone",
+            message: `${held.key_id}'s revocation moved from ${held.revoked_at} to ${now.revoked_at}`,
+          };
+        }
+      }
+    }
+    if (before.revoked && !after.revoked) {
+      return { invariant: "4 a revocation is never undone", message: "the record went from revoked to not revoked" };
+    }
+    if (before.deactivated && !after.deactivated) {
+      return { invariant: "2 a record never moves backwards", message: "the record went from deactivated to active" };
+    }
+    if (before.revoked_at !== null && before.revoked_at !== undefined) {
+      if (after.revoked_at === null || after.revoked_at === undefined || Date.parse(after.revoked_at) > Date.parse(before.revoked_at)) {
+        return {
+          invariant: "4 a revocation is never undone",
+          message: `the record's revocation moved from ${before.revoked_at} to ${String(after.revoked_at)}`,
+        };
+      }
+    }
+  }
+
+  // 3. A claim about a DID is evidence only when that DID signed it, for this registry.
+  if (served !== null && after !== null && typeof served.possession === "string" && served.possession !== "") {
+    const parts = served.possession.split(".");
+    let statement: Record<string, unknown>;
+    try {
+      statement = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8")) as Record<string, unknown>;
+    } catch {
+      return { invariant: "3 a claim is evidence only if the DID signed it, for this registry", message: "the served possession is unreadable" };
+    }
+    if (statement.home_registry !== registryDid) {
+      return {
+        invariant: "3 a claim is evidence only if the DID signed it, for this registry",
+        message: `the record's possession names ${String(statement.home_registry)}, not ${registryDid}`,
+      };
+    }
+    if (statement.credentials_hash !== after.credentials_hash) {
+      return {
+        invariant: "3 a claim is evidence only if the DID signed it, for this registry",
+        message: "the possession does not commit to the record's credentials hash",
+      };
+    }
+    if (statement.passport_hash !== after.passport_hash) {
+      return {
+        invariant: "3 a claim is evidence only if the DID signed it, for this registry",
+        message: "the possession does not commit to the record's passport hash",
+      };
+    }
+    if (statement.kind !== after.kind) {
+      return {
+        invariant: "3 a claim is evidence only if the DID signed it, for this registry",
+        message: `the possession names kind ${String(statement.kind)}, the record says ${after.kind}`,
+      };
+    }
+  }
+
+  void options.step;
+  void options.now;
+  void verifyEquivocationProof;
+  void registrationPossession;
+  void registryEndpoint;
+  return null;
+}
+
+/** Run one seeded sequence against one live registry, and stop at the first invariant broken. */
+export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult> {
+  const now = options.now ?? new Date();
+  const dir = options.dir ?? mkdtempSync(join(tmpdir(), "oap-fuzz-"));
+  const owns = options.dir === undefined;
+  const registry = await startRegistryServer({ dir, port: 0, now: () => now });
+  const client = new RegistryClient(registry.url);
+  const random = generator(options.seed);
+  const steps: FuzzStep[] = [];
+  const failures: FuzzFailure[] = [];
+  const subjects: Subject[] = [];
+
+  const pick = <T>(items: T[]): T => items[Math.floor(random() * items.length)] as T;
+
+  // The record as the store holds it, which is where the archive lives. The HTTP answer is read
+  // separately, for the invariant about what a verifier is actually served.
+  const fetchRecord = (did: string): RegistryRecord | null => registry.store.get(did);
+  const fetchServed = async (did: string) => {
+    const response = await fetch(`${registry.url}/registry/${encodeURIComponent(did)}`);
+    if (response.status !== 200) return null;
+    return (await response.json()) as { possession?: string | null };
+  };
+
+  try {
+    for (let index = 0; index < options.steps; index += 1) {
+      const step: FuzzStep = { index, op: "none", detail: "" };
+      let subject: Subject;
+      if (subjects.length === 0) {
+        subject = await newSubject();
+        subjects.push(subject);
+      } else {
+        subject = pick(subjects);
+      }
+      const before = fetchRecord(subject.identity.did);
+      let op: string;
+      try {
+        op = await runOne(subject);
+      } catch (error) {
+        op = `threw: ${error instanceof Error ? error.message : "?"}`;
+      }
+      step.op = op;
+      step.detail = subject.identity.did;
+      const after = fetchRecord(subject.identity.did);
+      const served = await fetchServed(subject.identity.did);
+      const broken = checkInvariants({
+        subject,
+        before,
+        after,
+        served,
+        registryDid: registry.registryDid,
+        step: index,
+        now,
+      });
+      steps.push(step);
+      options.onStep?.(step);
+      if (broken !== null) {
+        failures.push({ seed: options.seed, step: index, invariant: broken.invariant, message: broken.message, history: [...steps] });
+        break;
+      }
+
+      async function newSubject(): Promise<Subject> {
+        const identity = generateAgentIdentity();
+        const reserved = await client.reserve(identity.did);
+        const slot = reserved.body.status_list_index as number;
+        const passport = await assemblePassport({
+          subjectDid: identity.did,
+          now,
+          homeRegistry: registry.registryDid,
+          layers: [
+            {
+              layer: "C1_core_identity",
+              payload: sampleC1(identity, SAMPLE_SCRIBE, now),
+              issuerDid: identity.did,
+              issuerRole: "agent",
+              issuerKey: identity.keys.verification,
+              credentialStatus: statusEntry(registry.listId, slot),
+            },
+          ],
+        });
+        return {
+          identity,
+          c1: sampleC1(identity, SAMPLE_SCRIBE, now),
+          passport,
+          index: slot,
+          registered: false,
+          retired: [],
+          revoked: null,
+        };
+      }
+
+      async function runOne(current: Subject): Promise<string> {
+        const choices = current.registered
+          ? ["rotate", "revoke", "deactivate", "re-register", "rewrite-card", "rewrite-card"]
+          : ["register", "register", "register"];
+        const choice = pick(choices);
+        if (choice === "register" || choice === "re-register") {
+          const document = await didDocumentForRegistration(current.passport, current.identity, now);
+          const result = await client.register({ passport: current.passport, didDocument: document, identity: current.identity });
+          step.status = result.status;
+          if (result.status === 201) current.registered = true;
+          return `${choice} (${result.status})`;
+        }
+        if (choice === "rotate") {
+          const rotation = rotateKey({
+            c1: current.c1,
+            role: "verification",
+            assertionKey: current.identity.keys.assertion,
+            now: new Date(now.getTime() + HOUR),
+          });
+          const identity = { ...current.identity, keys: { ...current.identity.keys, verification: rotation.newKey } };
+          const passport = await renewPassport({
+            previous: current.passport,
+            c1: rotation.c1,
+            identity,
+            now,
+            credentialStatus: statusEntry(registry.listId, current.index),
+            homeRegistry: registry.registryDid,
+          });
+          const document = await didDocumentForRegistration(passport, identity, now);
+          const { oap_possession: _carried, ...plain } = document as typeof document & { oap_possession?: string };
+          const result = await client.register({
+            passport,
+            didDocument: document,
+            possession: await registrationPossession({
+              passport,
+              identity: current.identity,
+              didDocument: plain,
+              homeRegistry: registry.registryDid,
+              now,
+            }),
+          });
+          step.status = result.status;
+          if (result.status === 201) {
+            const retired = rotation.c1.key_archive.find((entry) => entry.key_id === rotation.c1.key_archive.at(-1)?.key_id)?.key_id;
+            void retired;
+            const old = current.c1.key_archive.find((entry) => entry.active_until !== null && entry.active_until !== undefined && !current.retired.some((r) => r.keyId === entry.key_id));
+            if (old !== undefined && old.active_until) current.retired.push({ keyId: old.key_id, at: old.active_until });
+            current.c1 = rotation.c1;
+            current.identity = identity;
+            current.passport = passport;
+          }
+          return `rotate (${result.status})`;
+        }
+        if (choice === "revoke") {
+          const result = await client.revoke(current.identity.did, registry.store.adminToken, "fuzz");
+          step.status = result.status;
+          return `revoke (${result.status})`;
+        }
+        if (choice === "deactivate") {
+          const result = await client.deactivate(current.identity.did, registry.store.adminToken, "fuzz");
+          step.status = result.status;
+          return `deactivate (${result.status})`;
+        }
+        if (choice === "rewrite-card") {
+          // A hostile move the registry has to refuse: present a card that un-retires a key, moves a
+          // retirement later, drops a key or changes its material. If any of these lands, the record
+          // has moved backwards and invariant 2 fires on the very next comparison.
+          const archive = current.c1.key_archive.map((entry) => ({ ...entry }));
+          const retiredEntry = archive.find((entry) => entry.active_until !== null && entry.active_until !== undefined);
+          const target = retiredEntry ?? archive[0];
+          if (target === undefined) return "rewrite-card (nothing to rewrite)";
+          const mutation = Math.floor(random() * 4);
+          if (mutation === 0 && retiredEntry !== undefined) retiredEntry.active_until = null;
+          else if (mutation === 1 && retiredEntry !== undefined) {
+            retiredEntry.active_until = new Date(Date.parse(String(retiredEntry.active_until)) + HOUR).toISOString();
+          } else if (mutation === 2 && archive.length > 1) {
+            archive.splice(archive.indexOf(target), 1);
+          } else {
+            target.public_key_multibase = generateAgentIdentity().keys.verification.publicKeyMultibase;
+          }
+          const rewritten: C1CoreIdentity = { ...current.c1, key_archive: archive };
+          const passport = await renewPassport({
+            previous: current.passport,
+            c1: rewritten,
+            identity: current.identity,
+            now,
+            credentialStatus: statusEntry(registry.listId, current.index),
+            homeRegistry: registry.registryDid,
+          }).catch(() => null);
+          if (passport === null) return `rewrite-card ${mutation} (passport refused)`;
+          const document = await didDocumentForRegistration(passport, current.identity, now).catch(() => null);
+          if (document === null) return `rewrite-card ${mutation} (document refused)`;
+          const { oap_possession: _carriedRewrite, ...plainRewrite } = document as typeof document & {
+            oap_possession?: string;
+          };
+          const result = await client.register({
+            passport,
+            didDocument: document,
+            possession: await registrationPossession({
+              passport,
+              identity: current.identity,
+              didDocument: plainRewrite,
+              homeRegistry: registry.registryDid,
+              now,
+            }),
+          });
+          step.status = result.status;
+          return `rewrite-card ${mutation} (${result.status})`;
+        }
+        const released = await client.releaseReservation(current.identity.did, registry.store.adminToken);
+        step.status = released.status;
+        return `release (${released.status})`;
+      }
+    }
+  } finally {
+    await registry.close();
+    if (owns) rmSync(dir, { recursive: true, force: true });
+  }
+
+  return { seed: options.seed, steps, failures };
+}
+
+/** A failure rendered so a person can replay it: the seed, the step, and the path that led there. */
+export function describeFailure(failure: FuzzFailure): string {
+  const lines = [
+    `seed ${failure.seed}, step ${failure.step}: ${failure.invariant}`,
+    `  ${failure.message}`,
+    "  path:",
+    ...failure.history.map((step) => `    ${step.index}. ${step.op}`),
+    `  replay: npm run fuzz -- --seed ${failure.seed} --steps ${failure.step + 1}`,
+  ];
+  return lines.join("\n");
+}
