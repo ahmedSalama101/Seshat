@@ -87,3 +87,40 @@ jobs:
           fi
           curl -fsS --cacert deploy/tls/fullchain.pem https://127.0.0.1:8443/health
           docker rm -f oap-registry
+
+  compose:
+    name: docker-compose brings the registry up healthy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Generate the certificate docker-compose.yml mounts
+        run: |
+          mkdir -p deploy/tls
+          openssl req -x509 -newkey rsa:2048 -sha256 -days 1 -nodes \
+            -keyout deploy/tls/privkey.pem -out deploy/tls/fullchain.pem \
+            -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          # The image runs as its own user, so a key only the runner can read is a key the registry
+          # cannot open. This is a throwaway certificate for one run.
+          chmod 0444 deploy/tls/privkey.pem deploy/tls/fullchain.pem
+
+      - name: Bring it up the way an operator would
+        run: docker compose up -d --build
+
+      - name: Wait for the service's own healthcheck, then read /health through its CA
+        run: |
+          for i in $(seq 1 45); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q registry)" 2>/dev/null || echo missing)
+            echo "health: $status"
+            [ "$status" = "healthy" ] && break
+            sleep 2
+          done
+          echo "container log:"
+          docker compose logs --no-color registry || true
+          if ! docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q registry)" | grep -qx healthy; then
+            echo "the compose service never reported healthy"
+            docker compose down -v
+            exit 1
+          fi
+          curl -fsS --cacert deploy/tls/fullchain.pem https://127.0.0.1:8443/health
+          docker compose down -v
