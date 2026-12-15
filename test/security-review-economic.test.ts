@@ -1171,7 +1171,9 @@ async function levelsWorld(vouchBudget?: number) {
   const h = await harness(vouchBudget !== undefined ? { vouchBudget } : {});
   const issuer = generateAgentIdentity();
   const agent = generateAgentIdentity();
-  assert.equal((await registerAt(h.registry, issuer, (await homedPassport(h.registry, issuer)).passport, "issuer")).status, 201);
+  const issuerHomed = await homedPassport(h.registry, issuer);
+  assert.equal((await registerAt(h.registry, issuer, issuerHomed.passport, "issuer")).status, 201);
+  const issuerWithCard = Object.assign(issuer, { card: issuerHomed.passport.credentials.C1_core_identity as string });
   const agentHomed = await homedPassport(h.registry, agent);
   const passport = await threeHatPassport({
     registry: h.registry,
@@ -1185,12 +1187,16 @@ async function levelsWorld(vouchBudget?: number) {
   const client = new RegistryClient(h.registry.url);
   const facts = async (accepted?: string[]) =>
     (await client.verify(passport, accepted ? { acceptedAttesters: accepted } : {})) as unknown as LevelFacts;
+  // A vouch commits to the voucher's own card now, so every voucher carries the C1 it registered
+  // with - the same credential the registry holds for it.
   const newVoucher = async () => {
     const voucher = generateAgentIdentity();
-    assert.equal((await registerAt(h.registry, voucher, (await homedPassport(h.registry, voucher)).passport, "agent")).status, 201);
-    return voucher;
+    const homed = await homedPassport(h.registry, voucher);
+    assert.equal((await registerAt(h.registry, voucher, homed.passport, "agent")).status, 201);
+    const card = homed.passport.credentials.C1_core_identity as string;
+    return Object.assign(voucher, { card }) as typeof voucher & { card: string };
   };
-  return { h, client, issuer, facts, newVoucher };
+  return { h, client, issuer: issuerWithCard, facts, newVoucher };
 }
 
 test("registration alone is known, not attested: it claims nothing", async () => {
@@ -1210,7 +1216,7 @@ test("a vouch from a registered party makes an issuer attested, and accepted onl
   const w = await levelsWorld();
   try {
     const voucher = await w.newVoucher();
-    const vouch = await issueIssuerVouch({ voucher, subjectDid: w.issuer.did, role: "guild", now: NOW });
+    const vouch = await issueIssuerVouch({ voucher, voucherCard: voucher.card, subjectDid: w.issuer.did, role: "guild", now: NOW });
     assert.equal((await w.client.vouch(vouch)).status, 201);
 
     const attested = await w.facts();
@@ -1235,14 +1241,15 @@ test("an unregistered party, a self-vouch and a forged vouch attest nothing", as
   const w = await levelsWorld();
   try {
     const stranger = generateAgentIdentity();
-    const fromStranger = await issueIssuerVouch({ voucher: stranger, subjectDid: w.issuer.did, now: NOW });
+    const strangerCard = await card(stranger, "A Stranger");
+    const fromStranger = await issueIssuerVouch({ voucher: stranger, voucherCard: strangerCard, subjectDid: w.issuer.did, now: NOW });
     assert.equal((await w.client.vouch(fromStranger)).status, 422, "only a registered DID may vouch");
-    const selfVouch = await issueIssuerVouch({ voucher: w.issuer, subjectDid: w.issuer.did, now: NOW });
+    const selfVouch = await issueIssuerVouch({ voucher: w.issuer, voucherCard: w.issuer.card, subjectDid: w.issuer.did, now: NOW });
     assert.equal((await w.client.vouch(selfVouch)).status, 422, "a DID cannot vouch for itself");
     const voucher = await w.newVoucher();
-    const forged = (await issueIssuerVouch({ voucher: stranger, subjectDid: w.issuer.did, now: NOW })).replace(
+    const forged = (await issueIssuerVouch({ voucher: stranger, voucherCard: strangerCard, subjectDid: w.issuer.did, now: NOW })).replace(
       /^[^.]+\.[^.]+/,
-      (await issueIssuerVouch({ voucher, subjectDid: w.issuer.did, now: NOW })).split(".").slice(0, 2).join("."),
+      (await issueIssuerVouch({ voucher, voucherCard: voucher.card, subjectDid: w.issuer.did, now: NOW })).split(".").slice(0, 2).join("."),
     );
     assert.equal((await w.client.vouch(forged)).status, 422, "a vouch signed by someone else does not verify");
     assert.equal((await w.facts()).registry.attested, false);
@@ -1255,10 +1262,10 @@ test("a vouch spends a budget that does not refill", async () => {
   const w = await levelsWorld(1);
   try {
     const voucher = await w.newVoucher();
-    assert.equal((await w.client.vouch(await issueIssuerVouch({ voucher, subjectDid: w.issuer.did, now: NOW }))).status, 201);
+    assert.equal((await w.client.vouch(await issueIssuerVouch({ voucher, voucherCard: voucher.card, subjectDid: w.issuer.did, now: NOW }))).status, 201);
     const second = generateAgentIdentity();
     assert.equal((await registerAt(w.h.registry, second, (await homedPassport(w.h.registry, second)).passport, "issuer")).status, 201);
-    const over = await w.client.vouch(await issueIssuerVouch({ voucher, subjectDid: second.did, now: NOW }));
+    const over = await w.client.vouch(await issueIssuerVouch({ voucher, voucherCard: voucher.card, subjectDid: second.did, now: NOW }));
     assert.equal(over.status, 403);
     assert.match(String(over.body.error), /spent its budget/);
   } finally {
@@ -1270,14 +1277,14 @@ test("a vouch for an issuer that is later revoked is a permanent strike, and a s
   const w = await levelsWorld();
   try {
     const voucher = await w.newVoucher();
-    assert.equal((await w.client.vouch(await issueIssuerVouch({ voucher, subjectDid: w.issuer.did, now: NOW }))).status, 201);
+    assert.equal((await w.client.vouch(await issueIssuerVouch({ voucher, voucherCard: voucher.card, subjectDid: w.issuer.did, now: NOW }))).status, 201);
     assert.equal((await w.facts()).registry.attested, true);
     assert.equal((await w.client.revoke(w.issuer.did, w.h.registry.store.adminToken)).status, 200);
 
     // The voucher cannot vouch for anyone else any more, and the standing is on the record.
     const next = generateAgentIdentity();
     assert.equal((await registerAt(w.h.registry, next, (await homedPassport(w.h.registry, next)).passport, "issuer")).status, 201);
-    const again = await w.client.vouch(await issueIssuerVouch({ voucher, subjectDid: next.did, now: NOW }));
+    const again = await w.client.vouch(await issueIssuerVouch({ voucher, voucherCard: voucher.card, subjectDid: next.did, now: NOW }));
     assert.equal(again.status, 403);
     assert.match(String(again.body.error), /strike/);
     const record = JSON.parse((await httpRequest(`${w.h.registry.url}/vouches/${w.issuer.did}`)).body) as {

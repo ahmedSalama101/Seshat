@@ -953,10 +953,17 @@ not the registry's.
 | `accepted` | an attester of this issuer is on the verifier's own list | the verifier alone |
 
 **A vouch.** `oap-issuer-vouch`: a compact JWS with payload
-`{typ, iss: voucher, sub: issuer, role, iat}`, signed by a key the voucher's own C1 card carries
-at `iat`. `POST /vouch` takes the JWS and records it; `POST /vouch/anchor` (admin token) has the
-registry vouch for an issuer itself. `GET /vouches/<did>` returns every vouch for a subject, with
-each voucher's strike count and whether it counts. The record is a `vouch` entry in the log, so
+`{typ, iss: voucher, sub: issuer, role, iat, card_hash}`, signed by a key the voucher's own C1 card
+carries at `iat`. `card_hash` is the SHA3-256 of the voucher's own C1 credential: the card it holds
+and is checked against. A verifier compares it to the card it holds for that voucher and a vouch that
+names any other card **does not count** - otherwise a registry the verifier trusts could mint a card
+for an anchor's DID and a vouch claiming to be that anchor, and the verifier would be checking the
+vouch against the forger's own card. **A vouch issued before `card_hash` existed does not verify**;
+nothing was deployed when that changed, so this is a change to the format rather than a migration. `POST /vouch` takes the JWS and records it; `POST /vouch/anchor` (admin token) has the
+registry vouch for an issuer itself. `GET /vouches/<did>` returns every vouch for a subject - the
+signed JWS itself, not only who it says vouched - with each voucher's strike count and whether it
+counts. A federated verifier checks each JWS against the voucher's card as it holds it from its own
+walk, and ignores a vouch whose voucher is struck. The record is a `vouch` entry in the log, so
 anyone holding the log recomputes the book without the registry.
 
 Refused: a vouch by a DID not registered here (422), a DID vouching for itself (422), a vouch

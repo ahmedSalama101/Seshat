@@ -43,6 +43,16 @@ that report ranked it.
 * **A layer credential must carry `nbf`, `iat` and `exp`** (§4.1), so `valid_until` is a minimum
   over a finite set and never `null`.
 
+### Fixed — vouches
+
+* **A vouch now commits to the card the voucher holds** (`card_hash`, SHA3-256 of the voucher's own
+  C1). Before it, the federated verifier checked a vouch against a card fetched from the registry
+  that served it, so a registry the anchor listed could mint a card for an anchor's DID and a vouch
+  claiming to be that anchor and be believed. The verifier now checks the vouch against the card its
+  own walk fetched and verified, refuses one that names another card, and ignores a vouch from a
+  struck voucher. **A vouch issued before this does not verify.** Nothing was deployed, so this is a
+  format change, not a migration.
+
 ### Fixed — revocation
 
 * **A tier credential can be revoked, and a verifier that cannot check it refuses**

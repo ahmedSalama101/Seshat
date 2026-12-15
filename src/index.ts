@@ -329,6 +329,7 @@ export {
 export {
   ISSUER_VOUCH_TYPE,
   issueIssuerVouch,
+  vouchCardHash,
   levelOf,
   verifyIssuerVouch,
   vouchBook,
