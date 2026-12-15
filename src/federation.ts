@@ -1429,7 +1429,9 @@ export async function verifyFederatedPassport(
     policy: {
       ...offline.policy,
       anchors: anchorDids,
-      chain_depth_allowed: options.maxChainDepth ?? null,
+      // The effective depth, not the flag: an operator reading "none" for a walk that was bounded by
+      // the default would be reading the wrong number.
+      chain_depth_allowed: options.maxChainDepth ?? DEFAULT_MAX_CHAIN_DEPTH,
       accepted_vouchers: {
         source: options.acceptedVouchers === undefined ? "walk-reached" : "caller",
         set: [...acceptedVouchers],
