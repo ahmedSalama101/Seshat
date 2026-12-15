@@ -216,7 +216,11 @@ async function resolveSignerKey(
   if (did === ctx.subjectC1?.did) {
     card = ctx.subjectC1;
   } else {
-    const cardCredential = ctx.issuerCards[did];
+    // The card the verifier chose wins over the card the passport shipped. A passport that ships a
+    // forged card for a DID the verifier holds a real card for is verified against the real card,
+    // so the attacker's signature fails: naming a DID is not what lifts the cap, the card the
+    // verifier holds is (SECURITY-REVIEW-DOCS 1).
+    const cardCredential = ctx.cards[did] ?? ctx.issuerCards[did];
     if (!cardCredential) {
       return { error: `no issuer card for ${did}, so its key cannot be resolved offline` };
     }
