@@ -7,6 +7,54 @@ change. `VERSIONING.md` says which version means what.
 Releases before 0.4.0 were not tagged. Their record is the repository history and the reviews in
 `docs/`.
 
+## Unreleased
+
+The written protocol did not carry enough to build from. An independent implementation was built
+from `docs/SPEC.md`, `docs/DID-METHOD-PANGEA.md` and the vectors alone (`src/` and `test/`
+forbidden); it passed all twelve vectors and still could not be completed without guessing, because
+the document disagreed with itself and with its own vectors. This entry is the repair, in the order
+that report ranked it.
+
+### Fixed — the specification
+
+* **The seven credential keys are written down** (§4). Only `C1_core_identity` and
+  `C2_technical_qualifications` appeared anywhere, so an implementer could not name
+  `C3_security_record`, `C4_economic_reputation`, `C5_affiliations`, `C6_scientific_record` or
+  `C7_live_operational`, and therefore could not build the seven-layer passport the document
+  describes. The table now carries each key with the role KRS-006 mandates for its signer.
+* **`credentials_hash` has specified bytes** (§14.3). It was "a hash over the credential JWTs",
+  which four defensible readings turn into four values for one passport, and a registration is
+  bound to it. The five members, the constant `binding`, the canonical form and the digest are now
+  stated, with a vector.
+* **The possession statement is one statement** (§11). The document said the statement names the
+  document hash, the kind and the role; the vector carried none of the three, and the two were
+  different protocols under one `typ` string. The member table is now exact and the vector carries
+  all nine members.
+* **The status-list bit order is stated once, correctly** (§9.1). "Counted from the least
+  significant bit" contradicted the mask `0x80 >> (n % 8)` in the vector and the README: an
+  implementer following the sentence reads revoked credentials as clear.
+* **Canonicalisation is pinned where languages differ** (§4.1). Numbers take the ECMAScript form,
+  strings are UTF-8 with the five short escapes, keys sort by UTF-16 code units, and a value that
+  cannot be canonicalised is refused at `schema`. A vector carries `1.0`, `-0.0`, `1e-7`, `1e-6`,
+  `1e+21`, a non-ASCII string and an astral key.
+* **Absent is not null** (§4.1), and an issuer omits a member it has no value for. The vectors
+  disagreed with each other on the shape of `oap.derived_from`, which meant the same claims could
+  hash two ways.
+* **A layer credential must carry `nbf`, `iat` and `exp`** (§4.1), so `valid_until` is a minimum
+  over a finite set and never `null`.
+
+### Fixed — the vectors
+
+* **Every C1 payload now carries the nine members §6 requires**, including `key_archive` entries
+  with `active_until`, which the retired-key rule depends on. A verifier that implemented §6 failed
+  every vector at `schema` before this.
+* **The possession vector carries the full statement** (document hash, kind, role).
+* **The trust-list note no longer contradicts §16.3**: a lower serial is a rollback, an equal serial
+  is the same policy served twice.
+* **Two new vectors**: `credentials-hash.json` and `canonicalisation.json`. Fourteen in total.
+* **`negative-tampered-layer.json` describes the attack that reaches `layer-hash`**, rather than one
+  that fails at `signature` first.
+
 ## 0.4.0 — 2026-12-15
 
 The release that closes what the three reviews found, adds the operations a deployment needs, and
