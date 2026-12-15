@@ -988,3 +988,28 @@ test("a passport with forty junk issuers cannot turn the verifier into an amplif
     await fed.close();
   }
 });
+
+test("the verdict names the registries it asked, and a registry off the walk is not one of them", async () => {
+  // SECURITY-REVIEW-2 F3: an issuer homed at an anchor's sibling registry was never asked about
+  // itself, and nothing in the verdict said so. The behaviour is deliberate - asking further means
+  // trusting registries the verifier never chose - so the fix is to say it, here and in SPEC 16.5.
+  const fed = federation();
+  try {
+    const sibling = await fed.start();
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const subject = await passportHomedAt(b, { name: "Subject" });
+    const result = await verifyFederatedPassport(subject.passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.ok(result.registries_asked.includes(a.registryDid), "the anchor was asked");
+    assert.ok(result.registries_asked.includes(b.registryDid), "and the home registry it vouches for");
+    assert.equal(
+      result.registries_asked.includes(sibling.registryDid),
+      false,
+      "a registry that is on no walk this verifier trusts was not asked, and the verdict says which ones were",
+    );
+    const spec = readFileSync(join(process.cwd(), "docs", "SPEC.md"), "utf8");
+    assert.match(spec, /Only the registries on the walk are consulted/, "and the specification says so where a reader looks");
+  } finally {
+    await fed.close();
+  }
+});

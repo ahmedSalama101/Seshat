@@ -769,6 +769,11 @@ async function verifyFederated(
     if (result.chain.length > 0) {
       process.stdout.write(`CHAIN       ${result.chain.map((did) => did.slice(0, 17) + "…").join(" → ")}\n`);
     }
+    // Which registries were actually asked, because "every party was checked" is not what this
+    // verifier did: it consults the registries the walk reached and no others (SPEC 16.5).
+    if (result.registries_asked.length > 0) {
+      process.stdout.write(`ASKED       ${result.registries_asked.map((did) => did.slice(0, 17) + "…").join(", ")}\n`);
+    }
     const width = Math.max(...result.checks.map((check) => check.id.length), 4);
     for (const check of result.checks) {
       const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";
