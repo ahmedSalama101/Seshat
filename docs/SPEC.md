@@ -417,6 +417,11 @@ A card that retires the record's key must carry that key's public key, not a key
 the archive is written by the holder, and reusing an id with different material would rename the
 record's key out of existence (ninth pass).
 
+**Losing the last key a record holds loses the ability to rotate.** There is no recovery route: a
+DID names a party, and a registry that could hand a DID to someone who holds none of its keys would
+be the takeover this section exists to prevent. Whether a recovery route should exist at all is an
+open design question, recorded as such rather than left to read as an oversight.
+
 **A retired key is not a key.** `rotateKey` writes `active_until` into the key's archive entry,
 and key resolution refuses an entry whose `active_until` has passed: a retired verification key
 cannot sign a layer, a retired assertion key cannot authorise an update proof, and a possession
