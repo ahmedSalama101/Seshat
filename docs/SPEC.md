@@ -428,6 +428,15 @@ A card that retires the record's key must carry that key's public key, not a key
 the archive is written by the holder, and reusing an id with different material would rename the
 record's key out of existence (ninth pass).
 
+**Rotation is a race the honest holder has no advantage in.** A rotation is reported by the key
+being replaced, so a holder who still has the compromised key can rotate first - and so can whoever
+stole it, with the same authority and no way to tell them apart. A holder who has already lost the
+key can never report a rotation at all. The practical response to a suspected compromise is
+therefore not rotation but deactivation: take the DID out of circulation at its home, which is final
+and needs no cooperation from the compromised key's holder to be believed, and re-register the agent
+under a new DID, carrying its history across as claims the new DID makes. Any future recovery route
+has to be one the DID's own keys exercise, not one a registry can exercise on its behalf.
+
 **Losing the last key a record holds loses the ability to rotate.** There is no recovery route: a
 DID names a party, and a registry that could hand a DID to someone who holds none of its keys would
 be the takeover this section exists to prevent. Whether a recovery route should exist at all is an
@@ -709,7 +718,7 @@ registry — issues an `OAPTierCredential`:
 | `sub` | the worker's DID |
 | `oap.tier` | `bronze`, `silver`, `gold` or `platinum`, ordered |
 | `oap.client_commitment` | `sha3-256("oap:tier:v2:" + authority_did + ":" + tier + ":" + client_did + ":" + worker_did + ":" + nonce)` |
-| `oap.commitment_version` | `oap-tier-v2`. Absent means the deprecated v1, below |
+| `oap.commitment_version` | `oap-tier-v2`. Absent means the deprecated v1, below. A verifier reads and reports it, and cannot check it: checking would mean recomputing the commitment, which needs the client's DID, and a verifier holding a tier credential usually has none. So it is a **report** about which commitment the issuer used, not a **check** that the issuer used it |
 | `oap.attestation_commitment` | `sha3-256("oap:tier:attestation:" + attestation_jti + ":" + nonce)`: the completion this credential rests on, salted with the same nonce as the client commitment. Absent when the credential rests on nothing |
 | `oap.tier_scheme` | the tier scheme's name, so a verifier can apply its own policy |
 | `credentialStatus` | optional `BitstringStatusListEntry` naming the authority's list and the index **this** credential holds in it. The index is this credential's own and a verifier MUST read it from here rather than infer one |
@@ -1317,9 +1326,23 @@ elsewhere.
 **A proof needs standing, and an entry needs a record.** A claim counts only if its registry is one
 the verifier accepts - an anchor, a registry in its own trust list, or one on the chain it walked -
 and each entry is corroborated against the registration the registry actually holds
-(`GET /registry/<did>`), hashes included. Without the first, anybody can make a throwaway registry,
+(`GET /registry/<did>`), hashes included. **And a claim only counts when the registration was
+authorised by a key the DID holds**: the record carries the proof of possession that registered it
+(`possession`), and that proof has to verify against the card the verifier holds for the DID from its
+own home. A registry can mint a card for any DID and register it, so without this every registry on
+a trust list could refuse any DID in the ecosystem by registering it once; with it, a fabricated
+registration is that registry's word against the DID's key, and the key is what counts. The
+`equivocation` check says `skipped`, with the reason, when a claim is unauthorised rather than
+refusing on it. Without the first, anybody can make a throwaway registry,
 log an entry naming somebody else's DID, and make every verifier that accepts evidence refuse an
 honest passport; without the second, a log entry is a statement about itself.
+
+**An equivocation proof is a claim by two registries.** What it establishes is that two of them
+disagree, and its standing is the standing of the least trustworthy registry on the verifier's list:
+a verifier that accepts evidence from a registry has accepted that registry's ability to make claims
+about DIDs, and this section bounds what those claims can do rather than vouching for the registry
+that makes them. The proof is checkable, and what it proves is a disagreement, not a verdict about
+which of the two is honest.
 
 **What the log gives, exactly.** A signed head with an inclusion proof proves *what a registry
 said, and when*. The entry cannot be denied later without the signature failing. Two registries'
@@ -1346,6 +1369,11 @@ case are not implemented.
 * **The trust list is a policy, and every operator sets their own.** Nothing here makes two
   operators agree, and nothing makes a trust list correct or well-chosen. It makes each
   verifier's decision explicit, signed, and checkable after the fact.
+* **An equivocation proof is only as trustworthy as the least trustworthy registry on the list.**
+  The proof says two registries disagree; it does not say which one is right, and a verifier that
+  accepts evidence from a registry has accepted its ability to make claims about DIDs. What bounds
+  those claims is that a registration counts as evidence only when it was authorised by a key the
+  DID holds (§16.4), so a listed registry cannot refuse an honest DID by registering it once.
 * **A malicious home registry can lie about its own registrations.** It can serve a document, a
   record and a status list that are internally consistent and still false. The chain says who
   vouches for that registry; it does not make the registry honest. Containment is what the design
