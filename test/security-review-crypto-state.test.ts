@@ -844,7 +844,7 @@ test("a passport with no home registry cannot pick its own revocation authority"
 
   // And a verifier that says, in the open, that it will take the presenter's word gets a
   // `skipped`, not a `pass`: the report says what was not checked.
-  const lenient = await verifyPassport(passport, { statusLists, now: NOW, allowPresenterChosenStatusList: true });
+  const lenient = await verifyPassport(passport, { statusLists, now: NOW, allowUncheckedStatusList: true });
   assert.equal(lenient.valid, true);
   assert.equal(lenient.checks.find((check) => check.id === "status-lists")?.status, "skipped");
   // The layer check is where the reason lives, and it says what was not checked.

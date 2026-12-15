@@ -107,7 +107,7 @@ Exit `0` means valid with revocation checked, `1` invalid, `2` valid but revocat
 checked. `2` happens in two ways: a passport that declares no status entry at all (`oap issue
 --no-status`, and a passport issued without a home registry declares none), or a declared list the
 caller explicitly allowed unchecked (`oap verify --allow-unchecked-revocation`, or the library's
-`allowPresenterChosenStatusList`). Leave off `--status-list-url` and the same passport
+`allowUncheckedStatusList`). Leave off `--status-list-url` and the same passport
 exits `1`: a declared list a verifier cannot reach is not a clean passport.
 
 **4. Register, then verify against the registry.**
