@@ -2082,7 +2082,15 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "GET" && path.startsWith("/vouches/")) {
-          const subject = decodeURIComponent(path.slice("/vouches/".length));
+          let subject: string;
+          try {
+            subject = decodeURIComponent(path.slice("/vouches/".length));
+          } catch {
+            // A malformed escape is the caller's error. Decoding outside a try answered 500 with the
+            // internal message "URI malformed", which is the one thing a route must not do with
+            // input it can refuse (ninth pass). The other DID routes already guarded theirs.
+            return json(response, { status: 400, body: { error: "the DID in the path is not valid percent-encoding" } });
+          }
           const book = vouchBook(store);
           return json(response, {
             status: 200,
