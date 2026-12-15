@@ -1163,6 +1163,40 @@ function enrichWithKnownCards(
  */
 export const REGISTRY_SERVE_LOCK = "registry.serve.lock";
 
+/**
+ * Who holds this directory's serve lock, and whether that process is still running.
+ *
+ * One rule, two callers: a registry starting and a restore about to overwrite. The same file used to
+ * be authoritative to one and advisory to the other - restore refused any lock at all and read the
+ * file only to quote the pid, while a registry tested liveness and took a stale lock over - so a lock
+ * naming a process that cannot exist refused the documented way back from a crash while a registry
+ * started on the same directory without complaint (tenth pass).
+ */
+export function readServeLock(dir: string): { pid: number; alive: boolean } | null {
+  const file = join(dir, REGISTRY_SERVE_LOCK);
+  if (!existsSync(file)) return null;
+  let pid = 0;
+  try {
+    pid = Number(readFileSync(file, "utf8").trim().split(":")[0]);
+  } catch {
+    pid = 0;
+  }
+  const alive =
+    pid > 0 &&
+    (() => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        // EPERM is "the process exists and belongs to somebody else", not "there is no process":
+        // reading it as dead lets a registry take over a lock a live process of another user holds,
+        // which is two writers on one store (SECURITY-REVIEW-2 F6).
+        return (error as NodeJS.ErrnoException).code === "EPERM";
+      }
+    })();
+  return { pid, alive };
+}
+
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
   const store: RegistryBackend = options.store ?? new RegistryStore({ dir: options.dir });
 
@@ -2508,31 +2542,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   // taken over; a lock whose process is alive is another registry serving this directory, which is
   // refused rather than silently made to share (INTEROP review 3, F6).
   const serveToken = randomUUID();
-  if (existsSync(serveLock)) {
-    let owner = 0;
-    try {
-      owner = Number(readFileSync(serveLock, "utf8").trim().split(":")[0]);
-    } catch {
-      owner = 0;
-    }
-    // A live process is serving this directory, whether or not it is this one: two servers in one
-    // process are still two writers on one store.
-    const alive = owner > 0 && (() => {
-      try {
-        process.kill(owner, 0);
-        return true;
-      } catch (error) {
-        // EPERM is "the process exists and belongs to somebody else", not "there is no process":
-        // reading it as dead lets a registry take over a lock a live process of another user holds,
-        // which is two writers on one store (SECURITY-REVIEW-2 F6).
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-      }
-    })();
-    if (alive) {
-      throw new PassportError(
-        `${options.dir} is already being served by process ${owner}: two registries on one directory would overwrite each other's records`,
-      );
-    }
+  const held = readServeLock(options.dir);
+  if (held !== null && held.alive) {
+    throw new PassportError(
+      `${options.dir} is already being served by process ${held.pid}: two registries on one directory would overwrite each other's records`,
+    );
   }
   try {
     writeFileSync(serveLock, `${process.pid}:${serveToken}\n`, { mode: 0o600 });

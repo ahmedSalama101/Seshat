@@ -98,6 +98,12 @@ each voucher's strike count, so you can see the effect.
 oap registry restore --from backup.json --dir /data --force
 ```
 
+A restore refuses a directory that a **live** registry is serving, and takes over the
+`registry.serve.lock` left behind by one that crashed - the same liveness test a registry start
+makes. So the way back from a crash is: make sure no registry process is running on that directory
+(`ps -o pid= -p "$(cut -d: -f1 /data/registry.serve.lock)"` answers nothing), then restore. If the
+lock names a live process the restore says so and quotes the pid; stop that process first.
+
 Then check three things, in this order: the DID in the startup banner is the one you expect, `/ready`
 answers 200, and `GET /statuslist` has a serial at least as high as the last one you published. If
 the serial went backwards, verifiers that remember serials will refuse the list, and the fix is to
