@@ -569,6 +569,29 @@ export class RegistryDirectory {
   }
 
   /** The registry's card, verified against its own signature. */
+  /**
+   * The C1 credential a registry holds for another DID, from `GET /card/<did>`.
+   *
+   * This is what turns "reached the home registry" into "holds a card from a source the verifier
+   * chose": without it every third-party layer stays peer-attested however far the walk got
+   * (SECURITY-REVIEW-DOCS 17). A 404 means the registry does not hold that DID, which is not an
+   * error - the layer is simply capped.
+   */
+  async issuerCard(endpoint: RegistryEndpoint, did: string): Promise<string | null> {
+    this.checkTransport(endpoint);
+    const response = await request(`${endpoint.url}/card/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
+    if (response.status === 404) return null;
+    if (response.status !== 200) {
+      throw new PassportError(`${endpoint.url}/card/<did> answered ${response.status}`);
+    }
+    try {
+      const body = JSON.parse(response.text) as { c1_credential?: unknown };
+      return typeof body.c1_credential === "string" ? body.c1_credential : null;
+    } catch {
+      throw new PassportError(`${endpoint.url}/card/<did> did not answer with JSON`);
+    }
+  }
+
   async card(endpoint: RegistryEndpoint): Promise<RegistryCard> {
     this.checkTransport(endpoint);
     const response = await request(`${endpoint.url}/card`, "application/json", this.fetchOptions);
@@ -1053,6 +1076,35 @@ export async function verifyFederatedPassport(
   // whatever the verifier can reach (SECURITY-REVIEW-PRIVACY-DOS 2).
   const cards: Record<string, string> = { ...(options.issuerCards ?? {}) };
   if (homeCard) cards[homeCard.did] = homeCard.c1_credential;
+  // Each third-party issuer's card, fetched from the registry the walk reached. A card the verifier
+  // fetched from a source it chose is what lets a layer be role-attested: without this the documented
+  // online route could never report more than weak, because every card in the passport is the
+  // presenter's word (SECURITY-REVIEW-DOCS 17).
+  const fetchedCards: Record<string, string> = {};
+  if (home !== null && homeUrl !== null) {
+    const issuers = new Set<string>();
+    for (const key of Object.keys(passport.credentials)) {
+      const credential = passport.credentials[key as keyof typeof passport.credentials];
+      if (typeof credential !== "string") continue;
+      try {
+        const iss = decodeLayerCredential(credential).iss;
+        if (typeof iss === "string" && iss !== subjectDid) issuers.add(iss);
+      } catch {
+        // A credential this verifier cannot read is reported by the offline verdict, not here.
+      }
+    }
+    for (const issuer of issuers) {
+      if (cards[issuer] !== undefined) continue;
+      try {
+        const card = await directory.issuerCard(registryEndpoint(home, homeUrl), issuer);
+        if (card !== null) fetchedCards[issuer] = card;
+      } catch {
+        // A registry that cannot answer for one issuer leaves that layer capped, which is the
+        // honest outcome: the check is reported per layer, not swallowed.
+      }
+    }
+    for (const [did, card] of Object.entries(fetchedCards)) cards[did] = card;
+  }
   const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}), ...cards } };
   const offline = await verifyPassport(enriched, {
     statusLists:
@@ -1064,6 +1116,9 @@ export async function verifyFederatedPassport(
           })
         : options.statusLists,
     now,
+    ...(Object.keys(fetchedCards).length > 0
+      ? { trustedCards: fetchedCards, trustedCardSource: "registry-record" as const }
+      : {}),
     ...(options.clockSkewSeconds !== undefined ? { clockSkewSeconds: options.clockSkewSeconds } : {}),
     ...(options.maxStatusListAgeSeconds !== undefined
       ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }

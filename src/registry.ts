@@ -1309,6 +1309,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   /** `/register`, not `/registry/<did>`: a counter keyed by an id is a counter nobody can read. */
   const routeKey = (path: string): string => {
     if (path.startsWith("/registry/")) return "/registry/<did>";
+    if (path.startsWith("/card/")) return "/card/<did>";
     if (path.startsWith("/did/pangea/")) return "/did/pangea/<id>";
     if (path.startsWith("/log/entry/")) return "/log/entry/<i>";
     if (path.startsWith("/vouches/")) return "/vouches/<did>";
@@ -1672,6 +1673,23 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // The registry's own C1 credential. A status list is signed by whoever maintains it,
         // so a verifier that has the list and not this card cannot check the signature and
         // must fail closed. Publishing the card is what makes the list checkable offline.
+        // The card of any DID this registry holds a record for. `/registry/<did>` deliberately
+        // serves the record without it; this is the route that makes the documented online route to
+        // role-attested work, because a verifier that reaches the home can then hold the issuer's
+        // card instead of taking the passport's word for it (SECURITY-REVIEW-DOCS 17). A card is
+        // public material: it is the same credential the agent ships in its own passports.
+        if (method === "GET" && path.startsWith("/card/")) {
+          let did: string;
+          try {
+            did = decodeURIComponent(path.slice("/card/".length));
+          } catch {
+            return json(response, { status: 400, body: { error: "the DID in the path is not valid percent-encoding" } });
+          }
+          const record = store.get(did);
+          if (!record) return json(response, { status: 404, body: { error: "notFound", did } });
+          return json(response, { status: 200, body: { did, c1_credential: record.c1_credential } });
+        }
+
         if (method === "GET" && path === "/card") {
           return json(response, {
             status: 200,

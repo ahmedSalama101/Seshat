@@ -39,6 +39,9 @@ import {
   RegistryClient,
   registryEndpoint,
   sampleC1,
+  sampleC2,
+  sampleC3,
+  sampleC4,
   SAMPLE_SCRIBE,
   startRegistryServer,
   statusEntry,
@@ -636,6 +639,87 @@ test("the browser surface shows which registry spoke for the DID, and what each 
     const agentPage = await fetch(`${b.url}/ui/agent/${encodeURIComponent(homed.identity.did)}`);
     assert.equal(agentPage.status, 200);
     assert.match(await agentPage.text(), new RegExp(`home registry ${b.registryDid}`));
+  } finally {
+    await fed.close();
+  }
+});
+
+test("the home registry's cards let third-party layers be role-attested, and the passport strong", async () => {
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+
+    // Three issuers, each homed and registered at the same registry, so that registry holds a card
+    // for each of them.
+    const issuerCards: Record<string, string> = {};
+    const issuerFor = async (role: "guild" | "guard" | "registry", name: string) => {
+      const issuer = await passportHomedAt(b, { name });
+      const registered = await registerAt(b, issuer);
+      assert.equal(registered.status, 201, JSON.stringify(registered.body));
+      issuerCards[issuer.identity.did] = issuer.passport.credentials.C1_core_identity as string;
+      return { identity: issuer.identity, role };
+    };
+    const guild = await issuerFor("guild", "Guild");
+    const guard = await issuerFor("guard", "GUARD");
+    const mizan = await issuerFor("registry", "MIZAN");
+
+    const subject = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+    const index = reserved.body.status_list_index as number;
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+          issuerDid: subject.did,
+          issuerRole: "agent",
+          issuerKey: subject.keys.verification,
+          credentialStatus: statusEntry(b.listId, index),
+        },
+        {
+          layer: "C2_technical_qualifications",
+          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          issuerDid: guild.identity.did,
+          issuerRole: "guild",
+          issuerKey: guild.identity.keys.verification,
+        },
+        {
+          layer: "C3_security_record",
+          payload: sampleC3(NOW),
+          issuerDid: guard.identity.did,
+          issuerRole: "guard",
+          issuerKey: guard.identity.keys.verification,
+        },
+        {
+          layer: "C4_economic_reputation",
+          payload: sampleC4(),
+          issuerDid: mizan.identity.did,
+          issuerRole: "registry",
+          issuerKey: mizan.identity.keys.verification,
+        },
+      ],
+      issuerCards,
+    });
+    const document = await didDocumentForRegistration(passport, subject, NOW);
+    const registered = await new RegistryClient(b.url).register({ passport, didDocument: document });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+
+    const result = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(result.valid, true, result.errors.join("; "));
+    for (const layer of ["C2_technical_qualifications", "C3_security_record", "C4_economic_reputation"] as const) {
+      const entry = result.offline.layers.find((candidate) => candidate.layer === layer);
+      assert.equal(
+        entry?.trust,
+        "role-attested",
+        `${layer}: the card fetched from the home registry is what lifts it; from the passport alone it was peer-attested`,
+      );
+    }
+    assert.equal(result.offline.strength, "strong", "a federated verifier that reached the home can say who signed");
   } finally {
     await fed.close();
   }
