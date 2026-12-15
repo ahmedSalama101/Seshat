@@ -13,7 +13,7 @@ WORKDIR /app
 # One runtime dependency, and the lockfile is the only thing that decides which one.
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY tsconfig.json ./
+COPY tsconfig.json tsconfig.image.json ./
 # src/cli.ts imports ../demo/work.js for `oap work demo`, so a stage that copies only src fails to
 # typecheck. The image build compiles src and demo through tsconfig.image.json, which is exactly the
 # set of directories copied here: the repository tsconfig also includes test/, and .dockerignore
