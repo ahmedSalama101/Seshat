@@ -11,6 +11,11 @@ passport has may cost a request, `src/federation.ts`, with a hard budget).
 
 ## Open
 
+Everything below except the docs index was open when this list was written. F5, F6, F7 (restore), F3
+(registries asked), N3 (tier list issuer), N4 (public URL), N6 (README) and N7 (image defaults) have
+since been fixed and merged; the entries stay as the record of what the second pass found. The docs
+index is the one item still open.
+
 1. **F5 - restore compares the backup's own claim.** `src/backup.ts:178` checks the keys against
    `backup.registry_did`, which is the backup's word, and never against the DID inside
    `registry.json` or the SQLite store. Setting the claim to match the keys brings the original
