@@ -285,3 +285,39 @@ test("the command line checks the entry too, and refuses when it cannot reach th
   assert.match(allowed.stdout, /SKIP  status-list/);
   assert.equal(list.length > 0, true);
 });
+
+test("a status list signed by the worker does not revoke the authority's credential", async () => {
+  // SECURITY-REVIEW-2 N3: the check passed no subject at all, so a credential naming a list the
+  // worker signs was valid, and the worker's own bit was the one that counted. Only the authority
+  // that issued the credential may withdraw it - and it may still sign its own list, which is the
+  // mechanism, not a hole.
+  const { authority, worker, client, card } = await authorityWithList([7]);
+  const workerListId = `${worker.did}#statuslist`;
+  const workerList = await issueStatusListCredential({
+    issuerDid: worker.did,
+    issuerKey: worker.keys.verification,
+    revoked: [3],
+    now: NOW,
+    serial: 1,
+  });
+  const issued = await issueTierCredential({
+    authorityDid: authority.did,
+    authorityKey: authority.keys.verification,
+    workerDid: worker.did,
+    clientDid: client.did,
+    tier: "gold",
+    statusList: { listId: workerListId, index: 3 },
+    now: NOW,
+  });
+  const verdict = await verifyTierCredential({
+    credential: issued.credential,
+    ctx: { cards: { [authority.did]: card, [worker.did]: await cardFor(worker, "Worker") } },
+    trustedCards: { [authority.did]: card },
+    expectedSubject: worker.did,
+    requireAttestation: false,
+    statusFetcher: new MemoryStatusListFetcher({ [workerListId]: workerList }),
+    now: NOW,
+  });
+  assert.equal(verdict.valid, false, "a list the worker signed cannot be the list that revokes the authority's claim");
+  assert.match(verdict.errors.join("; "), /only the home registry's own list/);
+});
