@@ -9,7 +9,10 @@ from a private CA with `NODE_EXTRA_CA_CERTS` pointing at it, waits for the image
 `HEALTHCHECK` to report healthy, and fetches `/health` through that CA. The first real build failed
 on a `COPY test ./test` that `.dockerignore` excluded, which is why `test/dockerfile.test.ts` now
 holds the Dockerfile's `COPY` sources, `.dockerignore` and the build's tsconfig in agreement.
-`docker-compose.yml` is still **not run by CI**: nothing here has started it.
+`docker-compose.yml` is run too: the `compose` job in the same workflow generates the certificate the
+file mounts, brings the service up with `docker compose up -d --build`, waits for the service's own
+healthcheck, reads `/health` through the mounted CA, and tears it down. So both container files are
+executed on every push, not just written.
 
 **The container reads its own TLS files, as its own user.** The image runs as `oap`, not as root, so
 a private key that only the operator can read is a key the registry cannot open: the first CI run
