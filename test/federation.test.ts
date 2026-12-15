@@ -1807,7 +1807,13 @@ test("the federated report a person reads says where each card came from", async
     try {
       const path = join(dir, "passport.json");
       writeFileSync(path, JSON.stringify(passport));
+      // Bounded: a child that never exits must fail this test, not hold the whole file until the
+      // runner's own timeout. A slow CI runner is the case that made this visible.
       const run = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          child.kill("SIGKILL");
+          reject(new Error("the CLI did not exit within 60s"));
+        }, 60_000);
         const child = spawn(process.execPath, [CLI, "verify", path, "--registry", `${a.registryDid}@${a.url}`], {
           stdio: ["ignore", "pipe", "pipe"],
         });
@@ -1815,8 +1821,14 @@ test("the federated report a person reads says where each card came from", async
         let stderr = "";
         child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
         child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-        child.on("error", reject);
-        child.on("close", (status) => resolve({ status, stdout, stderr }));
+        child.on("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        child.on("close", (status) => {
+          clearTimeout(timer);
+          resolve({ status, stdout, stderr });
+        });
       });
       assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
       assert.match(run.stdout, /^CARD .* from home-registry$/m, `the home registry's card is named in the report:\n${run.stdout}`);

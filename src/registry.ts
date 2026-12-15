@@ -219,6 +219,12 @@ export interface RegistryBackend {
   /** How many bits are reserved or registered, which is what the status list has to hold. */
   reservedCount(): number;
   /**
+   * Every index a reservation holds, registered or not. The list has to carry them all: an index
+   * outlives the reservation that took it, because a credential issued with it may still be in the
+   * world, and reusing an index would resurrect that credential (ninth pass, finding 5).
+   */
+  reservedIndexes(): number[];
+  /**
    * Drop reservations older than `cutoff` that never became a record, and say how many. A
    * reservation has to be open (the bit must exist before the passport that names it) and it must
    * not be permanent: otherwise 131 072 unauthenticated requests close a registry to new DIDs for
@@ -468,6 +474,13 @@ export class RegistryStore implements RegistryBackend {
     return registered.size + reserved;
   }
 
+  reservedIndexes(): number[] {
+    const indexes = new Set<number>();
+    for (const record of Object.values(this.state.records)) indexes.add(record.status_list_index);
+    for (const index of Object.values(this.state.reservations)) indexes.add(index);
+    return [...indexes];
+  }
+
   reserve(did: string, now?: Date): number {
     return this.withLock(() => this.reserveLocked(did, now));
   }
@@ -688,6 +701,24 @@ export interface RegistryServerOptions {
   statusListRefreshSeconds?: number;
   /** Per-client request limit. Pass `false` to turn it off. Default 120 a minute. */
   rateLimit?: RateLimitOptions | false;
+  /**
+   * How many bits one block of the status list holds. The list grows in whole blocks as indices
+   * are handed out, so a registry that has been running for years still publishes a list that
+   * carries every index it ever assigned. Default 131072, a multiple of 8.
+   */
+  statusListCapacity?: number;
+  /**
+   * How long a DID's contest is remembered, so a repeat claim inside the window is not logged
+   * again. Default one hour.
+   */
+  contestWindowSeconds?: number;
+  /**
+   * How many contest entries the log will hold. Past this, a refusal is still a refusal and the DID
+   * still reads contested, but nothing more is written - and `counters.contests.suppressed` in
+   * `/metrics` says how many were not, so an operator sees the cap rather than discovering it as a
+   * monitor that stopped working. Default 1000.
+   */
+  maxContestEntries?: number;
   /**
    * Serve over HTTPS with this certificate and key (PEM).
    *
@@ -1137,7 +1168,17 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
 
   // One number for "how many DIDs can this registry hold": the list is published at the same
   // size reservations are bounded by, so an assigned index always has a bit.
-  const capacity = options.maxRegistrations ?? statusListCapacity;
+  // Two different numbers, and conflating them was the bug: the **live** bound is how many records
+  // and unexpired reservations the registry will hold at once, and the **list** is how many bits it
+  // publishes. A released reservation frees the live slot and never frees its index - reusing an
+  // index would resurrect the credential that used it - so indices keep climbing while the live
+  // count stays bounded, and a fixed-size list eventually cannot carry them. The list therefore
+  // grows in blocks: every index has a bit, whatever the registry's lifetime (ninth pass, finding 5).
+  const maxLive = options.maxRegistrations ?? statusListCapacity;
+  const listBlock = options.statusListCapacity ?? statusListCapacity;
+  if (!Number.isInteger(listBlock) || listBlock <= 0 || listBlock % 8 !== 0) {
+    throw new PassportError("statusListCapacity must be a positive multiple of 8");
+  }
 
   const limiter = options.rateLimit === false ? null : new RateLimiter(options.rateLimit ?? DEFAULT_RATE_LIMIT);
   const identity = store.identity;
@@ -1145,6 +1186,17 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   let publicBaseUrl = options.publicBaseUrl ?? "";
 
   const listId = (): string => `${publicBaseUrl.replace(/\/+$/, "")}/statuslist`;
+  /**
+   * The size of the list this registry publishes: whole blocks, large enough for the highest index
+   * it has ever handed out. It only grows, so a verifier that read the list once is never shown a
+   * shorter one, and an index is never out of range.
+   */
+  const listBits = (): number => {
+    let highest = -1;
+    for (const index of store.reservedIndexes()) highest = Math.max(highest, index);
+    const needed = Math.ceil((highest + 1) / listBlock) * listBlock;
+    return Math.max(listBlock, needed);
+  };
   const trustListId = (): string => `${publicBaseUrl.replace(/\/+$/, "")}/trustlist`;
 
   // The registries this one accepts. Validated at start-up rather than at request time: a
@@ -1179,6 +1231,44 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       ? (supplied as string[]).slice(0, 100)
       : (options.acceptedAttesters ?? [store.registryDid]);
 
+  // A contest is a fact about a DID that somebody tried to take it over. It is also a log entry an
+  // unauthenticated caller can cause at will, and the log is the only equivocation detection the
+  // system has: five hundred POSTs used to mean five hundred permanent entries, every later
+  // `/registry/<did>` and `verifyOnline` scanned them, and past the monitor's own limit the
+  // registry could no longer be monitored at all (ninth pass, finding 4).
+  const contestWindowMs = (options.contestWindowSeconds ?? 3600) * 1000;
+  const contestCap = options.maxContestEntries ?? 1000;
+  const lastContestAt = new Map<string, number>();
+  const contestsRecorded = (): number =>
+    store.logEntries().filter((entry) => (entry as { type?: string }).type === "contest").length;
+  /**
+   * True when this refusal should be written to the log: once per DID per window, and never past
+   * the cap. The caller is answered the same way either way - the record still reads contested,
+   * because a contest is a claim anyone may file - so what changes is the log, not the answer.
+   */
+  const recordContest = (did: string, reason: string): boolean => {
+    const now = clock().getTime();
+    const last = lastContestAt.get(did);
+    if (last !== undefined && now - last < contestWindowMs) {
+      counters.contests.deduped += 1;
+      return false;
+    }
+    if (contestsRecorded() >= contestCap) {
+      counters.contests.suppressed += 1;
+      return false;
+    }
+    lastContestAt.set(did, now);
+    store.appendLog({
+      type: "contest",
+      registry: store.registryDid,
+      did,
+      at: clock().toISOString(),
+      reason,
+    });
+    counters.contests.recorded += 1;
+    return true;
+  };
+
   const refreshMs = (options.statusListRefreshSeconds ?? 60) * 1000;
   let cachedList: { credential: string; issuedAt: number; fingerprint: string; serial: number } | null = null;
   // One signing at a time, and a serial that never goes backwards. Two concurrent requests used to
@@ -1188,13 +1278,16 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   let listSigning: Promise<unknown> = Promise.resolve();
   let highestListSerial = 0;
 
-  const listFingerprint = (): string =>
+  /** The bits that are set: a revoked or a deactivated record, both "do not rely on this". */
+  const revokedIndexes = (): number[] =>
     store
       .all()
       .filter((record) => record.revoked || record.deactivated)
       .map((record) => record.status_list_index)
-      .sort((a, b) => a - b)
-      .join(",");
+      .sort((a, b) => a - b);
+  // The size is part of the fingerprint: a list that grew has to be re-signed even when no bit
+  // changed, or the cache would serve a list too short to carry the newest index.
+  const listFingerprint = (): string => `${listBits()}:${revokedIndexes().join(",")}`;
 
   const statusListCredential = async (): Promise<string> => {
     // One bit per DID, set for a revoked or a deactivated record: both mean "do not rely on
@@ -1217,7 +1310,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         issuerDid: identity.did,
         issuerKey: identity.keys.verification,
         id: listId(),
-        revoked: fingerprint === "" ? [] : fingerprint.split(",").map(Number),
+        size: listBits(),
+        revoked: revokedIndexes(),
         serial,
         now,
       });
@@ -1329,6 +1423,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     by_status: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 } as Record<string, number>,
     by_route: {} as Record<string, number>,
     rate_limited: 0,
+    /**
+     * Contests the log took, and contests it did not. An unauthenticated caller can file a contest
+     * against any registered DID, so the log cannot take one per request: it takes one per DID per
+     * window, and stops at a cap. Both numbers are published here because a cap an operator cannot
+     * see is a cliff (ninth pass, finding 4).
+     */
+    contests: { recorded: 0, deduped: 0, suppressed: 0 },
   };
   /** `/register`, not `/registry/<did>`: a counter keyed by an id is a counter nobody can read. */
   const routeKey = (path: string): string => {
@@ -1639,14 +1740,14 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           // then fail to publish for every verifier at once (SECURITY-REVIEW §6). A full registry
           // says so, cleanly, instead.
           const already = store.reservedIndex(did);
-          if (already === null && store.reservedCount() >= capacity) {
+          if (already === null && store.reservedCount() >= maxLive) {
             // Before saying "full", drop the reservations nobody came back for. This is the only
             // place it runs, because it is the only place it can matter.
             const ttl = options.reservationTtlSeconds ?? 900;
             const released = store.releaseStaleReservations(new Date(clock().getTime() - ttl * 1000));
             if (released > 0) {
               // Re-check with the freed bits.
-              if (store.reservedCount() < capacity) {
+              if (store.reservedCount() < maxLive) {
                 const index = store.reserve(did, clock());
                 return json(response, {
                   status: 200,
@@ -1662,12 +1763,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               }
             }
           }
-          if (already === null && store.reservedCount() >= capacity) {
+          if (already === null && store.reservedCount() >= maxLive) {
             return json(response, {
               status: 507,
               body: {
-                error: `this registry has no free status bits left: its list holds ${statusListCapacity}, and ${store.reservedCount()} are reserved. A status list is bounded because every verifier fetches all of it`,
-                capacity,
+                error: `this registry holds ${store.reservedCount()} live records, which is its limit (--max-registrations ${maxLive}): retire or let a reservation expire, or raise the limit. The status list itself grows in blocks of ${listBlock} bits, so this limit is about how many DIDs the operator promised to serve, not about bits`,
+                capacity: maxLive,
               },
             });
           }
@@ -1861,13 +1962,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               // A DID is public, so somebody else can arrive first with a passport of their own.
               // The record stays, and the competing claim is written into the log where it can be
               // seen: a contested DID is a fact about the record, not a quiet 409 (SECURITY-REVIEW-2 5).
-              store.appendLog({
-                type: "contest",
-                registry: store.registryDid,
-                did: subject,
-                at: clock().toISOString(),
-                reason: `a registration was refused because it was not signed by a key in the card this DID is registered under: ${possession.errors.join("; ")}`,
-              });
+              recordContest(
+                subject,
+                `a registration was refused because it was not signed by a key in the card this DID is registered under: ${possession.errors.join("; ")}`,
+              );
               return json(response, {
                 status: 409,
                 body: {
@@ -2367,6 +2465,14 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // into a loop (SECURITY-REVIEW-2 6).
         if (error instanceof PassportError) {
           const status = /too large/i.test(error.message) ? 413 : 400;
+          if (status === 413) {
+            // The client is still sending. Answering 413 and leaving the connection open leaves the
+            // rest of that body to be read as the next request on a keep-alive socket, which wedges
+            // it: the caller's next request hangs or is parsed as garbage (ninth pass, finding 7).
+            // Refuse, then close.
+            response.setHeader("connection", "close");
+            response.on("close", () => request.destroy());
+          }
           return json(response, { status, body: { error: error.message } });
         }
         return json(response, {

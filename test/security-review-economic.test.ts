@@ -1026,7 +1026,9 @@ test("an unauthenticated party cannot permanently exhaust a registry's registrat
     // The registry is full. Nothing was registered: three reservations by nobody.
     const refused = await client.reserve(generateAgentIdentity().did);
     assert.equal(refused.status, 507);
-    assert.match(String(refused.body.error), /no free status bits left/);
+    // The refusal names the limit that stopped it. It used to name the status list's bits; the list
+    // grows in blocks now, so the limit is the live-record bound the operator set (ninth pass).
+    assert.match(String(refused.body.error), /which is its limit \(--max-registrations 3\)/);
 
     // Within the reservation's life the victim cannot reserve either.
     const victim = generateAgentIdentity();
