@@ -129,3 +129,31 @@ test("the flag table cannot drift from the flags the code reads", async () => {
   const missing = [...used].filter((flag) => !KNOWN_FLAGS.includes(flag));
   assert.deepEqual(missing, [], `a flag the code reads but the table does not list would be refused as a typo: ${missing.join(", ")}`);
 });
+
+test("the startup banner lists every route the server answers", async () => {
+  const { spawn } = await import("node:child_process");
+  const cli = join(process.cwd(), "dist", "src", "cli.js");
+  const dir = mkdtempSync(join(tmpdir(), "oap-banner-"));
+  const child = spawn(process.execPath, [cli, "registry", "serve", "--dir", dir, "--port", "0"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const banner = await new Promise<string>((resolve, reject) => {
+    let seen = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new Error(`no banner: ${seen}`));
+    }, 15000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      seen += chunk.toString("utf8");
+      if (seen.includes("routes:")) {
+        clearTimeout(timer);
+        child.kill("SIGTERM");
+        resolve(seen);
+      }
+    });
+  });
+  await new Promise((resolve) => child.once("exit", resolve));
+  for (const route of ["/ready", "/metrics", "/card/<did>", "/status/reserve", "/status/release", "/vouch", "/vouches/<did>"]) {
+    assert.ok(banner.includes(route), `the banner does not name ${route}`);
+  }
+});
