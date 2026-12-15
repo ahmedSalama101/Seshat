@@ -748,8 +748,10 @@ async function verifyFederated(
   if (flagBool(args, "json")) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
-    process.stdout.write(`${formatVerifyReport(result.offline, { verbose: flagBool(args, "verbose") })}\n`);
-    process.stdout.write("\n");
+    // The federation verdict comes first, because it is the answer this command was asked for. The
+    // offline report used to be printed above it, so a refused run could open with
+    // "VERDICT VALID — strong identity" and end with "FEDERATION refused" and exit 1, which reads as
+    // a pass with a footnote (INTEROP review 3, F11).
     process.stdout.write(`FEDERATION  ${result.valid ? "accepted" : "refused"}\n`);
     process.stdout.write(`HOME        ${result.home_registry ?? "none named by this passport"}\n`);
     if (result.home_url) process.stdout.write(`AT          ${result.home_url}\n`);
@@ -761,6 +763,10 @@ async function verifyFederated(
       const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";
       process.stdout.write(`${mark}  ${check.id.padEnd(width)}  ${check.detail}\n`);
     }
+    process.stdout.write("\n");
+    // The offline verdict is what the federation result rests on, so it follows - and when the two
+    // disagree, the line above says refused and this one says why.
+    process.stdout.write(`${formatVerifyReport(result.offline, { verbose: flagBool(args, "verbose") })}\n`);
   }
   return result.valid ? 0 : 1;
 }
@@ -1188,10 +1194,16 @@ async function cmdRegistryServe(args: Args): Promise<number> {
       `                 ${entry.did} at ${entry.url}${entry.max_path_length !== undefined ? `, may vouch for ${entry.max_path_length} more level(s)` : ""}\n`,
     );
   }
+  // Every route the server answers, because an operator reading this is deciding what to expose
+  // (INTEROP review 3, F10). The probes and the metrics are what a proxy or a monitor needs first.
   process.stdout.write(
-    "routes: GET /health /did/pangea/<id> /statuslist /trustlist /card /registry /registry/<did> /log /log/head /log/entry/<i> /ui\n",
+    "routes: GET /health /ready /metrics /did/pangea/<id> /statuslist /trustlist /card /card/<did>\n",
   );
-  process.stdout.write("        POST /register /verify /revoke /deactivate (the last two need the admin token)\n");
+  process.stdout.write(
+    "             /registry /registry/<did> /log /log/head /log/entry/<i> /vouches/<did> /ui /ui/agent/<did>\n",
+  );
+  process.stdout.write("        POST /register /verify /status/reserve /vouch\n");
+  process.stdout.write("        POST /revoke /deactivate /status/release /vouch/anchor (admin token)\n");
   // Graceful shutdown: stop taking new work, finish what is in flight, then leave. A second
   // signal does not wait - an operator asking twice means it. If the signal already arrived while
   // the server was starting, this does not wait for another one.

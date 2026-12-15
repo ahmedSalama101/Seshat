@@ -816,3 +816,34 @@ test("the online verdict and the federated verdict agree about strength", async 
     await fed.close();
   }
 });
+
+test("a refused federated run does not open with a valid headline", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { writeFileSync: write } = await import("node:fs");
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const homed = await passportHomedAt(b);
+    const registered = await registerAt(b, homed);
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    const file = join(mkdtempSync(join(tmpdir(), "oap-cli-federated-")), "passport.json");
+    write(file, JSON.stringify(homed.passport));
+    // The anchor is a registry the passport does not name, so the walk fails and the run is refused.
+    const run = spawnSync(
+      process.execPath,
+      [join(process.cwd(), "dist", "src", "cli.js"), "verify", file, "--registry", `${a.registryDid}@${a.url}`],
+      { encoding: "utf8", timeout: 20000 },
+    );
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    const lines = run.stdout.split("\n").filter((line) => line.trim() !== "");
+    assert.match(lines[0] ?? "", /FEDERATION\s+refused/, `the first line must be the verdict: ${lines[0]}`);
+    assert.equal(
+      lines.slice(0, 3).some((line) => /VERDICT\s+VALID/.test(line)),
+      false,
+      "a refused run must not print a VALID headline above the refusal",
+    );
+  } finally {
+    await fed.close();
+  }
+});
