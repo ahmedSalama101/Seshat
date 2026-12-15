@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  assemblePassport,
   currentKey,
   didDocumentFromC1,
   findKey,
@@ -124,4 +125,113 @@ test("a stale serve lock does not refuse the documented way back from a crash", 
     async () => await restoreRegistryBackup(backup, liveDir, { force: true }),
     /being served by a running registry/,
   );
+});
+
+test("a registration cannot move the record's card backwards to before a rotation", async () => {
+  // Tenth pass, finding 3: replaying a rotation was refused, but a possession signed by the record's
+  // current key presented with a card from *before* the rotation was accepted - the card simply did
+  // not mention the rotation - and the retired key became current again.
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const {
+    didDocumentForRegistration,
+    RegistryClient,
+    registrationPossession,
+    rotateKey,
+    renewPassport,
+    startRegistryServer,
+    statusEntry,
+  } = await import("../src/index.js");
+
+  const dir = mkdtempSync(join(tmpdir(), "oap-rollback-"));
+  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
+  try {
+    const victim = generateAgentIdentity();
+    const reserved = await new RegistryClient(registry.url).reserve(victim.did);
+    const index = reserved.body.status_list_index as number;
+    const first = await assemblePassport({
+      subjectDid: victim.did,
+      now: NOW,
+      homeRegistry: registry.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(victim, SAMPLE_SCRIBE, NOW),
+          issuerDid: victim.did,
+          issuerRole: "agent",
+          issuerKey: victim.keys.verification,
+          credentialStatus: statusEntry(registry.listId, index),
+        },
+      ],
+    });
+    const firstDocument = await didDocumentForRegistration(first, victim, NOW);
+    assert.equal(
+      (await new RegistryClient(registry.url).register({ passport: first, didDocument: firstDocument, identity: victim })).status,
+      201,
+    );
+
+    // The holder rotates and reports it with the key the record holds.
+    const rotation = rotateKey({
+      c1: sampleC1(victim, SAMPLE_SCRIBE, NOW),
+      role: "verification",
+      assertionKey: victim.keys.assertion,
+      now: NOW,
+    });
+    const rotatedIdentity = { ...victim, keys: { ...victim.keys, verification: rotation.newKey } };
+    const second = await renewPassport({
+      previous: first,
+      c1: rotation.c1,
+      identity: rotatedIdentity,
+      now: NOW,
+      credentialStatus: statusEntry(registry.listId, index),
+      homeRegistry: registry.registryDid,
+    });
+    const secondDocument = await didDocumentForRegistration(second, rotatedIdentity, NOW);
+    const { oap_possession: _carried, ...plainSecondDocument } = secondDocument as typeof secondDocument & {
+      oap_possession?: string;
+    };
+    assert.equal(
+      (await new RegistryClient(registry.url).register({
+        passport: second,
+        didDocument: secondDocument,
+        possession: await registrationPossession({
+          passport: second,
+          identity: victim,
+          didDocument: plainSecondDocument,
+          homeRegistry: registry.registryDid,
+          now: NOW,
+        }),
+      })).status,
+      201,
+    );
+
+    // Now the replay: the OLD card, which does not mention the rotation, signed by the record's
+    // current key - which is exactly the material a compromised holder would have.
+    const { oap_possession: _carriedFirst, ...plainFirstDocument } = firstDocument as typeof firstDocument & {
+      oap_possession?: string;
+    };
+    const rollback = await new RegistryClient(registry.url).register({
+      passport: first,
+      didDocument: firstDocument,
+      possession: await registrationPossession({
+        passport: first,
+        identity: rotatedIdentity,
+        didDocument: plainFirstDocument,
+        homeRegistry: registry.registryDid,
+        now: NOW,
+      }),
+    });
+    assert.equal(rollback.status, 409, `a card from before the rotation is not an extension: ${JSON.stringify(rollback.body)}`);
+    assert.match(String(rollback.body.error), /extends the record's archive|un-retires/);
+
+    // And the record still holds the rotated card.
+    const card = (await (await fetch(`${registry.url}/card/${encodeURIComponent(victim.did)}`)).json()) as {
+      c1_credential: string;
+    };
+    assert.equal(card.c1_credential, second.credentials.C1_core_identity, "the record's card is the rotated one");
+  } finally {
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
