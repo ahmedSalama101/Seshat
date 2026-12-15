@@ -3,17 +3,60 @@
   "note": "expected is lowercase hex of SHA3-256 over the RFC 8785 canonical JSON of `payload`",
   "payload": {
     "did": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "did_document_url": null,
     "agent_name": "Conformance",
     "agent_version": "1.0.0",
+    "created_at": "2026-01-01T00:00:00Z",
     "creator_did": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "cryptographic_keys": {
+      "verification_key": {
+        "key_id": "verification-1",
+        "public_key_multibase": "z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs",
+        "active_from": "2026-01-01T00:00:00Z"
+      },
+      "key_agreement_key": {
+        "key_id": "key-agreement-1",
+        "public_key_multibase": "z6LSo5n2EBJKR53ExpVvckaVWJMZb3MaeC9oWcJdv2dgq6zs",
+        "active_from": "2026-01-01T00:00:00Z"
+      },
+      "assertion_key": {
+        "key_id": "assertion-1",
+        "public_key_multibase": "z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs",
+        "active_from": "2026-01-01T00:00:00Z"
+      }
+    },
     "key_archive": [
       {
         "key_id": "verification-1",
         "role": "verification",
-        "public_key_multibase": "z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs"
+        "type": "Ed25519VerificationKey2020",
+        "public_key_multibase": "z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs",
+        "active_from": "2026-01-01T00:00:00Z",
+        "active_until": null,
+        "revoked_at": null
+      },
+      {
+        "key_id": "key-agreement-1",
+        "role": "agreement",
+        "type": "X25519KeyAgreementKey2020",
+        "public_key_multibase": "z6LSo5n2EBJKR53ExpVvckaVWJMZb3MaeC9oWcJdv2dgq6zs",
+        "active_from": "2026-01-01T00:00:00Z",
+        "active_until": null,
+        "revoked_at": null
+      },
+      {
+        "key_id": "assertion-1",
+        "role": "assertion",
+        "type": "Ed25519VerificationKey2020",
+        "public_key_multibase": "z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs",
+        "active_from": "2026-01-01T00:00:00Z",
+        "active_until": null,
+        "revoked_at": null
       }
-    ]
+    ],
+    "key_rotation_history": [],
+    "last_key_rotation": null
   },
-  "canonical": "{\"agent_name\":\"Conformance\",\"agent_version\":\"1.0.0\",\"creator_did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"key_archive\":[{\"key_id\":\"verification-1\",\"public_key_multibase\":\"z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs\",\"role\":\"verification\"}]}",
-  "expected": "11abd3c183af6f1bb686cf2a7bf788a04e0a7ad1ca80c58ecb371d3233e28896"
+  "canonical": "{\"agent_name\":\"Conformance\",\"agent_version\":\"1.0.0\",\"created_at\":\"2026-01-01T00:00:00Z\",\"creator_did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"cryptographic_keys\":{\"assertion_key\":{\"active_from\":\"2026-01-01T00:00:00Z\",\"key_id\":\"assertion-1\",\"public_key_multibase\":\"z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs\"},\"key_agreement_key\":{\"active_from\":\"2026-01-01T00:00:00Z\",\"key_id\":\"key-agreement-1\",\"public_key_multibase\":\"z6LSo5n2EBJKR53ExpVvckaVWJMZb3MaeC9oWcJdv2dgq6zs\"},\"verification_key\":{\"active_from\":\"2026-01-01T00:00:00Z\",\"key_id\":\"verification-1\",\"public_key_multibase\":\"z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs\"}},\"did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"did_document_url\":null,\"key_archive\":[{\"active_from\":\"2026-01-01T00:00:00Z\",\"active_until\":null,\"key_id\":\"verification-1\",\"public_key_multibase\":\"z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs\",\"revoked_at\":null,\"role\":\"verification\",\"type\":\"Ed25519VerificationKey2020\"},{\"active_from\":\"2026-01-01T00:00:00Z\",\"active_until\":null,\"key_id\":\"key-agreement-1\",\"public_key_multibase\":\"z6LSo5n2EBJKR53ExpVvckaVWJMZb3MaeC9oWcJdv2dgq6zs\",\"revoked_at\":null,\"role\":\"agreement\",\"type\":\"X25519KeyAgreementKey2020\"},{\"active_from\":\"2026-01-01T00:00:00Z\",\"active_until\":null,\"key_id\":\"assertion-1\",\"public_key_multibase\":\"z6Mkr36hdtySvqETgb5tv9PUFz7pY7xAaswzpqJHLT5qQvjs\",\"revoked_at\":null,\"role\":\"assertion\",\"type\":\"Ed25519VerificationKey2020\"}],\"key_rotation_history\":[],\"last_key_rotation\":null}",
+  "expected": "9a3e1be1a5f92061cacc44b3edb1bff23aef2a52473f61587842faad43ecc495"
 }

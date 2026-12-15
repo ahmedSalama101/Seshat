@@ -114,6 +114,20 @@ MUST NOT re-sign any other layer.
 }
 ```
 
+The keys of `credentials` are fixed, and the suffix is part of the key: an implementation that
+writes `C3_security` where this table says `C3_security_record` produces a credential no
+conforming verifier will read.
+
+| Key | Role KRS-006 mandates for its signer (§7) |
+| --- | --- |
+| `C1_core_identity` | `agent` |
+| `C2_technical_qualifications` | `guild` or `platform` |
+| `C3_security_record` | `guard` |
+| `C4_economic_reputation` | `registry` |
+| `C5_affiliations` | `authorised-entity` |
+| `C6_scientific_record` | `science-guild` |
+| `C7_live_operational` | `network-monitor` |
+
 `credentials` MUST contain `C1_core_identity`. Other layers are optional: a passport with
 three layers is a disclosure passport, valid on its own terms. Absence is visible to a
 verifier; whether the agent holds the missing layers is not, and cannot be inferred.
@@ -132,7 +146,7 @@ Every field is recomputed by the verifier from the layer credentials and compare
 | --- | --- |
 | `issued_at` | earliest `iat` among the layer credentials |
 | `last_updated` | latest `iat` among the layer credentials |
-| `valid_until` | earliest `exp` among the layer credentials |
+| `valid_until` | earliest `exp` among the layer credentials. Every layer credential MUST carry `nbf`, `iat` and `exp`: one without them is refused at `validity-window` (§8), so the minimum is always over a finite set and never `null` |
 | `passport_hash` | SHA3-256 over the canonical map of `layer -> layer_hash` |
 | `previous_version_hash` | hash of the passport this one replaces, or null |
 | `oap_version`, `schema_did` | `"0.3"` and `urn:oap:schema:passport:v0.3` |
@@ -141,6 +155,22 @@ Every field is recomputed by the verifier from the layer credentials and compare
 
 A mismatch in any derived field is a failure. The metadata is a summary a reader skims;
 the credentials are the evidence.
+
+**Canonical JSON means RFC 8785, not a language's serialiser.** Numbers take the ECMAScript form
+(`1.0` is `1`, `-0.0` is `0`, `1e-6` is `0.000001`, `1e21` is `1e+21`), strings are UTF-8 with only
+the five short escapes (`\b`, `\t`, `\n`, `\f`, `\r`), and object keys sort by UTF-16 code
+units, which is not the same order as sorting by code point once a key holds a character above
+U+FFFF. A number that is not representable as an IEEE-754 double, or a string that is not
+well-formed UTF-16 (a lone surrogate), cannot be canonicalised and is refused at `schema` before
+any hash is computed. `conformance/vectors/canonicalisation.json` pins all of it.
+
+**A member with no value is absent, not `null`.** Canonical JSON preserves the difference, so
+`{"a":null}` and `{}` are different bytes and hash differently: they are two different claims, and
+an issuer MUST omit a member it has no value for rather than writing `null`. `null` is a value
+only where this document names it as one (`oap.derived_from`, `home_registry`, `issuer_role`,
+`creator_attestation`, `update_proof`), and a verifier MUST NOT read an absent member and a `null`
+member as the same claim: where a rule says "C1 signs a home and the metadata does not carry it",
+a `null` the metadata carries is not an absent home.
 
 ## 5. Layer credentials
 
@@ -284,7 +314,9 @@ A layer credential MAY carry a `credentialStatus` entry:
 
 `statusListCredential` names a **status list credential**: a VC signed by whoever maintains
 the list, whose `credentialSubject` is a GZIP-compressed, base64url-encoded bitstring. Bit
-`i` lives in byte `floor(i/8)` at position `i % 8`, counted from the least significant bit.
+`i` lives in byte `floor(i/8)` under mask `0x80 >> (i % 8)`: the most significant bit of the first
+byte is index 0. `conformance/vectors/status-list-encoding.json` pins the bytes, the compression
+and the bit order together, and it is normative where this sentence and it disagree.
 A list SHOULD hold at least 131072 bits and SHOULD expire within a day: a stale list is a
 stale answer.
 
@@ -398,11 +430,27 @@ The residual, stated rather than hidden: a verifier that is handed a card map by
 trusting the caller, and no signature check inside the library can tell a forged card from a real
 one.
 
-**A proof of possession names what it authorises.** The statement carries the hash of the DID
-document, the `kind` and the `issuer_role`, not only the passport, and its clock is checked in one
-direction: a statement dated in the future authorises nothing. Without that, a captured proof
-replays with a document and a role of the attacker's choosing, which is a DID takeover at its own
-home.
+**A proof of possession names what it authorises.** The statement is a compact JWS with header
+`{ "alg": "EdDSA", "typ": "JWT", "kid": "<did>#<key id>" }` whose payload is the RFC 8785 canonical
+JSON of exactly these members, and nothing else:
+
+| Member | Value |
+| --- | --- |
+| `typ` | `oap-registration-possession` |
+| `did` | the DID being registered |
+| `passport_hash` | `passport_meta.passport_hash` of the passport it authorises |
+| `credentials_hash` | §14.3 over that passport |
+| `did_document_hash` | SHA3-256 over the canonical DID document being registered, without its `proof` |
+| `kind` | what the record will say the DID is: `agent` or an issuer kind |
+| `issuer_role` | the role the record will claim, or `null` |
+| `home_registry` | the home the record will name, or `null` |
+| `iat` | seconds since epoch |
+
+`conformance/vectors/registration-possession.json` carries one such statement with its canonical
+bytes and its signature. `iat` is checked in one direction: a proof older than 300 seconds, or more
+than 60 seconds in the future, authorises nothing. Without the document hash, the kind and the role
+in the statement, a captured proof replays with a document and a role of the attacker's choosing,
+which is a DID takeover at its own home.
 
 **A registration is authorised, not merely self-consistent.** `POST /register` requires a proof of
 possession: a JWS by the DID's verification key over the passport it registers, with a short
@@ -819,7 +867,18 @@ DID. `passport_meta.passport_hash` cannot do that: it is derived from the layer 
 it does not move when a credential is re-signed, and two passports that differ only in their
 status entry share it. Registration therefore stores a hash over the credential JWTs
 themselves (`credentials_hash`), and verification recomputes it and reports
-`credentials_match`. A mismatch makes the passport invalid online, and the remedy is to
+`credentials_match`. The bytes are exact, because a registration is bound to them:
+
+1. Build this object: `binding` is the constant `oap-passport-envelope-v1`; `credentials` holds
+   every layer key of §4 that is present, mapped to its JWS string byte for byte as it is stored;
+   `attestations` is the passport's array mapped to strings, and `[]` when the member is absent;
+   `creator_attestation` and `update_proof` are the member values, `null` when absent.
+2. Canonicalise it per RFC 8785.
+3. `credentials_hash` is lowercase hex of SHA3-256 over those UTF-8 bytes.
+
+`conformance/vectors/credentials-hash.json` carries one passport, the object, its canonical bytes
+and the expected value. A record written under an older shape is not comparable with this one and
+is reported as `subject_bound: false` rather than assumed to match. A mismatch makes the passport invalid online, and the remedy is to
 register the passport you intend to present. A record written before this existed carries no
 binding, and is reported as `subject_bound: false` rather than assumed to match.
 
