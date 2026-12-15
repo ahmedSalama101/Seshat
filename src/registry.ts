@@ -2087,10 +2087,14 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             status: 200,
             body: {
               subject,
+              // The vouch itself, not only who it says vouched: a federated verifier has to check
+              // the signature against the voucher's own key, and it cannot check a name
+              // (SECURITY-REVIEW-2 N1).
               vouches: book.vouches.filter((entry) => entry.subject === subject).map((entry) => ({
                 voucher: entry.voucher,
                 role: entry.role,
                 at: entry.at,
+                vouch: entry.vouch ?? null,
                 voucher_strikes: book.strikes(entry.voucher),
                 counts: book.attestersOf(subject).includes(entry.voucher),
               })),

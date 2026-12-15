@@ -74,6 +74,7 @@ import { credentialsHash, decodeCredentialHeader, decodeLayerCredential, Passpor
 import { signingKey } from "./keys.js";
 import { HttpStatusListFetcher, type StatusListFetcher } from "./statuslist.js";
 import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
+import { verifyIssuerVouch } from "./vouch.js";
 import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStatus, type PassportEnvelope } from "./types.js";
 
 export { verifyRegistryCard, type RegistryCard };
@@ -577,15 +578,28 @@ export class RegistryDirectory {
    * (SECURITY-REVIEW-DOCS 17). A 404 means the registry does not hold that DID, which is not an
    * error - the layer is simply capped.
    */
-  /** Who a registry says has vouched for a DID, from `GET /vouches/<did>`. */
-  async attestedBy(endpoint: RegistryEndpoint, did: string): Promise<string[]> {
+  /**
+   * The signed vouches a registry holds for a DID, from `GET /vouches/<did>`.
+   *
+   * The names alone are the registry's word: a registry, or anything in front of one, can answer
+   * `attested_by: [...]` for a DID nobody ever vouched for and the verifier has no way to tell.
+   * The vouch itself is a compact JWS, so it is returned and checked against the voucher's own key
+   * (SECURITY-REVIEW-2 N1).
+   */
+  async vouchesFor(endpoint: RegistryEndpoint, did: string): Promise<{ voucher: string; vouch: string }[]> {
     this.checkTransport(endpoint);
     const response = await request(`${endpoint.url}/vouches/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
     if (response.status === 404) return [];
     if (response.status !== 200) throw new PassportError(`${endpoint.url}/vouches/<did> answered ${response.status}`);
     try {
-      const body = JSON.parse(response.text) as { attested_by?: unknown };
-      return Array.isArray(body.attested_by) ? body.attested_by.filter((entry): entry is string => typeof entry === "string") : [];
+      const body = JSON.parse(response.text) as { vouches?: unknown };
+      if (!Array.isArray(body.vouches)) return [];
+      return body.vouches
+        .map((entry) => entry as { voucher?: unknown; vouch?: unknown })
+        .filter((entry): entry is { voucher: string; vouch: string } =>
+          typeof entry.voucher === "string" && typeof entry.vouch === "string",
+        )
+        .map((entry) => ({ voucher: entry.voucher, vouch: entry.vouch }));
     } catch {
       throw new PassportError(`${endpoint.url}/vouches/<did> did not answer with JSON`);
     }
@@ -788,6 +802,12 @@ export interface FederatedVerifyOptions extends FederationFetchOptions {
   maxStatusListAgeSeconds?: number;
   /** Extra issuer cards, on top of the home registry's own. */
   issuerCards?: Record<string, string>;
+  /**
+   * The parties whose vouch this verifier accepts. A vouch from anyone else is evidence that
+   * somebody spoke, not that anybody the verifier trusts did. Default: the registries the walk
+   * reached, which is the set the verifier already chose by trusting an anchor.
+   */
+  acceptedVouchers?: Set<string> | string[];
   /** Keep this across verifications to catch a registry rolling its trust list back. */
   seenSerials?: Map<string, number>;
   /**
@@ -816,6 +836,8 @@ export interface FederatedVerifyResult {
   chain: string[];
   checks: CheckResult[];
   errors: string[];
+  /** The vouches that counted: which party vouched for which issuer, after checking the signature. */
+  vouched: { issuer: string; voucher: string }[];
   offline: VerifyResult;
   registry: {
     subject_registered_at_home: boolean;
@@ -1131,21 +1153,57 @@ export async function verifyFederatedPassport(
   for (const [did, card] of Object.entries(fetchedCards)) cards[did] = card;
 
   // Strong means the parties that attested C2, C3 and C4 are parties somebody vouched for, not
-  // merely DIDs a registry has heard of (ADR 0004). The registry's own `/verify` has the vouch book
-  // in front of it; a federated verifier has to ask, and `/vouches/<did>` is what it asks.
+  // merely DIDs a registry has heard of (ADR 0004). A registry's own `/verify` has the vouch book in
+  // front of it; a federated verifier has to ask, and what it asks for is the vouch itself.
+  //
+  // The names a registry returns are not evidence: anything answering for that URL can name a party
+  // that never vouched, and a verifier that trusted the list came back strong on a passport with no
+  // vouches in existence (SECURITY-REVIEW-2 N1). So each vouch is verified against the voucher's own
+  // card - the card the same registry holds for that voucher - and it only counts when the voucher
+  // is a party this verifier accepts.
+  const acceptedVouchers = new Set<string>(
+    options.acceptedVouchers === undefined ? reached.map((endpoint) => endpoint.did) : [...options.acceptedVouchers],
+  );
   const attestedIssuers = new Set<string>();
+  const vouched: { issuer: string; voucher: string }[] = [];
   for (const issuer of issuers) {
     for (const endpoint of reached) {
+      let vouches: { voucher: string; vouch: string }[];
       try {
-        const attestedBy = await directory.attestedBy(endpoint, issuer);
-        if (attestedBy.length > 0) {
-          attestedIssuers.add(issuer);
-          break;
-        }
+        vouches = await directory.vouchesFor(endpoint, issuer);
       } catch {
         // A registry that does not answer for a DID vouches for nothing about it.
+        continue;
       }
+      for (const entry of vouches) {
+        if (!acceptedVouchers.has(entry.voucher)) continue;
+        // The registry's own vouch is the common case (an anchor vouching for the issuers it has
+        // checked), and its card is the one the walk already verified.
+        const voucherCard =
+          fetchedCards[entry.voucher] ??
+          (entry.voucher === endpoint.did ? cards[endpoint.did] : undefined) ??
+          (await directory.issuerCard(endpoint, entry.voucher));
+        if (voucherCard === null || voucherCard === undefined) continue;
+        const verdict = await verifyIssuerVouch({ vouch: entry.vouch, voucherCard });
+        if (!verdict.valid || verdict.subject !== issuer || verdict.voucher !== entry.voucher) continue;
+        attestedIssuers.add(issuer);
+        vouched.push({ issuer, voucher: entry.voucher });
+        break;
+      }
+      if (attestedIssuers.has(issuer)) break;
     }
+  }
+  if (issuers.size > 0) {
+    checks.push({
+      id: "vouches",
+      // Not `fail`: a registry that answers with names it cannot back must not be able to make an
+      // honest passport invalid. What it cannot do is make it strong.
+      status: vouched.length > 0 ? "pass" : "skipped",
+      detail:
+        vouched.length > 0
+          ? vouched.map((entry) => `${entry.voucher} vouched for ${entry.issuer}`).join("; ")
+          : `no vouch this verifier accepts could be checked for ${[...issuers].join(", ")}: a vouch counts only when its signature verifies against the voucher's own key and the verifier accepts the voucher`,
+    });
   }
 
   const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}), ...cards } };
@@ -1186,6 +1244,7 @@ export async function verifyFederatedPassport(
     chain,
     checks,
     errors,
+    vouched,
     offline,
     registry:
       record === null

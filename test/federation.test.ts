@@ -847,3 +847,93 @@ test("a refused federated run does not open with a valid headline", async () => 
     await fed.close();
   }
 });
+
+test("a lying /vouches front cannot make a passport strong", async () => {
+  // SECURITY-REVIEW-2 N1: the federated path asked `GET /vouches/<did>` and trusted the names in the
+  // answer. A front in front of a real registry - same DID, same keys, real cards and records, only
+  // /vouches dishonest - returned VALID strong identity for a passport with no vouch in existence.
+  // A vouch counts only when its own signature verifies against the voucher's key.
+  const fed = federation();
+  const http = await import("node:http");
+  let front: import("node:http").Server | null = null;
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const issuerCards: Record<string, string> = {};
+    const issuerFor = async (role: "guild" | "guard" | "registry", name: string) => {
+      const issuer = await passportHomedAt(b, { name });
+      const document = await didDocumentForRegistration(issuer.passport, issuer.identity, NOW, { kind: "issuer", issuerRole: role });
+      const registered = await new RegistryClient(b.url).register({ passport: issuer.passport, didDocument: document, kind: "issuer", issuerRole: role });
+      assert.equal(registered.status, 201, JSON.stringify(registered.body));
+      issuerCards[issuer.identity.did] = issuer.passport.credentials.C1_core_identity as string;
+      return { identity: issuer.identity, role };
+    };
+    const guild = await issuerFor("guild", "Guild");
+    const guard = await issuerFor("guard", "GUARD");
+    const mizan = await issuerFor("registry", "MIZAN");
+    const subject = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const index = reserved.body.status_list_index as number;
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(b.listId, index) },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
+        { layer: "C3_security_record", payload: sampleC3(NOW), issuerDid: guard.identity.did, issuerRole: "guard", issuerKey: guard.identity.keys.verification },
+        { layer: "C4_economic_reputation", payload: sampleC4(), issuerDid: mizan.identity.did, issuerRole: "registry", issuerKey: mizan.identity.keys.verification },
+      ],
+      issuerCards,
+    });
+    const document = await didDocumentForRegistration(passport, subject, NOW);
+    const registered = await new RegistryClient(b.url).register({ passport, didDocument: document });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+
+    // Nobody vouches for the three issuers. The front says the home registry vouched for every one
+    // of them, and nothing else about the registry is changed.
+    const upstream = new URL(b.url);
+    front = http.createServer((request, response) => {
+      if ((request.url ?? "").startsWith("/vouches/")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ vouches: [], attested_by: [b.registryDid] }));
+        return;
+      }
+      const proxied = http.request(
+        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
+        (answer) => {
+          response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(response);
+        },
+      );
+      request.pipe(proxied);
+    });
+    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    const address = front.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    // The front answers for the home registry's DID, which is the shape the reviewer used: same
+    // DID, same keys, real cards and records, only /vouches dishonest.
+    const frontEndpoint = registryEndpoint(b.registryDid, `http://127.0.0.1:${port}`);
+
+    const result = await verifyFederatedPassport(passport, {
+      anchors: [frontEndpoint],
+      // The status list lives at the real registry's origin, which the front proxies but does not
+      // own; the origin allow-list would otherwise refuse it for a reason that has nothing to do
+      // with vouches.
+      statusListOrigins: new Set([new URL(b.url).origin]),
+      now: NOW,
+    });
+    assert.equal(
+      result.valid,
+      true,
+      `${result.errors.join("; ")} | failing checks: ${result.checks.filter((c) => c.status === "fail").map((c) => `${c.id}: ${c.detail}`).join(" | ")}`,
+    );
+    assert.notEqual(result.offline.strength, "strong", "a name in a JSON list is not a vouch");
+    assert.deepEqual(result.vouched, [], "nothing was vouched for, so nothing counted");
+    const vouchCheck = result.checks.find((check) => check.id === "vouches");
+    assert.equal(vouchCheck?.status, "skipped", "and the verdict says no vouch could be checked");
+  } finally {
+    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    await fed.close();
+  }
+});
