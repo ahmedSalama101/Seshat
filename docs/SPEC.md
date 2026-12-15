@@ -467,9 +467,11 @@ can prove about itself — and replacing a record needs a key in the card that r
 so only the holder can rotate its own registration. Without that, a record could be taken over by
 anyone with a passport of their own, and every passport that DID ever issued would break with it.
 
-**Revocation is only as good as the party that publishes the list.** A status entry must name a
-list its issuer or its home registry publishes; a list the subject signed about itself is refused,
-because a subject can always clear its own bit. A verifier that is handed a list from somewhere
+**Revocation is only as good as the party that publishes the list.** A *subject* credential's status
+entry must name a list its issuer or its home registry publishes; a list the subject signed about
+itself is refused, because a subject can always clear its own bit. A layer another party signs
+declares that party's list, which is that party's business: the party who can set the entry is the
+issuer, so a wrong answer there is one it inflicts on itself. A verifier that is handed a list from somewhere
 else is being told what that somewhere else wants it to believe.
 
 **A subject does not choose who may revoke it.** A subject credential whose status list is signed
@@ -799,6 +801,7 @@ costs, which the next section states.
 | `GET /statuslist` | the registry's status list credential, served as the JWS itself |
 | `GET /trustlist` | the registry's trust list credential: the registries whose registrations it accepts (§16) |
 | `GET /card` | the registry's own C1 credential, which a verifier needs to check the signature on that list |
+| `GET /card/<did>` | the C1 credential the registry holds for a registered DID, or 404. This is what lets a verifier that reaches the home hold a card from a source it chose instead of the one the passport shipped, and it is why `oap verify --registry` can report `role-attested` (§7.1) |
 | `GET /log` | the registration log: every registration, revocation and deactivation, with the signed tree head that covers it (§16.4) |
 | `GET /log/head` | the signed tree head alone: `tree_size`, `root`, and the JWS over them |
 | `GET /log/entry/<i>` | one entry with the audit path that proves it is in the tree the head covers |
