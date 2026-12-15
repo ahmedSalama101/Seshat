@@ -67,8 +67,27 @@ async function withRegistry<T>(
   try {
     return await body(registry);
   } finally {
-    await registry.close();
+    // Bounded, and the reason is a real one: `server.close()` waits for open connections, and a
+    // keep-alive socket the registry is holding keeps that promise pending until the socket ends.
+    // Under load this file timed out at the runner's own limit twice with no failing assertion,
+    // which is a test waiting on something unbounded rather than a flake (tenth pass).
+    await within(registry.close(), 15_000, `the registry on ${dir} did not close within 15s`);
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Fail a test that would otherwise wait for ever, naming what it was waiting for. */
+async function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(what)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -490,7 +509,11 @@ test("POST /verify does not fetch a status list from an origin the passport chos
     response.writeHead(404);
     response.end("no");
   });
-  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", () => resolve()));
+  await within(
+    new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", () => resolve())),
+    10_000,
+    "the listener did not start within 10s",
+  );
   const address = listener.address();
   const port = typeof address === "object" && address ? address.port : 0;
   try {
@@ -517,7 +540,14 @@ test("POST /verify does not fetch a status list from an origin the passport chos
       assert.deepEqual(hits, [], "the registry did not make the request the passport asked for");
     });
   } finally {
-    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    // `close()` waits for connections to end, so a socket the registry left open would hold this
+    // callback for ever. Close them, then bound the wait anyway.
+    (listener as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
+    await within(
+      new Promise<void>((resolve) => listener.close(() => resolve())),
+      10_000,
+      "the listener did not close within 10s",
+    );
   }
 });
 
