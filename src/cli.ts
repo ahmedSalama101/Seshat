@@ -1285,9 +1285,21 @@ async function cmdRegistryRestore(args: Args): Promise<number> {
   const dir = requireFlag(args, "dir");
   const backup = JSON.parse(readText(from)) as RegistryBackup;
   const result = await restoreRegistryBackup(backup, dir, { force: flagBool(args, "force") });
+  if (flagBool(args, "json")) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return 0;
+  }
   process.stdout.write(`restored ${result.files} file(s), ${result.bytes} bytes, into ${dir}\n`);
   process.stdout.write(`registry ${result.registry_did || "(no DID in the backup)"}\n`);
   process.stdout.write("every file's bytes hash to the digest the backup recorded\n");
+  // Whether the store's own DID could be compared with the keys. On Node 20 a SQLite store cannot be
+  // read, and a line identical to a run where the comparison happened would be a false all-clear
+  // (fourth pass, Q3).
+  process.stdout.write(
+    result.identity_checked_against_store
+      ? "identity  the store's own DID was read and matches the keys\n"
+      : "identity  NOT checked: this runtime cannot read the store's DID (node:sqlite is missing), so the keys were not compared with the store\n",
+  );
   return 0;
 }
 
