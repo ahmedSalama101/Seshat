@@ -143,11 +143,16 @@ export interface VerifyOptions {
   /** Downgrade a missing status list from a failure to a skipped check. Off by default. */
   allowUncheckedRevocation?: boolean;
   /**
-   * Accept a subject credential whose status list was chosen by the presenter because the passport
-   * declares no home registry. Off by default: the subject would be choosing who may revoke it.
-   * When set, the status check is reported `skipped`, not `pass`.
+   * Do not check a credential's status list when it names an authority this verifier did not
+   * expect - a passport with no declared home, so the presenter chose the list. Off by default:
+   * the subject would be choosing who may revoke it. When set, the check is recorded as `skipped`,
+   * not `pass`, and the passport's status becomes `valid-unchecked`.
+   *
+   * The name says what it does. It was `allowPresenterChosenStatusList`, which read as "accept a
+   * list I did not expect" and meant "do not check the list at all", so an operator reading the
+   * flag would not go looking for a skip (twelfth pass, restated finding).
    */
-  allowPresenterChosenStatusList?: boolean;
+  allowUncheckedStatusList?: boolean;
   /**
    * The registries this verifier knows, by DID: its own, and the ones it trusts. A passport that
    * declares no home registry is still checkable when its status list is published by one of
@@ -295,7 +300,7 @@ async function verifyLayerCredential(
      */
     seenListSerials?: Map<string, number>;
     allowUncheckedRevocation?: boolean;
-    allowPresenterChosenStatusList?: boolean;
+    allowUncheckedStatusList?: boolean;
     knownRegistries?: { has(did: string): boolean };
     maxStatusListAgeSeconds?: number;
   },
@@ -485,7 +490,7 @@ async function verifyLayerCredential(
         : {}),
       ...(options.statusCache ? { cache: options.statusCache } : {}),
       ...(options.seenListSerials ? { seenListSerials: options.seenListSerials } : {}),
-      ...(options.allowPresenterChosenStatusList ? { allowUnboundStatusList: true } : {}),
+      ...(options.allowUncheckedStatusList ? { allowUnboundStatusList: true } : {}),
       ...(options.knownRegistries ? { knownRegistries: options.knownRegistries } : {}),
     });
     if (result.state === "valid") pass("status-list", result.detail);
@@ -743,7 +748,7 @@ async function verifyPassportUnguarded(
       now,
       skew,
       statusFetcher: options.statusLists ?? null,
-      ...(options.allowPresenterChosenStatusList ? { allowPresenterChosenStatusList: true } : {}),
+      ...(options.allowUncheckedStatusList ? { allowUncheckedStatusList: true } : {}),
       ...(options.knownRegistries ? { knownRegistries: new Set(options.knownRegistries) } : {}),
       statusCache,
       ...(options.seenListSerials ? { seenListSerials: options.seenListSerials } : {}),
