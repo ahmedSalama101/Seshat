@@ -79,7 +79,7 @@ import { generateAgentIdentity, identityFromFile, keyFileFromIdentity, type Agen
 import { STRONG_LAYERS } from "./layers.js";
 import { validateEnvelopeShell } from "./schema.js";
 import { issueIssuerVouch, levelOf, verifyIssuerVouch, vouchBook, type IssuerLevel } from "./vouch.js";
-import { registrationPossession, verifyRegistrationPossession } from "./registration.js";
+import { didDocumentHash, registrationPossession, verifyRegistrationPossession } from "./registration.js";
 import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
 import {
   type AgentIdentity,
@@ -1884,6 +1884,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             body: {
               ...record,
               did_document: record.did_document.id,
+              // The document itself is served by the DID's resolver, not here, so the hash the
+              // possession proof commits to travels with the record: a verifier checking whether
+              // the DID authorised this registration has to be able to see which document it was.
+              did_document_hash: didDocumentHash(record.did_document),
               c1_credential: undefined,
               // A contest is somebody else's claim on this DID that was refused. It stays in the
               // log, and a verifier that reads the record is told the record is disputed.
@@ -3015,6 +3019,8 @@ export class RegistryClient {
     private readonly options: { ca?: string | string[]; timeoutMs?: number } = {},
   ) {}
 
+  private cachedRegistryDid: string | null = null;
+
   private async call(
     method: string,
     path: string,
@@ -3043,6 +3049,32 @@ export class RegistryClient {
   }
 
   /**
+   * The DID of the registry at this URL, read from its card.
+   *
+   * A registration proof names the registry it is for, so a client that signs one has to know which
+   * registry it is talking to: a statement naming no home authorises nothing, because a copy of it
+   * says as much about one registry as another (eleventh pass).
+   */
+  async registryDid(): Promise<string> {
+    if (this.cachedRegistryDid !== null) return this.cachedRegistryDid;
+    const answer = await this.call("GET", "/card");
+    if (answer.status !== 200) {
+      throw new PassportError(`the registry at ${this.baseUrl} answered ${answer.status} for its card, so its DID cannot be read`);
+    }
+    const card = answer.body as { c1_credential?: unknown };
+    const c1 = typeof card.c1_credential === "string" ? card.c1_credential : null;
+    if (c1 === null) {
+      throw new PassportError(`the registry at ${this.baseUrl} served no card, so its DID cannot be read`);
+    }
+    const payload = decodeLayerCredential(c1).layer as C1CoreIdentity;
+    if (typeof payload.did !== "string" || !isDidPangea(payload.did)) {
+      throw new PassportError(`the card at ${this.baseUrl} names ${String(payload.did)}, which is not a did:pangea identifier`);
+    }
+    this.cachedRegistryDid = payload.did;
+    return payload.did;
+  }
+
+  /**
    * Register a passport.
    *
    * Registration needs a proof of possession: pass `identity` and the client signs one with the
@@ -3064,10 +3096,15 @@ export class RegistryClient {
     };
     void _carriedProof;
     // The proof that came with the document was signed when the document was built, so it is the
-    // one to send: signing a fresh one here would stamp a different clock than the caller's.
+    // one to send: signing a fresh one here would stamp a different clock than the caller's. The
+    // exception is a proof that names no home: it was signed for whoever asked first, so a copy of
+    // it authorises a claim at any registry, and a verifier refuses it rather than let one trusted
+    // registry refuse any DID with a GET and a write (eleventh pass). With the key in hand, sign a
+    // proof that names this registry instead.
+    const carriedStatement = typeof carried === "string" ? statementHome(carried) : undefined;
     const possession =
       input.possession ??
-      (typeof carried === "string"
+      (typeof carried === "string" && carriedStatement !== null
         ? carried
         : input.identity
           ? await registrationPossession({
@@ -3076,9 +3113,11 @@ export class RegistryClient {
               didDocument: document,
               kind: input.kind ?? "agent",
               issuerRole: input.issuerRole ?? null,
-              homeRegistry: input.passport.passport_meta.issuing_registry ?? null,
+              homeRegistry: input.passport.passport_meta.issuing_registry ?? (await this.registryDid()),
             })
-          : undefined);
+          : typeof carried === "string"
+            ? carried
+            : undefined);
     if (possession === undefined) {
       throw new PassportError(
         "register needs a proof of possession: pass identity (the DID's keys) so one can be signed, use didDocumentForRegistration, or pass possession",
@@ -3172,6 +3211,25 @@ export class RegistryClient {
     const id = did.slice("did:pangea:".length);
     const result = await this.call("GET", `/did/pangea/${id}`);
     return result.status === 200 ? (result.body as DidDocument) : null;
+  }
+}
+
+/**
+ * The `home_registry` a possession statement names, or null when it names none.
+ *
+ * Read, not verified: it decides only whether the client should keep a proof it was handed or sign
+ * one that names this registry. The registry verifies the proof it receives.
+ */
+function statementHome(possession: string): string | null {
+  try {
+    const parts = possession.split(".");
+    if (parts.length !== 3) return null;
+    const statement = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8")) as {
+      home_registry?: unknown;
+    };
+    return typeof statement.home_registry === "string" ? statement.home_registry : null;
+  } catch {
+    return null;
   }
 }
 
