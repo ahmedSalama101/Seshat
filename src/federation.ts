@@ -627,8 +627,16 @@ export class RegistryDirectory {
     }
     try {
       const body = JSON.parse(response.text) as { c1_credential?: unknown };
-      return typeof body.c1_credential === "string" ? body.c1_credential : null;
-    } catch {
+      if (typeof body.c1_credential !== "string") return null;
+      // The card has to be for the DID that was asked for: a registry answering with somebody else's
+      // card would otherwise be accepted here and re-bound by luck further up (fifth pass).
+      const verdict = await verifyRegistryCard(body.c1_credential, did);
+      if (!verdict.valid) {
+        throw new PassportError(`${endpoint.url}/card/<did> answered with a card that does not verify for ${did}: ${verdict.errors.join("; ")}`);
+      }
+      return body.c1_credential;
+    } catch (error) {
+      if (error instanceof PassportError) throw error;
       throw new PassportError(`${endpoint.url}/card/<did> did not answer with JSON`);
     }
   }
@@ -646,8 +654,10 @@ export class RegistryDirectory {
     if (typeof body.c1_credential !== "string") {
       throw new PassportError(`${endpoint.url}/card returned no C1 credential`);
     }
-    if (typeof body.did === "string" && body.did !== endpoint.did) {
-      throw new PassportError(`${endpoint.url}/card belongs to ${body.did}, not ${endpoint.did}`);
+    // The field has to be there and be this registry's DID. Accepting a card with no `did` left the
+    // binding to whichever caller happened to re-check it, which is not a guard (fifth pass).
+    if (typeof body.did !== "string" || body.did !== endpoint.did) {
+      throw new PassportError(`${endpoint.url}/card belongs to ${String(body.did)}, not ${endpoint.did}`);
     }
     const verdict = await verifyRegistryCard(body.c1_credential, endpoint.did);
     if (!verdict.valid || !verdict.card) {
@@ -1201,7 +1211,12 @@ export async function verifyFederatedPassport(
       requestBudget.used += 1;
       try {
         // Only a registry that holds a record for this DID may answer for its card (fourth pass, Q2).
+        // Both requests are charged: the count this returns is meant to be the work a passport bought,
+        // and charging one of two made it read about half the truth (fifth pass, R3).
         if (!(await directory.holdsRecord(endpoint, issuer))) continue;
+        if (requestBudget.left <= 0) break;
+        requestBudget.left -= 1;
+        requestBudget.used += 1;
         const card = await directory.issuerCard(endpoint, issuer);
         if (card !== null) {
           fetchedCards[issuer] = card;
@@ -1214,6 +1229,11 @@ export async function verifyFederatedPassport(
     }
   }
   for (const [did, card] of Object.entries(fetchedCards)) cards[did] = card;
+  // A card the passport shipped has no source of its own, and an absence is not a label: it is the
+  // case the whole "where did this card come from" question exists for (fifth pass).
+  for (const did of Object.keys(passport.issuers ?? {})) {
+    if (cardSources[did] === undefined) cardSources[did] = "passport";
+  }
 
   // Strong means the parties that attested C2, C3 and C4 are parties somebody vouched for, not
   // merely DIDs a registry has heard of (ADR 0004). A registry's own `/verify` has the vouch book in
