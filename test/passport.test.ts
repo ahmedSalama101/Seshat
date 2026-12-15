@@ -647,3 +647,42 @@ test("strong is bound to attested: a known issuer does not make a passport stron
   const vouched = await verifyPassport(passport, { ...base, attestedIssuers: new Set(issuerDids) });
   assert.equal(vouched.strength, "strong");
 });
+
+test("a home registry that is not a did:pangea identifier is refused", async () => {
+  const { passport, subject } = await build();
+  const c1 = decodeLayerCredential(passport.credentials.C1_core_identity as string).layer as ReturnType<typeof sampleC1>;
+  // The issuer refuses to write one at all.
+  await assert.rejects(
+    () =>
+      issueLayerCredential({
+        layer: "C1_core_identity",
+        payload: c1,
+        subjectDid: subject.did,
+        issuerDid: subject.did,
+        issuerRole: "agent",
+        issuerKey: subject.keys.verification,
+        now: NOW,
+        homeRegistry: "https://somewhere.example/registry",
+      }),
+    /home registry must be a did:pangea identifier/,
+  );
+  // And a credential that came from somewhere else carrying one is refused at verification: the
+  // claim is read here, so it has to be checked here too.
+  const { CompactSign } = await import("jose");
+  const { signingKey } = await import("../src/keys.js");
+  const original = passport.credentials.C1_core_identity as string;
+  const payload = JSON.parse(Buffer.from(original.split(".")[1] as string, "base64url").toString("utf8")) as {
+    oap: Record<string, unknown>;
+  };
+  payload.oap.home_registry = "https://somewhere.example/registry";
+  const resigned = await new CompactSign(new TextEncoder().encode(canonicalize(payload)))
+    .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: `${subject.did}#verification-1` })
+    .sign(await signingKey(subject.keys.verification));
+  const withHome: PassportEnvelope = { ...passport, credentials: { ...passport.credentials, C1_core_identity: resigned } };
+  const verdict = await verifyPassport(withHome, { revocations: emptyRevocationList(NOW), now: NOW });
+  assert.equal(verdict.status, "invalid");
+  assert.ok(
+    verdict.layers.some((layer) => layer.checks.some((check) => check.status === "fail" && /home_registry must be a did:pangea/.test(check.detail))),
+    JSON.stringify(verdict.layers.map((layer) => layer.checks)),
+  );
+});

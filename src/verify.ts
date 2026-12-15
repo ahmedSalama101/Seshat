@@ -320,6 +320,13 @@ async function verifyLayerCredential(
     fail("issuer", "iss must be a did:pangea identifier");
     return verdict;
   }
+  // "oap.home_registry, when present, MUST be a did:pangea identifier" (SPEC 4.1). A string that is
+  // not one is a claim nothing can check, and the registry-binding check would read it as a home it
+  // could never reach (SECURITY-REVIEW-DOCS 12).
+  const declaredHome = (payload.oap as { home_registry?: unknown } | undefined)?.home_registry;
+  if (declaredHome !== undefined && declaredHome !== null && (typeof declaredHome !== "string" || !isDidPangea(declaredHome))) {
+    fail("issuer", `oap.home_registry must be a did:pangea identifier when it is present, got ${JSON.stringify(declaredHome)}`);
+  }
   if (verdict.issuerRole === null) {
     fail("issuer-role", `oap.issuer_role must be one of ${ISSUER_ROLES.join(", ")}`);
   } else {

@@ -324,11 +324,19 @@ async function verifyDidDocumentUnguarded(
       detail: `no record of ${document.id}'s keys was supplied by a source this verifier chose, so whether a key in this document is retired cannot be known: the document is signed by the party the rule constrains`,
     });
   }
+  // "exactly one entry in authentication and assertionMethod" (DID-METHOD 3): a document that lists
+  // two keys for a purpose is a document two readers can read differently, and a resolver has no
+  // way to pick (SECURITY-REVIEW-DOCS 12).
   for (const [purpose, list] of [
     ["authentication", document.authentication],
     ["assertionMethod", document.assertionMethod],
     ["keyAgreement", document.keyAgreement],
   ] as const) {
+    if (Array.isArray(list) && list.length > 1) {
+      errors.push(
+        `${purpose} names ${list.length} keys: a document names exactly one key per purpose, or two readers can resolve two different keys from it`,
+      );
+    }
     for (const id of Array.isArray(list) ? list : []) {
       const keyId = String(id).split("#")[1] ?? "";
       if (retiredFromTrusted.has(keyId)) {
