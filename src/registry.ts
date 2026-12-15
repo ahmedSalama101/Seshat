@@ -2465,6 +2465,14 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // into a loop (SECURITY-REVIEW-2 6).
         if (error instanceof PassportError) {
           const status = /too large/i.test(error.message) ? 413 : 400;
+          if (status === 413) {
+            // The client is still sending. Answering 413 and leaving the connection open leaves the
+            // rest of that body to be read as the next request on a keep-alive socket, which wedges
+            // it: the caller's next request hangs or is parsed as garbage (ninth pass, finding 7).
+            // Refuse, then close.
+            response.setHeader("connection", "close");
+            response.on("close", () => request.destroy());
+          }
           return json(response, { status, body: { error: error.message } });
         }
         return json(response, {

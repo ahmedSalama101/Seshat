@@ -259,3 +259,68 @@ test("a released reservation frees the live slot and never the index, and the li
     { maxRegistrations: 8, statusListCapacity: 8, reservationTtlSeconds: 900 },
   );
 });
+
+test("a 413 does not wedge the connection it was refused on", async () => {
+  // Ninth pass, finding 7: the 413 was written while the caller was still sending, and the socket
+  // stayed open for keep-alive, so the rest of the oversized body was read as the next request. The
+  // next request on that connection hung. A refusal has to end the connection it refused.
+  const http = await import("node:http");
+  await withRegistry(async (registry) => {
+    const url = new URL(registry.url);
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const send = (body: string): Promise<{ status: number; connection: string }> =>
+      new Promise((resolve, reject) => {
+        const request = http.request(
+          {
+            host: url.hostname,
+            port: url.port,
+            path: "/verify",
+            method: "POST",
+            agent,
+            headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) },
+          },
+          (response) => {
+            const connection = String(response.headers.connection ?? "");
+            response.resume();
+            response.on("end", () => resolve({ status: response.statusCode ?? 0, connection }));
+          },
+        );
+        request.on("error", reject);
+        request.end(body);
+      });
+    // Both requests are bounded in time, so the build before the fix fails with a sentence rather
+    // than with a test that never settles.
+    // A wedged connection never settles its own promise, so the timeout tears the socket down as
+    // well as failing the test: otherwise the runner waits for a promise the event loop has left.
+    const within = <T,>(promise: Promise<T>, what: string): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          agent.destroy();
+          reject(new Error(what));
+        }, 3000);
+        promise.then(
+          (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          },
+          (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
+      });
+    try {
+      const oversized = `{"passport":"${"x".repeat(3 * 1024 * 1024)}"}`;
+      const refused = await within(send(oversized), "the oversized request never answered");
+      assert.equal(refused.status, 413, "an oversized body is refused");
+      // The mechanism, asserted directly: a refusal the caller is still sending into has to end the
+      // connection, or the rest of the body is read as the next request on it.
+      assert.equal(refused.connection, "close", "the 413 closes the connection it was refused on");
+      // The same connection, if the pool kept it: this must answer, not hang.
+      const after = await within(send("{}"), "the next request on the refused connection hung");
+      assert.ok(after.status >= 400 && after.status < 500, `the next request answered ${after.status}`);
+    } finally {
+      agent.destroy();
+    }
+  });
+});
