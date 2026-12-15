@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
+import { STALE_LOCK_MS } from "./registry.js";
 
 export const BACKUP_FORMAT = "oap-registry-backup-v1";
 
@@ -264,20 +265,6 @@ export async function restoreRegistryBackup(
       `${dir} is being served by a running registry${pid ? ` (pid ${pid})` : ""}: stop it first, or the restore leaves it answering from a mix of the old state in memory and the new state on disk`,
     );
   }
-  const lock = join(dir, "registry.lock");
-  if (existsSync(lock)) {
-    let age = Number.POSITIVE_INFINITY;
-    try {
-      age = Date.now() - statSync(lock).mtimeMs;
-    } catch {
-      age = 0;
-    }
-    if (age < 30_000) {
-      throw new PassportError(
-        `${dir} holds a registry lock ${Math.round(age / 1000)}s old: a registry is running on this directory, and restoring under it would leave it answering from a mix of the old state and the new. Stop it first`,
-      );
-    }
-  }
   // `--force` means "replace this store", not "throw away this identity". A directory holding a
   // registry.keys.json for another DID is a registry somebody is running; its identity is not the
   // backup's to overwrite (INTEROP review 3, F9).
@@ -307,12 +294,35 @@ export async function restoreRegistryBackup(
   // process holds it, this fails instead of racing.
   mkdirSync(dir, { recursive: true });
   const restoreLock = join(dir, "registry.lock");
-  try {
+  const acquire = (): void => {
     writeFileSync(restoreLock, `${process.pid}`, { flag: "wx", mode: 0o600 });
+  };
+  try {
+    acquire();
   } catch {
-    throw new PassportError(
-      `${dir} holds a registry lock another process took while this restore was checking it: a registry is running on this directory, and restoring under it would leave it answering from a mix of the old state and the new. Stop it first`,
-    );
+    // The staleness rule is the RUNBOOK's, in one place: a lock older than STALE_LOCK_MS is
+    // abandoned and removed, anything younger is a live writer. Taking the lock with O_EXCL while
+    // leaving that rule behind as dead code above it meant an abandoned lock refused every restore
+    // for ever, which is the opposite of what the RUNBOOK promises.
+    let age = Number.POSITIVE_INFINITY;
+    try {
+      age = Date.now() - statSync(restoreLock).mtimeMs;
+    } catch {
+      age = 0;
+    }
+    if (age < STALE_LOCK_MS) {
+      throw new PassportError(
+        `${dir} holds a registry lock ${Math.round(age / 1000)}s old: a registry is running on this directory, and restoring under it would leave it answering from a mix of the old state and the new. Stop it first`,
+      );
+    }
+    rmSync(restoreLock, { force: true });
+    try {
+      acquire();
+    } catch {
+      throw new PassportError(
+        `${dir} holds a registry lock another process took while this restore was checking it: a registry is running on this directory, and restoring under it would leave it answering from a mix of the old state and the new. Stop it first`,
+      );
+    }
   }
   try {
     return await writeRestore(backup, dir, options, identityChecked);
