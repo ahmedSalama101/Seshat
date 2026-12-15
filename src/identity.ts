@@ -30,14 +30,63 @@ export function findKey(
   const record = c1.key_archive.find((entry) => entry.key_id === keyId) ?? null;
   if (record === null) return null;
   if (options.includeRetired) return record;
+  return keyRefusal(c1, keyId, options) === null ? record : null;
+}
+
+/** Why a key cannot be used at an instant, or null when it can. */
+export interface KeyRefusal {
+  reason: "missing" | "retired" | "revoked";
+  /** The instant the key stopped being usable, for `retired` and `revoked`. */
+  at: string | null;
+}
+
+/**
+ * Why this key cannot be used at `at`, in the terms the caller has to report it.
+ *
+ * Two ways a key stops being usable, and they are different facts: `active_until` is a scheduled
+ * retirement and `revoked_at` is a key the DID has disowned. Both are read here, in the one place
+ * every verifier resolves a key, because `revoked_at` was validated by the schema and read by
+ * nothing: a key marked revoked with no replacement signed for ever (ninth pass).
+ *
+ * Neither is retroactive: a signature made before the instant still resolves, which is why the
+ * comparison is against the moment the caller is judging from rather than the wall clock.
+ */
+export function keyRefusal(
+  c1: C1CoreIdentity,
+  keyId: string,
+  options: { at: Date },
+): KeyRefusal | null {
+  const record = c1.key_archive.find((entry) => entry.key_id === keyId);
+  if (record === undefined) return { reason: "missing", at: null };
+  const at = options.at.getTime();
   // A record with no `active_until` is current. Absent and null mean the same thing here, and a
   // card written by another implementation may simply omit the field: treating a missing field as
   // "retired at an unreadable time" would refuse every key in it.
-  if (record.active_until === null || record.active_until === undefined) return record;
-  const retiredAt = Date.parse(record.active_until);
-  if (Number.isNaN(retiredAt)) return null;
-  const at = options.at.getTime();
-  return retiredAt <= at ? null : record;
+  if (record.active_until !== null && record.active_until !== undefined) {
+    const retiredAt = Date.parse(record.active_until);
+    if (!Number.isNaN(retiredAt) && retiredAt <= at) {
+      return { reason: "retired", at: record.active_until };
+    }
+  }
+  if (record.revoked_at !== null && record.revoked_at !== undefined) {
+    const revokedAt = Date.parse(record.revoked_at);
+    if (!Number.isNaN(revokedAt) && revokedAt <= at) {
+      return { reason: "revoked", at: record.revoked_at };
+    }
+  }
+  return null;
+}
+
+/** One line a verifier can print: why this key cannot be used at this instant. */
+export function describeKeyRefusal(keyId: string, refusal: KeyRefusal, did: string): string {
+  switch (refusal.reason) {
+    case "missing":
+      return `key ${keyId} is not in ${did}'s key archive`;
+    case "retired":
+      return `key ${keyId} was retired at ${String(refusal.at)}, so it is not a key ${did} speaks with at that instant`;
+    case "revoked":
+      return `key ${keyId} was revoked at ${String(refusal.at)}, so it is not a key ${did} speaks with after that`;
+  }
 }
 
 /**
@@ -51,7 +100,14 @@ export function instantOf(iat: unknown): Date {
 
 /** The key of a role that is current (no active_until). */
 export function currentKey(c1: C1CoreIdentity, role: KeyRole): KeyRecord | null {
-  return c1.key_archive.find((entry) => entry.role === role && entry.active_until === null) ?? null;
+  return (
+    c1.key_archive.find(
+      (entry) =>
+        entry.role === role &&
+        entry.active_until === null &&
+        (entry.revoked_at === null || entry.revoked_at === undefined),
+    ) ?? null
+  );
 }
 
 /** Highest generation used so far for a role, so a new key never reuses an id. */

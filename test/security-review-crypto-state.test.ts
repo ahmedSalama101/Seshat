@@ -25,6 +25,7 @@ import {
   decodeLayerCredential,
   didDocumentForRegistration,
   didDocumentSigningInput,
+  emptyRevocationList,
   generateAgentIdentity,
   httpRequest,
   MemoryDidSource,
@@ -1059,4 +1060,69 @@ test("a DID document that puts a retired key back into assertionMethod is refuse
     fromRecord.errors.join("; "),
   );
   assert.equal((fromRecord.checks ?? []).find((check) => check.id === "key-retirement")?.status, "fail");
+});
+
+/**
+ * Ninth pass, medium: `revoked_at` was validated by the schema and never read by anything.
+ *
+ * Correct behaviour: a key the DID marked revoked is not a key it still speaks with, whatever
+ * `active_until` says. The archive is the one place every verifier resolves keys from (SPEC 3), so
+ * a passport signed with a revoked key after the revocation is not valid, and a passport signed
+ * before it still is - a revocation is not retroactive.
+ */
+test("a key marked revoked in the archive cannot sign a passport after the revocation", async () => {
+  const identity = generateAgentIdentity();
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  const revokedAt = at(-2);
+  const withRevokedKey = {
+    ...c1,
+    key_archive: c1.key_archive.map((entry) =>
+      entry.role === "verification"
+        ? { ...entry, revoked_at: revokedAt.toISOString(), active_until: null }
+        : entry,
+    ),
+  };
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: withRevokedKey,
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+
+  const after = await verifyPassport(passport, { revocations: emptyRevocationList(NOW), now: NOW });
+  assert.equal(after.status, "invalid", "a key revoked two hours ago does not sign a passport now");
+  const layer = after.layers.find((entry) => entry.layer === "C1_core_identity");
+  assert.ok(
+    (layer?.errors ?? []).some((error) => /was revoked at/.test(error)),
+    `the verdict names the revocation rather than a missing key: ${JSON.stringify(layer?.errors ?? [])}`,
+  );
+
+  // A signature made before the revocation still stands: the same archive, a credential issued two
+  // hours before the key was disowned, and nothing in that verdict may say the key was revoked.
+  const earlier = await assemblePassport({
+    subjectDid: identity.did,
+    now: at(-3),
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: withRevokedKey,
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+  const before = await verifyPassport(earlier, {
+    revocations: emptyRevocationList(at(-3)),
+    now: at(-3),
+  });
+  const said = JSON.stringify({ checks: before.checks, layers: before.layers });
+  assert.doesNotMatch(said, /was revoked at/, "a signature made before the revocation is not undone by it");
 });
