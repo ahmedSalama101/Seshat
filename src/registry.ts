@@ -2340,6 +2340,26 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     })();
   };
 
+  // A writer's lock means somebody is changing this directory right now - a restore, or another
+  // process mid-write. Starting a registry on top of that serves a directory with some of the old
+  // files and some of the new, and its first write would fail anyway. A lock older than the stale
+  // threshold is abandoned and cleared, the same rule the store applies (SECURITY-REVIEW-2 F7).
+  const writerLock = join(options.dir, "registry.lock");
+  if (existsSync(writerLock)) {
+    let age = Number.POSITIVE_INFINITY;
+    try {
+      age = Date.now() - statSync(writerLock).mtimeMs;
+    } catch {
+      age = 0;
+    }
+    if (age < STALE_LOCK_MS) {
+      throw new PassportError(
+        `${options.dir} holds a registry lock ${Math.round(age / 1000)}s old: a process is writing this directory (a restore, or another registry), and starting on top of it would serve a mix of the old state and the new`,
+      );
+    }
+    rmSync(writerLock, { force: true });
+  }
+
   const serveLock = join(options.dir, REGISTRY_SERVE_LOCK);
   // One registry per directory, and the lock says whose. A lock whose process is gone is stale and
   // taken over; a lock whose process is alive is another registry serving this directory, which is
