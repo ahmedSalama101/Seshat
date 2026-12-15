@@ -60,6 +60,28 @@ jobs:
       - name: Build the image
         run: docker build -t oap-registry:ci .
 
+      - name: Run the image with its own defaults, the way its CMD and ENV are written
+        run: |
+          # Every other step overrides the command and the probe target, so the image's own defaults
+          # were never executed: a tree whose CMD said one port and whose ENV said another still
+          # passed. This step passes no command and no OAP_HEALTHCHECK_URL at all.
+          docker run -d --name oap-defaults -p 8080:8080 oap-registry:ci
+          for i in $(seq 1 45); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' oap-defaults)
+            echo "default health: $status"
+            [ "$status" = "healthy" ] && break
+            sleep 2
+          done
+          echo "container log:"
+          docker logs oap-defaults
+          if ! docker inspect --format '{{.State.Health.Status}}' oap-defaults | grep -qx healthy; then
+            echo "the image's own defaults never reported healthy"
+            docker rm -f oap-defaults
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:8080/health
+          docker rm -f oap-defaults
+
       - name: Run it and let its own healthcheck decide
         run: |
           docker run -d --name oap-registry -p 8443:8443 \
