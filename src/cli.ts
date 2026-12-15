@@ -65,6 +65,7 @@ import {
   decodeLayerCredential,
   emptyRevocationList,
   formatIssues,
+  formatPolicy,
   formatVerifyReport,
   generateAgentIdentity,
   httpRequest,
@@ -781,6 +782,9 @@ async function verifyFederated(
     for (const [did, source] of Object.entries(result.card_sources ?? {})) {
       process.stdout.write(`CARD        ${did.slice(0, 23)}…  from ${source}\n`);
     }
+    // What the federated verification rested on, in the same shape the offline report uses: the
+    // counts are the point, and they are printed whether or not they flatter the result.
+    for (const line of formatPolicy(result.policy)) process.stdout.write(`${line}\n`);
     const width = Math.max(...result.checks.map((check) => check.id.length), 4);
     for (const check of result.checks) {
       const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";

@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 import { describeTrust } from "./layers.js";
-import type { LayerVerdict, VerifyResult } from "./verify.js";
+import type { LayerVerdict, VerifyPolicy, VerifyResult } from "./verify.js";
 
 const STATUS_LABEL: Record<VerifyResult["status"], string> = {
   valid: "VALID",
@@ -18,6 +18,38 @@ function shortDid(did: string | null): string {
   if (!did) return "—";
   if (did.length <= 28) return did;
   return `${did.slice(0, 20)}…${did.slice(-6)}`;
+}
+
+/**
+ * What the verification rested on, printed as counts and sources.
+ *
+ * No adjective about adequacy appears: "one anchor" and "no freshness policy" are facts, and an
+ * operator reading them decides whether they are enough. A verdict that editorialises about
+ * adequacy gets tuned until it stops complaining, and the number goes with it (twelfth pass).
+ */
+export function formatPolicy(policy: VerifyPolicy): string[] {
+  const lines: string[] = [];
+  lines.push(
+    `ANCHOR      ${policy.anchors.length === 0 ? "none" : `${policy.anchors.length}: ${policy.anchors.join(", ")}`}`,
+  );
+  const attesters =
+    policy.accepted_attesters.set.length === 0
+      ? `none (source ${policy.accepted_attesters.source})`
+      : `${policy.accepted_attesters.set.length} (source ${policy.accepted_attesters.source}): ${policy.accepted_attesters.set.join(", ")}`;
+  lines.push(`ATTESTERS   ${attesters}`);
+  lines.push(
+    `POLICY      chain depth ${policy.chain_depth_allowed === null ? "none" : String(policy.chain_depth_allowed)}, freshness ${policy.freshness.max_age_seconds === null ? "none" : `${policy.freshness.max_age_seconds} s`}, oldest list ${policy.freshness.oldest_list_age_seconds === null ? "none" : `${policy.freshness.oldest_list_age_seconds} s`}, rollback memory ${policy.rollback_memory.seen_list_serials === null ? "none" : `${policy.rollback_memory.seen_list_serials} issuer(s)`}`,
+  );
+  lines.push(
+    `STATUS      local revocation list ${policy.revocation_paths.local_list ? "checked" : "no"}, status lists ${policy.revocation_paths.status_lists ? "checked" : "no"}, lists skipped ${policy.status_lists_skipped ? "yes" : "no"}`,
+  );
+  lines.push(`CARDS       ${policy.trusted_card_source}`);
+  if (policy.accepted_vouchers !== null) {
+    lines.push(
+      `VOUCHERS    ${policy.accepted_vouchers.set.length} (source ${policy.accepted_vouchers.source})`,
+    );
+  }
+  return lines;
 }
 
 /**
@@ -73,7 +105,10 @@ export function formatVerifyReport(result: VerifyResult, options: { verbose?: bo
   }
 
   lines.push("");
-  lines.push(result.strength === "strong" ? "WHY STRONG" : "WHY WEAK");
+  for (const line of formatPolicy(result.policy)) lines.push(line);
+
+  lines.push("");
+  lines.push(result.strength === "strong" ? "WHY STRONG" : result.strength === "role-attested" ? "WHY ROLE-ATTESTED" : "WHY WEAK");
   for (const reason of result.strengthReasons) lines.push(`  · ${reason}`);
 
   lines.push("");
