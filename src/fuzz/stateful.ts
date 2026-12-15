@@ -26,6 +26,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keyRefusal } from "../identity.js";
+import { readFileSync } from "node:fs";
 import {
   assemblePassport,
   didDocumentForRegistration,
@@ -38,7 +39,9 @@ import {
   SAMPLE_SCRIBE,
   startRegistryServer,
   statusEntry,
+  backupRegistryDirectory,
   decodeLayerCredential,
+  restoreRegistryBackup,
   verifyEquivocationProof,
   RegistryClient,
   type AgentIdentity,
@@ -304,8 +307,10 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
   const now = options.now ?? new Date();
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "oap-fuzz-"));
   const owns = options.dir === undefined;
-  const registry = await startRegistryServer({ dir, port: 0, now: () => now });
-  const client = new RegistryClient(registry.url);
+  // Reassignable, because the restore op stops the registry, restores over its directory and starts
+  // a new one: every op has to read the server that is live now, not the one live when the run began.
+  let registry = await startRegistryServer({ dir, port: 0, now: () => now });
+  let client = new RegistryClient(registry.url);
   const random = generator(options.seed);
   const steps: FuzzStep[] = [];
   const failures: FuzzFailure[] = [];
@@ -328,6 +333,121 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
     for (let index = 0; index < options.steps; index += 1) {
       const step: FuzzStep = { index, op: "none", detail: "" };
       let subject: Subject;
+      // The restore op: a registration in flight, a backup taken while the writer may hold the lock,
+      // the registry stopped, that backup restored over the directory, the registry restarted, and
+      // the invariants asserted against the backup afterwards. The ordinary before/after comparison
+      // is skipped for this step - a restore rolls the registry back on purpose, so "never moves
+      // backwards" would fire on the operation working correctly - and the check is against the
+      // backup instead.
+      if (random() < 0.12 && subjects.some((candidate) => candidate.registered)) {
+        const step: FuzzStep = { index, op: "restore", detail: "" };
+        // A registration in flight, of a DID the registry has never held: it is the write that makes
+        // the backup and the directory different, which is what the check after the restart needs.
+        const fresh = generateAgentIdentity();
+        const reserved = await client.reserve(fresh.did);
+        const slot = reserved.body.status_list_index as number;
+        const freshPassport = await assemblePassport({
+          subjectDid: fresh.did,
+          now,
+          homeRegistry: registry.registryDid,
+          layers: [
+            {
+              layer: "C1_core_identity",
+              payload: sampleC1(fresh, SAMPLE_SCRIBE, now),
+              issuerDid: fresh.did,
+              issuerRole: "agent",
+              issuerKey: fresh.keys.verification,
+              credentialStatus: statusEntry(registry.listId, slot),
+            },
+          ],
+        });
+        const document = await didDocumentForRegistration(freshPassport, fresh, now);
+        const inFlight = client.register({
+          passport: freshPassport,
+          didDocument: document,
+          identity: fresh,
+        });
+        let backup: ReturnType<typeof backupRegistryDirectory> | null = null;
+        let refused = "";
+        try {
+          backup = backupRegistryDirectory(dir);
+        } catch (error) {
+          refused = error instanceof Error ? error.message : "?";
+        }
+        const settled = await inFlight.then(
+          (answer) => `in-flight registration ${answer.status}`,
+          (error: unknown) => `in-flight registration threw: ${error instanceof Error ? error.message : "?"}`,
+        );
+        await registry.close({ timeoutMs: 2000 });
+        if (backup === null) {
+          // The backup could not be taken under the writer's lock, which is the answer the runbook
+          // gives: the step says so and the run carries on from the directory as it stands.
+          step.detail = `no backup: ${refused}`;
+          registry = await startRegistryServer({ dir, port: 0, now: () => now });
+          client = new RegistryClient(registry.url);
+          steps.push(step);
+          options.onStep?.(step);
+          continue;
+        }
+        const expectedDid = backup.registry_did;
+        try {
+          await restoreRegistryBackup(backup, dir, { force: true });
+        } catch (error) {
+          // A restore that throws is a step, not the end of the run: an op that cannot complete has
+          // to be reported the way a refusal is, or a real defect reads as a broken fuzzer.
+          step.detail = `${settled}; restore threw: ${error instanceof Error ? error.message : "?"}`;
+          registry = await startRegistryServer({ dir, port: 0, now: () => now });
+          client = new RegistryClient(registry.url);
+          steps.push(step);
+          options.onStep?.(step);
+          continue;
+        }
+        registry = await startRegistryServer({ dir, port: 0, now: () => now });
+        client = new RegistryClient(registry.url);
+        const afterRestart = registry.store.all();
+        const backed = JSON.parse(
+          Buffer.from(
+            backup.files.find((file) => file.name === "registry.json")?.data ?? "",
+            "base64",
+          ).toString("utf8"),
+        ) as { records?: Record<string, { credentials_hash: string }> };
+        const expected = backed.records ?? {};
+        step.detail = `${settled}; restored ${Object.keys(expected).length} record(s)`;
+        const brokenRestore =
+          registry.registryDid !== expectedDid
+            ? `the registry came back as ${registry.registryDid}, the backup was ${expectedDid}`
+            : Object.entries(expected).find(
+                ([did, record]) => afterRestart.find((held) => held.did === did)?.credentials_hash !== record.credentials_hash,
+              ) !== undefined
+              ? `a record in the backup is not the record that came back: ${String(
+                  Object.entries(expected).find(
+                    ([did, record]) => afterRestart.find((held) => held.did === did)?.credentials_hash !== record.credentials_hash,
+                  )?.[0],
+                )}`
+              : afterRestart.find((held) => expected[held.did] === undefined) !== undefined
+                ? `the registry holds ${String(afterRestart.find((held) => expected[held.did] === undefined)?.did)}, which the backup did not`
+                : null;
+        steps.push(step);
+        options.onStep?.(step);
+        if (brokenRestore !== null) {
+          failures.push({
+            seed: options.seed,
+            step: index,
+            invariant: "6 a restored registry comes back as the backup, or not at all",
+            message: brokenRestore,
+            history: [...steps],
+          });
+          break;
+        }
+        // The local subjects follow the restored directory: a subject whose record is gone is
+        // unregistered again, and one that is back keeps its passport.
+        for (const candidate of subjects) {
+          const held = registry.store.get(candidate.identity.did);
+          if (held === null) candidate.registered = false;
+        }
+        continue;
+      }
+
       const wantsReservation = random() < 0.25;
       if (wantsReservation) {
         const step: FuzzStep = { index, op: "reserve", detail: "" };
