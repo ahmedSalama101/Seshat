@@ -443,6 +443,12 @@ export function didDocumentUrl(baseUrl: string, did: string): string {
 export interface HttpDidSourceOptions extends HttpTransport {
   /** Milliseconds before a fetch is abandoned. Default 5000. */
   timeoutMs?: number;
+  /**
+   * Called once for every request this source sends, before it is sent. A caller that reports what
+   * a verification cost has to count the request where it is made; resolving a DID is a request to
+   * a registry like any other, and it was the one path nobody counted (sixth pass).
+   */
+  onRequest?: () => void;
 }
 
 /**
@@ -477,6 +483,7 @@ export class HttpDidSource implements DidSource {
    */
   async getResolution(did: string): Promise<{ document: unknown; metadata: DidDocumentMetadata } | null> {
     const url = didDocumentUrl(this.baseUrl, did);
+    this.options.onRequest?.();
     const response = await httpRequest(url, {
       accept: "application/did-resolution+json, application/did+json, application/json",
       ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),

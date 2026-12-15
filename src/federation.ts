@@ -519,6 +519,12 @@ export class RegistryDirectory {
      * verifications (a long-running verifier); leave it out and every verification starts fresh.
      */
     seenSerials?: Map<string, number>;
+    /**
+     * Called once for every request this directory makes, before it is sent, with what it was for.
+     * A request that fails or times out still counts: it reached for a registry, and the count is
+     * about the work a passport bought.
+     */
+    onRequest?: (purpose: RegistryRequestPurpose) => void;
   }) {
     if (!Array.isArray(options.anchors) || options.anchors.length === 0) {
       throw new PassportError("federated verification needs at least one registry to trust");
@@ -535,6 +541,15 @@ export class RegistryDirectory {
     };
     this.now = options.now ?? (() => new Date());
     this.seenSerials = options.seenSerials ?? null;
+    this.onRequest = options.onRequest ?? null;
+  }
+
+  private readonly onRequest: ((purpose: RegistryRequestPurpose) => void) | null;
+
+  /** The only place this directory talks to a registry, so the only place a request can be missed. */
+  private async get(url: string, accept: string, purpose: RegistryRequestPurpose): Promise<RawResponse> {
+    this.onRequest?.(purpose);
+    return await request(url, accept, this.fetchOptions);
   }
 
   /** Refuse a plain-http registry when this verifier requires TLS. */
@@ -549,7 +564,7 @@ export class RegistryDirectory {
   /** What a registry says about itself: its DID, its status list and its trust list. */
   async health(endpoint: RegistryEndpoint): Promise<RegistryHealth> {
     this.checkTransport(endpoint);
-    const response = await request(`${endpoint.url}/health`, "application/json", this.fetchOptions);
+    const response = await this.get(`${endpoint.url}/health`, "application/json", "walk");
     if (response.status !== 200) {
       throw new PassportError(`${endpoint.url}/health answered ${response.status}`);
     }
@@ -588,7 +603,7 @@ export class RegistryDirectory {
    */
   async vouchesFor(endpoint: RegistryEndpoint, did: string): Promise<{ voucher: string; vouch: string; strikes: number }[]> {
     this.checkTransport(endpoint);
-    const response = await request(`${endpoint.url}/vouches/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
+    const response = await this.get(`${endpoint.url}/vouches/${encodeURIComponent(did)}`, "application/json", "vouches");
     if (response.status === 404) return [];
     if (response.status !== 200) throw new PassportError(`${endpoint.url}/vouches/<did> answered ${response.status}`);
     try {
@@ -612,7 +627,7 @@ export class RegistryDirectory {
   /** Whether this registry holds a registration record for a DID, from `GET /registry/<did>`. */
   async holdsRecord(endpoint: RegistryEndpoint, did: string): Promise<boolean> {
     this.checkTransport(endpoint);
-    const response = await request(`${endpoint.url}/registry/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
+    const response = await this.get(`${endpoint.url}/registry/${encodeURIComponent(did)}`, "application/json", "issuer_cards");
     if (response.status === 404) return false;
     if (response.status !== 200) throw new PassportError(`${endpoint.url}/registry/<did> answered ${response.status}`);
     return true;
@@ -620,7 +635,7 @@ export class RegistryDirectory {
 
   async issuerCard(endpoint: RegistryEndpoint, did: string): Promise<string | null> {
     this.checkTransport(endpoint);
-    const response = await request(`${endpoint.url}/card/${encodeURIComponent(did)}`, "application/json", this.fetchOptions);
+    const response = await this.get(`${endpoint.url}/card/${encodeURIComponent(did)}`, "application/json", "issuer_cards");
     if (response.status === 404) return null;
     if (response.status !== 200) {
       throw new PassportError(`${endpoint.url}/card/<did> answered ${response.status}`);
@@ -643,7 +658,7 @@ export class RegistryDirectory {
 
   async card(endpoint: RegistryEndpoint): Promise<RegistryCard> {
     this.checkTransport(endpoint);
-    const response = await request(`${endpoint.url}/card`, "application/json", this.fetchOptions);
+    const response = await this.get(`${endpoint.url}/card`, "application/json", "walk");
     if (response.status !== 200) throw new PassportError(`${endpoint.url}/card answered ${response.status}`);
     let body: { did?: unknown; c1_credential?: unknown };
     try {
@@ -697,10 +712,10 @@ export class RegistryDirectory {
 
   private async trustListCredential(endpoint: RegistryEndpoint): Promise<string | null> {
     this.checkTransport(endpoint);
-    const response = await request(
+    const response = await this.get(
       `${endpoint.url}/trustlist`,
       "application/vc+jwt, text/plain, application/json",
-      this.fetchOptions,
+      "walk",
     );
     if (response.status === 404) return null;
     if (response.status !== 200) throw new PassportError(`${endpoint.url}/trustlist answered ${response.status}`);
@@ -711,10 +726,10 @@ export class RegistryDirectory {
   /** A registration record as the registry publishes it, or null when it does not hold one. */
   async record(endpoint: RegistryEndpoint, did: string): Promise<Record<string, unknown> | null> {
     this.checkTransport(endpoint);
-    const response = await request(
+    const response = await this.get(
       `${endpoint.url}/registry/${encodeURIComponent(did)}`,
       "application/json",
-      this.fetchOptions,
+      "walk",
     );
     if (response.status === 404) return null;
     if (response.status !== 200) throw new PassportError(`${endpoint.url}/registry/${did} answered ${response.status}`);
@@ -731,6 +746,7 @@ export class RegistryDirectory {
     const resolver = new PangeaResolver({
       sources: [
         new HttpDidSource(endpoint.url, {
+          ...(this.onRequest !== null ? { onRequest: () => this.onRequest?.("walk") } : {}),
           ...(this.fetchOptions.ca !== undefined ? { ca: this.fetchOptions.ca } : {}),
           ...(this.fetchOptions.timeoutMs !== undefined ? { timeoutMs: this.fetchOptions.timeoutMs } : {}),
         }),
@@ -870,8 +886,15 @@ export interface FederatedVerifyResult {
   registries_asked: string[];
   /** Where each card this verification used came from: `caller`, `home-registry`, `walk`, or the DID of the registry that answered for a third party's card. */
   card_sources: Record<string, string>;
-  /** Requests this verification made to registries, so a caller can see the work a passport bought. */
-  requests: number;
+  /**
+   * Every request this verification made to a registry, by what it was for, so a caller can see the
+   * work a passport bought. `total` is the sum of the four, and every request the verifier makes is
+   * counted where it is made: in `RegistryDirectory` for the walk, the issuer cards and the vouches,
+   * and in the status-list fetcher for the lists. It was one number that counted only the issuer
+   * loop, so a passport with no third-party issuer reported 0 while the registries served 8 (sixth
+   * pass). Named counters make the next omission visible instead of invisible.
+   */
+  requests: RegistryRequestCounts;
   offline: VerifyResult;
   registry: {
     subject_registered_at_home: boolean;
@@ -883,6 +906,23 @@ export interface FederatedVerifyResult {
     status_list: string | null;
   } | null;
 }
+
+/** Requests a verification made to registries, by what they were for. */
+export interface RegistryRequestCounts {
+  /** The chain walk: health, trust lists, registry cards and the records read on the way to the home. */
+  walk: number;
+  /** Finding a third party's card: the record check and the card fetch. */
+  issuer_cards: number;
+  /** Asking a registry what it vouched for. */
+  vouches: number;
+  /** Reading a status list. */
+  status: number;
+  /** The sum of the four. */
+  total: number;
+}
+
+/** What a request to a registry was for, from the verifier's side. */
+export type RegistryRequestPurpose = "walk" | "issuer_cards" | "vouches";
 
 /** The status entry the passport's own C1 credential declares, if any. */
 export function declaredStatusEntry(passport: PassportEnvelope): CredentialStatus | null {
@@ -933,8 +973,15 @@ export async function verifyFederatedPassport(
   };
   const skip = (id: string, detail: string) => checks.push({ id, status: "skipped", detail });
 
+  // One ledger for the whole verification, written where each request is made: the directory for the
+  // walk, the issuer cards and the vouches, the status fetcher for the lists. The old single number
+  // was the issuer loop's own budget arithmetic, which is why it could be exact and still wrong.
+  const counts = { walk: 0, issuer_cards: 0, vouches: 0, status: 0 };
   const directory = new RegistryDirectory({
     anchors: options.anchors,
+    onRequest: (purpose) => {
+      counts[purpose] += 1;
+    },
     ...(options.maxChainDepth !== undefined ? { maxChainDepth: options.maxChainDepth } : {}),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.ca !== undefined ? { ca: options.ca } : {}),
@@ -1199,16 +1246,17 @@ export async function verifyFederatedPassport(
   }
   // A hard ceiling on the lookups that follow, whatever the passport and the chain claim: at most
   // one card lookup and one vouch lookup per issuer per registry, and no issuer outside the seven.
+  // A ceiling, not the report: what the verification cost is counted where each request is made
+  // (`counts`, above). This stays because the ceiling is what bounds a hostile passport, and it has
+  // to be spent by the same requests the ledger counts.
   const requestBudget = {
     left: (issuers.size + 1) * Math.max(1, reached.length) * 2,
-    used: 0,
   };
   for (const issuer of issuers) {
     if (cards[issuer] !== undefined) continue;
     for (const endpoint of reached) {
       if (requestBudget.left <= 0) break;
       requestBudget.left -= 1;
-      requestBudget.used += 1;
       try {
         // Only a registry that holds a record for this DID may answer for its card (fourth pass, Q2).
         // Both requests are charged: the count this returns is meant to be the work a passport bought,
@@ -1216,7 +1264,6 @@ export async function verifyFederatedPassport(
         if (!(await directory.holdsRecord(endpoint, issuer))) continue;
         if (requestBudget.left <= 0) break;
         requestBudget.left -= 1;
-        requestBudget.used += 1;
         const card = await directory.issuerCard(endpoint, issuer);
         if (card !== null) {
           fetchedCards[issuer] = card;
@@ -1253,7 +1300,6 @@ export async function verifyFederatedPassport(
     for (const endpoint of reached) {
       if (requestBudget.left <= 0) break;
       requestBudget.left -= 1;
-      requestBudget.used += 1;
       let vouches: { voucher: string; vouch: string; strikes: number }[];
       try {
         vouches = await directory.vouchesFor(endpoint, issuer);
@@ -1300,6 +1346,9 @@ export async function verifyFederatedPassport(
       options.statusLists === undefined
         ? new HttpStatusListFetcher({
             allowOrigins: listOrigins,
+            onRequest: () => {
+              counts.status += 1;
+            },
             ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
             ...(options.ca !== undefined ? { ca: options.ca } : {}),
           })
@@ -1335,7 +1384,10 @@ export async function verifyFederatedPassport(
     vouched,
     registries_asked: reached.map((endpoint) => endpoint.did),
     card_sources: cardSources,
-    requests: requestBudget.used,
+    requests: {
+      ...counts,
+      total: counts.walk + counts.issuer_cards + counts.vouches + counts.status,
+    },
     offline,
     registry:
       record === null
