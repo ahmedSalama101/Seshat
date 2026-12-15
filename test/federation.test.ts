@@ -35,6 +35,7 @@ import {
   credentialsHash,
   decodeTrustListCredential,
   didDocumentForRegistration,
+  formatPolicy,
   generateAgentIdentity,
   RegistryClient,
   registryEndpoint,
@@ -1901,6 +1902,40 @@ test("a redirect from a registry is counted as the second request it is", async 
     );
   } finally {
     if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    await fed.close();
+  }
+});
+
+test("a thin federated verification prints what it rested on, and none of it reads as strong", async () => {
+  // Twelfth pass, the federated half: this is where an operator gets a confident word from inputs
+  // they did not think about - one registry reached, no attesters configured, a voucher set derived
+  // from the walk itself, no freshness policy.
+  const fed = federation();
+  try {
+    const home = await fed.start();
+    const homed = await passportHomedAt(home);
+    assert.equal((await registerAt(home, homed)).status, 201);
+
+    const result = await verifyFederatedPassport(homed.passport, {
+      anchors: [endpointOf(home)],
+      now: NOW,
+    });
+    const lines = formatPolicy(result.policy);
+    const printed = lines.join("\n");
+    assert.match(printed, /^ANCHOR {6}1: did:pangea:[0-9a-f]{64}$/m, printed);
+    // The walk supplied the attestation set, so the source says caller and the set is empty: this
+    // passport's issuers were not attested by anybody the walk vouched for.
+    assert.match(printed, /^ATTESTERS {3}none \(source caller\)$/m, printed);
+    // The chain depth is the effective one, not the flag: three is the default this walk ran under.
+    assert.match(printed, /^POLICY {6}chain depth 3, freshness none, oldest list 0 s, rollback memory none$/m, printed);
+    // The fact worth having on this path: the set that judges vouchers is the set the walk reached.
+    assert.match(printed, /^VOUCHERS {4}\d+ \(source walk-reached\)$/m, printed);
+    assert.equal(result.policy.accepted_vouchers?.source, "walk-reached");
+    assert.deepEqual(result.policy.anchors, [home.registryDid]);
+    // And nothing in the policy or the reasons reads as a strong result.
+    assert.equal(/strong/i.test(printed), false, printed);
+    assert.notEqual(result.offline.strength, "strong", "no attestation list was supplied, so strong is not available");
+  } finally {
     await fed.close();
   }
 });
