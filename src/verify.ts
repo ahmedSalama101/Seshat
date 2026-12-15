@@ -642,20 +642,21 @@ async function verifyPassportUnguarded(
   // Cards that came with the passport are the presenter's word: a `did:pangea` identifier commits
   // to entropy, so nothing binds a card to a DID except a source the verifier trusts. A layer
   // attested by a presenter-supplied card is therefore capped below `role-attested` unless the
-  // caller passes the same card as trusted input (SECURITY-REVIEW 1, spec 11).
-  // A card is the presenter's unless the caller supplied a DIFFERENT card for that DID from a
-  // source of its own. Echoing the passport's own bytes back through `trustedCards` says nothing
-  // about where they came from: a forged card for a DID the caller trusts would otherwise lift the
-  // cap and reach "strong identity", which is SECURITY-REVIEW 1 finding 1 through the documented
-  // offline path.
+  // caller supplies the card together with a source it names for it (SECURITY-REVIEW 1, spec 11).
+  // A card is the presenter's unless the caller named a source for it (`trustedCardSource`). The
+  // test is that source, not a byte comparison: there is no comparison here between the trusted
+  // card and the one the passport shipped, and an earlier version of this comment said there was.
+  // What the caller is asserting, by naming a source, is that it holds the card itself; echoing the
+  // passport's own bytes back with no source named changes nothing, which is what keeps a forged
+  // card for a trusted DID from lifting the cap (SECURITY-REVIEW 1 finding 1 through the documented
+  // offline path).
   const presenterCards = new Set(Object.keys(doc.issuers ?? {}));
   const independentCards: Record<string, string> = {};
   const declaredSource = options.trustedCardSource;
   for (const [did, trusted] of Object.entries(options.trustedCards ?? {})) {
-    // A card is the presenter's unless the caller named a source for it. Echoing the passport's
-    // own bytes back through `trustedCards` is not a source, and a forged card for a DID the
-    // caller trusts would otherwise lift the cap and reach "strong identity": SECURITY-REVIEW 1
-    // finding 1 through the documented offline path.
+    // No source named, no independent card: the caller has to say where the card came from, and the
+    // bytes are not compared against the passport's own because a byte comparison would let the
+    // passport's copy pass as the caller's.
     if (declaredSource === undefined) continue;
     presenterCards.delete(did);
     independentCards[did] = trusted;
