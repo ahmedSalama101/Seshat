@@ -50,7 +50,9 @@ that report ranked it.
   that served it, so a registry the anchor listed could mint a card for an anchor's DID and a vouch
   claiming to be that anchor and be believed. The verifier now checks the vouch against the card its
   own walk fetched and verified, refuses one that names another card, and ignores a vouch from a
-  struck voucher. **A vouch issued before this does not verify.** Nothing was deployed, so this is a
+  struck voucher. A voucher must be a party whose card the verifier holds from its own walk, so on
+  the federated path only a registry the walk reached can vouch; a guild's vouch cannot be checked
+  against anything but the serving registry's word. **A vouch issued before this does not verify.** Nothing was deployed, so this is a
   format change, not a migration.
 
 ### Fixed — revocation
