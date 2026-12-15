@@ -28,7 +28,9 @@ counterpart.
    another user is taken over.
 3. **F7 - restore takes no lock.** *Closed in two steps: the restore now takes the lock, and the
    lock follows the RUNBOOK's staleness rule (`STALE_LOCK_MS`), so an abandoned lock no longer
-   refuses every restore for ever. The concurrent case is still not directly tested.*
+   refuses every restore for ever. The race is tested now: a restore in another process holds the
+   lock, and `startRegistryServer` refuses to start on that directory (`src/registry.ts`, the
+   writer-lock check before the serve lock). That check was missing until the test asked for it.*
 4. **F3 - a sibling registry is never asked.** *Closed: `registries_asked` names the registries
    consulted, the CLI prints ASKED, and SPEC 16.5 states the limit.* `src/federation.ts` (the chain
    walk): an issuer homed
