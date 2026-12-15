@@ -513,8 +513,11 @@ home registry therefore does not verify by default: the list it names is one the
 and a status is checked where the verifier looks, not where the presenter points. Two ways out,
 both of them the verifier's: name the registries it knows (`knownRegistries` in the library,
 `--known-registry <did>` on `oap verify`, its own DID and its trust list inside a registry), or say
-in the open that it will take the presenter's word (`allowPresenterChosenStatusList`), which
-records the check as `skipped` rather than `pass`. The consequence is deliberate: passports that
+in the open that it will take the presenter's word (`allowUncheckedStatusList`), which records the
+check as `skipped` rather than `pass`. That option does not check the presenter's list and accept
+its origin; it does not check the list at all, and the passport's status becomes `valid-unchecked`.
+It is named for that, because a flag called "allow a presenter-chosen list" reads as an acceptance
+and means a skip, and an operator who reads the first will not go looking for the second. The consequence is deliberate: passports that
 used to verify offline because their list came with them now do not, because what they were relying
 on was a claim nobody could check.
 **A name is bytes to a hash and a picture to a person.** `agent_name` and `agent_version` must be
