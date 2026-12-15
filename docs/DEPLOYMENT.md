@@ -7,7 +7,7 @@ up, and what has been proved and what has not.
 `.github/workflows/ci.yml` on every push: the job builds the image, starts it behind a certificate
 from a private CA with `NODE_EXTRA_CA_CERTS` pointing at it, waits for the image's own
 `HEALTHCHECK` to report healthy, and fetches `/health` through that CA. The first real build failed
-on a `COPY test ./test` that `.dockerignore` excluded, which is why `test/dockerfile.test.ts` now
+on a `COPY test ./test` that `.dockerignore` excluded, which is why `test/deployment-files.test.ts` now
 holds the Dockerfile's `COPY` sources, `.dockerignore` and the build's tsconfig in agreement.
 `docker-compose.yml` is run too: the `compose` job in the same workflow generates the certificate the
 file mounts, brings the service up with `docker compose up -d --build`, waits for the service's own
