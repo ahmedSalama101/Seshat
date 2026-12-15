@@ -32,6 +32,7 @@ import {
   MemoryStatusListFetcher,
   RegistryClient,
   renewPassport,
+  registrationPossession,
   sampleC1,
   sampleC2,
   sampleC3,
@@ -518,4 +519,102 @@ test("POST /verify does not fetch a status list from an origin the passport chos
   } finally {
     await new Promise<void>((resolve) => listener.close(() => resolve()));
   }
+});
+
+// 3b. Ninth pass: the takeover above, done properly. The attacker never touches a victim key; it
+//     ships a C1 of its own for the victim's DID that retires the record's key and names its own as
+//     the successor, and the successor path accepted it because the retired entry was matched by
+//     key id and the presented card was taken at its word.
+test("a self-issued card cannot hand a DID's key to a successor the record never named", async () => {
+  await withRegistry(async (registry) => {
+    const victim = generateAgentIdentity();
+    const victimPassport = await passportFor(registry, victim);
+    assert.equal((await registerAt(registry, victimPassport.passport, victim)).status, 201);
+
+    const attacker = generateAgentIdentity();
+    const attackerVerification = { ...attacker.keys.verification, keyId: "verification-2" };
+    const base = sampleC1(attacker, SAMPLE_SCRIBE, NOW);
+    // The presented card: the victim's DID, the attacker's keys, and an archive that retires the
+    // record's verification key and promotes the attacker's key to the same role one generation up.
+    const forgedPayload: C1CoreIdentity = {
+      ...base,
+      did: victim.did,
+      cryptographic_keys: {
+        ...base.cryptographic_keys,
+        verification_key: {
+          ...base.cryptographic_keys.verification_key,
+          public_key_multibase: attacker.keys.verification.publicKeyMultibase,
+        },
+      },
+      key_archive: [
+        {
+          key_id: "verification-1",
+          role: "verification",
+          type: "Ed25519VerificationKey2020",
+          public_key_multibase: victim.keys.verification.publicKeyMultibase,
+          active_from: new Date(NOW.getTime() - 86_400_000).toISOString(),
+          active_until: new Date(NOW.getTime() - 3_600_000).toISOString(),
+          revoked_at: null,
+        },
+        {
+          key_id: "verification-2",
+          role: "verification",
+          type: "Ed25519VerificationKey2020",
+          public_key_multibase: attacker.keys.verification.publicKeyMultibase,
+          active_from: new Date(NOW.getTime() - 3_600_000).toISOString(),
+          active_until: null,
+          revoked_at: null,
+        },
+        ...base.key_archive.filter((entry) => entry.role !== "verification"),
+      ],
+    };
+    const forged = await assemblePassport({
+      subjectDid: victim.did,
+      now: NOW,
+      homeRegistry: registry.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: forgedPayload,
+          issuerDid: victim.did,
+          issuerRole: "agent",
+          issuerKey: attackerVerification,
+          credentialStatus: statusEntry(registry.listId, victimPassport.index),
+        },
+      ],
+    });
+    const document = await didDocumentFromC1({
+      c1: forgedPayload,
+      assertionKey: attacker.keys.assertion,
+      now: NOW,
+      homeRegistry: registry.registryDid,
+      passportHash: forged.passport_meta.passport_hash,
+    });
+    const possession = await registrationPossession({
+      passport: forged,
+      identity: { ...attacker, did: victim.did, keys: { ...attacker.keys, verification: attackerVerification } },
+      didDocument: document,
+      homeRegistry: registry.registryDid,
+      now: NOW,
+    });
+
+    const takeover = await new RegistryClient(registry.url).register({
+      passport: forged,
+      didDocument: document,
+      possession,
+    });
+    assert.equal(takeover.status, 409, JSON.stringify(takeover.body));
+    assert.match(String(takeover.body.error), /already registered/);
+
+    const after = await new RegistryClient(registry.url).document(victim.did);
+    assert.ok(
+      after?.verificationMethod.some((key) => key.publicKeyMultibase === victim.keys.verification.publicKeyMultibase),
+      "resolution still answers with the holder's key",
+    );
+    const verdict = (await new RegistryClient(registry.url).verify(victimPassport.passport)) as {
+      valid: boolean;
+      registry: { credentials_match: boolean };
+    };
+    assert.equal(verdict.valid, true, "the holder is not locked out of its own identity");
+  });
 });
