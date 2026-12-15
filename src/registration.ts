@@ -106,6 +106,14 @@ export interface PossessionVerdict {
   valid: boolean;
   did: string | null;
   keyId: string | null;
+  /**
+   * The home the statement names, or null when it names none.
+   *
+   * The registry reads it to refuse a proof signed for somewhere else: a statement naming another
+   * registry is a claim about a home this registry is not, and storing it would put a record in the
+   * log that the DID never authorised here (eleventh pass).
+   */
+  homeRegistry: string | null;
   errors: string[];
 }
 
@@ -145,7 +153,7 @@ export async function verifyRegistrationPossession(
   options: VerifyPossessionOptions,
 ): Promise<PossessionVerdict> {
   const errors: string[] = [];
-  const verdict: PossessionVerdict = { valid: false, did: null, keyId: null, errors };
+  const verdict: PossessionVerdict = { valid: false, did: null, keyId: null, homeRegistry: null, errors };
 
   let statement: PossessionStatement;
   let kid: string;
@@ -169,6 +177,7 @@ export async function verifyRegistrationPossession(
     errors.push(`the proof of possession is a ${JSON.stringify(statement.typ)}, not a registration statement`);
   }
   verdict.did = typeof statement.did === "string" ? statement.did : null;
+  verdict.homeRegistry = typeof statement.home_registry === "string" ? statement.home_registry : null;
   if (statement.did !== options.did) {
     errors.push(`the proof of possession is for ${String(statement.did)}, not ${options.did}`);
   }

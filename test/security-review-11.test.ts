@@ -355,3 +355,66 @@ test("a card cannot move a retirement later and reopen the window the record clo
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a registration refuses a proof signed for another registry, and takes the one signed for it", async () => {
+  // The verifier refuses a claim signed for another home, so the registry refuses the registration
+  // that would put such a claim in its log. Same passport, same document, same key: the only thing
+  // that changes is the home the statement names.
+  const fed = federation();
+  try {
+    const home = await fed.start();
+    const elsewhere = await fed.start();
+    const victim = generateAgentIdentity();
+    const reserved = await new RegistryClient(home.url).reserve(victim.did);
+    const index = reserved.body.status_list_index as number;
+    const passport = await assemblePassport({
+      subjectDid: victim.did,
+      now: NOW,
+      homeRegistry: home.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(victim, SAMPLE_SCRIBE, NOW),
+          issuerDid: victim.did,
+          issuerRole: "agent",
+          issuerKey: victim.keys.verification,
+          credentialStatus: statusEntry(home.listId, index),
+        },
+      ],
+    });
+    const document = await didDocumentForRegistration(passport, victim, NOW);
+    const { oap_possession: _carried, ...plainDocument } = document as typeof document & {
+      oap_possession?: string;
+    };
+
+    const signedFor = (homeRegistry: string) =>
+      registrationPossession({
+        passport,
+        identity: victim,
+        didDocument: plainDocument,
+        homeRegistry,
+        now: NOW,
+      });
+
+    const foreign = await new RegistryClient(home.url).register({
+      passport,
+      didDocument: document,
+      possession: await signedFor(elsewhere.registryDid),
+    });
+    assert.equal(foreign.status, 409, JSON.stringify(foreign.body));
+    assert.match(
+      String((foreign.body as { error?: string }).error),
+      /signed for .*not for this registry .*: a registration here is authorised by a statement naming this registry as its home/,
+    );
+    assert.equal(home.store.get(victim.did), null, "nothing was written for the refused registration");
+
+    const accepted = await new RegistryClient(home.url).register({
+      passport,
+      didDocument: document,
+      possession: await signedFor(home.registryDid),
+    });
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+  } finally {
+    await fed.close();
+  }
+});
