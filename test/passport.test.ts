@@ -355,14 +355,41 @@ test("the same passport with attested C2, C3 and C4 is strong when the verifier 
   });
 
   assert.equal(result.status, "valid", JSON.stringify(result.errors));
-  assert.equal(result.strength, "strong");
-  assert.match(result.headline, /VALID — strong identity/);
+  // Twelfth pass: three role-attested layers with no attestation list is `role-attested`, not
+  // `strong`. The word `strong` is reserved for the rule that also checks the attesting parties'
+  // own standing, so a library caller's verdict cannot read the same as a federated one.
+  assert.equal(result.strength, "role-attested");
+  assert.equal(result.strengthRule, "role-attested-only");
+  assert.match(result.headline, /VALID — role-attested identity: the attesting parties' own standing was not checked/);
+  assert.equal(
+    result.strengthReasons.some((reason) => /\bstrong\b/.test(reason)),
+    false,
+    `the weaker rule must not use the word: ${JSON.stringify(result.strengthReasons)}`,
+  );
   assert.deepEqual(
     ["C2_technical_qualifications", "C3_security_record", "C4_economic_reputation"].map(
       (layer) => result.layers.find((l) => l.layer === layer)?.trust,
     ),
     ["role-attested", "role-attested", "role-attested"],
   );
+
+  // With the attestation list, the same passport is `strong`, and says which rule produced it.
+  const issuers = new Set(
+    ["C2_technical_qualifications", "C3_security_record", "C4_economic_reputation"].map(
+      (layer) => result.layers.find((l) => l.layer === layer)?.issuer as string,
+    ),
+  );
+  const accepted = await verifyPassport(passport, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: { ...(passport.issuers ?? {}) },
+    trustedCardSource: "registry-record" as const,
+    attestedIssuers: issuers,
+  });
+  assert.equal(accepted.strength, "strong");
+  assert.equal(accepted.strengthRule, "attested-issuers");
+  assert.match(accepted.headline, /VALID — strong identity/);
+  assert.match(String(accepted.strengthReasons[0]), /vouched for by a party this verifier accepts/);
 });
 
 test("one missing attested layer keeps the passport weak", async () => {
