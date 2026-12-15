@@ -1,0 +1,44 @@
+name: Nightly fuzz
+
+# The longer run: forty steps on four fixed seeds is what gates a pull request, and it is a small
+# sample. This takes a wider range of seeds and runs them in parallel, so a defect that needs an
+# unusual sequence has somewhere to show up without making every pull request wait for it.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: How many seeds to run
+        default: "60"
+      steps:
+        description: Steps per seed
+        default: "120"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # A fixed list rather than a random draw: a red nightly has to be replayable, and the seed
+        # is in the job name.
+        seed: [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fuzz
+        run: npm run fuzz -- --seed "${{ matrix.seed }}" --steps 120
