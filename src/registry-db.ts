@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS records (
   deactivated_at    TEXT,
   deactivated_reason TEXT,
   credentials_hash  TEXT,
-  home_registry     TEXT
+  home_registry     TEXT,
+  possession        TEXT
 );
 CREATE TABLE IF NOT EXISTS reservations (
   did               TEXT PRIMARY KEY,
@@ -93,9 +94,13 @@ const ADDED_COLUMNS: { name: string; declaration: string }[] = [
   { name: "deactivated_reason", declaration: "TEXT" },
   { name: "credentials_hash", declaration: "TEXT" },
   { name: "home_registry", declaration: "TEXT" },
+  // The proof of possession that authorised the record, kept so a verifier can check who authorised
+  // it instead of taking the registry's word (tenth pass, the equivocation veto).
+  { name: "possession", declaration: "TEXT" },
 ];
 
 interface RecordRow {
+  possession?: string | null;
   did: string;
   kind: string;
   issuer_role: string | null;
@@ -128,6 +133,7 @@ function toRecord(row: RecordRow): RegistryRecord {
     // true by construction: this registry reserved the DID's bit and registered the passport.
     home_registry: row.home_registry ?? "",
     c1_credential: row.c1_credential,
+    possession: row.possession ?? null,
     did_document: JSON.parse(row.did_document) as DidDocument,
     status_list_index: row.status_list_index,
     revoked: row.revoked === 1,
@@ -269,6 +275,7 @@ export class SqliteRegistryStore implements RegistryBackend {
     credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
+    possession?: string | null;
     now?: Date;
     /**
      * The credentials hash of the record this registration was authorised against, or null when
@@ -296,6 +303,7 @@ export class SqliteRegistryStore implements RegistryBackend {
     credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
+    possession?: string | null;
     now?: Date;
     expectedPrevious?: string | null;
   }): RegistryRecord {
@@ -306,8 +314,8 @@ export class SqliteRegistryStore implements RegistryBackend {
         `INSERT INTO records(did, kind, issuer_role, registered_at, passport_hash, c1_credential,
                              did_document, status_list_index, revoked, revoked_at, revoked_reason,
                              deactivated, deactivated_at, deactivated_reason, credentials_hash,
-                             home_registry)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             home_registry, possession)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(did) DO UPDATE SET
            kind = excluded.kind,
            issuer_role = excluded.issuer_role,
@@ -316,7 +324,8 @@ export class SqliteRegistryStore implements RegistryBackend {
            c1_credential = excluded.c1_credential,
            did_document = excluded.did_document,
            credentials_hash = excluded.credentials_hash,
-           home_registry = excluded.home_registry`,
+           home_registry = excluded.home_registry,
+           possession = excluded.possession`,
       )
       .run(
         input.did,
@@ -335,6 +344,7 @@ export class SqliteRegistryStore implements RegistryBackend {
         existing?.deactivated_reason ?? null,
         input.credentialsHash,
         this.registryDid,
+        input.possession ?? null,
       );
     const record = this.get(input.did) as RegistryRecord;
     this.appendLog({

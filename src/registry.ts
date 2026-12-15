@@ -129,6 +129,13 @@ export interface RegistryRecord {
   credentials_hash: string;
   /** The agent's own C1 credential, so a verifier can resolve its key without being shipped it. */
   c1_credential: string;
+  /**
+   * The proof of possession this registration was authorised by, kept so a verifier can ask who
+   * authorised a record rather than taking the registry's word: a claim that a DID is registered
+   * somewhere only counts as evidence about that DID when this proof verifies against a key the DID
+   * holds (tenth pass, the equivocation veto). Null on records written before it was kept.
+   */
+  possession?: string | null;
   did_document: DidDocument;
   /** The bit this DID owns in the registry's status list. */
   status_list_index: number;
@@ -196,6 +203,8 @@ export interface RegistryBackend {
     credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
+    /** The proof of possession this registration was authorised by, kept for a verifier to check. */
+    possession?: string | null;
     now?: Date;
     /**
      * The credentials hash of the record this registration was authorised against, or null when
@@ -377,6 +386,7 @@ export class RegistryStore implements RegistryBackend {
     credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
+    possession?: string | null;
     now?: Date;
     expectedPrevious?: string | null;
   }): RegistryRecord {
@@ -397,6 +407,7 @@ export class RegistryStore implements RegistryBackend {
       credentials_hash: input.credentialsHash,
       c1_credential: input.c1Credential,
       did_document: input.didDocument,
+      possession: input.possession ?? null,
       status_list_index: index,
       home_registry: this.state.registry_did,
       revoked: existing?.revoked ?? false,
@@ -2122,6 +2133,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             credentialsHash: credentialsHash(body.passport),
             c1Credential: c1,
             didDocument: body.did_document,
+            possession: body.possession,
             now: clock(),
             });
           } catch (error) {
@@ -2937,6 +2949,10 @@ export async function verifyOnline(
   const evidence = await checkEquivocationEvidence({
     subjectDid,
     proofs: policy.equivocationProofs ?? [],
+    // This registry holds the DID's card when the DID is homed here, which is the case it can judge.
+    // A claim against a DID homed elsewhere is not evidence this registry is in a position to weigh.
+    // The card this registry holds for the DID, which is the only one it can weigh a claim against.
+    didCardFor: async () => store.get(subjectDid)?.c1_credential ?? null,
     trustedRegistries: new Set([
       store.registryDid,
       ...((federation?.anchors ?? []).map((anchor) => anchor.did) as string[]),
