@@ -1227,11 +1227,28 @@ test("a vouch from a registered party makes an issuer attested, and accepted onl
     assert.equal(attested.registry.attested, true);
     assert.equal(attested.registry.accepted, false, "the registry's default list is itself, not this voucher");
 
-    // The same facts, a verifier that accepts that voucher: only the label the verifier computes changes.
-    const accepted = await w.facts([voucher.did]);
-    assert.equal(accepted.registry.issuers.find((entry) => entry.did === w.issuer.did)?.level, "accepted");
-    assert.equal(accepted.registry.accepted, true);
-    // And a verifier that accepts someone else does not.
+    // A caller naming that voucher cannot widen the registry's policy. Before the twelfth pass it
+    // could: the body's `accepted_attesters` replaced the operator's list outright, so the party
+    // being verified named its own voucher and turned accepted:false into accepted:true.
+    const widened = await w.facts([voucher.did]);
+    assert.equal(widened.registry.issuers.find((entry) => entry.did === w.issuer.did)?.level, "attested");
+    assert.equal(widened.registry.accepted, false, "a caller cannot widen the operator's attester policy");
+    const answered = widened as unknown as {
+      accepted_attesters: string[];
+      accepted_attesters_source: string;
+      accepted_attesters_policy: string[];
+    };
+    assert.deepEqual(answered.accepted_attesters, [], "the narrowed set is the intersection, and the operator accepts only itself");
+    assert.equal(answered.accepted_attesters_source, "caller-narrowed-by-policy");
+    assert.deepEqual(answered.accepted_attesters_policy, [w.h.registry.registryDid], "the policy that decided is the operator's");
+
+    // A caller naming somebody the operator already accepts keeps that name: narrowing, not replacing.
+    const same = await w.facts([w.h.registry.registryDid]);
+    assert.equal(
+      (same as unknown as { accepted_attesters_source: string }).accepted_attesters_source,
+      "caller-narrowed",
+    );
+    // And a caller naming a stranger changes nothing about the level.
     const other = await w.facts([generateAgentIdentity().did]);
     assert.equal(other.registry.issuers.find((entry) => entry.did === w.issuer.did)?.level, "attested");
   } finally {
