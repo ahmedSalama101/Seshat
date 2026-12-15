@@ -937,3 +937,54 @@ test("a lying /vouches front cannot make a passport strong", async () => {
     await fed.close();
   }
 });
+
+test("a passport with forty junk issuers cannot turn the verifier into an amplifier", async () => {
+  // SECURITY-REVIEW-2 N2: the issuer set was built from every key in the passport, then a card and a
+  // vouch were fetched per issuer per reached registry, one after another. Forty junk entries
+  // produced 130 requests in 188ms against third-party registries before the shell check rejected
+  // the passport. Only the seven layers a passport has may cost a request.
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const subject = generateAgentIdentity();
+    const passport = await passportHomedAt(b, { name: "Subject" });
+    const credentials: Record<string, string> = { ...passport.passport.credentials };
+    for (let index = 0; index < 37; index += 1) {
+      const junk = generateAgentIdentity();
+      credentials[`C2_junk_${index}`] = await (await import("../src/index.js")).issueLayerCredential({
+        layer: "C2_technical_qualifications",
+        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        subjectDid: subject.did,
+        issuerDid: junk.did,
+        issuerRole: "guild",
+        issuerKey: junk.keys.verification,
+        now: NOW,
+      });
+    }
+    const padded: PassportEnvelope = { ...passport.passport, credentials: credentials as PassportEnvelope["credentials"] };
+    // Counted where it matters: at the registries, not in the verifier's own bookkeeping. The
+    // before-build can be measured this way too, which is the point.
+    const served = async (registry: { url: string }): Promise<number> => {
+      const response = await fetch(`${registry.url}/metrics`);
+      const body = (await response.json()) as { requests?: number };
+      return body.requests ?? 0;
+    };
+    const before = { a: await served(a), b: await served(b) };
+    const plain = await verifyFederatedPassport(passport.passport, { anchors: [endpointOf(a)], now: NOW });
+    const plainCost = (await served(a)) - before.a + ((await served(b)) - before.b);
+    const middle = { a: await served(a), b: await served(b) };
+    const result = await verifyFederatedPassport(padded, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(result.valid, false, "a passport with junk credentials does not verify");
+    const paddedCost = (await served(a)) - middle.a + ((await served(b)) - middle.b);
+
+    // Seven layers at most, two lookups each, across the two registries on the walk.
+    assert.ok(paddedCost <= 28, `the registries served ${paddedCost} requests for a passport with 40 credential keys`);
+    assert.ok(
+      paddedCost <= plainCost + 2,
+      `the thirty-seven junk credentials cost ${paddedCost - plainCost} extra requests: only the seven layers a passport has may cost one`,
+    );
+  } finally {
+    await fed.close();
+  }
+});

@@ -75,7 +75,7 @@ import { signingKey } from "./keys.js";
 import { HttpStatusListFetcher, type StatusListFetcher } from "./statuslist.js";
 import { verifyPassport, type CheckResult, type VerifyResult } from "./verify.js";
 import { verifyIssuerVouch } from "./vouch.js";
-import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStatus, type PassportEnvelope } from "./types.js";
+import { LAYER_KEYS, VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStatus, type PassportEnvelope } from "./types.js";
 
 export { verifyRegistryCard, type RegistryCard };
 
@@ -838,6 +838,8 @@ export interface FederatedVerifyResult {
   errors: string[];
   /** The vouches that counted: which party vouched for which issuer, after checking the signature. */
   vouched: { issuer: string; voucher: string }[];
+  /** Requests this verification made to registries, so a caller can see the work a passport bought. */
+  requests: number;
   offline: VerifyResult;
   registry: {
     subject_registered_at_home: boolean;
@@ -1126,8 +1128,12 @@ export async function verifyFederatedPassport(
   }
   const fetchedCards: Record<string, string> = {};
   const issuers = new Set<string>();
-  for (const key of Object.keys(passport.credentials)) {
-    const credential = passport.credentials[key as keyof typeof passport.credentials];
+  // Only the seven layers a passport has, never every key in the object. A passport carrying forty
+  // junk credentials made this loop fetch a card and a vouch per junk entry per registry - 130
+  // requests in 188ms for a passport the shell check then rejected - which turns a verifier into an
+  // amplifier aimed at third-party registries (SECURITY-REVIEW-2 N2). The layer count is the bound.
+  for (const key of LAYER_KEYS) {
+    const credential = passport.credentials[key];
     if (typeof credential !== "string") continue;
     try {
       const iss = decodeLayerCredential(credential).iss;
@@ -1136,9 +1142,18 @@ export async function verifyFederatedPassport(
       // A credential this verifier cannot read is reported by the offline verdict, not here.
     }
   }
+  // A hard ceiling on the lookups that follow, whatever the passport and the chain claim: at most
+  // one card lookup and one vouch lookup per issuer per registry, and no issuer outside the seven.
+  const requestBudget = {
+    left: (issuers.size + 1) * Math.max(1, reached.length) * 2,
+    used: 0,
+  };
   for (const issuer of issuers) {
     if (cards[issuer] !== undefined) continue;
     for (const endpoint of reached) {
+      if (requestBudget.left <= 0) break;
+      requestBudget.left -= 1;
+      requestBudget.used += 1;
       try {
         const card = await directory.issuerCard(endpoint, issuer);
         if (card !== null) {
@@ -1168,6 +1183,9 @@ export async function verifyFederatedPassport(
   const vouched: { issuer: string; voucher: string }[] = [];
   for (const issuer of issuers) {
     for (const endpoint of reached) {
+      if (requestBudget.left <= 0) break;
+      requestBudget.left -= 1;
+      requestBudget.used += 1;
       let vouches: { voucher: string; vouch: string }[];
       try {
         vouches = await directory.vouchesFor(endpoint, issuer);
@@ -1179,6 +1197,9 @@ export async function verifyFederatedPassport(
         if (!acceptedVouchers.has(entry.voucher)) continue;
         // The registry's own vouch is the common case (an anchor vouching for the issuers it has
         // checked), and its card is the one the walk already verified.
+        if (requestBudget.left <= 0) break;
+        requestBudget.left -= 1;
+        requestBudget.used += 1;
         const voucherCard =
           fetchedCards[entry.voucher] ??
           (entry.voucher === endpoint.did ? cards[endpoint.did] : undefined) ??
@@ -1245,6 +1266,7 @@ export async function verifyFederatedPassport(
     checks,
     errors,
     vouched,
+    requests: requestBudget.used,
     offline,
     registry:
       record === null
