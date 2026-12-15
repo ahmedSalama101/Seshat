@@ -769,6 +769,11 @@ async function verifyFederated(
     if (result.chain.length > 0) {
       process.stdout.write(`CHAIN       ${result.chain.map((did) => did.slice(0, 17) + "…").join(" → ")}\n`);
     }
+    // Which registries were actually asked, because "every party was checked" is not what this
+    // verifier did: it consults the registries the walk reached and no others (SPEC 16.5).
+    if (result.registries_asked.length > 0) {
+      process.stdout.write(`ASKED       ${result.registries_asked.map((did) => did.slice(0, 17) + "…").join(", ")}\n`);
+    }
     const width = Math.max(...result.checks.map((check) => check.id.length), 4);
     for (const check of result.checks) {
       const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";
@@ -1075,6 +1080,14 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   if (publicUrlFlag !== null && !/^https?:\/\/[^\s]+$/.test(publicUrlFlag)) {
     throw new Error(`--public-url must be an http(s) URL, got ${JSON.stringify(publicUrlFlag)}`);
   }
+  // A registry that requires TLS and publishes a cleartext URL is telling the world to reach it the
+  // one way it refuses, and its status list and trust list identifiers inherit the scheme
+  // (SECURITY-REVIEW-2 N4).
+  if (flagBool(args, "require-https") && publicUrlFlag !== null && publicUrlFlag.startsWith("http://")) {
+    throw new Error(
+      `--public-url ${publicUrlFlag} is cleartext and --require-https refuses cleartext: the identifiers this registry publishes would point at a scheme it does not serve`,
+    );
+  }
   const useSqlite = flagString(args, "db") === "sqlite";
   const rateFlag = flagString(args, "rate-limit");
   const noRateLimit = flagBool(args, "no-rate-limit");
@@ -1200,7 +1213,13 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     ...(requireHttps ? { requireHttps: true } : {}),
     ...(maxRegistrationsFlag !== null ? { maxRegistrations: Number(maxRegistrationsFlag) } : {}),
   });
-  process.stdout.write(`registry listening on ${registry.url}${tls ? " (HTTPS)" : ""}\n`);
+  // The bind address and the published URL are two different things: with --public-url the registry
+  // serves one address and publishes another, and a banner that prints only the published URL reads
+  // as the address it is listening on (SECURITY-REVIEW-2 N4).
+  const boundPort = portFlag === null ? 8080 : Number(portFlag);
+  const boundHost = hostFlag ?? "127.0.0.1";
+  process.stdout.write(`registry listening on ${tls ? "https" : "http"}://${boundHost}:${boundPort}${tls ? " (HTTPS)" : ""}\n`);
+  if (publicUrlFlag !== null) process.stdout.write(`public url       ${registry.url}\n`);
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
   process.stdout.write(`status list      ${registry.listId}\n`);
   process.stdout.write(`store            ${dir} (${useSqlite ? "sqlite" : "json file"})\n`);
@@ -1265,7 +1284,7 @@ async function cmdRegistryRestore(args: Args): Promise<number> {
   const from = requireFlag(args, "from");
   const dir = requireFlag(args, "dir");
   const backup = JSON.parse(readText(from)) as RegistryBackup;
-  const result = restoreRegistryBackup(backup, dir, { force: flagBool(args, "force") });
+  const result = await restoreRegistryBackup(backup, dir, { force: flagBool(args, "force") });
   process.stdout.write(`restored ${result.files} file(s), ${result.bytes} bytes, into ${dir}\n`);
   process.stdout.write(`registry ${result.registry_did || "(no DID in the backup)"}\n`);
   process.stdout.write("every file's bytes hash to the digest the backup recorded\n");
