@@ -25,7 +25,7 @@ import { isDidPangea, keyIdFor, publicJwkFromMultibase } from "./didpangea.js";
 import { signingKey } from "./keys.js";
 import { httpRequest, type HttpTransport } from "./http.js";
 import { PassportError } from "./issue.js";
-import type { AgentKeyPair, C1CoreIdentity, IsoDateTime } from "./types.js";
+import type { AgentKeyPair, C1CoreIdentity, IsoDateTime, KeyRecord } from "./types.js";
 
 /** JSON-LD contexts a did:pangea document carries. Verifiers MUST NOT dereference them. */
 export const DID_CONTEXTS = [
@@ -221,15 +221,34 @@ export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promi
 export interface DidDocumentVerdict {
   valid: boolean;
   errors: string[];
+  /**
+   * What was checked about key retirement, and what could not be. Additive: a caller that reads
+   * only `valid` is unaffected.
+   */
+  checks?: Array<{ id: string; status: "pass" | "fail" | "skipped"; detail: string }>;
+}
+
+export interface VerifyDidDocumentOptions {
+  /**
+   * The key archive this verifier holds for the DID, from a source it chose: a registry record, or
+   * a C1 it already trusts. Retirement is taken from here and nowhere else, because a document is
+   * not the authority on which of its own keys are retired (SPEC 11).
+   */
+  trustedKeyArchive?: Record<string, KeyRecord[]>;
+  /** The instant to judge retirement at. Defaults to now. */
+  now?: Date;
 }
 
 /**
  * Check a document on its own terms: the identifier is well formed, the proof verifies
  * against the key it names, that key is in the document, and it is the current assertion key.
  */
-export async function verifyDidDocument(value: unknown): Promise<DidDocumentVerdict> {
+export async function verifyDidDocument(
+  value: unknown,
+  options: VerifyDidDocumentOptions = {},
+): Promise<DidDocumentVerdict> {
   try {
-    return await verifyDidDocumentUnguarded(value);
+    return await verifyDidDocumentUnguarded(value, options);
   } catch (error) {
     // Total by contract, like verifyPassport: a document shaped in a way no check expected is a
     // refusal that names the class of error (SECURITY-REVIEW-FUZZ 2).
@@ -238,20 +257,25 @@ export async function verifyDidDocument(value: unknown): Promise<DidDocumentVerd
   }
 }
 
-async function verifyDidDocumentUnguarded(value: unknown): Promise<DidDocumentVerdict> {
+async function verifyDidDocumentUnguarded(
+  value: unknown,
+  options: VerifyDidDocumentOptions = {},
+): Promise<DidDocumentVerdict> {
   const errors: string[] = [];
+  const checks: Array<{ id: string; status: "pass" | "fail" | "skipped"; detail: string }> = [];
+  const verdict = (): DidDocumentVerdict => ({ valid: errors.length === 0, errors, checks });
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return { valid: false, errors: ["document is not a JSON object"] };
+    return { valid: false, checks, errors: ["document is not a JSON object"] };
   }
   const document = value as DidDocument;
   if (typeof document.id !== "string" || !isDidPangea(document.id)) {
-    return { valid: false, errors: ["document id is not a did:pangea identifier"] };
+    return { valid: false, checks, errors: ["document id is not a did:pangea identifier"] };
   }
   if (!Array.isArray(document.verificationMethod) || document.verificationMethod.length === 0) {
-    return { valid: false, errors: ["document has no verificationMethod"] };
+    return { valid: false, checks, errors: ["document has no verificationMethod"] };
   }
   if (!document.proof || typeof document.proof.jws !== "string") {
-    return { valid: false, errors: ["document has no proof"] };
+    return { valid: false, checks, errors: ["document has no proof"] };
   }
   if (document.proof.type !== "JsonWebSignature2020") {
     errors.push(`proof type is ${JSON.stringify(document.proof.type)}, expected JsonWebSignature2020`);
@@ -277,7 +301,29 @@ async function verifyDidDocumentUnguarded(value: unknown): Promise<DidDocumentVe
   const archive = new Map(
     (Array.isArray(document.oap?.key_archive) ? document.oap.key_archive : []).map((entry) => [entry, entry]),
   );
-  const retired = new Set(Array.isArray(document.oap?.retired_keys) ? document.oap.retired_keys : []);
+  // Retirement is never taken from the document. `oap.retired_keys` is written by the same signer
+  // the rule is meant to constrain: a subject that omits it puts a retired assertion key back into
+  // assertionMethod and the document verifies and resolves. So the trusted archive, when the
+  // verifier holds one, is the authority; when it holds none, the check is `skipped` and says so
+  // rather than passing, because offline nothing can know.
+  const trustedArchive = options.trustedKeyArchive?.[document.id] ?? null;
+  const judgedAt = (options.now ?? new Date()).getTime();
+  const retiredFromTrusted = new Set(
+    (trustedArchive ?? [])
+      .filter((record) => {
+        if (record.active_until === null || record.active_until === undefined) return false;
+        const retiredAt = Date.parse(record.active_until);
+        return !Number.isNaN(retiredAt) && retiredAt <= judgedAt;
+      })
+      .map((record) => record.key_id),
+  );
+  if (trustedArchive === null) {
+    checks.push({
+      id: "key-retirement",
+      status: "skipped",
+      detail: `no record of ${document.id}'s keys was supplied by a source this verifier chose, so whether a key in this document is retired cannot be known: the document is signed by the party the rule constrains`,
+    });
+  }
   for (const [purpose, list] of [
     ["authentication", document.authentication],
     ["assertionMethod", document.assertionMethod],
@@ -285,10 +331,10 @@ async function verifyDidDocumentUnguarded(value: unknown): Promise<DidDocumentVe
   ] as const) {
     for (const id of Array.isArray(list) ? list : []) {
       const keyId = String(id).split("#")[1] ?? "";
-      if (retired.has(keyId)) {
-        errors.push(
-          `${purpose} names ${keyId}, which is a retired key of ${document.id}: a retired key verifies what it signed and authorises nothing new`,
-        );
+      if (retiredFromTrusted.has(keyId)) {
+        const conflict = `${purpose} names ${keyId}, which the key record this verifier holds says was retired: a retired key verifies what it signed and authorises nothing new, and this document cannot say otherwise`;
+        errors.push(conflict);
+        checks.push({ id: "key-retirement", status: "fail", detail: conflict });
       } else if (archive.size > 0 && !archive.has(keyId)) {
         errors.push(
           `${purpose} names ${keyId}, which is not a key of ${document.id}'s archive: a key that is not in the archive is one this document cannot speak for`,
@@ -316,7 +362,7 @@ async function verifyDidDocumentUnguarded(value: unknown): Promise<DidDocumentVe
       }
     }
   }
-  return { valid: errors.length === 0, errors };
+  return verdict();
 }
 
 // ---------------------------------------------------------------------------
