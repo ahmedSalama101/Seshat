@@ -2562,6 +2562,8 @@ export async function verifyOnline(
   // issuer card cost the presenter its standing: the passport that stripped its issuers got the
   // card added back by the registry and came out strong, while the honest one stayed weak
   // (SECURITY-REVIEW-ECONOMIC 4).
+  // These cards come from this registry's own records, which is a source the verifier chose:
+  // the caller did not supply them and the passport did not ship them.
   const trustedCards: Record<string, string> = {};
   const presentedIssuers = enriched.issuers ?? {};
   for (const issuer of new Set([...cardsAdded, ...Object.keys(presentedIssuers)])) {
@@ -2577,6 +2579,7 @@ export async function verifyOnline(
 
   const offline = await verifyPassport(enriched, {
     trustedCards,
+    trustedCardSource: "registry-record" as const,
     statusLists: fetcher,
     now,
     knownRegistries: policy.knownRegistries ?? [store.registryDid],

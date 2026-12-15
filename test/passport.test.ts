@@ -332,7 +332,7 @@ test("the same passport with attested C2, C3 and C4 is strong when the verifier 
   const result = await verifyPassport(passport, {
     revocations: emptyRevocationList(NOW),
     now: NOW,
-    trustedCards: { ...(passport.issuers ?? {}) },
+    trustedCards: { ...(passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const,
   });
 
   assert.equal(result.status, "valid", JSON.stringify(result.errors));
@@ -364,7 +364,7 @@ test("a third-party attested layer outranks a self-asserted one, from the same p
   const attestedC2 = await verifyPassport(attested.passport, {
     revocations: emptyRevocationList(NOW),
     now: NOW,
-    trustedCards: { ...(attested.passport.issuers ?? {}) },
+    trustedCards: { ...(attested.passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const,
   });
   // The same passport without a trusted card for the guild is worth less: somebody signed the
   // layer, and this verifier cannot say who.
@@ -618,7 +618,7 @@ test("strong is bound to attested: a known issuer does not make a passport stron
     c3Issuer: generateAgentIdentity(),
     c4Issuer: generateAgentIdentity(),
   });
-  const base = { revocations: emptyRevocationList(NOW), now: NOW, trustedCards: { ...(passport.issuers ?? {}) } };
+  const base = { revocations: emptyRevocationList(NOW), now: NOW, trustedCards: { ...(passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const };
   const issuerDids = Object.keys(passport.issuers ?? {});
 
   const known = await verifyPassport(passport, { ...base, attestedIssuers: new Set<string>() });

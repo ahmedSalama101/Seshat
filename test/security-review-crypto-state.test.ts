@@ -1036,10 +1036,24 @@ test("a DID document that puts a retired key back into assertionMethod is refuse
       kid: `${identity.did}#${identity.keys.assertion.keyId}`,
     })
     .sign(key);
-  const verdict = await verifyDidDocument({ ...revived, proof: { ...revived.proof, jws } });
-  assert.equal(verdict.valid, false);
-  assert.ok(
-    verdict.errors.some((error) => /retired key of/.test(error)),
-    verdict.errors.join("; "),
+  // The document's own `oap.retired_keys` is written by the signer the rule constrains, so it
+  // grants and denies nothing: the document verifies, and the verdict says the retirement check
+  // could not be made rather than implying it was (SPEC 11, docs-versus-code lens 3).
+  const offline = await verifyDidDocument({ ...revived, proof: { ...revived.proof, jws } });
+  assert.equal(offline.valid, true, offline.errors.join("; "));
+  assert.equal((offline.checks ?? []).find((check) => check.id === "key-retirement")?.status, "skipped");
+
+  // A key record this verifier holds, from a source it chose, is the authority. The record says
+  // the key the document just revived was retired, so the document is refused and the conflict is
+  // named.
+  const fromRecord = await verifyDidDocument(
+    { ...revived, proof: { ...revived.proof, jws } },
+    { trustedKeyArchive: { [identity.did]: rotated.c1.key_archive }, now: NOW },
   );
+  assert.equal(fromRecord.valid, false);
+  assert.ok(
+    fromRecord.errors.some((error) => /retired/.test(error)),
+    fromRecord.errors.join("; "),
+  );
+  assert.equal((fromRecord.checks ?? []).find((check) => check.id === "key-retirement")?.status, "fail");
 });
