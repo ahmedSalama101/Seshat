@@ -222,6 +222,11 @@ function checkC1(c: Checker, value: unknown, path: string): void {
   // accepted everywhere, and `findKey` and `currentKey` then answered the same question differently
   // on the same bytes (tenth pass).
   const archiveIds = new Map<string, number>();
+  // A role speaks with one key. `key_id` being unique is not enough: two entries can carry two ids
+  // and both be current, and then "which key does this role use" has two answers - `currentKey`
+  // refuses to guess, and `didDocumentFromC1` throws on a card the schema called valid (eleventh
+  // pass). Current is the same predicate the resolvers use: no `active_until`, no `revoked_at`.
+  const currentByRole = new Map<string, string[]>();
   c.each(layer.key_archive, `${path}.key_archive`, (item, itemPath) => {
     const entry = c.obj(item, itemPath);
     if (!entry) return;
@@ -254,7 +259,24 @@ function checkC1(c: Checker, value: unknown, path: string): void {
     c.str(entry.active_from, `${itemPath}.active_from`, { iso: true });
     c.nullableStr(entry.active_until, `${itemPath}.active_until`, { iso: true });
     c.nullableStr(entry.revoked_at, `${itemPath}.revoked_at`, { iso: true });
+    if (
+      typeof entry.role === "string" &&
+      (entry.active_until === null || entry.active_until === undefined) &&
+      (entry.revoked_at === null || entry.revoked_at === undefined)
+    ) {
+      const current = currentByRole.get(entry.role) ?? [];
+      current.push(typeof entry.key_id === "string" ? entry.key_id : "(no key id)");
+      currentByRole.set(entry.role, current);
+    }
   });
+
+  for (const [role, ids] of currentByRole) {
+    if (ids.length < 2) continue;
+    c.fail(
+      `${path}.key_archive`,
+      `${ids.length} ${role} keys are current at once (${ids.join(", ")}): a role speaks with one key, and two current entries make which key signs for this role a question two readers answer differently`,
+    );
+  }
 
   c.each(layer.key_rotation_history, `${path}.key_rotation_history`, (item, itemPath) => {
     const entry = c.obj(item, itemPath);

@@ -92,6 +92,14 @@ test("a role named twice as current is not resolved to either key", async () => 
     null,
     "two current keys for one role is not a question with an answer",
   );
+  // And the schema refuses it, rather than calling the card valid and leaving the resolvers to
+  // disagree with the validation (eleventh pass, finding 2).
+  const schema = validateLayerPayload("C1_core_identity", twoCurrent);
+  assert.equal(schema.ok, false, "a card with two current keys for one role is not valid");
+  assert.ok(
+    schema.issues.some((issue) => /verification keys are current at once/.test(issue.message)),
+    JSON.stringify(schema.issues),
+  );
 });
 
 test("a stale serve lock does not refuse the documented way back from a crash", async () => {
