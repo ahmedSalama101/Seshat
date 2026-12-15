@@ -2,26 +2,76 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * The container files cannot be run here - there is no docker in this environment - so what a test
- * can do is check the things that make them wrong in a way nobody would notice until a build fails
- * or a healthcheck never passes.
+ * The image is built by the `image` job in `.github/workflows/ci.yml`, not here, so what a test can
+ * do is hold the files that have to agree with each other in agreement: the Dockerfile's `COPY`
+ * sources, `.dockerignore`, and the tsconfig the build stage compiles with.
+ *
+ * The first real build failed on exactly that disagreement:
+ *
+ *   failed to calculate checksum: "/test": not found
+ *   CopyIgnoredFile: Attempting to Copy file "test" that is excluded by .dockerignore
+ *
+ * Nothing in the Dockerfile said so; the exclusion lives in `.dockerignore` and the compile set
+ * lives in a tsconfig.
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
 const read = (name: string): string => readFileSync(join(process.cwd(), name), "utf8");
 
-test("the Dockerfile copies every directory the build compiles", () => {
-  const tsconfig = JSON.parse(read("tsconfig.json")) as { include: string[] };
+/** The local sources of every `COPY` that does not come from another stage. */
+function copySources(dockerfile: string): string[] {
+  const sources: string[] = [];
+  for (const line of dockerfile.split("\n")) {
+    const match = /^COPY\s+(?!\s*--from)(.+)$/.exec(line.trim());
+    if (!match) continue;
+    const parts = (match[1] as string).trim().split(/\s+/);
+    sources.push(...parts.slice(0, -1));
+  }
+  return sources;
+}
+
+test("the Dockerfile copies every directory the image build compiles", () => {
   const dockerfile = read("Dockerfile");
-  // `src/**/*.ts` is satisfied by `COPY src ./src`; the same has to hold for every other root the
-  // compiler is told about, or the build stage fails on an import it cannot resolve.
-  const roots = [...new Set(tsconfig.include.map((entry) => entry.split("/")[0]))];
+  // The build stage runs a package script, and that script names the tsconfig. Reading the pair
+  // rather than a fixed filename is what keeps this honest when the image stops compiling the
+  // tests the way the repository build does.
+  const script = /^RUN npm run ([\w:-]+)/m.exec(dockerfile)?.[1];
+  assert.ok(script, "the build stage runs a package script");
+  const pkg = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
+  const command = pkg.scripts[script as string];
+  assert.ok(command, `package.json has no script named ${script}`);
+  const configPath = /-p\s+(\S+)/.exec(command as string)?.[1];
+  assert.ok(configPath, `${script} does not name a tsconfig`);
+  const config = JSON.parse(read(configPath as string)) as { extends?: string; include?: string[] };
+  const base = config.extends ? (JSON.parse(read(config.extends)) as { include?: string[] }) : {};
+  const includes = config.include ?? base.include ?? [];
+
+  const roots = [...new Set(includes.map((entry) => entry.split("/")[0]))];
   const missing = roots.filter((root) => !new RegExp(`^COPY ${root} `, "m").test(dockerfile));
-  assert.deepEqual(missing, [], `the build stage does not copy ${missing.join(", ")}, which tsconfig compiles`);
+  assert.deepEqual(missing, [], `the build stage does not copy ${missing.join(", ")}, which ${configPath} compiles`);
+});
+
+test("no COPY source in the Dockerfile is excluded by .dockerignore", () => {
+  const dockerfile = read("Dockerfile");
+  const ignored = read(".dockerignore")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#") && !line.includes("*") && !line.startsWith("!"));
+  const sources = copySources(dockerfile);
+  assert.ok(sources.length > 0, "the Dockerfile copies something");
+  for (const source of sources) {
+    assert.ok(existsSync(join(process.cwd(), source)), `COPY ${source}: no such path in the repository`);
+    const top = source.replace(/^\.\//, "").split("/")[0] as string;
+    assert.equal(
+      ignored.includes(top),
+      false,
+      `COPY ${source} is excluded by .dockerignore: docker cannot resolve it, and the build stops there`,
+    );
+  }
 });
 
 test("the compose healthcheck can trust the certificate it is mounted", () => {
