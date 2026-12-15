@@ -59,6 +59,13 @@ export interface HttpRequestOptions {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  /**
+   * Called once per hop, before each request is sent - so a redirect counts as the second request
+   * it is. A caller that reports what a verification cost has to count here rather than around the
+   * call: `httpRequest` follows redirects inside one call, and counting once per call made two
+   * requests read as one (seventh pass).
+   */
+  onRequest?: () => void;
 }
 
 const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
@@ -167,6 +174,7 @@ export async function httpRequest(url: string, options: HttpRequestOptions = {})
   const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
   let current = url;
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    options.onRequest?.();
     const response = await single(current, options);
     const location = response.headers.location;
     if (response.status < 300 || response.status >= 400 || typeof location !== "string") {

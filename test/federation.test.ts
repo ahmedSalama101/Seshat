@@ -1832,3 +1832,57 @@ test("the federated report a person reads says where each card came from", async
     await fed.close();
   }
 });
+
+test("a redirect from a registry is counted as the second request it is", async () => {
+  // Seventh pass: the ledger was written once per call, and `httpRequest` follows redirects inside
+  // one call, so a registry answering with a redirect made two requests read as one. The count is
+  // now taken per hop inside `httpRequest`; this is the federated half of that proof - the walk asks
+  // the anchor for `/health`, the anchor redirects, and the verdict has to say two.
+  const http = await import("node:http");
+  const fed = federation();
+  let front: import("node:http").Server | null = null;
+  try {
+    const b = await fed.start();
+    const homed = await passportHomedAt(b, { name: "Subject" });
+    assert.equal((await registerAt(b, homed)).status, 201);
+    const control = await verifyFederatedPassport(homed.passport, { anchors: [endpointOf(b)], now: NOW });
+
+    const upstream = new URL(b.url);
+    front = http.createServer((request, response) => {
+      if (request.url === "/health") {
+        // Straight to the registry, not back through this front: one logical request, two requests
+        // sent, and only the per-hop count can see the difference.
+        response.writeHead(302, { location: `${b.url}/health` });
+        response.end();
+        return;
+      }
+      const proxied = http.request(
+        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
+        (answer) => {
+          response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(response);
+        },
+      );
+      request.pipe(proxied);
+    });
+    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    const address = front.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    const redirected = await verifyFederatedPassport(homed.passport, {
+      anchors: [registryEndpoint(b.registryDid, `http://127.0.0.1:${port}`)],
+      // The status list lives at the registry's own origin, which this front proxies but does not
+      // own; the allow-list would otherwise refuse it for a reason that has nothing to do with hops.
+      statusListOrigins: new Set([new URL(b.url).origin]),
+      now: NOW,
+    });
+    assert.equal(redirected.valid, control.valid, "the redirect changes the count, not the verdict");
+    assert.equal(
+      redirected.requests.walk,
+      control.requests.walk + 1,
+      `the walk reported ${redirected.requests.walk} against ${control.requests.walk}: one call to /health, two requests`,
+    );
+  } finally {
+    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    await fed.close();
+  }
+});

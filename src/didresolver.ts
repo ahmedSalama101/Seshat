@@ -483,9 +483,9 @@ export class HttpDidSource implements DidSource {
    */
   async getResolution(did: string): Promise<{ document: unknown; metadata: DidDocumentMetadata } | null> {
     const url = didDocumentUrl(this.baseUrl, did);
-    this.options.onRequest?.();
     const response = await httpRequest(url, {
       accept: "application/did-resolution+json, application/did+json, application/json",
+      ...(this.options.onRequest !== undefined ? { onRequest: this.options.onRequest } : {}),
       ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
       ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
     });
