@@ -1206,16 +1206,15 @@ export async function verifyFederatedPassport(
       }
       for (const entry of vouches) {
         if (!acceptedVouchers.has(entry.voucher)) continue;
-        // The registry's own vouch is the common case (an anchor vouching for the issuers it has
-        // checked), and its card is the one the walk already verified.
-        if (requestBudget.left <= 0) break;
-        requestBudget.left -= 1;
-        requestBudget.used += 1;
-        const voucherCard =
-          fetchedCards[entry.voucher] ??
-          (entry.voucher === endpoint.did ? cards[endpoint.did] : undefined) ??
-          (await directory.issuerCard(endpoint, entry.voucher));
-        if (voucherCard === null || voucherCard === undefined) continue;
+        // A struck voucher vouches for nobody: its subject was later revoked or deactivated, and the
+        // registry says so in the same answer.
+        if (entry.strikes > 0) continue;
+        // The card has to be one this verifier holds from its own walk, never one fetched from the
+        // registry that served the vouch: a registry the anchor lists could otherwise mint a card for
+        // an anchor's DID and a vouch claiming to be that anchor, and the verifier would check the
+        // vouch against the forger's own card (SECURITY-REVIEW-2 N1, third pass).
+        const voucherCard = cards[entry.voucher];
+        if (voucherCard === undefined) continue;
         const verdict = await verifyIssuerVouch({ vouch: entry.vouch, voucherCard });
         if (!verdict.valid || verdict.subject !== issuer || verdict.voucher !== entry.voucher) continue;
         attestedIssuers.add(issuer);
