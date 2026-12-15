@@ -14,6 +14,7 @@
 import { compactVerify } from "jose";
 import { isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { findKey, instantOf } from "./identity.js";
+import { validateLayerPayload } from "./schema.js";
 import { decodeCredentialHeader, decodeLayerCredential } from "./issue.js";
 import type { C1CoreIdentity } from "./types.js";
 
@@ -55,6 +56,15 @@ export async function verifyRegistryCard(
   }
 
   const c1 = payload.layer as C1CoreIdentity;
+  // The same validator the passport path uses. Without it the same bytes fail `validateLayerPayload`
+  // and pass here, so a card could carry a key record whose role disagrees with its own id - which
+  // is the field `findKey` and the work loop trust (INTEROP review 3, F4).
+  if (errors.length === 0) {
+    const validation = validateLayerPayload("C1_core_identity", payload.layer);
+    if (!validation.ok) {
+      errors.push(`the card's C1 payload is not valid: ${validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")}`);
+    }
+  }
   if (errors.length === 0 && typeof header.kid === "string") {
     try {
       const { did, fragment } = parseKeyId(header.kid);
