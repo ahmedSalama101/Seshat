@@ -92,3 +92,36 @@ test("a role named twice as current is not resolved to either key", async () => 
     "two current keys for one role is not a question with an answer",
   );
 });
+
+test("a stale serve lock does not refuse the documented way back from a crash", async () => {
+  // Tenth pass, finding 2: restore refused any registry.serve.lock at all and read the file only to
+  // quote the pid back, while a registry starting on the same directory tested liveness and took a
+  // stale lock over. A lock naming a process that cannot exist refused the restore, --force did not
+  // help, and the runbook points at restore as the way back.
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { backupRegistryDirectory, restoreRegistryBackup } = await import("../src/index.js");
+  const DID = `did:pangea:${"b".repeat(64)}`;
+
+  const source = mkdtempSync(join(tmpdir(), "oap-serve-lock-src-"));
+  writeFileSync(join(source, "registry.json"), JSON.stringify({ registry_did: DID, records: {} }));
+  writeFileSync(join(source, "registry.keys.json"), JSON.stringify({ did: DID }));
+  const backup = backupRegistryDirectory(source);
+
+  // A pid that cannot be running: far above the kernel's pid_max default, so process.kill fails.
+  const staleDir = mkdtempSync(join(tmpdir(), "oap-serve-lock-stale-"));
+  writeFileSync(join(staleDir, "registry.serve.lock"), "4194305:dead\n");
+  await assert.doesNotReject(
+    async () => await restoreRegistryBackup(backup, staleDir, { force: true }),
+    "a lock whose process is gone is the leftover of a crash, and restore is the way back from one",
+  );
+
+  // A live process still refuses it: the rule is liveness, not existence.
+  const liveDir = mkdtempSync(join(tmpdir(), "oap-serve-lock-live-"));
+  writeFileSync(join(liveDir, "registry.serve.lock"), `${process.pid}:live\n`);
+  await assert.rejects(
+    async () => await restoreRegistryBackup(backup, liveDir, { force: true }),
+    /being served by a running registry/,
+  );
+});
