@@ -49,6 +49,22 @@ const { publicKeyToMultibase } = await import("../dist/src/didpangea.js");
 const rawPublic = Buffer.from(publicKey.export({ format: "der", type: "spki" }).subarray(-32));
 const publicKeyMultibase = publicKeyToMultibase(new Uint8Array(rawPublic), "verification");
 
+// The key-agreement key is X25519, a different curve, so it is derived the same deterministic way
+// from its own seed. A C1 payload carries three keys and the schema names their types, so a vector
+// without one is not a C1 payload a conforming verifier accepts.
+const xSeed = createHash("sha256").update("oap conformance vector key x25519 v1").digest();
+const xPrivate = createPrivateKey({
+  key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), xSeed]),
+  format: "der",
+  type: "pkcs8",
+});
+const xPublic = createPublicKey(xPrivate);
+const xMultibase = publicKeyToMultibase(
+  new Uint8Array(Buffer.from(xPublic.export({ format: "der", type: "spki" }).subarray(-32))),
+  "agreement",
+);
+const KEY_FROM = "2026-01-01T00:00:00Z";
+
 function jws(payload, kid, typ) {
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ, kid })).toString("base64url");
   const body = Buffer.from(canonicalize(payload)).toString("base64url");
@@ -61,10 +77,47 @@ const DID = "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
 // 1. Layer hash: the hash that binds a credential to its payload.
 const layer = {
   did: DID,
+  did_document_url: null,
   agent_name: "Conformance",
   agent_version: "1.0.0",
+  created_at: KEY_FROM,
   creator_did: DID,
-  key_archive: [{ key_id: "verification-1", role: "verification", public_key_multibase: publicKeyMultibase }],
+  cryptographic_keys: {
+    verification_key: { key_id: "verification-1", public_key_multibase: publicKeyMultibase, active_from: KEY_FROM },
+    key_agreement_key: { key_id: "key-agreement-1", public_key_multibase: xMultibase, active_from: KEY_FROM },
+    assertion_key: { key_id: "assertion-1", public_key_multibase: publicKeyMultibase, active_from: KEY_FROM },
+  },
+  key_archive: [
+    {
+      key_id: "verification-1",
+      role: "verification",
+      type: "Ed25519VerificationKey2020",
+      public_key_multibase: publicKeyMultibase,
+      active_from: KEY_FROM,
+      active_until: null,
+      revoked_at: null,
+    },
+    {
+      key_id: "key-agreement-1",
+      role: "agreement",
+      type: "X25519KeyAgreementKey2020",
+      public_key_multibase: xMultibase,
+      active_from: KEY_FROM,
+      active_until: null,
+      revoked_at: null,
+    },
+    {
+      key_id: "assertion-1",
+      role: "assertion",
+      type: "Ed25519VerificationKey2020",
+      public_key_multibase: publicKeyMultibase,
+      active_from: KEY_FROM,
+      active_until: null,
+      revoked_at: null,
+    },
+  ],
+  key_rotation_history: [],
+  last_key_rotation: null,
 };
 writeFileSync(
   join(dir, "layer-hash.json"),
@@ -191,6 +244,9 @@ const possession = {
   did: DID,
   passport_hash: "a".repeat(64),
   credentials_hash: "b".repeat(64),
+  did_document_hash: "c".repeat(64),
+  kind: "agent",
+  issuer_role: null,
   home_registry: null,
   iat: 1765706400,
 };
@@ -199,7 +255,7 @@ writeFileSync(
   `${JSON.stringify(
     {
       kind: "registration-possession",
-      note: "verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; the kid is `<did>#<key id>` and the statement must name the passport it authorises",
+      note: "verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; the kid is `<did>#<key id>`. The statement names the passport it authorises (`passport_hash`, `credentials_hash`) and what the registration will say the DID is (`did_document_hash`, `kind`, `issuer_role`, `home_registry`), so a captured proof cannot be replayed with another document, another kind or another role. `iat` is seconds since epoch and a proof older than 300 s, or dated in the future by more than 60 s, authorises nothing",
       statement: possession,
       signing_input: canonicalize(possession),
       jws: jws(possession, `${DID}#verification-1`, "JWT"),
@@ -233,7 +289,7 @@ writeFileSync(
   `${JSON.stringify(
     {
       kind: "trust-list",
-      note: "a trust list credential in the shape this implementation issues: the serial lives in credentialSubject.serial, the accepted registries in credentialSubject.registries, and oap.type includes OAPRegistryTrustListCredential. Verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; `issuer_card` is the C1 credential the signature is checked against, and a verifier refuses a serial at or below the last one it saw",
+      note: "a trust list credential in the shape this implementation issues: the serial lives in credentialSubject.serial, the accepted registries in credentialSubject.registries, and oap.type includes OAPRegistryTrustListCredential. Verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; `issuer_card` is the C1 credential the signature is checked against, and a verifier refuses a serial lower than the last one it saw (an equal serial is the same policy served twice)",
       signing_input: canonicalize(trustList),
       serial: 7,
       registries: trustList.credentialSubject.registries,
@@ -253,6 +309,57 @@ writeFileSync(
         "JWT",
       ),
       public_key_jwk: publicJwk,
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+// 13. Canonicalisation: the three places a language's own serialiser is wrong.
+const canonInput = '{"name":"Scrib\u00e9","\\uffff":1,"\ud83d\ude00":2,"score":1.0,"zero":-0.0,"tiny":1e-7,"micro":1e-6,"big":1e21,"list":[1.5,-0.0],"nested":{"b":1,"a":2}}';
+const canonValue = JSON.parse(canonInput);
+writeFileSync(
+  join(dir, "canonicalisation.json"),
+  `${JSON.stringify(
+    {
+      kind: "canonicalisation",
+      note: "parse `input_json` as JSON, canonicalise it per RFC 8785, and compare with `canonical`; `expected` is lowercase hex of SHA3-256 over the UTF-8 bytes of `canonical`. The input pins the three places a language serialiser disagrees with RFC 8785: numbers take the ECMAScript form (1.0 is 1, -0.0 is 0, 1e-7 stays 1e-7, 1e-6 becomes 0.000001, 1e21 becomes 1e+21), strings are UTF-8 with only the five short escapes, and object keys sort by UTF-16 code units, so the astral key sorts before U+FFFF",
+      input_json: canonInput,
+      canonical: canonicalize(canonValue),
+      expected: sha3(canonicalize(canonValue)),
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+// 14. credentials_hash: the value a registration is bound to.
+const credentialsPassport = {
+  credentials: {
+    C1_core_identity: "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkaWQ6cGFuZ2VhOjAwMDAifQ.c2lnbmF0dXJl",
+    C3_security_record: "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkaWQ6cGFuZ2VhOjAwMDAifQ.c2lnbmF0dXJl",
+  },
+  attestations: ["<completion attestation, byte for byte>"],
+  update_proof: null,
+  creator_attestation: null,
+};
+const credentialsObject = {
+  binding: "oap-passport-envelope-v1",
+  credentials: credentialsPassport.credentials,
+  attestations: credentialsPassport.attestations.map(String),
+  creator_attestation: credentialsPassport.creator_attestation,
+  update_proof: credentialsPassport.update_proof,
+};
+writeFileSync(
+  join(dir, "credentials-hash.json"),
+  `${JSON.stringify(
+    {
+      kind: "credentials-hash",
+      note: "build `hashed_object` from the passport exactly as stated: `binding` is the constant, `credentials` holds only the layer keys that are present with the JWS string byte for byte as it is stored, `attestations` is the array mapped to strings (an absent array is []), and `creator_attestation` and `update_proof` are the member values, null when the member is absent. Canonicalise `hashed_object` per RFC 8785 and take SHA3-256; `expected` is that value in lowercase hex, and it is what a registration is bound to",
+      passport: credentialsPassport,
+      hashed_object: credentialsObject,
+      canonical: canonicalize(credentialsObject),
+      expected: sha3(canonicalize(credentialsObject)),
     },
     null,
     2,
@@ -314,10 +421,7 @@ const cardPayload = {
   nbf: 1765706400,
   exp: 1773482400,
   oap: { layer: "C1_core_identity", issuer_role: "agent", layer_hash: sha3(canonicalize(layer)) },
-  layer: {
-    ...layer,
-    key_archive: [{ key_id: "verification-1", role: "verification", public_key_multibase: publicKeyMultibase }],
-  },
+  layer,
 };
 writeFileSync(
   join(dir, "negative-card-wrong-key.json"),

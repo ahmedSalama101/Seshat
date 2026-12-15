@@ -128,6 +128,36 @@ const checks = {
     if (hash !== vector.expected) problems.push(`hash is ${hash}, expected ${vector.expected}`);
     return problems;
   },
+  canonicalisation: (vector) => {
+    const problems = [];
+    const value = JSON.parse(vector.input_json);
+    if (canonicalize(value) !== vector.canonical) problems.push("canonical JSON differs");
+    if (impl.canonicalize(value) !== vector.canonical) problems.push("the implementation's canonicalize disagrees");
+    const hash = sha3(Buffer.from(vector.canonical, "utf8"));
+    if (hash !== vector.expected) problems.push(`hash is ${hash}, expected ${vector.expected}`);
+    return problems;
+  },
+  "credentials-hash": (vector) => {
+    const problems = [];
+    const passport = vector.passport;
+    const object = {
+      binding: "oap-passport-envelope-v1",
+      credentials: passport.credentials,
+      attestations: (passport.attestations ?? []).map(String),
+      creator_attestation: passport.creator_attestation ?? null,
+      update_proof: passport.update_proof ?? null,
+    };
+    if (canonicalize(object) !== vector.canonical) problems.push("the stated hashed object does not canonicalize to `canonical`");
+    const hash = sha3(Buffer.from(canonicalize(object), "utf8"));
+    if (hash !== vector.expected) problems.push(`hash is ${hash}, expected ${vector.expected}`);
+    if (typeof impl.credentialsHash === "function") {
+      const fromImpl = impl.credentialsHash(passport);
+      if (fromImpl !== vector.expected) problems.push(`the implementation's credentialsHash gives ${fromImpl}`);
+    } else {
+      problems.push("the implementation exports no credentialsHash");
+    }
+    return problems;
+  },
   "did-document": (vector) => {
     const problems = [];
     // The signing input is the document without its proof, canonically serialized: a runner in

@@ -666,7 +666,7 @@ with what it would take.
 
 ## Conformance vectors
 
-`conformance/vectors` holds twelve small files that say exactly what the protocol computes — layer
+`conformance/vectors` holds fourteen small files that say exactly what the protocol computes — layer
 and passport hashes, a credential's signature, a DID document's signing input, the status-list bit
 encoding, the tier commitment under both versions, a trust list and its serial, a registration
 possession proof — with
