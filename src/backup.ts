@@ -32,7 +32,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
-import { STALE_LOCK_MS } from "./registry.js";
+import { readServeLock, STALE_LOCK_MS } from "./registry.js";
 
 export const BACKUP_FORMAT = "oap-registry-backup-v1";
 
@@ -252,18 +252,20 @@ export async function restoreRegistryBackup(
   }
 
   // Restoring under a running registry leaves it answering from a mix of the old state in memory and
-  // the new state on disk, so a fresh lock file refuses the restore the same way it refuses a write.
-  const serveLock = join(dir, "registry.serve.lock");
-  if (existsSync(serveLock)) {
-    let pid = "";
-    try {
-      pid = readFileSync(serveLock, "utf8").trim();
-    } catch {
-      pid = "";
-    }
+  // the new state on disk. The test is whether the process named by the lock is alive, not whether
+  // the file exists: a lock left behind by a crashed registry refused the documented way back from a
+  // crash, while a registry starting on the same directory took that same lock over without
+  // complaint (tenth pass).
+  const serveLock = readServeLock(dir);
+  if (serveLock !== null && serveLock.alive) {
     throw new PassportError(
-      `${dir} is being served by a running registry${pid ? ` (pid ${pid})` : ""}: stop it first, or the restore leaves it answering from a mix of the old state in memory and the new state on disk`,
+      `${dir} is being served by a running registry (pid ${serveLock.pid}): stop it first, or the restore leaves it answering from a mix of the old state in memory and the new state on disk`,
     );
+  }
+  if (serveLock !== null) {
+    // The lock names a process that is gone: it is the leftover of a crash, and the restore is the
+    // documented way back from one, so it is removed rather than treated as an owner.
+    rmSync(join(dir, "registry.serve.lock"), { force: true });
   }
   // `--force` means "replace this store", not "throw away this identity". A directory holding a
   // registry.keys.json for another DID is a registry somebody is running; its identity is not the
