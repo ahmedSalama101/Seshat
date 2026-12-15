@@ -108,6 +108,56 @@ export class RegistrationConflict extends PassportError {}
 /** How old a lock file has to be before this store treats it as abandoned. */
 export const STALE_LOCK_MS = 30_000;
 
+/**
+ * Take the directory's write lock for the length of `body`, or refuse.
+ *
+ * One rule, used by every writer and by the backup. It waits up to five seconds for a holder to
+ * finish, takes over a lock older than `STALE_LOCK_MS` (a process that died holding it would
+ * otherwise freeze the directory for ever), and refuses by name when neither works.
+ *
+ * The backup uses it because a copy taken while a write is landing is not a snapshot of any moment:
+ * the JSON store is one file replaced by rename, but a SQLite store is three (`registry.sqlite` and
+ * its WAL and shared-memory files) and copying those at three instants can describe a database that
+ * never existed (eleventh pass).
+ */
+export function withRegistryDirectoryLock<T>(dir: string, body: () => T): T {
+  const lock = join(dir, "registry.lock");
+  const deadline = Date.now() + 5000;
+  let handle: number | null = null;
+  while (handle === null) {
+    try {
+      handle = openSync(lock, "wx");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      // A process that died holding the lock leaves the file behind, and every write to this
+      // directory then fails for ever. A lock older than the stale threshold is removed: a write
+      // that takes longer than that is not one this store supports, and the alternative is a
+      // registry that can never be written to again.
+      let stale = false;
+      try {
+        stale = Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS;
+      } catch {
+        stale = false;
+      }
+      if (stale) {
+        rmSync(lock, { force: true });
+        continue;
+      }
+      if (Date.now() > deadline) {
+        throw new PassportError(
+          `${lock} has been held for 5s: another process is writing to this registry directory`,
+        );
+      }
+    }
+  }
+  try {
+    return body();
+  } finally {
+    closeSync(handle);
+    rmSync(lock, { force: true });
+  }
+}
+
 export const REGISTRY_FILE = "registry.json";
 export const REGISTRY_KEYS_FILE = "registry.keys.json";
 export const REGISTRY_ADMIN_FILE = "admin.token";
@@ -562,44 +612,15 @@ export class RegistryStore implements RegistryBackend {
     // Re-entrant: a mutator takes the lock and then calls another one. Without this the second
     // attempt waits on the lock file this process already holds, and the write times out.
     if (this.lockDepth > 0) return body();
-    const lock = join(this.dir, "registry.lock");
-    const deadline = Date.now() + 5000;
-    let handle: number | null = null;
-    while (handle === null) {
-      try {
-        handle = openSync(lock, "wx");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        // A process that died holding the lock leaves the file behind, and every write to this
-        // directory then fails for ever. A lock older than the stale threshold is removed: a write
-        // that takes longer than that is not one this store supports, and the alternative is a
-        // registry that can never be written to again.
-        let stale = false;
-        try {
-          stale = Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS;
-        } catch {
-          stale = false;
-        }
-        if (stale) {
-          rmSync(lock, { force: true });
-          continue;
-        }
-        if (Date.now() > deadline) {
-          throw new PassportError(
-            `${lock} has been held for 5s: another process is writing to this registry directory`,
-          );
-        }
-      }
-    }
     this.lockDepth += 1;
     try {
-      // Re-read under the lock: the file may have moved on since this process loaded it.
-      this.reload();
-      return body();
+      return withRegistryDirectoryLock(this.dir, () => {
+        // Re-read under the lock: the file may have moved on since this process loaded it.
+        this.reload();
+        return body();
+      });
     } finally {
       this.lockDepth -= 1;
-      closeSync(handle);
-      rmSync(lock, { force: true });
     }
   }
 
