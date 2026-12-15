@@ -405,12 +405,17 @@ to look. Only its issuer can add the entry, by reissuing it.
 
 ## 11. Security considerations
 
-**A rotation is reported by its successor.** Replacing a record is authorised by a key, and after
-a rotation the key that can authorise it is the new one: the old one is retired and the record
-still holds it. So a proof of possession signed by a key that is not in the record's card is
-accepted only when the card presented with the registration proves the succession - the same DID,
-the record's key for that role retired with an `active_until`, and the signing key current at a
-higher generation. A card that merely lists a different key proves nothing and is refused.
+**A rotation is reported by the key being replaced.** Replacing a record is authorised by a key the
+record already holds, and a rotation is reported by the key it retires: that key signs the
+registration, whose statement commits to the new passport and DID document by hash, and the card
+presented with it carries the successor. The record is what says the new key follows the old one,
+because the old key said so. A card that claims its own succession proves nothing - a C1 for the
+same DID can be minted by anyone - so it is never read as evidence, and a proof signed only by a
+key that is not in the record is refused. Once the record carries the rotated card, the rotated key
+authorises changes to it, which is what makes a rotation complete rather than a second-class key.
+A card that retires the record's key must carry that key's public key, not a key with the same id:
+the archive is written by the holder, and reusing an id with different material would rename the
+record's key out of existence (ninth pass).
 
 **A retired key is not a key.** `rotateKey` writes `active_until` into the key's archive entry,
 and key resolution refuses an entry whose `active_until` has passed: a retired verification key
