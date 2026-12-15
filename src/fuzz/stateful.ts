@@ -225,6 +225,37 @@ function checkInvariants(options: {
     }
   }
 
+  // 2b. The record's card is an archive the resolvers can read: one key per id, one current key
+  // per role. A record holding a card that names one id twice reads two ways in the field that
+  // decides which key a signature is checked against (tenth and eleventh passes).
+  if (after !== null) {
+    const archive = archiveOf(after);
+    const ids = new Map<string, number>();
+    for (const entry of archive) {
+      const seen = (ids.get(entry.key_id) ?? 0) + 1;
+      ids.set(entry.key_id, seen);
+      if (seen > 1) {
+        return {
+          invariant: "2b a record's card names one key per id, and one current key per role",
+          message: `${entry.key_id} appears ${seen} times in the record's archive`,
+        };
+      }
+    }
+    const currentByRole = new Map<string, number>();
+    for (const entry of archive) {
+      if (entry.active_until !== null && entry.active_until !== undefined) continue;
+      if (entry.revoked_at !== null && entry.revoked_at !== undefined) continue;
+      const seen = (currentByRole.get(entry.role) ?? 0) + 1;
+      currentByRole.set(entry.role, seen);
+      if (seen > 1) {
+        return {
+          invariant: "2b a record's card names one key per id, and one current key per role",
+          message: `${entry.role} has ${seen} current keys in the record's archive`,
+        };
+      }
+    }
+  }
+
   // 3. A claim about a DID is evidence only when that DID signed it, for this registry.
   if (served !== null && after !== null && typeof served.possession === "string" && served.possession !== "") {
     const parts = served.possession.split(".");
@@ -362,7 +393,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
 
       async function runOne(current: Subject): Promise<string> {
         const choices = current.registered
-          ? ["rotate", "revoke", "deactivate", "re-register", "rewrite-card", "rewrite-card"]
+          ? ["rotate", "revoke", "deactivate", "re-register", "rewrite-card", "rewrite-card", "duplicate-key"]
           : ["register", "register", "register"];
         const choice = pick(choices);
         if (choice === "register" || choice === "re-register") {
@@ -426,6 +457,47 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
           step.status = result.status;
           if (result.status === 200) current.alive = false;
           return `deactivate (${result.status})`;
+        }
+        if (choice === "duplicate-key") {
+          // The archive a resolver cannot read: one key id naming two keys. The schema refuses it,
+          // and if a build ever lets it through, the record holds a card that answers twice.
+          const twin = current.c1.key_archive[0];
+          if (twin === undefined) return "duplicate-key (empty archive)";
+          const doubled: C1CoreIdentity = {
+            ...current.c1,
+            key_archive: [
+              ...current.c1.key_archive,
+              { ...twin, public_key_multibase: generateAgentIdentity().keys.verification.publicKeyMultibase },
+            ],
+          };
+          const passport = await renewPassport({
+            previous: current.passport,
+            c1: doubled,
+            identity: current.identity,
+            now,
+            credentialStatus: statusEntry(registry.listId, current.index),
+            homeRegistry: registry.registryDid,
+          }).catch(() => null);
+          if (passport === null) return "duplicate-key (passport refused by the schema)";
+          const document = await didDocumentForRegistration(passport, current.identity, now).catch(() => null);
+          if (document === null) return "duplicate-key (document refused)";
+          const { oap_possession: _carriedTwin, ...plainTwin } = document as typeof document & {
+            oap_possession?: string;
+          };
+          const result = await client.register({
+            passport,
+            didDocument: document,
+            possession: await registrationPossession({
+              passport,
+              identity: current.identity,
+              didDocument: plainTwin,
+              homeRegistry: registry.registryDid,
+              now,
+            }),
+          });
+          step.status = result.status;
+          if (result.status !== 201) step.refused = refusalOf(result.body);
+          return `duplicate-key (${result.status})`;
         }
         if (choice === "rewrite-card" && current.retired.length === 0) {
           return "rewrite-card (nothing retired yet)";
