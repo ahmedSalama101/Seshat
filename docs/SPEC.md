@@ -691,6 +691,7 @@ registry — issues an `OAPTierCredential`:
 | `oap.commitment_version` | `oap-tier-v2`. Absent means the deprecated v1, below |
 | `oap.attestation_commitment` | `sha3-256("oap:tier:attestation:" + attestation_jti + ":" + nonce)`: the completion this credential rests on, salted with the same nonce as the client commitment. Absent when the credential rests on nothing |
 | `oap.tier_scheme` | the tier scheme's name, so a verifier can apply its own policy |
+| `credentialStatus` | optional `BitstringStatusListEntry` naming the authority's list and the index **this** credential holds in it. The index is this credential's own and a verifier MUST read it from here rather than infer one |
 
 The client's DID is an **input to the commitment and never appears in the credential**. The
 nonce is generated per (client, worker) pair and given to the client, not to the worker. A
@@ -699,7 +700,8 @@ which client.
 
 `verifyTierCredential` checks the authority's signature against its own C1 card, the subject
 binding, the tier against the verifier's requirement, the completion the tier rests on, the
-commitment's shape, the optional attestation binding, and the validity window. It has no parameter for a client DID, because it
+commitment's shape, the optional attestation binding, the validity window, and the status entry
+the credential declares (§13.3). It has no parameter for a client DID, because it
 has no use for one.
 
 **Who the authority is comes from the card's source, not from the card** (the same rule as
@@ -783,8 +785,20 @@ costs, which the next section states.
   attestation exists, verifies and is about the same worker. It does not learn whether the work
   was any good, and the authority can still point a tier at a trivial completion. The cost of a
   tier is the cost of *an* agreement, not of a good one.
-* **Revocation of a tier credential is a status list away, and nothing more.** Reuse §9.1; a
-  tier credential that is not revoked stays good until it expires.
+* **A tier credential is revocable, and only if it declares where.** The authority writes a
+  `credentialStatus` entry into the credential at issuance, naming its own list and the index it
+  reserved for this credential; the verifier fetches and verifies that list the way §9.1
+  describes and reads that index, so a set bit refuses the credential. Three things about it are
+  worth stating. The entry is the credential's own: a verifier MUST NOT derive an index from the
+  authority, the worker or a position in a list, because a guessed index checks the wrong bit and
+  reports a revocation that is not there. A credential that declares an entry while the verifier
+  was given no way to reach the list **fails**, unless the caller explicitly allows it
+  (`allowUncheckedRevocation`, `--allow-unchecked-revocation`), in which case the verdict records
+  the check as skipped rather than passed. And a credential that declares no entry at all is good
+  until it expires, with a `status-list: skipped` check that says so. Unlike a passport's own
+  credential, the list here may be signed by the authority itself: the layer path refuses a list a
+  DID signed about itself because a subject clearing its own bit is self-serving, while a tier
+  authority withdrawing its own statement is the mechanism working as intended.
 * **It is one field, not arbitrary disclosure.** A verifier that wants to see the task, the
   price or the dates cannot: those are not in the tier credential at all.
 

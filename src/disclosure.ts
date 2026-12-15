@@ -36,6 +36,13 @@ import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { findKey, instantOf } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
+import {
+  checkStatusEntry,
+  statusEntry,
+  type StatusListEntry,
+  type StatusListFetcher,
+  type StatusListVerdict,
+} from "./statuslist.js";
 import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type IsoDateTime } from "./types.js";
 import { verifyCompletionAttestation } from "./work.js";
 import type { CheckResult } from "./verify.js";
@@ -190,6 +197,13 @@ export interface TierCredentialPayload {
     /** Free-form label the authority wants to publish, e.g. the tier scheme's name. */
     tier_scheme: string;
   };
+  /**
+   * Where the authority can withdraw this credential later. The index is this credential's own,
+   * written here at issuance: a verifier reads it from here and never infers one, because an
+   * index inferred from anything else is a guess about which bit revokes this credential
+   * (SECURITY-REVIEW-DOCS 7).
+   */
+  credentialStatus?: StatusListEntry | null;
 }
 
 export interface IssueTierCredentialOptions {
@@ -211,6 +225,13 @@ export interface IssueTierCredentialOptions {
    */
   publishAttestationId?: boolean;
   tierScheme?: string;
+  /**
+   * Publish a `credentialStatus` entry so the authority can revoke this credential before it
+   * expires. Both halves are the caller's: the list the authority maintains, and the index it
+   * reserved for this credential. Without one, the credential is good until it expires and no
+   * one can withdraw it.
+   */
+  statusList?: { listId: string; index: number };
   now?: Date;
   validForSeconds?: number;
   credentialId?: string;
@@ -282,6 +303,9 @@ export async function issueTierCredential(
         : { attestation_id: null }),
       tier_scheme: options.tierScheme ?? "oap-tiers-v1",
     },
+    ...(options.statusList
+      ? { credentialStatus: statusEntry(options.statusList.listId, options.statusList.index) }
+      : {}),
   };
 
   const key = await signingKey(options.authorityKey);
@@ -335,6 +359,8 @@ export interface TierVerdict {
    * credential, so it proves the key and nothing about the party (SPEC 7.1, 13.3).
    */
   authorityLevel: "peer-attested" | "role-attested";
+  /** The status entry the credential itself declares, or null when it declares none. */
+  credentialStatus: StatusListEntry | null;
 }
 
 export interface VerifyTierCredentialOptions {
@@ -367,6 +393,20 @@ export interface VerifyTierCredentialOptions {
    * commitment, so checking which completion that is needs the nonce the commitment was made with.
    */
   nonce?: string;
+  /**
+   * How the verifier reaches a status list. A tier credential that declares one is checked
+   * against it, and one that declares one while the verifier has no fetcher fails rather than
+   * passing unexamined: a revocation nobody could check is not a clean credential (SPEC 9.1).
+   */
+  statusFetcher?: StatusListFetcher;
+  /** Accept a declared status entry the verifier cannot check, and say so in the verdict. */
+  allowUncheckedRevocation?: boolean;
+  /** This verifier's freshness policy for a status list, in seconds. */
+  maxStatusListAgeSeconds?: number;
+  /** Lists already fetched and verified during this verification, keyed by list id. */
+  statusCache?: Map<string, StatusListVerdict>;
+  /** The highest serial this verifier has seen from each list issuer, keyed by issuer DID. */
+  seenListSerials?: Map<string, number>;
   now?: Date;
   clockSkewSeconds?: number;
 }
@@ -393,6 +433,7 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
       issuedAt: null,
       expiresAt: null,
       authorityLevel: "peer-attested",
+      credentialStatus: null,
       checks: [],
       errors: [`the verifier could not read this tier credential (${error instanceof Error ? error.name : "error"})`],
     };
@@ -416,6 +457,7 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
     checks: [],
     errors: [],
     authorityLevel: "peer-attested",
+    credentialStatus: null,
   };
   const pass = (id: string, detail: string) => verdict.checks.push({ id, status: "pass", detail });
   const fail = (id: string, detail: string) => {
@@ -441,6 +483,7 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
     typeof payload.oap?.commitment_version === "string" ? payload.oap.commitment_version : "oap-tier-v1";
   verdict.attestationCommitment =
     typeof payload.oap?.attestation_commitment === "string" ? payload.oap.attestation_commitment : null;
+  verdict.credentialStatus = payload.credentialStatus ?? null;
   verdict.issuedAt = isoOrNull(payload.iat);
   verdict.expiresAt = isoOrNull(payload.exp);
 
@@ -637,6 +680,53 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
     fail("validity-window", `tier credential is not valid until ${isoText(payload.nbf)}`);
   } else {
     pass("validity-window", `valid until ${verdict.expiresAt}`);
+  }
+
+  // Revocation, at verification time, the way a layer credential is checked: the entry is the one
+  // this credential carries, and the list it names is fetched and verified by the caller's fetcher.
+  // A tier credential that declares a list the verifier cannot reach fails rather than passing:
+  // an unchecked revocation is not a clean credential.
+  const status = verdict.credentialStatus;
+  if (!status) {
+    verdict.checks.push({
+      id: "status-list",
+      status: "skipped",
+      detail: "the tier credential declares no status list, so nobody can revoke it before it expires",
+    });
+  } else if (!options.statusFetcher) {
+    if (options.allowUncheckedRevocation) {
+      verdict.checks.push({
+        id: "status-list",
+        status: "skipped",
+        detail: `declares ${status.statusListCredential} but no fetcher was supplied; not checked (explicitly allowed)`,
+      });
+    } else {
+      fail(
+        "status-list",
+        `the tier credential declares the status list ${status.statusListCredential}, but the verifier has no way to reach it: an unchecked tier credential is not a clean one`,
+      );
+    }
+  } else {
+    const result = await checkStatusEntry({
+      entry: status,
+      fetcher: options.statusFetcher,
+      ctx: { cards: options.ctx.cards },
+      // No `subjectDid`: the layer path refuses a list the subject signed about itself, because a
+      // DID clearing its own bit is self-serving. Here the reverse holds. The authority withdrawing
+      // its own statement is the mechanism itself, and the list it named is the list it chose when
+      // it issued the credential.
+      now,
+      clockSkewSeconds: skew,
+      ...(options.maxStatusListAgeSeconds !== undefined
+        ? { maxAgeSeconds: options.maxStatusListAgeSeconds }
+        : {}),
+      ...(options.statusCache ? { cache: options.statusCache } : {}),
+      ...(options.seenListSerials ? { seenListSerials: options.seenListSerials } : {}),
+    });
+    if (result.state === "valid") pass("status-list", result.detail);
+    else if (result.state === "unchecked") {
+      verdict.checks.push({ id: "status-list", status: "skipped", detail: result.detail });
+    } else fail("status-list", result.detail);
   }
 
   verdict.valid = verdict.checks.every((check) => check.status !== "fail");

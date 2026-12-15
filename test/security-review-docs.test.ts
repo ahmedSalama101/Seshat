@@ -41,6 +41,7 @@ import {
   verifyPassport,
   verifyStatusListCredential,
   verifyTierCredential,
+  MemoryStatusListFetcher,
   validateLayerPayload,
   type AgentIdentity,
   type C1CoreIdentity,
@@ -500,12 +501,12 @@ test("a creator attestation cannot be proved by a card the presenter also suppli
  * Correct behaviour: a tier credential that declares a `credentialStatus` entry pointing at a
  * list whose bit is set is refused, the way every layer credential is.
  *
- * What happens instead: `verifyTierCredential` has no status-list check and no fetcher parameter
- * at all, so a tier credential cannot be revoked: it is good until it expires whatever the
- * authority publishes afterwards.
+ * What happened before the fix: `verifyTierCredential` had no status-list check and no fetcher
+ * parameter at all, so a tier credential could not be revoked: it was good until it expired
+ * whatever the authority published afterwards.
  */
-// OPEN: a tier credential still has no revocation path. Waiting on the owner decision.
-test("poc: a revoked tier credential still verifies, because nothing reads its status entry", async () => {
+// Closed by #59: `verifyTierCredential` checks the entry the credential carries.
+test("poc: a revoked tier credential is refused, because its status entry is read", async () => {
   const authority = generateAgentIdentity();
   const authorityCard = await cardFor(authority, "Authority");
   const worker = generateAgentIdentity();
@@ -553,16 +554,14 @@ test("poc: a revoked tier credential still verifies, because nothing reads its s
     trustedCards: { [authority.did]: authorityCard },
     expectedSubject: worker.did,
     requireAttestation: false,
+    statusFetcher: new MemoryStatusListFetcher({ [`${authority.did}#statuslist`]: list }),
     now: NOW,
   });
-  assert.equal(verdict.valid, true, "the status entry is read by nothing");
-  assert.equal(verdict.tier, "gold");
-  assert.equal(list.length > 0, true);
-  assert.equal(
-    verdict.checks.some((check) => /status/i.test(check.id)),
-    false,
-    "no check in the tier verdict looks at a status list at all",
-  );
+  assert.equal(verdict.valid, false, "the status entry this credential carries is read, and bit 7 is set");
+  assert.equal(verdict.tier, null);
+  assert.match(verdict.errors.join("; "), /revoked: bit 7/);
+  const statusCheck = verdict.checks.find((check) => check.id === "status-list");
+  assert.equal(statusCheck?.status, "fail", "the verdict names the check that refused it");
 });
 
 // ---------------------------------------------------------------------------
