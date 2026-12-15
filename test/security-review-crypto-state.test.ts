@@ -347,50 +347,53 @@ test("poc: after a rotation the rotated key cannot re-register the DID, and the 
     });
     const secondDocument = await didDocumentForRegistration(second, rotatedIdentity, at(1));
 
+    // The new key alone reports nothing: the record still holds the old card, and a C1 that claims
+    // its own succession is a card anyone can mint. This is the ninth pass's critical - it used to
+    // be accepted, and a stranger replaced a registered record with one of its own.
     const withRotatedKey = await new RegistryClient(lab.registry.url).register({
       passport: second,
       didDocument: secondDocument,
       identity: rotatedIdentity,
     });
-    // Review 4 item 2, fixed: the rotated key reports the rotation, and the proof carries the C1
-    // that proves verification-2 succeeds verification-1.
-    assert.equal(withRotatedKey.status, 201, `the holder registers its own rotation: ${JSON.stringify(withRotatedKey.body)}`);
+    assert.equal(
+      withRotatedKey.status,
+      409,
+      `a rotation the record has not authorised is refused: ${JSON.stringify(withRotatedKey.body)}`,
+    );
 
+    // The holder reports it with the key the record holds. That key signs a statement committing to
+    // the new card by hash, so the record itself is what says the new key follows the old one.
+    // `didDocumentForRegistration` embeds the proof it signed inside the document, and the client
+    // lifts it out before sending, so the proof has to be over the document without it.
+    const { oap_possession: _carriedProof, ...plainDocument } = secondDocument as typeof secondDocument & {
+      oap_possession?: string;
+    };
     const withRetiredKey = await new RegistryClient(lab.registry.url).register({
       passport: second,
       didDocument: secondDocument,
       possession: await registrationPossession({
         passport: second,
-        identity: victim, // signs with verification-1, which the rotation retired
+        identity: victim, // verification-1, the key the record holds
+        didDocument: plainDocument,
         homeRegistry: lab.registry.registryDid,
         now: at(1),
       }),
     });
-    // Review 4 item 2: the rotation is reported by the key that replaced the old one, and the
-    // proof carries the card that proves the succession. The retired key stays refused.
-    assert.equal(withRetiredKey.status, 409, "a retired key does not complete the rotation");
-    assert.equal(
-      withRotatedKey.status,
-      201,
-      `the rotated key reports the rotation: ${JSON.stringify(withRotatedKey.body)}`,
-    );
+    assert.equal(withRetiredKey.status, 201, `the holder reports its own rotation: ${JSON.stringify(withRetiredKey.body)}`);
+
+    // And once the record carries the rotated card, the rotated key is the one that authorises
+    // changes to it: the rotation is complete, not a permanent second-class key.
+    const again = await new RegistryClient(lab.registry.url).register({
+      passport: second,
+      didDocument: secondDocument,
+      identity: rotatedIdentity,
+    });
+    assert.equal(again.status, 201, `the rotated key now holds the record: ${JSON.stringify(again.body)}`);
   } finally {
     await lab.close();
   }
 });
 
-/**
- * Correct behaviour: once a DID's holder has rotated a key and told its home registry, the
- * retired key can no longer replace the registration. That is the whole point of rotating
- * after a compromise.
- *
- * Actual behaviour: the record holds the post-rotation C1, whose archive still contains
- * `verification-1` (retired), and `verifyRegistrationPossession` resolves the possession's key
- * with `findKey`, which finds retired keys. So an attacker holding only the retired key
- * re-registers the DID with a card of their own, the record becomes the attacker's, and the
- * holder cannot take it back: `verification-2` is not in the attacker's card, and no operator
- * route exists to clear a record (SECURITY-REVIEW-2 §5).
- */
 test("a captured retired verification key cannot re-register the DID", async () => {
   const lab = await registryLab();
   try {
