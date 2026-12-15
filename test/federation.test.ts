@@ -655,7 +655,18 @@ test("the home registry's cards let third-party layers be role-attested, and the
     const issuerCards: Record<string, string> = {};
     const issuerFor = async (role: "guild" | "guard" | "registry", name: string) => {
       const issuer = await passportHomedAt(b, { name });
-      const registered = await registerAt(b, issuer);
+      // Registered as an issuer with the role it will sign in: a vouch is for a registered, live
+      // issuer, and an agent registration is neither.
+      const document = await didDocumentForRegistration(issuer.passport, issuer.identity, NOW, {
+        kind: "issuer",
+        issuerRole: role,
+      });
+      const registered = await new RegistryClient(b.url).register({
+        passport: issuer.passport,
+        didDocument: document,
+        kind: "issuer",
+        issuerRole: role,
+      });
       assert.equal(registered.status, 201, JSON.stringify(registered.body));
       issuerCards[issuer.identity.did] = issuer.passport.credentials.C1_core_identity as string;
       return { identity: issuer.identity, role };
@@ -709,6 +720,16 @@ test("the home registry's cards let third-party layers be role-attested, and the
     const registered = await new RegistryClient(b.url).register({ passport, didDocument: document });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
+    // "Strong" is not "a registry has heard of these DIDs": the parties that attested have to be
+    // parties somebody vouched for (ADR 0004). The operator vouches for the three issuers, which is
+    // the registry-side fact a federated verifier has to ask about rather than assume.
+    const client = new RegistryClient(b.url);
+    const token = adminToken(b.store.dir);
+    for (const issuer of [guild, guard, mizan]) {
+      const vouched = await client.vouchAnchor(issuer.identity.did, token, issuer.role);
+      assert.ok(vouched.status === 200 || vouched.status === 201, JSON.stringify(vouched.body));
+    }
+
     const result = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW });
     assert.equal(result.valid, true, result.errors.join("; "));
     for (const layer of ["C2_technical_qualifications", "C3_security_record", "C4_economic_reputation"] as const) {
@@ -720,6 +741,77 @@ test("the home registry's cards let third-party layers be role-attested, and the
       );
     }
     assert.equal(result.offline.strength, "strong", "a federated verifier that reached the home can say who signed");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("the online verdict and the federated verdict agree about strength", async () => {
+  // The lens that would have caught three findings at once: one passport, two verifiers that claim
+  // to answer the same question. If they disagree about "strong", one of them is lying about what
+  // it checked (INTEROP review 3, F1 to F3).
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const issuerCards: Record<string, string> = {};
+    const issuerFor = async (role: "guild" | "guard" | "registry", name: string) => {
+      const issuer = await passportHomedAt(b, { name });
+      const document = await didDocumentForRegistration(issuer.passport, issuer.identity, NOW, { kind: "issuer", issuerRole: role });
+      const registered = await new RegistryClient(b.url).register({
+        passport: issuer.passport,
+        didDocument: document,
+        kind: "issuer",
+        issuerRole: role,
+      });
+      assert.equal(registered.status, 201, JSON.stringify(registered.body));
+      issuerCards[issuer.identity.did] = issuer.passport.credentials.C1_core_identity as string;
+      return { identity: issuer.identity, role };
+    };
+    const guild = await issuerFor("guild", "Guild");
+    const guard = await issuerFor("guard", "GUARD");
+    const mizan = await issuerFor("registry", "MIZAN");
+
+    const subject = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+    const index = reserved.body.status_list_index as number;
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+          issuerDid: subject.did,
+          issuerRole: "agent",
+          issuerKey: subject.keys.verification,
+          credentialStatus: statusEntry(b.listId, index),
+        },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
+        { layer: "C3_security_record", payload: sampleC3(NOW), issuerDid: guard.identity.did, issuerRole: "guard", issuerKey: guard.identity.keys.verification },
+        { layer: "C4_economic_reputation", payload: sampleC4(), issuerDid: mizan.identity.did, issuerRole: "registry", issuerKey: mizan.identity.keys.verification },
+      ],
+      issuerCards,
+    });
+    const document = await didDocumentForRegistration(passport, subject, NOW);
+    const registered = await new RegistryClient(b.url).register({ passport, didDocument: document });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+
+    // Nobody has vouched for the three issuers, so neither verifier may call this strong.
+    const online = (await new RegistryClient(b.url).verify(passport)) as {
+      offline: { strength: string; headline: string };
+    };
+    const federated = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(federated.valid, true, federated.errors.join("; "));
+    assert.equal(federated.offline.strength, "weak", "registration is not attestation");
+    assert.equal(
+      federated.offline.strength,
+      online.offline.strength,
+      `the two verifiers must answer the same question the same way: online said ${String(online.offline.strength)}, federated said ${String(federated.offline.strength)}`,
+    );
+    assert.equal(federated.offline.headline, online.offline.headline);
   } finally {
     await fed.close();
   }
