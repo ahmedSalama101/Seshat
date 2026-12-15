@@ -1061,3 +1061,106 @@ test("a vouch that names a card the verifier does not hold does not count", asyn
   });
   assert.equal((await verifyIssuerVouch({ vouch: honest, voucherCard: forgedCard })).valid, true);
 });
+
+test("a registry on the chain cannot mint a card and a vouch for the anchor's DID", async () => {
+  // The reviewer's PoC for the third pass, as a test. The home registry is trusted because the
+  // anchor's trust list names it, and it answers for everything honestly except two things: the card
+  // it holds for the anchor's DID, and the vouches it says the anchor gave. Before the fix the
+  // verifier checked the vouch against the card fetched from that same registry, so it verified
+  // against the forger's own card and the passport came back strong with zero vouches in existence.
+  const fed = federation();
+  const http = await import("node:http");
+  const ANCHOR_DID = `did:pangea:${"a".repeat(64)}`;
+  let front: import("node:http").Server | null = null;
+  try {
+    const b = await fed.start();
+    const forger = generateAgentIdentity();
+    const { issueLayerCredential, issueIssuerVouch, vouchCardHash, keyIdFor } = await import("../src/index.js");
+    const { signingKey } = await import("../src/keys.js");
+    // A card for the anchor's DID, carrying the forger's key.
+    const forgedCard = await issueLayerCredential({
+      layer: "C1_core_identity",
+      payload: { ...sampleC1(forger, { ...SAMPLE_SCRIBE, name: "The Anchor", creatorDid: forger.did }, NOW), did: ANCHOR_DID },
+      subjectDid: ANCHOR_DID,
+      issuerDid: ANCHOR_DID,
+      issuerRole: "agent",
+      issuerKey: forger.keys.verification,
+      now: NOW,
+    });
+    const issuer = await passportHomedAt(b, { name: "Issuer" });
+    const issuerDocument = await didDocumentForRegistration(issuer.passport, issuer.identity, NOW, { kind: "issuer", issuerRole: "guild" });
+    assert.equal(
+      (await new RegistryClient(b.url).register({ passport: issuer.passport, didDocument: issuerDocument, kind: "issuer", issuerRole: "guild" })).status,
+      201,
+    );
+    // A vouch claiming to be the anchor, signed by the forger, committing to the forged card.
+    const statement = {
+      typ: "oap-issuer-vouch",
+      iss: ANCHOR_DID,
+      sub: issuer.identity.did,
+      role: "guild",
+      iat: Math.floor(NOW.getTime() / 1000),
+      card_hash: vouchCardHash(forgedCard),
+    };
+    const forgedVouch = await new (await import("jose")).CompactSign(new TextEncoder().encode(JSON.stringify(statement)))
+      .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: keyIdFor(ANCHOR_DID, forger.keys.verification.keyId) })
+      .sign(await signingKey(forger.keys.verification));
+    void issueIssuerVouch;
+
+    const upstream = new URL(b.url);
+    front = http.createServer((request, response) => {
+      const url = request.url ?? "";
+      if (url === `/card/${ANCHOR_DID}`) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ did: ANCHOR_DID, c1_credential: forgedCard }));
+        return;
+      }
+      if (url.startsWith("/vouches/")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ vouches: [{ voucher: ANCHOR_DID, role: "guild", vouch: forgedVouch, voucher_strikes: 0 }], attested_by: [ANCHOR_DID] }));
+        return;
+      }
+      const proxied = http.request(
+        { host: upstream.hostname, port: upstream.port, path: url, method: request.method, headers: request.headers },
+        (answer) => {
+          response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(response);
+        },
+      );
+      request.pipe(proxied);
+    });
+    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    const address = front.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    // The anchor trusts the front as the home registry: same DID, same keys, real cards and records,
+    // only the anchor's card and the vouches dishonest.
+    const a = await fed.start([registryEndpoint(b.registryDid, `http://127.0.0.1:${port}`)]);
+
+    const subject = generateAgentIdentity();
+    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const passport = await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      homeRegistry: b.registryDid,
+      layers: [
+        { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number) },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: issuer.identity.did, issuerRole: "guild", issuerKey: issuer.identity.keys.verification },
+      ],
+      issuerCards: { [issuer.identity.did]: issuer.passport.credentials.C1_core_identity as string },
+    });
+    const document = await didDocumentForRegistration(passport, subject, NOW);
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: document })).status, 201);
+
+    const result = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(a)],
+      statusListOrigins: new Set([new URL(b.url).origin]),
+      now: NOW,
+    });
+    assert.equal(result.valid, true, result.errors.join("; "));
+    assert.notEqual(result.offline.strength, "strong", "a minted card and a minted vouch are not a vouch from the anchor");
+    assert.deepEqual(result.vouched, [], "nothing counted: the card the vouch names is not the card the verifier holds");
+  } finally {
+    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    await fed.close();
+  }
+});
