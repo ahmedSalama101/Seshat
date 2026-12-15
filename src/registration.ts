@@ -257,28 +257,56 @@ export async function verifyRegistrationPossession(
     return verdict;
   }
 
-  // The record is being replaced by a card that retires the key which authorised it. That card has
-  // to carry the very key the record holds for the role, not a key with the same id: the archive is
-  // written by the holder, and a card that reuses the id with different key material would rename
-  // the record's key out of existence (ninth pass, the second half of the succession hole).
+  // The record is being replaced by a card. That card has to be a **strict extension** of the one
+  // the record holds: every key the record has, unchanged, and still marked retired or revoked if
+  // the record marked it so. A possession signed by the record's current key used to be enough with
+  // any card at all, so a replay with a card from before a rotation moved the record's card
+  // backwards and made the retired key current again - the anti-rollback check only fired when a
+  // card retired the record's key with different material, and a card that forgets the key entirely
+  // was never examined (tenth pass, finding 3).
   if (options.presentedCard !== null && options.presentedCard !== undefined) {
     const presented = await verifyRegistryCard(options.presentedCard, current.did);
     if (!presented.valid || presented.card === null) {
       errors.push(`the C1 presented with this registration does not verify: ${presented.errors.join("; ")}`);
       return verdict;
     }
-    const held = current.key_archive.find((entry) => entry.key_id === keyIdFor(did, fragment));
-    const retired = presented.card.payload.key_archive.find((entry) => entry.key_id === keyIdFor(did, fragment));
-    if (held && retired && retired.active_until !== null && retired.public_key_multibase !== held.public_key_multibase) {
-      errors.push(
-        `the card presented with this registration retires ${fragment} with a different public key than the record holds: a successor follows the record's key, it does not replace the record's key with one of its own`,
-      );
+    const rewritten = archiveNotAnExtension(current, presented.card.payload);
+    if (rewritten !== null) {
+      errors.push(rewritten);
       return verdict;
     }
   }
 
   verdict.valid = errors.length === 0;
   return verdict;
+}
+
+/**
+ * Why the presented archive is not an extension of the record's, or null when it is.
+ *
+ * An extension keeps every key the record holds, with the same role and the same material, and keeps
+ * a retirement or a revocation the record already recorded. It may add keys: that is what a rotation
+ * is. Anything else rewrites the record's history, and a card that forgets a retirement is how a
+ * retired key became current again (tenth pass, finding 3).
+ */
+function archiveNotAnExtension(record: C1CoreIdentity, presented: C1CoreIdentity): string | null {
+  const now = presented.key_archive;
+  for (const held of record.key_archive) {
+    const next = now.find((entry) => entry.key_id === held.key_id);
+    if (next === undefined) {
+      return `the card presented with this registration drops ${held.key_id}, which the record holds: a card extends the record's archive, it does not rewrite it`;
+    }
+    if (next.role !== held.role || next.public_key_multibase !== held.public_key_multibase) {
+      return `the card presented with this registration rewrites ${held.key_id} with different material than the record holds: a key id names one key, and this one is the record's`;
+    }
+    if (held.active_until !== null && held.active_until !== undefined && (next.active_until === null || next.active_until === undefined)) {
+      return `the card presented with this registration un-retires ${held.key_id}, which the record holds as retired since ${held.active_until}: a retired key does not become current again`;
+    }
+    if (held.revoked_at !== null && held.revoked_at !== undefined && (next.revoked_at === null || next.revoked_at === undefined)) {
+      return `the card presented with this registration un-revokes ${held.key_id}, which the record holds as revoked since ${held.revoked_at}: a revoked key does not come back`;
+    }
+  }
+  return null;
 }
 
 async function decodePossession(
