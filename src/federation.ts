@@ -66,7 +66,7 @@ import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { CompactSign, compactVerify } from "jose";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { HttpDidSource, PangeaResolver, type DidResolutionResult } from "./didresolver.js";
-import { findKey } from "./identity.js";
+import { findKey, instantOf } from "./identity.js";
 import { httpRequest } from "./http.js";
 import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
 import { checkEquivocationEvidence, type EquivocationProof } from "./log.js";
@@ -413,7 +413,7 @@ async function verifyTrustListCredentialUnguarded(options: {
       } else {
         const { did, fragment } = parseKeyId(header.kid);
         if (did !== issuer) errors.push(`kid names ${did} but the list is issued by ${issuer}`);
-        const record = findKey(card.layer as C1CoreIdentity, fragment);
+        const record = findKey(card.layer as C1CoreIdentity, fragment, { at: instantOf(payload.iat) });
         if (!record) {
           errors.push(`key ${fragment} is not in ${issuer}'s archive`);
         } else {

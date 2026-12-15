@@ -13,7 +13,7 @@
 
 import { compactVerify } from "jose";
 import { isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
-import { findKey } from "./identity.js";
+import { findKey, instantOf } from "./identity.js";
 import { decodeCredentialHeader, decodeLayerCredential } from "./issue.js";
 import type { C1CoreIdentity } from "./types.js";
 
@@ -59,7 +59,7 @@ export async function verifyRegistryCard(
     try {
       const { did, fragment } = parseKeyId(header.kid);
       if (did !== payload.iss) errors.push(`kid names ${did} but the card is issued by ${payload.iss}`);
-      const record = findKey(c1, fragment);
+      const record = findKey(c1, fragment, { at: instantOf(payload.iat) });
       if (!record) {
         errors.push(`key ${fragment} is not in ${payload.iss}'s archive`);
       } else {
