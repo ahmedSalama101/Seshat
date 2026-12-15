@@ -93,3 +93,39 @@ test("--require-https refuses plain HTTP for everything but the probes", async (
     await open.close();
   }
 });
+
+test("an unknown flag is refused and named, instead of being ignored", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const cli = join(process.cwd(), "dist", "src", "cli.js");
+  const dir = mkdtempSync(join(tmpdir(), "oap-unknown-flag-"));
+  // A typo in a security flag used to start the process with the flag silently ignored.
+  const typo = spawnSync(process.execPath, [cli, "registry", "serve", "--dir", dir, "--require-htps"], {
+    encoding: "utf8",
+    timeout: 20000,
+  });
+  assert.equal(typo.status, 2);
+  assert.match(typo.stderr, /unknown flag --require-htps/);
+  // A real flag is not refused: the same command with the right spelling gets past the check and
+  // is stopped by something else (here, the port it is told to bind is already the default and the
+  // process is killed by the timeout), so the assertion is about the flag check only.
+  const good = spawnSync(process.execPath, [cli, "registry", "serve", "--dir", dir, "--port", "-1"], {
+    encoding: "utf8",
+    timeout: 20000,
+  });
+  assert.doesNotMatch(good.stderr, /unknown flag/);
+  assert.match(good.stderr, /--port must be an integer/);
+});
+
+test("the flag table cannot drift from the flags the code reads", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
+  // Read the table out of the source rather than importing the module: importing the CLI runs it.
+  const table = source.split("export const KNOWN_FLAGS: readonly string[] = [")[1]?.split("];")[0] ?? "";
+  const KNOWN_FLAGS = [...table.matchAll(/"([a-z-]+)"/g)].map((m) => m[1] as string);
+  const used = new Set<string>([
+    ...[...source.matchAll(/flag(?:String|Bool|Number)\((?:args|a), "([a-z-]+)"/g)].map((m) => m[1] as string),
+    ...[...source.matchAll(/requireFlag\(args, "([a-z-]+)"/g)].map((m) => m[1] as string),
+  ]);
+  const missing = [...used].filter((flag) => !KNOWN_FLAGS.includes(flag));
+  assert.deepEqual(missing, [], `a flag the code reads but the table does not list would be refused as a typo: ${missing.join(", ")}`);
+});
