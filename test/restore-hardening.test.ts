@@ -282,3 +282,72 @@ test("an abandoned lock does not refuse every restore for ever", async () => {
     rmSync(target, { recursive: true, force: true });
   }
 });
+
+test("a registry cannot start while a restore holds the directory", async () => {
+  // F7's race, shown rather than argued: a restore in another process holds registry.lock, and a
+  // registry starting on that directory in this one has to refuse. The backup carries enough files
+  // that the restore is still running when the parent looks; if it ever finishes first, the test says
+  // so instead of passing on a race it never observed.
+  const { spawn } = await import("node:child_process");
+  const { writeFileSync: write } = await import("node:fs");
+  const source = mkdtempSync(join(tmpdir(), "oap-race-src-"));
+  const target = mkdtempSync(join(tmpdir(), "oap-race-target-"));
+  const backupPath = join(source, "backup.json");
+  try {
+    write(join(source, "registry.json"), JSON.stringify({ registry_did: DID, records: {} }));
+    write(join(source, "registry.keys.json"), JSON.stringify({ did: DID }));
+    for (let index = 0; index < 300; index += 1) {
+      write(join(source, `filler-${index}.bin`), "x".repeat(4096));
+    }
+    const backup = backupRegistryDirectory(source);
+    write(backupPath, JSON.stringify(backup));
+
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        `import(${JSON.stringify(join(process.cwd(), "dist", "src", "index.js"))}).then(async (m) => {
+           const { readFileSync } = await import("node:fs");
+           await m.restoreRegistryBackup(JSON.parse(readFileSync(${JSON.stringify(backupPath)}, "utf8")), ${JSON.stringify(target)}, { force: true });
+           process.exit(0);
+         });`,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    child.on("error", () => undefined);
+
+    // Wait until the restore holds the lock, or until it is done.
+    const lock = join(target, "registry.lock");
+    let sawLock = false;
+    let exited = false;
+    child.once("exit", () => {
+      exited = true;
+    });
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline && !sawLock && !exited) {
+      if (readFileSyncSafe(lock) !== null) sawLock = true;
+      else await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(sawLock, true, "the restore was too fast to observe; the filler has to keep it running");
+
+    let started: Awaited<ReturnType<typeof startRegistryServer>> | null = null;
+    await assert.rejects(async () => {
+      started = await startRegistryServer({ dir: target, port: 0 });
+    }, /registry lock|being served|already/i);
+    if (started !== null) await (started as Awaited<ReturnType<typeof startRegistryServer>>).close();
+    await new Promise<void>((resolve) => (exited ? resolve() : child.once("exit", () => resolve())));
+    assert.equal(child.exitCode, 0, "and the restore itself finished cleanly");
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+/** The file's contents, or null when it is not there: reading a lock that vanished is not an error. */
+function readFileSyncSafe(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
