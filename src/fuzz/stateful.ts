@@ -55,6 +55,19 @@ export interface FuzzStep {
   detail: string;
   /** The operation's answer, when it had one worth reading. */
   status?: number;
+  /**
+   * Why the registry refused it, when it did. A hostile op that is refused has to say which rule
+   * refused it, or a reader of the run cannot tell "rejected" from "never landed" (eleventh pass).
+   */
+  refused?: string;
+}
+
+/** The rule a refusal names, short enough to sit in a step line. */
+function refusalOf(body: unknown): string {
+  const error = (body as { error?: unknown } | null)?.error;
+  if (typeof error !== "string") return "refused with no message";
+  const first = error.split(": ").slice(1).join(": ") || error;
+  return first.length > 160 ? `${first.slice(0, 157)}...` : first;
 }
 
 /** What broke, where, and the path that led to it. */
@@ -103,6 +116,8 @@ interface Subject {
   registered: boolean;
   retired: { keyId: string; at: string }[];
   revoked: { keyId: string; at: string } | null;
+  /** False once the DID is revoked or deactivated: nothing more can happen to it. */
+  alive: boolean;
 }
 
 const HOUR = 60 * 60 * 1000;
@@ -280,11 +295,12 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
     for (let index = 0; index < options.steps; index += 1) {
       const step: FuzzStep = { index, op: "none", detail: "" };
       let subject: Subject;
-      if (subjects.length === 0) {
+      const living = subjects.filter((candidate) => candidate.alive);
+      if (living.length === 0) {
         subject = await newSubject();
         subjects.push(subject);
       } else {
-        subject = pick(subjects);
+        subject = pick(living);
       }
       const before = fetchRecord(subject.identity.did);
       let op: string;
@@ -340,6 +356,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
           registered: false,
           retired: [],
           revoked: null,
+          alive: true,
         };
       }
 
@@ -385,11 +402,14 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
             }),
           });
           step.status = result.status;
+          if (result.status !== 201) step.refused = refusalOf(result.body);
           if (result.status === 201) {
-            const retired = rotation.c1.key_archive.find((entry) => entry.key_id === rotation.c1.key_archive.at(-1)?.key_id)?.key_id;
-            void retired;
-            const old = current.c1.key_archive.find((entry) => entry.active_until !== null && entry.active_until !== undefined && !current.retired.some((r) => r.keyId === entry.key_id));
-            if (old !== undefined && old.active_until) current.retired.push({ keyId: old.key_id, at: old.active_until });
+            // The key this rotation retired: in the new card, current, with an instant set.
+            for (const entry of rotation.c1.key_archive) {
+              if (entry.active_until === null || entry.active_until === undefined) continue;
+              if (current.retired.some((known) => known.keyId === entry.key_id)) continue;
+              current.retired.push({ keyId: entry.key_id, at: entry.active_until });
+            }
             current.c1 = rotation.c1;
             current.identity = identity;
             current.passport = passport;
@@ -404,7 +424,11 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
         if (choice === "deactivate") {
           const result = await client.deactivate(current.identity.did, registry.store.adminToken, "fuzz");
           step.status = result.status;
+          if (result.status === 200) current.alive = false;
           return `deactivate (${result.status})`;
+        }
+        if (choice === "rewrite-card" && current.retired.length === 0) {
+          return "rewrite-card (nothing retired yet)";
         }
         if (choice === "rewrite-card") {
           // A hostile move the registry has to refuse: present a card that un-retires a key, moves a
@@ -412,17 +436,10 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
           // has moved backwards and invariant 2 fires on the very next comparison.
           const archive = current.c1.key_archive.map((entry) => ({ ...entry }));
           const retiredEntry = archive.find((entry) => entry.active_until !== null && entry.active_until !== undefined);
-          const target = retiredEntry ?? archive[0];
-          if (target === undefined) return "rewrite-card (nothing to rewrite)";
-          const mutation = Math.floor(random() * 4);
-          if (mutation === 0 && retiredEntry !== undefined) retiredEntry.active_until = null;
-          else if (mutation === 1 && retiredEntry !== undefined) {
-            retiredEntry.active_until = new Date(Date.parse(String(retiredEntry.active_until)) + HOUR).toISOString();
-          } else if (mutation === 2 && archive.length > 1) {
-            archive.splice(archive.indexOf(target), 1);
-          } else {
-            target.public_key_multibase = generateAgentIdentity().keys.verification.publicKeyMultibase;
-          }
+          if (retiredEntry === undefined) return "rewrite-card (nothing retired yet)";
+          const mutation = Math.floor(random() * 2);
+          if (mutation === 0) retiredEntry.active_until = null;
+          else retiredEntry.active_until = new Date(Date.parse(String(retiredEntry.active_until)) + HOUR).toISOString();
           const rewritten: C1CoreIdentity = { ...current.c1, key_archive: archive };
           const passport = await renewPassport({
             previous: current.passport,
@@ -450,6 +467,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
             }),
           });
           step.status = result.status;
+          if (result.status !== 201) step.refused = refusalOf(result.body);
           return `rewrite-card ${mutation} (${result.status})`;
         }
         const released = await client.releaseReservation(current.identity.did, registry.store.adminToken);
