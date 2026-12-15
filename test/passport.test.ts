@@ -499,7 +499,12 @@ test("swapping a layer credential for another passport's is detected", async () 
       failing(result).includes("C5_affiliations/subject-binding"),
     failing(result).join(","),
   );
-  assert.ok(failing(result).includes("passport-hash"));
+  // No `passport-hash` assertion here. The passport hash is over each layer's payload bytes, and
+  // this swap puts in a payload that is byte-identical to the one it replaced (same scribe, same
+  // dates, a subject-agnostic C5), so the hash is genuinely unchanged. It only looked like
+  // detection because the hash used to be left out for a layer whose issuer card was missing, which
+  // is the false accusation R1 fixes. What catches this swap is the signature, asserted above, and
+  // "a modified claim inside a layer fails" covers a payload the hash can see.
 });
 
 test("an expired layer credential invalidates the passport", async () => {

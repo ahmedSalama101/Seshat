@@ -774,6 +774,12 @@ async function verifyFederated(
     if (result.registries_asked.length > 0) {
       process.stdout.write(`ASKED       ${result.registries_asked.map((did) => did.slice(0, 17) + "…").join(", ")}\n`);
     }
+    // Where each card came from. The README tells a reader that the card's source is what makes a
+    // layer role-attested, and this was the only evidence of it - in --json and nowhere a person
+    // reading the report would see it (fifth pass, R2).
+    for (const [did, source] of Object.entries(result.card_sources ?? {})) {
+      process.stdout.write(`CARD        ${did.slice(0, 23)}…  from ${source}\n`);
+    }
     const width = Math.max(...result.checks.map((check) => check.id.length), 4);
     for (const check of result.checks) {
       const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";
