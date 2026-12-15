@@ -507,9 +507,9 @@ export class HttpStatusListFetcher implements StatusListFetcher {
         );
       }
     }
-    this.options.onRequest?.();
     const response = await httpRequest(id, {
       accept: "application/vc+jwt, text/plain, application/json",
+      ...(this.options.onRequest !== undefined ? { onRequest: this.options.onRequest } : {}),
       ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
       ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
     });
