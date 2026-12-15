@@ -439,6 +439,8 @@ async function verifyTrustListCredentialUnguarded(options: {
 export interface FederationFetchOptions {
   /** Milliseconds before a request is abandoned. Default 5000. */
   timeoutMs?: number;
+  /** Fired once per HTTP hop; see `HttpRequestOptions.onRequest`. */
+  onRequest?: () => void;
   /**
    * PEM certificate authorities to trust on top of the system store.
    *
@@ -465,6 +467,7 @@ async function request(url: string, accept: string, options: FederationFetchOpti
   try {
     response = await httpRequest(url, {
       accept,
+      ...(options.onRequest !== undefined ? { onRequest: options.onRequest } : {}),
       ...(options.ca !== undefined ? { ca: options.ca } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     });
@@ -546,10 +549,17 @@ export class RegistryDirectory {
 
   private readonly onRequest: ((purpose: RegistryRequestPurpose) => void) | null;
 
-  /** The only place this directory talks to a registry, so the only place a request can be missed. */
+  /**
+   * The only place this directory talks to a registry, so the only place a request can be missed.
+   *
+   * The count is handed to `httpRequest`, which fires it once per hop: a registry that answers with
+   * a redirect has cost the verifier two requests, and counting around the call counted one.
+   */
   private async get(url: string, accept: string, purpose: RegistryRequestPurpose): Promise<RawResponse> {
-    this.onRequest?.(purpose);
-    return await request(url, accept, this.fetchOptions);
+    return await request(url, accept, {
+      ...this.fetchOptions,
+      ...(this.onRequest !== null ? { onRequest: () => this.onRequest?.(purpose) } : {}),
+    });
   }
 
   /** Refuse a plain-http registry when this verifier requires TLS. */
@@ -887,12 +897,21 @@ export interface FederatedVerifyResult {
   /** Where each card this verification used came from: `caller`, `home-registry`, `walk`, or the DID of the registry that answered for a third party's card. */
   card_sources: Record<string, string>;
   /**
-   * Every request this verification made to a registry, by what it was for, so a caller can see the
-   * work a passport bought. `total` is the sum of the four, and every request the verifier makes is
-   * counted where it is made: in `RegistryDirectory` for the walk, the issuer cards and the vouches,
-   * and in the status-list fetcher for the lists. It was one number that counted only the issuer
-   * loop, so a passport with no third-party issuer reported 0 while the registries served 8 (sixth
-   * pass). Named counters make the next omission visible instead of invisible.
+   * Every request this verification sent to a registry, by what it was for, so a caller can see the
+   * work a passport bought. `total` is the sum of the four, and each request is counted where it is
+   * sent: in `RegistryDirectory` for the walk, the issuer cards and the vouches, in the status-list
+   * fetcher for the lists, and in the DID source for resolution. A redirect is a second request and
+   * counts as one, because the count is taken per hop inside `httpRequest` rather than around the
+   * call (seventh pass). It was one number that counted only the issuer loop, so a passport with no
+   * third-party issuer reported 0 while the registries served 8 (sixth pass); named counters make
+   * the next omission visible instead of invisible.
+   *
+   * Two limits, stated rather than implied. A caller that passes its own `options.statusLists`
+   * leaves `status` at 0: the verifier cannot see inside a fetcher it did not build, and that
+   * fetcher may not talk HTTP at all. The CLI never passes one, so this is a library-caller case.
+   * And a registry that a request reached by a redirect is counted, but a request a *proxy* in front
+   * of a registry forwards is not: the count is what this verifier sent, not what the network did
+   * with it.
    */
   requests: RegistryRequestCounts;
   offline: VerifyResult;
