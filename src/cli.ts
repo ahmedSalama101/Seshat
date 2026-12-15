@@ -160,6 +160,7 @@ const USAGE = `oap — Open Agent Passport v0.3
       credential commits to.
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
+                     [--max-registrations <n>]
                      [--log-json] [--require-https] [--drain-delay <s>] [--drain-timeout <s>]
               [--rate-limit <requests-per-minute> | --no-rate-limit]
               [--trusted-proxy <ip[,ip|range]>]    whose X-Forwarded-For is believed; empty
@@ -208,6 +209,87 @@ Draft format:
 
 Exit codes for verify: 0 valid, 2 valid but revocation not checked, 1 invalid or error.
 `;
+
+/**
+ * Every flag the command line reads. A flag that is not here is a typo, and a typo used to run
+ * unguarded with no diagnostic: `--require-htps` started a registry that served plain HTTP and said
+ * nothing (SECURITY-REVIEW-OPS 3). A test reads the source and fails if a flag is used and not
+ * listed, so this table cannot drift.
+ */
+export const KNOWN_FLAGS: readonly string[] = [
+  "allow-unchecked-revocation",
+  "attestation",
+  "ca",
+  "client",
+  "days",
+  "db",
+  "did",
+  "drain-delay",
+  "drain-timeout",
+  "equivocation-proof",
+  "force",
+  "home-registry",
+  "id",
+  "json",
+  "keys",
+  "kind",
+  "known-registry",
+  "log-json",
+  "max-chain-depth",
+  "max-status-list-age",
+  "max-registrations",
+  "max-trust-chain-depth",
+  "no-rate-limit",
+  "no-status",
+  "nonce",
+  "nonce-out",
+  "out",
+  "out-keys",
+  "outcome",
+  "port",
+  "quality",
+  "rate-limit",
+  "reason",
+  "registry",
+  "require-fresh-live",
+  "require-https",
+  "revocations",
+  "revoke",
+  "role",
+  "rotate",
+  "seen-serials",
+  "size",
+  "source",
+  "state",
+  "status",
+  "status-entry-out",
+  "status-list-url",
+  "status-lists",
+  "terms",
+  "tier",
+  "tls-cert",
+  "tls-key",
+  "trust",
+  "trust-file",
+  "trust-list-validity",
+  "trusted-authority",
+  "trusted-proxy",
+  "verbose",
+  "worker",
+  "agreement",
+  "authority",
+  "credential",
+  "dir",
+  "draft",
+  "from",
+  "index",
+  "list",
+  "passport",
+  "url",
+];
+
+/** Flags every command accepts. */
+const GLOBAL_FLAGS = new Set(["help", "json", "verbose"]);
 
 interface Args {
   positional: string[];
@@ -994,6 +1076,13 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     throw new Error(`--max-trust-chain-depth must be a non-negative integer, got ${depthFlag}`);
   }
   const trustValidityFlag = flagString(args, "trust-list-validity");
+  const maxRegistrationsFlag = flagString(args, "max-registrations");
+  if (maxRegistrationsFlag !== null) {
+    const size = Number(maxRegistrationsFlag);
+    if (!Number.isInteger(size) || size < 1) {
+      throw new Error(`--max-registrations must be a positive integer, got ${maxRegistrationsFlag}`);
+    }
+  }
   // Startup validation: refuse a bad configuration now, with a message naming the flag, rather
   // than failing on the first request or, worse, serving with half a certificate.
   if (portFlag !== null) {
@@ -1066,6 +1155,7 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     ...(tls ? { tls } : {}),
     ...(caFlag ? { ca: readFileSync(caFlag, "utf8") } : {}),
     ...(requireHttps ? { requireHttps: true } : {}),
+    ...(maxRegistrationsFlag !== null ? { maxRegistrations: Number(maxRegistrationsFlag) } : {}),
   });
   process.stdout.write(`registry listening on ${registry.url}${tls ? " (HTTPS)" : ""}\n`);
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
@@ -1600,6 +1690,16 @@ async function cmdDemo(): Promise<number> {
 async function main(argv: string[]): Promise<number> {
   const command = argv[0];
   const args = parseArgs(argv.slice(1));
+  // An unknown flag is a typo, and a typo in a security flag is worse than a refusal: it used to
+  // start the process with the flag ignored. Refuse instead, and name the flag.
+  const known = new Set([...KNOWN_FLAGS, ...GLOBAL_FLAGS]);
+  const unknown = [...args.flags.keys()].filter((flag) => !known.has(flag));
+  if (unknown.length > 0) {
+    process.stderr.write(
+      `unknown flag ${unknown.map((flag) => `--${flag}`).join(", ")}: nothing reads it, so it would have had no effect. \`oap help ${command}\` lists what this command takes\n`,
+    );
+    return 2;
+  }
   switch (command) {
     case "keygen":
       return await cmdKeygen(args);
