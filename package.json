@@ -20,6 +20,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "build:image": "tsc -p tsconfig.image.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test --test-timeout 120000 dist/test/*.test.js",
     "demo": "npm run build && node dist/demo/agents.js",
