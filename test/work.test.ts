@@ -498,3 +498,23 @@ test("renewing a passport keeps its attestations", async () => {
   assert.equal(verdict.valid, true, verdict.errors.join("\n"));
   assert.equal(verdict.work.valid, 1);
 });
+
+test("a completion attestation signed with an assertion key is refused", async () => {
+  const p = await parties();
+  const agreement = await signedAgreement(p);
+  // The client signs the attestation with its assertion key instead of its verification key. Both
+  // are its keys, so a check that only asks "is this key in the client's archive" passes; the rule
+  // is that an attestation about somebody else's work is signed with the verification key.
+  const forged = await signPayload(
+    attestationPayload(agreement, p.client.did, p.worker.did),
+    p.client.keys.assertion,
+    p.client.did,
+  );
+  const verdict = await verifyCompletionAttestation({
+    attestation: forged,
+    ctx: { cards: p.cards },
+    now: new Date(NOW.getTime() + 3 * DAY),
+  });
+  assert.equal(verdict.valid, false);
+  assert.match(verdict.errors.join(" "), /verification key/);
+});

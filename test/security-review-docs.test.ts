@@ -623,7 +623,7 @@ test("poc: a declared status list that was explicitly skipped still reports vali
  *     `resolveAttestationKey` resolves any key in the client's archive, so an attestation signed
  *     with the assertion key verifies.
  */
-test("poc: the C1 and DID-document MUSTs that nothing enforces", async () => {
+test("the C1 and DID-document MUSTs are enforced, not merely stated", async () => {
   const agent = generateAgentIdentity();
   const c1 = sampleC1(agent, SAMPLE_SCRIBE, NOW);
   const oneKey = agent.keys.verification.publicKeyMultibase;
@@ -637,8 +637,8 @@ test("poc: the C1 and DID-document MUSTs that nothing enforces", async () => {
   };
   assert.equal(
     validateLayerPayload("C1_core_identity", collapsed).ok,
-    true,
-    "one key material for all three roles is accepted as three keys",
+    false,
+    "three slots holding one key are not three keys: the separation R-033 draws is the point of them",
   );
 
   const document = await didDocumentFromC1({
@@ -648,7 +648,9 @@ test("poc: the C1 and DID-document MUSTs that nothing enforces", async () => {
     homeRegistry: "https://somewhere.example/registry",
   });
   assert.equal(document.oap?.home_registry, "https://somewhere.example/registry");
-  assert.equal((await verifyDidDocument(document)).valid, true, "a non-DID home registry is accepted");
+  assert.equal((await verifyDidDocument(document)).valid, true, "the document itself still verifies");
+  // A home registry that is not a did:pangea identifier is refused by passport verification, which
+  // is where the claim is read: the document has no opinion about it.
 
   const twoAssertions = {
     ...document,
@@ -660,9 +662,7 @@ test("poc: the C1 and DID-document MUSTs that nothing enforces", async () => {
   )
     .setProtectedHeader({ alg: "EdDSA", typ: "did-document", kid: keyIdFor(agent.did, "assertion-1") })
     .sign(await signingKey(agent.keys.assertion));
-  assert.equal(
-    (await verifyDidDocument(twoAssertions)).valid,
-    true,
-    "assertionMethod holds two entries, which requirement 4 forbids",
-  );
+  const twoVerdict = await verifyDidDocument(twoAssertions);
+  assert.equal(twoVerdict.valid, false, "assertionMethod holds two entries, and a document names one");
+  assert.match(twoVerdict.errors.join(" "), /exactly one key per purpose/);
 });

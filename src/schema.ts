@@ -204,6 +204,18 @@ function checkC1(c: Checker, value: unknown, path: string): void {
       c.oneOf(kag.type, `${path}.cryptographic_keys.key_agreement_key.type`, ["X25519KeyAgreementKey2020"]);
       c.str(kag.public_key_multibase, `${path}.cryptographic_keys.key_agreement_key.public_key_multibase`);
     }
+    // "C1 MUST carry three keys with distinct roles" is a separation requirement, and it is only
+    // met if the three are three different keys: one key in all three slots makes R-033's
+    // separation of the assertion key from the verification key optional (SECURITY-REVIEW-DOCS 12).
+    const material = [vk, ak, kag]
+      .map((entry) => (entry && typeof entry.public_key_multibase === "string" ? entry.public_key_multibase : null))
+      .filter((value): value is string => value !== null);
+    if (material.length === 3 && new Set(material).size !== 3) {
+      c.fail(
+        `${path}.cryptographic_keys`,
+        "the three keys must be three different keys: the same key material in more than one slot makes the separation of the verification, assertion and agreement roles meaningless",
+      );
+    }
   }
 
   c.each(layer.key_archive, `${path}.key_archive`, (item, itemPath) => {
@@ -214,6 +226,15 @@ function checkC1(c: Checker, value: unknown, path: string): void {
       c.fail(`${itemPath}.key_id`, "must be <role>-<generation>, e.g. verification-1");
     } else if (typeof entry.key_id === "string") {
       c.oneOf(roleOfFragment(entry.key_id), `${itemPath}.role`, KEY_ROLES);
+      // A record whose role disagrees with its own id is how a verification key signs an update
+      // proof: the fragment says "assertion", the role says "verification", and every reader picks
+      // the one that suits it (SECURITY-REVIEW-DOCS 12).
+      if (typeof entry.role === "string" && entry.role !== roleOfFragment(entry.key_id)) {
+        c.fail(
+          `${itemPath}.role`,
+          `says ${JSON.stringify(entry.role)} but the key id ${JSON.stringify(entry.key_id)} names ${JSON.stringify(roleOfFragment(entry.key_id))}: a key's role and its id must agree`,
+        );
+      }
     }
     c.str(entry.public_key_multibase, `${itemPath}.public_key_multibase`);
     c.str(entry.active_from, `${itemPath}.active_from`, { iso: true });
