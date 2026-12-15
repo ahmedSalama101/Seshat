@@ -505,7 +505,7 @@ test("a creator attestation cannot be proved by a card the presenter also suppli
  * parameter at all, so a tier credential could not be revoked: it was good until it expired
  * whatever the authority published afterwards.
  */
-// Closed by #59: `verifyTierCredential` checks the entry the credential carries.
+// Closed by 05e9c54 (#59): `verifyTierCredential` checks the entry the credential carries.
 test("poc: a revoked tier credential is refused, because its status entry is read", async () => {
   const authority = generateAgentIdentity();
   const authorityCard = await cardFor(authority, "Authority");
