@@ -50,6 +50,17 @@ test("the Dockerfile copies every directory the image build compiles", () => {
   const base = config.extends ? (JSON.parse(read(config.extends)) as { include?: string[] }) : {};
   const includes = config.include ?? base.include ?? [];
 
+  // The config itself has to be in the stage as well, and so does the file it extends: the second
+  // real build failed on `error TS5058: The specified path does not exist: '/app/tsconfig.image.json'`
+  // because the stage copied tsconfig.json and nothing else.
+  const configFiles = [configPath as string, ...(config.extends ? [config.extends] : [])];
+  for (const file of configFiles) {
+    assert.ok(
+      new RegExp(`^COPY [^\\n]*\\b${file.replace(/^\.\//, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "m").test(dockerfile),
+      `the build stage never copies ${file}, which the build script reads: the compile stops before it starts`,
+    );
+  }
+
   const roots = [...new Set(includes.map((entry) => entry.split("/")[0]))];
   const missing = roots.filter((root) => !new RegExp(`^COPY ${root} `, "m").test(dockerfile));
   assert.deepEqual(missing, [], `the build stage does not copy ${missing.join(", ")}, which ${configPath} compiles`);
