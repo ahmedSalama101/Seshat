@@ -376,6 +376,14 @@ export interface EquivocationVerdict {
   did: string | null;
   /** The two registries, when the proof verifies. */
   registries: string[];
+  /**
+   * Whether each claim's registration was authorised by a key the DID holds, checked against the
+   * card the verifier has for that DID from its home registry. A well-formed proof of two claims
+   * the DID never authorised is a hostile registry's fabrication, and it refuses nothing: the trust
+   * a verifier extends to a registry means "I accept registrations homed there", not "that registry
+   * may refuse any DID in the ecosystem" (tenth pass, the equivocation veto).
+   */
+  authorised: boolean[];
   errors: string[];
 }
 
@@ -388,6 +396,54 @@ export interface EquivocationVerdict {
  * different registries. Nothing here trusts the party that handed over the proof: it is two
  * signatures and two Merkle paths, or it is not evidence.
  */
+/**
+ * Does this possession proof authorise this registration, against the card the verifier holds?
+ *
+ * The proof has to name the DID, commit to the same `credentials_hash` the log entry carries, and
+ * verify against a key in the card. Anything else - a proof signed by a card its own registry
+ * minted, a proof for another passport, no proof at all - is a registration the DID did not
+ * authorise, and it cannot be used to refuse anything (tenth pass).
+ */
+async function possessionAuthorisesDID(options: {
+  possession: string;
+  did: string;
+  credentialsHash: string;
+  card: string | null;
+}): Promise<boolean> {
+  if (options.card === null) return false;
+  const card = await verifyRegistryCard(options.card, options.did);
+  if (!card.valid || card.card === null) return false;
+  let statement: { did?: unknown; credentials_hash?: unknown; iat?: unknown };
+  let kid: unknown;
+  try {
+    const parts = options.possession.split(".");
+    if (parts.length !== 3) return false;
+    const header = JSON.parse(Buffer.from(parts[0] as string, "base64url").toString("utf8")) as { kid?: unknown };
+    kid = header.kid;
+    statement = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8")) as typeof statement;
+  } catch {
+    return false;
+  }
+  if (typeof kid !== "string") return false;
+  if (statement.did !== options.did) return false;
+  if (statement.credentials_hash !== options.credentialsHash) return false;
+  let fragment: string;
+  try {
+    ({ fragment } = parseKeyId(kid));
+  } catch {
+    return false;
+  }
+  const at = typeof statement.iat === "number" && Number.isFinite(statement.iat) ? new Date(statement.iat * 1000) : new Date();
+  const key = findKey(card.card.payload, fragment, { at });
+  if (key === null) return false;
+  try {
+    await compactVerify(options.possession, publicJwkFromMultibase(key.public_key_multibase));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function verifyEquivocationProof(
   proof: EquivocationProof,
   options: {
@@ -403,18 +459,25 @@ export async function verifyEquivocationProof(
      * chosen the registries itself, which is what `oap monitor` does with the ones it watches.
      */
     trustedRegistries?: Set<string> | string[];
+    /**
+     * The card this verifier holds for the DID, from the registry that DID names as its home. The
+     * claim's possession proof has to verify against a key in it, or the claim is not evidence.
+     * Omitted means "this verifier has no card for the DID", and then no claim is authorised.
+     */
+    didCardFor?: (homeRegistryDid: string) => Promise<string | null>;
   } = {},
 ): Promise<EquivocationVerdict> {
   const errors: string[] = [];
   const registries: string[] = [];
+  const authorised: boolean[] = [];
   if (proof === null || typeof proof !== "object" || proof.type !== EQUIVOCATION_PROOF_TYPE) {
-    return { valid: false, did: null, registries: [], errors: [`the proof is not an ${EQUIVOCATION_PROOF_TYPE}`] };
+    return { valid: false, did: null, registries: [], authorised: [], errors: [`the proof is not an ${EQUIVOCATION_PROOF_TYPE}`] };
   }
   if (!Array.isArray(proof.claims) || proof.claims.length !== 2) {
-    return { valid: false, did: proof.did ?? null, registries: [], errors: ["a proof needs exactly two claims"] };
+    return { valid: false, did: proof.did ?? null, registries: [], authorised: [], errors: ["a proof needs exactly two claims"] };
   }
   if (typeof proof.did !== "string" || !isDidPangea(proof.did)) {
-    return { valid: false, did: null, registries: [], errors: ["the proof names no did:pangea subject"] };
+    return { valid: false, did: null, registries: [], authorised: [], errors: ["the proof names no did:pangea subject"] };
   }
 
   for (const [position, claim] of proof.claims.entries()) {
@@ -534,7 +597,12 @@ export async function verifyEquivocationProof(
         );
         continue;
       }
-      const record = JSON.parse(response.body) as { credentials_hash?: unknown; home_registry?: unknown };
+      const record = JSON.parse(response.body) as {
+        credentials_hash?: unknown;
+        home_registry?: unknown;
+        possession?: unknown;
+        did_document?: { oap_possession?: unknown } | null;
+      };
       if (typeof record.credentials_hash !== "string" || record.credentials_hash !== claim.entry.credentials_hash) {
         errors.push(
           `${label}: the record ${claim.url} holds for ${proof.did} is not the registration this entry describes`,
@@ -546,6 +614,27 @@ export async function verifyEquivocationProof(
         errors.push(`${label}: the record's home registry is ${recordedHome}, not the one the entry names`);
         continue;
       }
+      // Was this registration authorised by a key the DID holds? The possession proof travels with
+      // the record, and the card to check it against is the one this verifier holds for the DID from
+      // its home - never the claim's own registry, which is the party being doubted.
+      const possession =
+        typeof record.possession === "string"
+          ? record.possession
+          : record.did_document !== null &&
+              typeof record.did_document === "object" &&
+              typeof record.did_document.oap_possession === "string"
+            ? record.did_document.oap_possession
+            : null;
+      const claimAuthorised =
+        possession !== null && options.didCardFor !== undefined
+          ? await possessionAuthorisesDID({
+              possession,
+              did: proof.did,
+              credentialsHash: claim.entry.credentials_hash,
+              card: await options.didCardFor(recordedHome),
+            })
+          : false;
+      authorised.push(claimAuthorised);
     } catch (error) {
       errors.push(
         `${label}: could not read ${claim.url}/registry/<did>: ${error instanceof Error ? error.message : "?"}`,
@@ -566,7 +655,10 @@ export async function verifyEquivocationProof(
     }
   }
 
-  return { valid: errors.length === 0, did: proof.did, registries, errors };
+  // Every claim that reached the end of the loop has an entry in `authorised`; a claim that failed
+  // earlier is not a claim at all, so it is not authorised either.
+  while (authorised.length < proof.claims.length) authorised.push(false);
+  return { valid: errors.length === 0, did: proof.did, registries, authorised, errors };
 }
 
 // ---------------------------------------------------------------------------
@@ -829,6 +921,13 @@ export async function checkEquivocationEvidence(options: {
   ca?: string | string[];
   timeoutMs?: number;
   now?: Date;
+  /**
+   * The card this verifier holds for the DID, from the registry the DID names as its home. A claim
+   * only counts when its possession proof verifies against a key in it. Omitted means no claim can
+   * be authorised, so no proof refuses anything - the check says it could not check, rather than
+   * handing a hostile registry a veto (tenth pass).
+   */
+  didCardFor?: (homeRegistryDid: string) => Promise<string | null>;
 }): Promise<EquivocationCheckResult> {
   if (options.proofs.length === 0) {
     return {
@@ -850,6 +949,7 @@ export async function checkEquivocationEvidence(options: {
     verdicts.push(
       await verifyEquivocationProof(proof, {
         ...(options.trustedRegistries !== undefined ? { trustedRegistries: options.trustedRegistries } : {}),
+        ...(options.didCardFor !== undefined ? { didCardFor: options.didCardFor } : {}),
         ...(options.cards ? { cards: options.cards } : {}),
         ...(options.ca !== undefined ? { ca: options.ca } : {}),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
@@ -859,8 +959,25 @@ export async function checkEquivocationEvidence(options: {
   }
 
   const aboutThisDid = verdicts.filter((verdict) => verdict.valid && verdict.did === options.subjectDid);
-  if (aboutThisDid.length > 0) {
-    const registries = aboutThisDid[0]?.registries ?? [];
+  // Only a claim the DID itself authorised can refuse its passport. A registry can mint a card for
+  // any DID and register it, so an unauthorised claim is that registry's word against the DID's key,
+  // and the key is what counts.
+  const authorisedAboutThisDid = aboutThisDid.filter((verdict) => verdict.authorised.every(Boolean));
+  if (aboutThisDid.length > 0 && authorisedAboutThisDid.length === 0) {
+    return {
+      checks: [
+        {
+          id: "equivocation",
+          status: "skipped",
+          detail: `${options.subjectDid} is logged at more than one registry (${(aboutThisDid[0]?.registries ?? []).join(" and ")}), but no claim is signed by a key this DID holds${options.didCardFor === undefined ? ": this verifier holds no card for it from a registry it trusts" : ", so this verifier cannot treat the claim as evidence"}`,
+        },
+      ],
+      refused: false,
+      verdicts,
+    };
+  }
+  if (authorisedAboutThisDid.length > 0) {
+    const registries = authorisedAboutThisDid[0]?.registries ?? [];
     return {
       checks: [
         {
