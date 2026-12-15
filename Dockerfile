@@ -35,8 +35,14 @@ USER oap
 EXPOSE 8080
 VOLUME ["/data"]
 # /ready, not /health: a draining registry is healthy and must not receive traffic.
+#
+# The target is a variable because the probe has to follow the server: the first real run of this
+# image served on 8443 over TLS while the probe fetched 8080, so the container reported unhealthy
+# for ever while it was answering on the port it was told to use. Set OAP_HEALTHCHECK_URL to the
+# URL the process actually serves - https, and the same port, when TLS is on.
+ENV OAP_HEALTHCHECK_URL=http://127.0.0.1:8080/ready
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:8080/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch(process.env.OAP_HEALTHCHECK_URL).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # --require-https behind a proxy that terminates TLS; the registry still refuses plain HTTP for
 # anything but the probe paths, and the probe uses /ready over the loopback.
 ENTRYPOINT ["node", "dist/src/cli.js"]

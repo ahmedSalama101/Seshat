@@ -85,6 +85,31 @@ test("no COPY source in the Dockerfile is excluded by .dockerignore", () => {
   }
 });
 
+test("the image healthcheck follows the port the server is told to use", () => {
+  const dockerfile = read("Dockerfile");
+  // The first run of the image served on 8443 over TLS while the probe fetched 8080, so the
+  // container reported unhealthy for ever while it was answering. A hard-coded port in the probe
+  // is that defect; the target has to come from the environment, with a default for the bare image.
+  assert.match(dockerfile, /^ENV OAP_HEALTHCHECK_URL=\S+/m, "the probe target is a variable with a default");
+  const probe = /^HEALTHCHECK[^\n]*\n\s*CMD node -e "([^"]+)"/m.exec(dockerfile)?.[1];
+  assert.ok(probe, "the healthcheck runs a node probe");
+  assert.match(probe as string, /process\.env\.OAP_HEALTHCHECK_URL/, "the probe reads the variable rather than a literal URL");
+  assert.doesNotMatch(probe as string, /127\.0\.0\.1:\d+/, "and carries no port of its own");
+});
+
+test("the CI image job points the probe at the port it serves on", () => {
+  const workflow = read(join(".github", "workflows", "ci.yml"));
+  const port = /--port\s+(\d+)/.exec(workflow)?.[1];
+  assert.ok(port, "the job serves on a port");
+  const probe = /OAP_HEALTHCHECK_URL=(\S+)/.exec(workflow)?.[1];
+  assert.ok(probe, "the job sets the probe target");
+  assert.ok(
+    (probe as string).includes(`:${port}/ready`),
+    `the job serves on ${port} and probes ${probe}: the container would never report healthy`,
+  );
+  assert.ok((probe as string).startsWith("https://"), "and over TLS, because that is what the server is serving");
+});
+
 test("the compose healthcheck can trust the certificate it is mounted", () => {
   const compose = read("docker-compose.yml");
   // The probe fetches https://127.0.0.1:8443/ready. Node refuses a certificate it does not trust,
