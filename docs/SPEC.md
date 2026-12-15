@@ -1113,6 +1113,12 @@ told to believe:
 | not given (the default) | `X-Forwarded-For` is ignored entirely. A client that sets it changes nothing. |
 | addresses or ranges, comma-separated (`10.0.0.0/8`, `::1`) | the header is read only when the socket peer is in the list, and then the client is the rightmost hop that is not itself a trusted proxy |
 
+**The key is one address, and a client with a `/64` has many.** An IPv6 client is normally handed a
+whole 64-bit prefix, and rotating the low bits inside it gives a new key for every request, so this
+limit is a guard against a runaway script and not against a client that can choose its own address:
+a network-level limit or a proxy that pins the client is what bounds that, and the per-address limit
+is what stops one address from spending a registry's CPU.
+
 The default is the part that carries the security: an unconfigured registry cannot be lied to
 about who is calling, because it never reads the header. A list entry that is not an address or a
 range stops the process at start-up with the bad entry in the message, so a typo is a failure to
