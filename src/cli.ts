@@ -164,15 +164,21 @@ const USAGE = `oap — Open Agent Passport ${CLI_VERSION}
   oap statuslist show --list <f>                   read a list without trusting it
   oap tier issue --keys <authority> --worker <did> --client <did> --tier gold
                  --out <credential> [--attestation <id>] [--nonce-out <f>]
-                                                   vouch for a client's tier without naming it
+                 [--status-list <list-id> --status-index <n>]
+                                                   vouch for a client's tier without naming it;
+                                                   with a status entry, the authority can revoke it
   oap tier verify --credential <f> --authority <passport> [--worker <passport>]
                  [--trusted-authority <passport>] [--tier <tier>]
                  [--attestation <f>] [--nonce <nonce>]
+                 [--status-lists <dir> | --status-list-url <url>]
+                 [--max-status-list-age <dur>] [--allow-unchecked-revocation]
       Without --trusted-authority the authority's card came with the credential, so the verifier
       can say the key is the authority's and not who the authority is: the authority is reported
       peer-attested and a required tier fails. --tier also requires the completion behind it:
       --attestation names it, and --nonce is the client's, which is what says which completion the
-      credential commits to.
+      credential commits to. A credential that declares a status list is checked against it when
+      --status-lists or --status-list-url says how to reach it, and fails when neither does:
+      --allow-unchecked-revocation is the explicit way to accept one that was not checked.
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
                      [--max-registrations <n>]
@@ -278,6 +284,8 @@ export const KNOWN_FLAGS: readonly string[] = [
   "state",
   "status",
   "status-entry-out",
+  "status-index",
+  "status-list",
   "status-list-url",
   "status-lists",
   "terms",
@@ -1483,6 +1491,20 @@ async function cmdTierIssue(args: Args): Promise<number> {
   const workerDid = requireFlag(args, "worker");
   const clientDid = requireFlag(args, "client");
   const tier = requireFlag(args, "tier") as Tier;
+  // The authority's own list and the index it reserved for this credential. Both are written into
+  // the credential: a verifier reads the index from there and never infers one.
+  const statusListFlag = flagString(args, "status-list");
+  const statusIndexFlag = flagString(args, "status-index");
+  if (statusListFlag !== null && statusIndexFlag === null) {
+    throw new Error("--status-list needs --status-index: the entry is a list and the index this credential holds in it");
+  }
+  if (statusListFlag === null && statusIndexFlag !== null) {
+    throw new Error("--status-index needs --status-list: an index means nothing without the list it indexes");
+  }
+  const statusIndex = statusIndexFlag === null ? 0 : Number(statusIndexFlag);
+  if (statusIndexFlag !== null && !/^[0-9]+$/.test(statusIndexFlag)) {
+    throw new Error(`--status-index must be a non-negative integer, got ${JSON.stringify(statusIndexFlag)}`);
+  }
   const issued = await issueTierCredential({
     authorityDid: identity.did,
     authorityKey: identity.keys.verification,
@@ -1490,6 +1512,7 @@ async function cmdTierIssue(args: Args): Promise<number> {
     clientDid,
     tier,
     ...(flagString(args, "attestation") ? { attestationId: flagString(args, "attestation") as string } : {}),
+    ...(statusListFlag !== null ? { statusList: { listId: statusListFlag, index: statusIndex } } : {}),
   });
   writeOut(outPath, issued.credential);
   const noncePath = flagString(args, "nonce-out") ?? `${outPath}.nonce`;
@@ -1500,6 +1523,7 @@ async function cmdTierIssue(args: Args): Promise<number> {
   process.stdout.write(`worker    ${workerDid}\n`);
   process.stdout.write(`tier      ${tier}\n`);
   process.stdout.write(`commitment ${issued.commitment}\n`);
+  if (statusListFlag !== null) process.stdout.write(`status    ${statusListFlag}#${statusIndex} (the authority can revoke this credential)\n`);
   process.stdout.write(`the client is not named anywhere in this credential\n`);
   process.stdout.write(`nonce written to ${noncePath} (mode 0600): the client needs it to prove it was the client\n`);
   return 0;
@@ -1527,14 +1551,40 @@ async function cmdTierVerify(args: Args): Promise<number> {
   // commitment, so this is what says which completion that is.
   const nonce = flagString(args, "nonce");
   const attestationPath = flagString(args, "attestation");
+  // The same two ways the passport path reaches a list: a directory of lists this verifier keeps,
+  // or the registry that publishes them. Without either, a credential that declares an entry fails
+  // rather than passing a tier nobody checked.
+  const statusDir = flagString(args, "status-lists");
+  const statusUrl = flagString(args, "status-list-url");
+  const maxAgeFlag = flagString(args, "max-status-list-age");
+  // A list is signed by whoever maintains it, so a verifier that fetches one over HTTP also needs
+  // that issuer's card to check the signature. The registry publishes its own at /card.
+  const cards: Record<string, string> = cardsFromPassports(...passports);
+  if (statusUrl !== null) {
+    const base = statusUrl.replace(/\/+$/, "");
+    const response = await fetch(`${base}/card`);
+    if (!response.ok) {
+      throw new Error(`${base}/card returned ${response.status}: the list's issuer card is needed to check its status list`);
+    }
+    const card = (await response.json()) as { did?: string; c1_credential?: string };
+    if (!card.did || !card.c1_credential) throw new Error(`${base}/card did not return a DID and a C1 credential`);
+    cards[card.did] = card.c1_credential;
+  }
   const verdict = await verifyTierCredential({
     credential: readText(credentialPath),
-    ctx: { cards: cardsFromPassports(...passports) },
+    ctx: { cards },
     ...(trustedCards ? { trustedCards, trustedCardSource } : {}),
     ...(nonce ? { nonce } : {}),
     ...(attestationPath ? { attestation: readText(attestationPath) } : {}),
     ...(workerDid ? { expectedSubject: workerDid } : {}),
     ...(requiredTier ? { requiredTier: requiredTier as Tier } : {}),
+    ...(statusUrl !== null
+      ? { statusFetcher: new HttpStatusListFetcher() }
+      : statusDir !== null
+        ? { statusFetcher: new FileStatusListFetcher(statusDir) }
+        : {}),
+    ...(maxAgeFlag !== null ? { maxStatusListAgeSeconds: parseSeconds(maxAgeFlag, "max-status-list-age") } : {}),
+    ...(flagBool(args, "allow-unchecked-revocation") ? { allowUncheckedRevocation: true } : {}),
   });
 
   process.stdout.write(`VERDICT   ${verdict.valid ? "VALID tier credential" : "INVALID"}\n`);

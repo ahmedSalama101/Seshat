@@ -43,6 +43,18 @@ that report ranked it.
 * **A layer credential must carry `nbf`, `iat` and `exp`** (§4.1), so `valid_until` is a minimum
   over a finite set and never `null`.
 
+### Fixed — revocation
+
+* **A tier credential can be revoked, and a verifier that cannot check it refuses**
+  (`SECURITY-REVIEW-DOCS` 7, the last finding from the three reviews). `verifyTierCredential` had
+  no `credentialStatus` handling and no fetcher, so a tier an authority later withdrew stayed good
+  until it expired, which is the opposite of what §13.3 promised. The authority now writes a status
+  entry into the credential at issuance, the verifier reads that entry's own index and checks it
+  with `checkStatusEntry` the way a layer does, and a credential that declares a list the verifier
+  cannot reach fails rather than passing. **This refuses tier credentials that carry a status entry
+  and are verified without a status source**; `allowUncheckedRevocation` is the explicit way to
+  accept one unchecked, and the verdict then records the check as skipped. Closed by `05e9c54`.
+
 ### Fixed — the vectors
 
 * **Every C1 payload now carries the nine members §6 requires**, including `key_archive` entries

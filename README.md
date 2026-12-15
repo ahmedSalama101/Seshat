@@ -624,7 +624,10 @@ with what it would take.
   one keeps the old answer until its own policy or the list's expiry catches up. There is no
   minimum policy either: a verifier that sets no maximum age accepts a list until it expires.
   A credential that declares no status entry cannot be revoked by anyone, because no verifier
-  has a reason to look. The old static, unsigned list still exists as an offline fallback.
+  has a reason to look, and the verdict says so instead of staying quiet. Tier credentials are
+  revocable the same way: the authority writes a status entry into the credential it issues, and
+  a verifier that cannot reach that list refuses rather than accepting a tier it never checked.
+  The old static, unsigned list still exists as an offline fallback.
 * **No zero-knowledge proofs, no BBS+, no SD-JWT.** Disclosure is at layer granularity, plus
   the tier credential in `src/disclosure.ts`, which hides one field — which client — behind a
   commitment an authority signs. That authority is trusted absolutely, and nothing else is
