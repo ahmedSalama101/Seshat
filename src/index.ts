@@ -168,7 +168,7 @@ export {
   type WorkRecordVerdict,
   type WorkTerms,
 } from "./work.js";
-export { formatVerifyReport, summarize, trustTable } from "./report.js";
+export { formatPolicy, formatVerifyReport, summarize, trustTable } from "./report.js";
 export {
   didDocumentForRegistration,
   REGISTRY_ADMIN_FILE,

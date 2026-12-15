@@ -76,6 +76,64 @@ export interface LayerVerdict {
   errors: string[];
 }
 
+/**
+ * What this verification rested on, as facts rather than adjectives.
+ *
+ * The verdict says how strong a passport is; this says what the strength was measured against, and
+ * every field is a number, a set or a source - never a judgement about whether it is enough. A
+ * verdict that cannot say which policy produced it is a verdict about nobody, and a report that
+ * says "strong" without this leaves an operator unable to tell a passport checked against four
+ * anchors from one checked against a single registry that the passport itself named (twelfth pass).
+ *
+ * Sources are named where the value came from: `operator` for the registry's own configuration,
+ * `caller` for something the caller passed, `walk-reached` for a set the verifier derived from the
+ * chain it walked, `none` for a policy that was not set at all. A source that is a claim rather
+ * than a measurement says so: `caller-asserted: own-list` is a string the caller wrote, unlike
+ * `anchors`, which is what the verifier was given and used.
+ */
+/** The policy a verification that could not start reports: nothing was used, and it says so. */
+function emptyPolicy(options: { maxStatusListAgeSeconds?: number; attestedIssuers?: ReadonlySet<string> }): VerifyPolicy {
+  return {
+    anchors: [],
+    chain_depth_allowed: null,
+    accepted_vouchers: null,
+    accepted_attesters: { source: "none", set: [] },
+    attested_issuers_supplied: options.attestedIssuers !== undefined,
+    freshness: { max_age_seconds: options.maxStatusListAgeSeconds ?? null, oldest_list_age_seconds: null },
+    rollback_memory: { seen_list_serials: null },
+    revocation_paths: { local_list: false, status_lists: false },
+    trusted_card_source: "caller-asserted: none",
+    status_lists_skipped: false,
+  };
+}
+
+export interface VerifyPolicy {
+  /** The registries this verifier chose to trust, by DID. Empty for an offline verification. */
+  anchors: string[];
+  /** How far the walk was allowed to go, or null when there was no walk. */
+  chain_depth_allowed: number | null;
+  /**
+   * The vouchers whose word counts, and where that set came from. On the federated path the default
+   * is the registries the walk reached, which means the set that judges vouchers is derived from the
+   * walk it judges; that is reported here rather than left implicit.
+   */
+  accepted_vouchers: { source: string; set: string[] } | null;
+  /** The attesters whose word counts for `accepted`, and who chose that set. */
+  accepted_attesters: { source: string; set: string[] };
+  /** Whether the caller supplied an attestation list at all. False means `strong` was not available. */
+  attested_issuers_supplied: boolean;
+  /** The freshness policy applied and the oldest list age measured, in seconds. Null policy means none was set. */
+  freshness: { max_age_seconds: number | null; oldest_list_age_seconds: number | null };
+  /** How many issuers' list serials this verifier remembers, or null when it remembers none. */
+  rollback_memory: { seen_list_serials: number | null };
+  /** Which revocation paths ran. A path that did not run is false, not "unclear". */
+  revocation_paths: { local_list: boolean; status_lists: boolean };
+  /** Where the cards came from, as the caller stated it: a claim, printed as one. */
+  trusted_card_source: string;
+  /** True when a credential declared a status list and the list was not checked. */
+  status_lists_skipped: boolean;
+}
+
 export interface VerifyResult {
   status: VerifyStatus;
   valid: boolean;
@@ -99,6 +157,8 @@ export interface VerifyResult {
    * acceptable (twelfth pass).
    */
   freshness: { maxAgeSeconds: number | null; oldestListAgeSeconds: number | null };
+  /** What this verification rested on: the counts and sources behind the verdict. */
+  policy: VerifyPolicy;
   checks: CheckResult[];
   errors: string[];
   subject: {
@@ -567,6 +627,7 @@ export async function verifyPassport(
       strengthReasons: [],
       strengthRule: null,
       freshness: { maxAgeSeconds: options.maxStatusListAgeSeconds ?? null, oldestListAgeSeconds: null },
+      policy: emptyPolicy(options),
       checks: [{ id: "envelope-format", status: "fail", detail: reason }],
       errors: [`envelope-format: ${reason}`],
       subject: null,
@@ -614,6 +675,7 @@ async function verifyPassportUnguarded(
     strengthReasons: [],
     strengthRule: null,
     freshness: { maxAgeSeconds: options.maxStatusListAgeSeconds ?? null, oldestListAgeSeconds: null },
+    policy: emptyPolicy(options),
     checks,
     errors,
     subject: null,
@@ -1165,6 +1227,29 @@ async function verifyPassportUnguarded(
   result.freshness = {
     maxAgeSeconds: options.maxStatusListAgeSeconds ?? null,
     oldestListAgeSeconds: ages.length > 0 ? Math.max(...ages) : null,
+  };
+  result.policy = {
+    // Offline there is no walk and no anchor: the verifier's trust came from the cards it was
+    // handed, which is reported as the claim it is rather than dressed up as a chain.
+    anchors: [],
+    chain_depth_allowed: null,
+    accepted_vouchers: null,
+    accepted_attesters: {
+      source: options.attestedIssuers ? "caller" : "none",
+      set: options.attestedIssuers ? [...options.attestedIssuers] : [],
+    },
+    attested_issuers_supplied: options.attestedIssuers !== undefined,
+    freshness: {
+      max_age_seconds: result.freshness.maxAgeSeconds,
+      oldest_list_age_seconds: result.freshness.oldestListAgeSeconds,
+    },
+    rollback_memory: { seen_list_serials: options.seenListSerials ? options.seenListSerials.size : null },
+    revocation_paths: {
+      local_list: (options.revocations ?? null) !== null,
+      status_lists: result.checks.find((check) => check.id === "status-lists")?.status === "pass",
+    },
+    trusted_card_source: `caller-asserted: ${options.trustedCardSource ?? "none"}`,
+    status_lists_skipped: result.checks.find((check) => check.id === "status-lists")?.status === "skipped",
   };
   result.strengthReasons = strong
     ? [
