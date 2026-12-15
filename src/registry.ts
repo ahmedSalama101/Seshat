@@ -689,6 +689,18 @@ export interface RegistryServerOptions {
   /** Per-client request limit. Pass `false` to turn it off. Default 120 a minute. */
   rateLimit?: RateLimitOptions | false;
   /**
+   * How long a DID's contest is remembered, so a repeat claim inside the window is not logged
+   * again. Default one hour.
+   */
+  contestWindowSeconds?: number;
+  /**
+   * How many contest entries the log will hold. Past this, a refusal is still a refusal and the DID
+   * still reads contested, but nothing more is written - and `counters.contests.suppressed` in
+   * `/metrics` says how many were not, so an operator sees the cap rather than discovering it as a
+   * monitor that stopped working. Default 1000.
+   */
+  maxContestEntries?: number;
+  /**
    * Serve over HTTPS with this certificate and key (PEM).
    *
    * Off by default because a registry on 127.0.0.1 has nothing to protect; a registry that
@@ -1179,6 +1191,44 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       ? (supplied as string[]).slice(0, 100)
       : (options.acceptedAttesters ?? [store.registryDid]);
 
+  // A contest is a fact about a DID that somebody tried to take it over. It is also a log entry an
+  // unauthenticated caller can cause at will, and the log is the only equivocation detection the
+  // system has: five hundred POSTs used to mean five hundred permanent entries, every later
+  // `/registry/<did>` and `verifyOnline` scanned them, and past the monitor's own limit the
+  // registry could no longer be monitored at all (ninth pass, finding 4).
+  const contestWindowMs = (options.contestWindowSeconds ?? 3600) * 1000;
+  const contestCap = options.maxContestEntries ?? 1000;
+  const lastContestAt = new Map<string, number>();
+  const contestsRecorded = (): number =>
+    store.logEntries().filter((entry) => (entry as { type?: string }).type === "contest").length;
+  /**
+   * True when this refusal should be written to the log: once per DID per window, and never past
+   * the cap. The caller is answered the same way either way - the record still reads contested,
+   * because a contest is a claim anyone may file - so what changes is the log, not the answer.
+   */
+  const recordContest = (did: string, reason: string): boolean => {
+    const now = clock().getTime();
+    const last = lastContestAt.get(did);
+    if (last !== undefined && now - last < contestWindowMs) {
+      counters.contests.deduped += 1;
+      return false;
+    }
+    if (contestsRecorded() >= contestCap) {
+      counters.contests.suppressed += 1;
+      return false;
+    }
+    lastContestAt.set(did, now);
+    store.appendLog({
+      type: "contest",
+      registry: store.registryDid,
+      did,
+      at: clock().toISOString(),
+      reason,
+    });
+    counters.contests.recorded += 1;
+    return true;
+  };
+
   const refreshMs = (options.statusListRefreshSeconds ?? 60) * 1000;
   let cachedList: { credential: string; issuedAt: number; fingerprint: string; serial: number } | null = null;
   // One signing at a time, and a serial that never goes backwards. Two concurrent requests used to
@@ -1329,6 +1379,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     by_status: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 } as Record<string, number>,
     by_route: {} as Record<string, number>,
     rate_limited: 0,
+    /**
+     * Contests the log took, and contests it did not. An unauthenticated caller can file a contest
+     * against any registered DID, so the log cannot take one per request: it takes one per DID per
+     * window, and stops at a cap. Both numbers are published here because a cap an operator cannot
+     * see is a cliff (ninth pass, finding 4).
+     */
+    contests: { recorded: 0, deduped: 0, suppressed: 0 },
   };
   /** `/register`, not `/registry/<did>`: a counter keyed by an id is a counter nobody can read. */
   const routeKey = (path: string): string => {
@@ -1861,13 +1918,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               // A DID is public, so somebody else can arrive first with a passport of their own.
               // The record stays, and the competing claim is written into the log where it can be
               // seen: a contested DID is a fact about the record, not a quiet 409 (SECURITY-REVIEW-2 5).
-              store.appendLog({
-                type: "contest",
-                registry: store.registryDid,
-                did: subject,
-                at: clock().toISOString(),
-                reason: `a registration was refused because it was not signed by a key in the card this DID is registered under: ${possession.errors.join("; ")}`,
-              });
+              recordContest(
+                subject,
+                `a registration was refused because it was not signed by a key in the card this DID is registered under: ${possession.errors.join("; ")}`,
+              );
               return json(response, {
                 status: 409,
                 body: {
