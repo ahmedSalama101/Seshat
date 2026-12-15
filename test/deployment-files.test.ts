@@ -136,6 +136,23 @@ test("every flag the container files pass to the registry is a flag the command 
   assert.deepEqual(unknown, [], `the container passes ${unknown.join(", ")}, which the command line refuses: the registry exits at startup`);
 });
 
+test("the compose service, its port and its probe agree, and CI brings it up", () => {
+  const compose = read("docker-compose.yml");
+  const served = /-\s*"--port"\s*\n\s*-\s*"(\d+)"/.exec(compose)?.[1] ?? /--port[\s\S]{0,40}?"(\d+)"/.exec(compose)?.[1];
+  assert.ok(served, "the compose command names a port");
+  const published = /"(\d+):\d+"/.exec(compose)?.[1];
+  assert.equal(published, served, `the service is published on ${published} and serves on ${served}`);
+  const probe = /fetch\('(https?):\/\/127\.0\.0\.1:(\d+)\/ready'\)/.exec(compose);
+  assert.ok(probe, "the compose healthcheck probes /ready");
+  assert.equal(probe?.[2], served, `the probe fetches ${probe?.[2]} and the service serves ${served}`);
+  assert.equal(probe?.[1], "https", "over TLS, because that is what the service serves");
+
+  // And CI actually runs it: a file nothing executes is the caveat this replaced.
+  const workflow = read(join(".github", "workflows", "ci.yml"));
+  assert.match(workflow, /docker compose up -d --build/, "a CI job brings compose up");
+  assert.match(workflow, /docker compose down -v/, "and tears it down");
+});
+
 test("the compose healthcheck can trust the certificate it is mounted", () => {
   const compose = read("docker-compose.yml");
   // The probe fetches https://127.0.0.1:8443/ready. Node refuses a certificate it does not trust,
