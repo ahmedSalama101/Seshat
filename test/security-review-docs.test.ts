@@ -438,11 +438,11 @@ test("a status list with no serial is refused, and SPEC 9.1 now requires one", a
  * card the presenter supplies for the creator cannot stand in for one the verifier trusts (the
  * same rule SPEC 7.1 applies to every other issuer).
  *
- * What happens instead: with no card for the creator the check is `skipped`, and with a card the
- * presenter made for the creator DID it is `pass` — that card is never signature-checked, because
- * the creator-binding check decodes it instead of verifying it (`src/verify.ts`).
+ * Closed: a card the passport shipped no longer vouches for an attestation the passport also
+ * shipped (skipped, with the reason), and a card from a source the verifier chose is verified as a
+ * credential before its key is used. Check 8 in SPEC 8 now says exactly that.
  */
-test("poc: a creator attestation nobody signed is skipped, or passes against a self-made card", async () => {
+test("a creator attestation cannot be proved by a card the presenter also supplied", async () => {
   const agent = generateAgentIdentity();
   const passport = await passportFor(agent);
   const creatorDid = (decodeLayerCredential(passport.credentials.C1_core_identity as string).layer as C1CoreIdentity)
@@ -476,7 +476,11 @@ test("poc: a creator attestation nobody signed is skipped, or passes against a s
     { revocations: emptyRevocationList(LATER), now: LATER },
   );
   assert.equal(withCard.status, "valid");
-  assert.equal(withCard.checks.find((check) => check.id === "creator-binding")?.status, "pass");
+  assert.equal(
+    withCard.checks.find((check) => check.id === "creator-binding")?.status,
+    "skipped",
+    "the presenter cannot prove its own attestation with its own card",
+  );
 });
 
 // ---------------------------------------------------------------------------
