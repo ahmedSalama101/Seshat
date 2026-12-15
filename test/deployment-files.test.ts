@@ -110,6 +110,32 @@ test("the CI image job points the probe at the port it serves on", () => {
   assert.ok((probe as string).startsWith("https://"), "and over TLS, because that is what the server is serving");
 });
 
+test("every flag the container files pass to the registry is a flag the command line takes", () => {
+  // The first image that started refused to serve with
+  //   unknown flag --host, --public-url: nothing reads it, so it would have had no effect
+  // because the container files were written against flags the command line never had, and nothing
+  // compared the two. This is that comparison, over the flags each file passes to `registry serve`
+  // and nothing else: docker's own flags are not the registry's business.
+  const source = read(join("src", "cli.ts"));
+  const table = source.split("export const KNOWN_FLAGS: readonly string[] = [")[1]?.split("];")[0] ?? "";
+  const known = new Set([...table.matchAll(/"([a-z-]+)"/g)].map((match) => match[1] as string));
+
+  const serveFlags = (text: string): string[] => {
+    const marker = text.indexOf("registry serve");
+    if (marker === -1) return [];
+    const tail = text.slice(marker + "registry serve".length);
+    const stop = tail.search(/\n\s*(?:curl|docker rm|for |if |echo |\])/);
+    const body = stop === -1 ? tail : tail.slice(0, stop);
+    return [...body.matchAll(/(?:^|[\s"'])(--[a-z-]+)/g)].map((match) => (match[1] as string).slice(2));
+  };
+
+  const files = ["Dockerfile", "docker-compose.yml", join(".github", "workflows", "ci.yml")];
+  const flags = files.flatMap((file) => serveFlags(read(file)));
+  assert.ok(flags.length >= 6, `the container files pass flags to the registry: ${flags.join(", ")}`);
+  const unknown = [...new Set(flags)].filter((flag) => !known.has(flag));
+  assert.deepEqual(unknown, [], `the container passes ${unknown.join(", ")}, which the command line refuses: the registry exits at startup`);
+});
+
 test("the compose healthcheck can trust the certificate it is mounted", () => {
   const compose = read("docker-compose.yml");
   // The probe fetches https://127.0.0.1:8443/ready. Node refuses a certificate it does not trust,
