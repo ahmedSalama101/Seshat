@@ -1337,6 +1337,15 @@ refusing on it. Without the first, anybody can make a throwaway registry,
 log an entry naming somebody else's DID, and make every verifier that accepts evidence refuse an
 honest passport; without the second, a log entry is a statement about itself.
 
+**The possession proof is public material on the record, deliberately:**
+`GET /registry/<did>` serves it to any caller, because a verifier that cannot read the proof cannot
+run the check and a route behind a credential is one most verifiers will never use, and replaying
+it buys an attacker nothing, since it commits to exactly the DID, the passport hash, the
+credentials hash, the DID document hash, the kind, the role and the home the record names, signed
+by the DID's key, so it authorises only that passport at that home inside its 300-second window and
+a copy dropped into another registry's record authorises nothing there, a DID having one home whose
+record is the one a verifier counts.
+
 **An equivocation proof is a claim by two registries.** What it establishes is that two of them
 disagree, and its standing is the standing of the least trustworthy registry on the verifier's list:
 a verifier that accepts evidence from a registry has accepted that registry's ability to make claims
