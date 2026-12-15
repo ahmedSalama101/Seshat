@@ -52,6 +52,7 @@ import {
   type PassportEnvelope,
   type RegistryEndpoint,
   type RunningRegistry,
+  type FederatedVerifyResult,
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
@@ -1416,46 +1417,61 @@ test("an honest passport with one unverifiable layer is not accused of tampering
   assert.equal(result.checks.find((check) => check.id === "layer-credentials")?.status, "fail", "the unverifiable layer is still a failure");
 });
 
-test("the reported request count is the requests the verifier made, not one per attempt", async () => {
-  // Fifth pass, R3: the issuer loop charges one unit per registry it tries but makes two requests
-  // there - the record check and then the card - so a passport that cost 23 requests was reported
-  // as 12. The count exists so an operator can see what a passport bought, and a number about half
-  // the truth is worse than no number.
-  const http = await import("node:http");
+test("the reported request counters are the requests the registries served", async () => {
+  // Sixth pass, R3 again. The field was documented as "requests this verification made to
+  // registries" and counted only the issuer loop: a passport with one layer and no third-party
+  // issuer cost the registries eight requests and reported 0, and a three-issuer passport served 23
+  // and reported 15. The fix is named counters written where each request is made, and this test
+  // counts at the registries themselves, so a request on a path nobody counted fails it.
   const fed = federation();
-  const fronts: import("node:http").Server[] = [];
-  /** A front that records every path it forwards and answers nothing itself. */
-  const countingFront = async (target: string) => {
-    const upstream = new URL(target);
-    const paths: string[] = [];
-    const front = http.createServer((request, response) => {
-      paths.push(request.url ?? "");
-      const proxied = http.request(
-        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
-        (answer) => {
-          response.writeHead(answer.statusCode ?? 502, answer.headers);
-          answer.pipe(response);
-        },
-      );
-      request.pipe(proxied);
-    });
-    await new Promise<void>((resolve) => front.listen(0, "127.0.0.1", resolve));
-    fronts.push(front);
-    const address = front.address();
-    const port = typeof address === "object" && address !== null ? address.port : 0;
-    return { url: `http://127.0.0.1:${port}`, paths };
-  };
   try {
     const b = await fed.start();
-    // Both registries are reached through a front, including the home: the walk takes the home's URL
-    // from the anchor's trust list, so the trust entry has to name the front too or the home's card
-    // lookups never pass a counter.
-    const frontB = await countingFront(b.url);
-    const a = await fed.start([registryEndpoint(b.registryDid, frontB.url)]);
-    const frontA = await countingFront(a.url);
+    const a = await fed.start([endpointOf(b)]);
+    // The registry's own counter, including the request that reads it.
+    const servedBy = async (registry: { url: string }): Promise<{ total: number; routes: Record<string, number> }> => {
+      const response = await fetch(`${registry.url}/metrics`);
+      const body = (await response.json()) as { requests?: number; by_route?: Record<string, number> };
+      return { total: body.requests ?? 0, routes: body.by_route ?? {} };
+    };
+    /** What the registries served for one verification, with each metrics read discounted. */
+    const measure = async (run: () => Promise<FederatedVerifyResult>) => {
+      const before = { a: await servedBy(a), b: await servedBy(b) };
+      const result = await run();
+      const after = { a: await servedBy(a), b: await servedBy(b) };
+      // Each `/metrics` request counts itself, so the second read carries one request of its own.
+      const served = after.a.total - before.a.total - 1 + (after.b.total - before.b.total - 1);
+      const routes: Record<string, number> = {};
+      for (const [route, count] of Object.entries(after.a.routes)) {
+        routes[route] = (routes[route] ?? 0) + count - (before.a.routes[route] ?? 0);
+      }
+      for (const [route, count] of Object.entries(after.b.routes)) {
+        routes[route] = (routes[route] ?? 0) + count - (before.b.routes[route] ?? 0);
+      }
+      return { requests: result.requests, served, routes };
+    };
 
-    // One issuer, homed and registered at the home registry: the anchor holds no record for it, so
-    // it is asked once and the home is asked twice (record, then card).
+    // 1. A passport with one layer and no third-party issuer: nothing for the issuer loop to do, and
+    //    the registries still serve the walk and the status list.
+    const plain = await passportHomedAt(b, { name: "Plain" });
+    assert.equal((await registerAt(b, plain)).status, 201);
+    const plainRun = await measure(() => verifyFederatedPassport(plain.passport, { anchors: [endpointOf(a)], now: NOW }));
+    assert.equal(
+      plainRun.requests.total,
+      plainRun.served,
+      `the registries served ${plainRun.served} requests ${JSON.stringify(plainRun.routes)} for a passport with no third-party issuer and the verdict reported ${JSON.stringify(plainRun.requests)}`,
+    );
+    assert.equal(plainRun.requests.issuer_cards, 0, "no third-party issuer, so no card was looked for");
+    assert.equal(plainRun.requests.vouches, 0, "and no vouch was asked about");
+    assert.ok(plainRun.requests.walk > 0, "the walk itself is counted");
+    assert.ok(plainRun.requests.status > 0, "and the status list it read");
+    assert.equal(
+      plainRun.requests.total,
+      plainRun.requests.walk + plainRun.requests.issuer_cards + plainRun.requests.vouches + plainRun.requests.status,
+      "total is the sum of the counters, never a number kept separately",
+    );
+
+    // 2. One third-party issuer homed at the home registry: the anchor is asked for a record and has
+    //    none, the home is asked for the record and the card, and both are asked about a vouch.
     const guild = await passportHomedAt(b, { name: "Guild" });
     const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, NOW, {
       kind: "issuer",
@@ -1492,30 +1508,20 @@ test("the reported request count is the requests the verifier made, not one per 
     });
     assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW) })).status, 201);
 
-    const before = { a: frontA.paths.length, b: frontB.paths.length };
-    const result = await verifyFederatedPassport(passport, {
-      anchors: [registryEndpoint(a.registryDid, frontA.url)],
-      statusListOrigins: new Set([new URL(b.url).origin]),
-      now: NOW,
-    });
-    // Counted at the registries, over the two paths the count is about and for the issuer only, so
-    // the walk (which asks about the subject), the trust lists and the status list cannot inflate it.
-    const guildPath = encodeURIComponent(guild.identity.did);
-    const served = [...frontA.paths.slice(before.a), ...frontB.paths.slice(before.b)].filter(
-      (path) => path === `/registry/${guildPath}` || path === `/card/${guildPath}` || path === `/vouches/${guildPath}`,
-    );
-    // The anchor holds no record for the guild: one record check. The home holds the record and the
-    // card: two. Each is asked once about a vouch: two. Five requests, and the verdict has to say
-    // five - before this fix it said four, because the home's record check and card fetch were one
-    // charge.
-    assert.equal(served.length, 5, `the registries served ${served.length} lookups: ${served.join(", ")}`);
+    const withIssuer = await measure(() => verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW }));
     assert.equal(
-      result.requests,
-      served.length,
-      `the verdict reported ${result.requests} requests for the ${served.length} the registries served`,
+      withIssuer.requests.total,
+      withIssuer.served,
+      `the registries served ${withIssuer.served} requests ${JSON.stringify(withIssuer.routes)} and the verdict reported ${JSON.stringify(withIssuer.requests)}`,
+    );
+    assert.ok(withIssuer.requests.issuer_cards >= 3, `the record checks and the card fetch are counted: ${withIssuer.requests.issuer_cards}`);
+    assert.ok(withIssuer.requests.vouches >= 2, `the vouch questions are counted: ${withIssuer.requests.vouches}`);
+    assert.equal(
+      withIssuer.requests.total,
+      withIssuer.requests.walk + withIssuer.requests.issuer_cards + withIssuer.requests.vouches + withIssuer.requests.status,
+      "total is the sum of the counters",
     );
   } finally {
-    for (const front of fronts) await new Promise<void>((resolve) => front.close(() => resolve()));
     await fed.close();
   }
 });

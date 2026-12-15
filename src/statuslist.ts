@@ -482,6 +482,12 @@ export class HttpStatusListFetcher implements StatusListFetcher {
        * when a person named the URL.
        */
       allowOrigins?: { has(origin: string): boolean };
+      /**
+       * Called once for every request this fetcher sends, before it is sent. A caller that reports
+       * what a verification cost has to count the request where it is made, not where it is asked
+       * for: a list already in hand costs nothing, and a list that has to be read costs one.
+       */
+      onRequest?: () => void;
     } = {},
   ) {}
   async fetch(id: string): Promise<string | null> {
@@ -501,6 +507,7 @@ export class HttpStatusListFetcher implements StatusListFetcher {
         );
       }
     }
+    this.options.onRequest?.();
     const response = await httpRequest(id, {
       accept: "application/vc+jwt, text/plain, application/json",
       ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
