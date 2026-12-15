@@ -63,3 +63,25 @@ test("a status list that loses a revocation bit is caught on the next step", asy
     `seed 3 never read the status list: ${result.steps.map((step) => step.op).join(", ")}`,
   );
 });
+
+test("a restore attempted while the registry is serving is refused, and the fuzzer checks it", async () => {
+  // The serve-lock guard, exercised from the fuzzer rather than only from its own test: every
+  // restore step first tries the restore the runbook forbids, with the server still up, and records
+  // the refusal. Detection was proved by making the guard unreachable (`serveLock.pid === -1`):
+  // seeds 1-3 then fail with "a restore over a live registry is refused ... did not refuse it".
+  const result = await runStatefulFuzz({ seed: 1, steps: 30 });
+  assert.equal(
+    result.failures.length,
+    0,
+    result.failures.map((failure) => `${failure.invariant}: ${failure.message}`).join("; "),
+  );
+  const restores = result.steps.filter((step) => step.op === "restore");
+  assert.ok(restores.length > 0, `seed 1 never reached a restore: ${result.steps.map((step) => step.op).join(", ")}`);
+  for (const step of restores) {
+    assert.match(
+      String(step.refused),
+      /is being served by a running registry .*: stop it first/,
+      `a restore under a live registry was not refused: ${String(step.refused)}`,
+    );
+  }
+});
