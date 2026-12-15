@@ -1027,7 +1027,7 @@ test("a DID document that puts a retired key back into assertionMethod is refuse
   // authentication. Without the retired list this verifies: the proof covers the document in
   // front of it, and nothing else says the key was closed off.
   const retiredId = `${identity.did}#${rotated.c1.key_archive.find((key) => key.active_until !== null)?.key_id ?? "verification-1"}`;
-  const revived = { ...document, authentication: [retiredId, ...document.authentication] };
+  const revived = { ...document, authentication: [retiredId] };
   const key = await importJWK(identity.keys.assertion.privateKeyJwk, "EdDSA");
   const jws = await new CompactSign(new TextEncoder().encode(didDocumentSigningInput(revived)))
     .setProtectedHeader({
