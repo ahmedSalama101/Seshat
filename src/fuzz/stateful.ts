@@ -383,6 +383,28 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
           (answer) => `in-flight registration ${answer.status}`,
           (error: unknown) => `in-flight registration threw: ${error instanceof Error ? error.message : "?"}`,
         );
+        // Before stopping it, try the restore the runbook forbids: a restore over a directory a live
+        // registry is serving has to be refused, or the registry keeps answering from the state in
+        // memory while the disk says something else. This is the guard, not a nicety.
+        if (backup !== null) {
+          let liveRefusal = "";
+          try {
+            await restoreRegistryBackup(backup, dir, { force: true });
+          } catch (error) {
+            liveRefusal = error instanceof Error ? error.message : "?";
+          }
+          if (liveRefusal === "") {
+            failures.push({
+              seed: options.seed,
+              step: index,
+              invariant: "6b a restore over a live registry is refused",
+              message: `${dir} is being served and the restore did not refuse it`,
+              history: [...steps, { ...step, op: "restore under a live registry" }],
+            });
+            break;
+          }
+          step.refused = liveRefusal;
+        }
         await registry.close({ timeoutMs: 2000 });
         if (backup === null) {
           // The backup could not be taken under the writer's lock, which is the answer the runbook
