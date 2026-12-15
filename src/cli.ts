@@ -182,7 +182,7 @@ const USAGE = `oap — Open Agent Passport ${CLI_VERSION}
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--host <addr>] [--public-url <url>]
                      [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
-                     [--max-registrations <n>]
+                     [--max-registrations <n>] [--status-list-capacity <bits>]
                      [--log-json] [--require-https] [--drain-delay <s>] [--drain-timeout <s>]
               [--rate-limit <requests-per-minute> | --no-rate-limit]
               [--trusted-proxy <ip[,ip|range]>]    whose X-Forwarded-For is believed; empty
@@ -261,6 +261,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "max-chain-depth",
   "max-status-list-age",
   "max-registrations",
+  "status-list-capacity",
   "max-trust-chain-depth",
   "no-rate-limit",
   "no-status",
@@ -1143,6 +1144,17 @@ async function cmdRegistryServe(args: Args): Promise<number> {
       throw new Error(`--max-registrations must be a positive integer, got ${maxRegistrationsFlag}`);
     }
   }
+  // How many bits one block of the status list holds. The list grows in whole blocks as indices are
+  // handed out, so this is a size, not a ceiling on registrations: `--max-registrations` is that.
+  const statusListCapacityFlag = flagString(args, "status-list-capacity");
+  if (statusListCapacityFlag !== null) {
+    const bits = Number(statusListCapacityFlag);
+    if (!Number.isInteger(bits) || bits < 8 || bits % 8 !== 0) {
+      throw new Error(
+        `--status-list-capacity must be a positive multiple of 8, got ${statusListCapacityFlag}`,
+      );
+    }
+  }
   // Startup validation: refuse a bad configuration now, with a message naming the flag, rather
   // than failing on the first request or, worse, serving with half a certificate.
   if (portFlag !== null) {
@@ -1218,6 +1230,7 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     ...(caFlag ? { ca: readFileSync(caFlag, "utf8") } : {}),
     ...(requireHttps ? { requireHttps: true } : {}),
     ...(maxRegistrationsFlag !== null ? { maxRegistrations: Number(maxRegistrationsFlag) } : {}),
+    ...(statusListCapacityFlag !== null ? { statusListCapacity: Number(statusListCapacityFlag) } : {}),
   });
   // The bind address and the published URL are two different things: with --public-url the registry
   // serves one address and publishes another, and a banner that prints only the published URL reads

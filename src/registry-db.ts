@@ -363,6 +363,15 @@ export class SqliteRegistryStore implements RegistryBackend {
     });
   }
 
+  reservedIndexes(): number[] {
+    const rows = this.db
+      .prepare(
+        "SELECT status_list_index AS idx FROM records UNION SELECT status_list_index AS idx FROM reservations",
+      )
+      .all() as unknown as { idx: number }[];
+    return rows.map((row) => Number(row.idx));
+  }
+
   reservedCount(): number {
     // A DID that registered after reserving holds both, and counting it twice made the list look
     // fuller than it is (SECURITY-REVIEW-CRYPTO-STATE 7).
