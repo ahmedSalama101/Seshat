@@ -301,12 +301,25 @@ test("a creator attestation resolves against the creator's card", async () => {
     creator_attestation: attestation,
   };
   // Re-derive the passport hash so the file is internally consistent.
-  const recomputed = await verifyPassport(withCreator, { revocations: emptyRevocationList(NOW), now: NOW });
+  // The creator's card is supplied from a source the verifier chose, not only from the passport:
+  // a card the presenter shipped cannot vouch for an attestation the presenter also shipped.
+  const trustedCreator = { [creator.did]: creatorCard };
+  const recomputed = await verifyPassport(withCreator, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: trustedCreator,
+    trustedCardSource: "registry-record",
+  });
   assert.equal(recomputed.status, "invalid", "the hash must not match after swapping C1");
   assert.ok(failing(recomputed).includes("passport-hash"));
 
   const tampered: PassportEnvelope = { ...withCreator, creator_attestation: `${attestation.slice(0, -4)}AAAA` };
-  const tamperedResult = await verifyPassport(tampered, { revocations: emptyRevocationList(NOW), now: NOW });
+  const tamperedResult = await verifyPassport(tampered, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: trustedCreator,
+    trustedCardSource: "registry-record",
+  });
   assert.ok(failing(tamperedResult).includes("creator-binding"));
 });
 

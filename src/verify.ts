@@ -797,17 +797,35 @@ async function verifyPassportUnguarded(
       } else {
         const header = decodeCredentialHeader(doc.creator_attestation);
         const kid = typeof header.kid === "string" ? header.kid : "";
-        const card = doc.issuers?.[subjectC1.creator_did];
+        const card = ctx.cards[subjectC1.creator_did];
         if (!card) {
-          skip("creator-binding", "creator attestation present but no creator card to resolve its key");
+          skip("creator-binding", "creator attestation present but no card for the creator to resolve its key");
+        } else if (ctx.presenterCards.has(subjectC1.creator_did)) {
+          // A card the passport shipped cannot vouch for an attestation the passport also shipped:
+          // the presenter would be proving its own claim with its own key. That is not a failure of
+          // the passport, it is a check that could not be made, so it is skipped and named
+          // (SECURITY-REVIEW-DOCS 6).
+          skip(
+            "creator-binding",
+            `the only card for ${subjectC1.creator_did} came with the passport, so it cannot vouch for an attestation the same presenter supplied`,
+          );
         } else {
-          const cardPayload = decodeLayerCredential(card);
-          const record = findKey(cardPayload.layer as C1CoreIdentity, parseKeyId(kid).fragment, { at: instantOf(creatorAttestationIat(doc.creator_attestation)) });
-          if (!record) {
-            fail("creator-binding", "creator attestation names a key that is not in the creator's archive");
+          // A card from a source the verifier chose is verified as a credential before a byte of it
+          // is used, the same rule every other issuer card gets.
+          const verifiedCard = await verifyRegistryCard(card, subjectC1.creator_did);
+          if (!verifiedCard.valid || verifiedCard.card === null) {
+            fail(
+              "creator-binding",
+              `the creator's card does not verify, so the attestation's key cannot be trusted: ${verifiedCard.errors.join("; ")}`,
+            );
           } else {
-            await compactVerify(doc.creator_attestation, publicJwkFromMultibase(record.public_key_multibase));
-            pass("creator-binding", `creator ${subjectC1.creator_did} attests this agent`);
+            const record = findKey(verifiedCard.card.payload, parseKeyId(kid).fragment, { at: instantOf(creatorAttestationIat(doc.creator_attestation)) });
+            if (!record) {
+              fail("creator-binding", "creator attestation names a key that is not in the creator's archive");
+            } else {
+              await compactVerify(doc.creator_attestation, publicJwkFromMultibase(record.public_key_multibase));
+              pass("creator-binding", `creator ${subjectC1.creator_did} attests this agent`);
+            }
           }
         }
       }
