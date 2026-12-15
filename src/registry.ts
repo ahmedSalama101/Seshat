@@ -612,11 +612,47 @@ export function loadOrCreateRegistryIdentity(dir: string): AgentIdentity {
 
 export function loadOrCreateAdminToken(dir: string): string {
   const path = join(dir, REGISTRY_ADMIN_FILE);
-  if (existsSync(path)) return readFileSync(path, "utf8").trim();
+  if (existsSync(path)) {
+    const existing = readFileSync(path, "utf8").trim();
+    // An empty or whitespace-only token file is not "no token": every admin route compares a
+    // header against it, and an absent header reads as the empty string. Refusing to start is the
+    // only safe answer, because the alternative is a registry that authorises everyone
+    // (SECURITY-REVIEW-OPS 1). A missing file is different and is created below.
+    if (existing.length === 0) {
+      throw new PassportError(
+        `${path} is empty: a registry with an empty admin token would authorise every admin route to a caller who sends no Authorization header at all. Write a token into it, or delete the file to have one generated`,
+      );
+    }
+    return existing;
+  }
   const token = randomBytes(24).toString("base64url");
   writeFileSync(path, `${token}\n`, { mode: 0o600 });
   chmodSync(path, 0o600);
   return token;
+}
+
+
+/**
+ * The bearer token on a request, or null when there is none.
+ *
+ * `(header ?? "")` made an absent header indistinguishable from an empty one, which is only a
+ * problem if the stored token is empty too - and it must never be (SECURITY-REVIEW-OPS 1). Null
+ * here means "no credential presented", and a caller comparing it fails whatever the stored token
+ * is.
+ */
+function adminTokenFrom(request: { headers: { authorization?: string } }): string | null {
+  const header = request.headers.authorization;
+  if (typeof header !== "string" || header.length === 0) return null;
+  const token = header.replace(/^Bearer\s+/i, "").trim();
+  return token.length === 0 ? null : token;
+}
+
+/** True only when the request presents the registry's admin token, and there is one to present. */
+function isAdmin(store: { adminToken: string }, request: { headers: { authorization?: string } }): boolean {
+  const presented = adminTokenFrom(request);
+  const expected = store.adminToken;
+  if (presented === null || expected.trim().length === 0) return false;
+  return presented === expected;
 }
 
 export interface RegistryServerOptions {
@@ -1590,8 +1626,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // An operator clearing a reservation that never became a record. Without this, a bit taken
         // by someone who never came back waits for the TTL.
         if (method === "POST" && path === "/status/release") {
-          const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
-          if (token !== store.adminToken) return json(response, { status: 401, body: { error: "the registry admin token is required" } });
+          if (!isAdmin(store, request)) return json(response, { status: 401, body: { error: "the registry admin token is required" } });
           const body = (await readBody(request)) as { did?: unknown } | null;
           if (typeof body?.did !== "string") return json(response, { status: 400, body: { error: "did is required" } });
           const released = store.releaseReservation(body.did);
@@ -1969,8 +2004,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // The registry's own vouch, for the issuers its operator has checked: the anchor of its own
         // verifications, and the way a new registry gets its first attested issuer. Admin token.
         if (method === "POST" && path === "/vouch/anchor") {
-          const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
-          if (token !== store.adminToken) return json(response, { status: 401, body: { error: "the registry admin token is required" } });
+          if (!isAdmin(store, request)) return json(response, { status: 401, body: { error: "the registry admin token is required" } });
           const body = (await readBody(request)) as { did?: unknown; role?: unknown } | null;
           const subject = typeof body?.did === "string" ? store.get(body.did) : null;
           if (!subject || subject.kind !== "issuer" || subject.revoked || subject.deactivated) {
@@ -2017,8 +2051,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "POST" && path === "/revoke") {
-          const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
-          if (token !== store.adminToken) {
+          if (!isAdmin(store, request)) {
             return json(response, { status: 401, body: { error: "the registry admin token is required" } });
           }
           const body = (await readBody(request)) as { did?: string; reason?: string } | null;
@@ -2035,8 +2068,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "POST" && path === "/deactivate") {
-          const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
-          if (token !== store.adminToken) {
+          if (!isAdmin(store, request)) {
             return json(response, { status: 401, body: { error: "the registry admin token is required" } });
           }
           const body = (await readBody(request)) as { did?: string; reason?: string } | null;
