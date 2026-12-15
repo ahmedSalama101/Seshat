@@ -705,8 +705,15 @@ async function verifyPassportUnguarded(
         : {}),
     });
     result.layers.push(verdict);
-    if (verdict.checks.find((c) => c.id === "layer-hash")?.status === "pass") {
+    // The layer's hash comes from the credential's bytes, whatever the key checks say. Recording it
+    // only when `layer-hash` passed - which runs after the signer key is resolved - meant one layer
+    // whose issuer card the verifier does not hold left the passport hash short, and an untouched
+    // passport was reported as "does not match the layer hashes": an accusation of tampering against
+    // an honest holder, and a check that could never serve as an integrity check (fifth pass, R1).
+    try {
       layerHashes[layer] = hashOf(decodeLayerCredential(credential).layer);
+    } catch {
+      // A credential that cannot be decoded at all is reported by its own verdict, not here.
     }
   }
 
