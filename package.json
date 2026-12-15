@@ -26,7 +26,8 @@
     "demo": "npm run build && node dist/demo/agents.js",
     "demo:work": "npm run build && node dist/demo/work.js",
     "conformance": "npm run build && node conformance/run.mjs",
-    "conformance:update": "npm run build && node conformance/generate.mjs"
+    "conformance:update": "npm run build && node conformance/generate.mjs",
+    "fuzz": "npm run build && node dist/src/fuzz/cli.js"
   },
   "keywords": [
     "agent-identity",
