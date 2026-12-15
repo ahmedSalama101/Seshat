@@ -97,7 +97,9 @@ agent. An optional `creator_attestation` — a JWS by the creator over
 
 **Update proof.** A passport that supersedes another (`previous_version_hash` non-null)
 MUST carry `update_proof`: a JWS by the subject's assertion key over
-`{prev, next, iat, typ: "oap-update-proof"}`. Renewal is the only way to change C1; it
+`{prev, next, iat, exp, typ: "oap-update-proof"}`. `exp` is required, and check 9 (§8) refuses a
+proof without one: a proof that never expires authorises a supersession for ever, so one captured
+proof would be a permanent right to replace the passport it belongs to. Renewal is the only way to change C1; it
 MUST NOT re-sign any other layer.
 
 ## 4. The passport file
@@ -313,7 +315,11 @@ A layer credential MAY carry a `credentialStatus` entry:
 ```
 
 `statusListCredential` names a **status list credential**: a VC signed by whoever maintains
-the list, whose `credentialSubject` is a GZIP-compressed, base64url-encoded bitstring. Bit
+the list, whose `credentialSubject` carries `statusPurpose`, a monotonic `serial`, the compressed
+`encodedList` (a GZIP-compressed, base64url-encoded bitstring), and whatever else the issuer needs.
+The `serial` is required and increases on every republication: without it a verifier cannot tell a
+replayed older list from a current one, which is the same rule §16.3 states for trust lists. A
+verifier that remembers the last serial it saw from a list refuses a lower one. Bit
 `i` lives in byte `floor(i/8)` under mask `0x80 >> (i % 8)`: the most significant bit of the first
 byte is index 0. `conformance/vectors/status-list-encoding.json` pins the bytes, the compression
 and the bit order together, and it is normative where this sentence and it disagree.
@@ -324,8 +330,8 @@ A verifier MUST, at verification time:
 
 1. fetch the list named by `statusListCredential`;
 2. verify the list as a credential — signature against its issuer's key, `statusPurpose` of
-   `revocation`, a matching `jti`, an `nbf` that has passed, an unexpired `exp`, and a
-   bitstring that decodes;
+   `revocation`, a matching `jti`, a `serial` at least as high as the last one seen from that list,
+   an `nbf` that has passed, an unexpired `exp`, and a bitstring that decodes;
 3. read the bit at `statusListIndex`: set means revoked, clear means not revoked;
 4. **fail closed**: if the list cannot be fetched, does not verify, or the index falls
    outside it, the credential does not verify. An outage is not an all-clear.
