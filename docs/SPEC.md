@@ -1331,7 +1331,15 @@ authorised by a key the DID holds**: the record carries the proof of possession 
 (`possession`), and that proof has to verify against the card the verifier holds for the DID from its
 own home. A registry can mint a card for any DID and register it, so without this every registry on
 a trust list could refuse any DID in the ecosystem by registering it once; with it, a fabricated
-registration is that registry's word against the DID's key, and the key is what counts. The
+registration is that registry's word against the DID's key, and the key is what counts.
+**And it counts only for the registry it was signed for.** The statement names a home, and a claim
+made by a registry the statement does not name is not evidence, however well its signature verifies:
+the proof is public material, so any registry can copy it out of the DID's record, and a copy that
+authorised the copy's claim would hand every trusted registry a veto over every DID for the price of
+one `GET` and one write. The verifier also compares what the record publishes - the passport hash,
+the DID document hash, the kind and the role - so a copy cannot be republished as a registration the
+DID never signed for, and a statement that names no home authorises nothing, because it says as much
+about one registry as another. The
 `equivocation` check says `skipped`, with the reason, when a claim is unauthorised rather than
 refusing on it. Without the first, anybody can make a throwaway registry,
 log an entry naming somebody else's DID, and make every verifier that accepts evidence refuse an

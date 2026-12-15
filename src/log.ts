@@ -397,23 +397,50 @@ export interface EquivocationVerdict {
  * signatures and two Merkle paths, or it is not evidence.
  */
 /**
- * Does this possession proof authorise this registration, against the card the verifier holds?
+ * Does this possession proof authorise *this registry's* claim about this DID, against the card the
+ * verifier holds?
  *
- * The proof has to name the DID, commit to the same `credentials_hash` the log entry carries, and
- * verify against a key in the card. Anything else - a proof signed by a card its own registry
- * minted, a proof for another passport, no proof at all - is a registration the DID did not
+ * The proof has to name the DID, verify against a key in the card, and commit to the record the
+ * claiming registry publishes: its passport hash, its credentials hash, its DID document hash, its
+ * kind, its role, and the home the record names. Anything else - a proof signed by a card its own
+ * registry minted, a proof for another passport, no proof at all - is a registration the DID did not
  * authorise, and it cannot be used to refuse anything (tenth pass).
+ *
+ * The home is the one that matters most. The proof is public material, so any registry on a trust
+ * list can read it out of the DID's home record and publish it beside a record of its own. Without
+ * the home comparison that copy authorises the copy's claim as surely as the original authorised
+ * the original, which hands every trusted registry a veto over every DID for the price of one GET
+ * and one write (eleventh pass). A statement the DID signed for home H says nothing about a claim
+ * made by X, and `home_registry` is the member that says which registry it was signed for.
  */
 async function possessionAuthorisesDID(options: {
   possession: string;
   did: string;
-  credentialsHash: string;
+  /** The registry making the claim: the one whose record and entry are being checked. */
+  registry: string;
+  /** What that registry publishes about the record the proof is supposed to authorise. */
+  record: {
+    passportHash: string | null;
+    credentialsHash: string;
+    didDocumentHash: string | null;
+    kind: string | null;
+    issuerRole: string | null;
+  };
   card: string | null;
 }): Promise<boolean> {
   if (options.card === null) return false;
   const card = await verifyRegistryCard(options.card, options.did);
   if (!card.valid || card.card === null) return false;
-  let statement: { did?: unknown; credentials_hash?: unknown; iat?: unknown };
+  let statement: {
+    did?: unknown;
+    passport_hash?: unknown;
+    credentials_hash?: unknown;
+    did_document_hash?: unknown;
+    kind?: unknown;
+    issuer_role?: unknown;
+    home_registry?: unknown;
+    iat?: unknown;
+  };
   let kid: unknown;
   try {
     const parts = options.possession.split(".");
@@ -426,7 +453,20 @@ async function possessionAuthorisesDID(options: {
   }
   if (typeof kid !== "string") return false;
   if (statement.did !== options.did) return false;
-  if (statement.credentials_hash !== options.credentialsHash) return false;
+  // The statement has to commit to the facts this registry publishes about the record. A proof for
+  // another passport, another document, another kind or another role is a proof about something
+  // else, and a registry that publishes facts its copy of the proof does not cover is publishing a
+  // registration the DID never authorised.
+  if (statement.credentials_hash !== options.record.credentialsHash) return false;
+  if (options.record.passportHash === null || statement.passport_hash !== options.record.passportHash) return false;
+  if (options.record.didDocumentHash === null || statement.did_document_hash !== options.record.didDocumentHash) {
+    return false;
+  }
+  if (options.record.kind === null || statement.kind !== options.record.kind) return false;
+  if ((statement.issuer_role ?? null) !== (options.record.issuerRole ?? null)) return false;
+  // And it has to have been signed for this registry. A statement naming no home was signed for
+  // whoever asked first, so it distinguishes nobody; one naming another home is that home's.
+  if (statement.home_registry !== options.registry) return false;
   let fragment: string;
   try {
     ({ fragment } = parseKeyId(kid));
@@ -599,6 +639,10 @@ export async function verifyEquivocationProof(
       }
       const record = JSON.parse(response.body) as {
         credentials_hash?: unknown;
+        passport_hash?: unknown;
+        did_document_hash?: unknown;
+        kind?: unknown;
+        issuer_role?: unknown;
         home_registry?: unknown;
         possession?: unknown;
         did_document?: { oap_possession?: unknown } | null;
@@ -630,7 +674,14 @@ export async function verifyEquivocationProof(
           ? await possessionAuthorisesDID({
               possession,
               did: proof.did,
-              credentialsHash: claim.entry.credentials_hash,
+              registry: claim.registry,
+              record: {
+                passportHash: typeof record.passport_hash === "string" ? record.passport_hash : null,
+                credentialsHash: record.credentials_hash,
+                didDocumentHash: typeof record.did_document_hash === "string" ? record.did_document_hash : null,
+                kind: typeof record.kind === "string" ? record.kind : null,
+                issuerRole: typeof record.issuer_role === "string" ? record.issuer_role : null,
+              },
               card: await options.didCardFor(recordedHome),
             })
           : false;
@@ -964,14 +1015,15 @@ export async function checkEquivocationEvidence(options: {
   // and the key is what counts.
   const authorisedAboutThisDid = aboutThisDid.filter((verdict) => verdict.authorised.every(Boolean));
   if (aboutThisDid.length > 0 && authorisedAboutThisDid.length === 0) {
+    // Say which of the two it is. "No claim is authorised" and "one claim is authorised and the
+    // other was signed for somewhere else" are different facts, and an operator reading the check
+    // needs to know which one they have (eleventh pass).
+    const someAuthorised = aboutThisDid.some((verdict) => verdict.authorised.some(Boolean));
+    const detail = someAuthorised
+      ? `${options.subjectDid} is logged at more than one registry (${(aboutThisDid[0]?.registries ?? []).join(" and ")}), but at least one claim is not signed by a key this DID holds for the registry making it, so it is not evidence of equivocation`
+      : `${options.subjectDid} is logged at more than one registry (${(aboutThisDid[0]?.registries ?? []).join(" and ")}), but no claim is signed by a key this DID holds${options.didCardFor === undefined ? ": this verifier holds no card for it from a registry it trusts" : ", so this verifier cannot treat the claim as evidence"}`;
     return {
-      checks: [
-        {
-          id: "equivocation",
-          status: "skipped",
-          detail: `${options.subjectDid} is logged at more than one registry (${(aboutThisDid[0]?.registries ?? []).join(" and ")}), but no claim is signed by a key this DID holds${options.didCardFor === undefined ? ": this verifier holds no card for it from a registry it trusts" : ", so this verifier cannot treat the claim as evidence"}`,
-        },
-      ],
+      checks: [{ id: "equivocation", status: "skipped", detail }],
       refused: false,
       verdicts,
     };
