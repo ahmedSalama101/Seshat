@@ -6,7 +6,7 @@ import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
-import { findKey, instantOf } from "./identity.js";
+import { describeKeyRefusal, findKey, instantOf, keyRefusal } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
@@ -235,7 +235,15 @@ async function resolveSignerKey(
 
   const record = findKey(card, fragment, { at: at ?? new Date() });
   if (!record) {
-    return { error: `key ${fragment} is not in ${did}'s key archive${at ? ` at ${at.toISOString()}` : ""}` };
+    // Name the reason. "Not in the archive" was printed for a key that was there and revoked, which
+    // sends a reader looking for the wrong thing (ninth pass, the revoked-key finding).
+    const refusal = keyRefusal(card, fragment, { at: at ?? new Date() });
+    return {
+      error:
+        refusal === null
+          ? `key ${fragment} is not usable for ${did}`
+          : `${describeKeyRefusal(fragment, refusal, did)}${at ? ` (judged at ${at.toISOString()})` : ""}`,
+    };
   }
   return { publicKeyMultibase: record.public_key_multibase, keyId: record.key_id };
 }

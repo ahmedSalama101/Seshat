@@ -262,11 +262,12 @@ test("poc: a layer signed before its issuer rotated the key stops verifying afte
   const c2 = after.layers.find((layer) => layer.layer === "C2_technical_qualifications");
   assert.equal(after.status, "invalid", "the specification says this passport still verifies");
   assert.equal(c2?.checks.find((check) => check.id === "issuer-key")?.status, "fail");
-  assert.match(
-    c2?.checks.find((check) => check.id === "issuer-key")?.detail ?? "",
-    /is not in .* key archive/,
-    "the retired key is in the archive; the message says it is not",
-  );
+  // The message has to say the key was retired, not that it is missing: it is in the archive, and a
+  // reader sent looking for a missing key is looking for the wrong thing (ninth pass, the same
+  // correction the revoked-key finding needed).
+  const detail = c2?.checks.find((check) => check.id === "issuer-key")?.detail ?? "";
+  assert.match(detail, /was retired at/, `the retired key is in the archive; the message says ${JSON.stringify(detail)}`);
+  assert.doesNotMatch(detail, /is not in/, "and it does not claim the key is absent");
 });
 
 // ---------------------------------------------------------------------------
