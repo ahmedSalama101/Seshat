@@ -678,9 +678,13 @@ with what it would take.
   the same member twice; two unauthenticated routes that answered 500 to a body that was only
   missing fields; and a name that could render as a different name. The attacks are in
   `test/security-review-fuzz.test.ts`, the properties they must hold in
-  `test/security-review-fuzz-invariants.test.ts`. What is still open after the three is listed in
-  the reviews' follow-ups, not hidden here: `seenSerials` is not applied to the registry's own
-  `/verify`, and `oap verify` has no flag for supplying trusted cards offline.
+  `test/security-review-fuzz-invariants.test.ts`. Everything the first review's §8 listed as open is
+  closed and the code is where it is closed: the rate limiter is a sliding window, `seenSerials` is
+  passed to the registry's own `/verify`, the JSON store takes a lock file, the SQLite reserve runs
+  inside a transaction, the update proof checks `exp`, a DID document's proof key must be under the
+  document's DID, and `statusListIndex` is a strict decimal string. What is still open is listed in
+  the reviews' follow-ups, not hidden here: `oap verify` has no flag for supplying trusted cards
+  offline, and a tier credential cannot be revoked.
 * **Not hardened beyond that.** No timing analysis, and no second implementation to check this one
   against. The JSON store takes a lock file, so two processes on one directory serialise rather than
   overwrite each other, but two writers on one directory is still not a supported deployment. Three

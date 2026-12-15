@@ -3,7 +3,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * oap — command line for Open Agent Passport v0.3.
+ * oap — command line for Open Agent Passport.
  *
  *   oap keygen  --out <dir>                     create an agent: did:pangea plus three keys
  *   oap issue   --keys <f> --draft <f> --out <f> issue a passport from a draft
@@ -25,6 +25,7 @@ import { backupRegistryDirectory, restoreRegistryBackup, type RegistryBackup } f
 import { isoText } from "./time.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   addRevocation,
   assemblePassport,
@@ -100,7 +101,21 @@ import {
   type WorkTerms,
 } from "./index.js";
 
-const USAGE = `oap — Open Agent Passport v0.3
+/**
+ * The version the command line reports, read from package.json so it cannot drift from the release
+ * the way a hand-written string does (SECURITY-REVIEW-DOCS 14).
+ */
+const CLI_VERSION = (() => {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const pkg = JSON.parse(readFileSync(join(here, "..", "..", "package.json"), "utf8")) as { version?: unknown };
+    return typeof pkg.version === "string" ? pkg.version : "unknown";
+  } catch {
+    return "unknown";
+  }
+})();
+
+const USAGE = `oap — Open Agent Passport ${CLI_VERSION}
 
   oap keygen  --out <dir>                          create an agent: did:pangea + three keys
   oap issue   --keys <identity> --draft <draft>    issue a passport
