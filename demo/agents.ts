@@ -273,8 +273,24 @@ export async function runDemo(): Promise<number> {
   out();
   out(formatVerifyReport(cartographerSees));
 
+  // A card proves a key, not an identity: nothing binds a card to the DID it names except a source
+  // the verifier trusts. From the file alone a third-party layer is worth "peer-attested" even when
+  // its signature checks out. The same passport, with the issuers' cards supplied out of band the
+  // way a registry's record would supply them, is what a "strong" verdict rests on.
+  const withCards = await verifyPassport(cartographerPassport, {
+    revocations: list,
+    trustedCards: cartographerPassport.issuers ?? {},
+    trustedCardSource: "own-list",
+  });
   out();
-  out("Same protocol, same seven layers, same verifier. What differs is who signed:");
+  out();
+  out("Scribe <- the same passport, with the issuers' cards supplied out of band:");
+  out();
+  out(formatVerifyReport(withCards));
+
+  out();
+  out("Same protocol, same seven layers, same verifier. What differs is who signed, and whether");
+  out("the verifier had a source for the card that says so:");
   out(`  Cartographer  ${scribeSees.headline}`);
   out(`  Scribe        ${cartographerSees.headline}`);
 
@@ -372,9 +388,16 @@ export async function runDemo(): Promise<number> {
   // ---- Verdict --------------------------------------------------------------
   rule("7. Result");
   const expectations: [string, boolean][] = [
-    ["Cartographer's passport is strong", scribeSees.strength === "strong"],
+    [
+      "from the file alone, a third-party layer is peer-attested, not role-attested",
+      scribeSees.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust === "peer-attested",
+    ],
+    [
+      "with the issuers' cards from a source the verifier chose, Cartographer's passport is strong",
+      withCards.strength === "strong",
+    ],
     ["Scribe's passport is valid but weak", cartographerSees.status !== "invalid" && cartographerSees.strength === "weak"],
-    ["a guild-signed C2 outranks a self-signed one", scribeSees.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust === "role-attested" && cartographerSees.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust === "self-asserted"],
+    ["a guild-signed C2 outranks a self-signed one", withCards.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust === "role-attested" && cartographerSees.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust === "self-asserted"],
     ["rotation keeps the DID", renewedC1.did === cartographer.did],
     ["the renewed passport still verifies", renewedResult.status === "valid"],
     ["tampered layer rejected", tamperedResult.status === "invalid"],

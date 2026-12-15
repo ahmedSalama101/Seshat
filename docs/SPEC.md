@@ -291,7 +291,9 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 
 Per-layer checks: `format`, `layer-match`, `issuer`, `issuer-role`, `issuer-key`,
 `signature`, `subject-binding`, `layer-hash`, `derived-from`, `schema`, `validity-window`,
-`credential-type`.
+`credential-type`, `status-list` (every declared status entry, §9.1) and `issuer-card-source`
+(§7.1). That is the complete set: a verdict a reader cannot interpret from this list is a defect in
+this list.
 
 A layer fails closed: if its issuer's key cannot be resolved (no issuer card, key not in
 the archive), the layer fails rather than being skipped. A check that cannot run is
@@ -510,8 +512,9 @@ the document, refused when it goes backwards, is the complete fix and is not bui
 origin the trust walk actually reached. Otherwise a submitted credential is a request-forgery
 primitive aimed at whatever the verifier can reach, cloud metadata included. The rule is enforced
 in `verifyFederatedPassport` itself: the origins the walk reaches become the HTTP fetcher's
-allow-list, on every path including `oap verify --registry`, and a caller that seeds the set
-cannot widen it. A passport whose list lives somewhere the chain never reached fails closed. This
+allow-list, on every path including `oap verify --registry`. A caller that seeds the set is choosing
+its own origins — that is its own trust decision and the library does not second-guess it — and what
+a caller cannot do is let a *passport* add one. A passport whose list lives somewhere the chain never reached fails closed. This
 was inert until SECURITY-REVIEW-PRIVACY-DOS 2: the set was filled and never read, so the
 allow-list existed on the registry's path only.
 

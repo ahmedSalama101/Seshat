@@ -103,10 +103,11 @@ PASS  status-lists       1 credential(s) checked against 1 status list(s)
 ```
 
 Exit `0` means valid with revocation checked, `1` invalid, `2` valid but revocation was not
-checked — and `2` only happens when a passport declares no status entry at all, which this
-one cannot, because `oap issue` requires one and the registry refuses to register a passport
-without one. Leave off `--status-list-url` and the same passport exits `1`: a declared list a
-verifier cannot reach is not a clean passport.
+checked. `2` happens in two ways: a passport that declares no status entry at all (`oap issue
+--no-status`, and a passport issued without a home registry declares none), or a declared list the
+caller explicitly allowed unchecked (`oap verify --allow-unchecked-revocation`, or the library's
+`allowPresenterChosenStatusList`). Leave off `--status-list-url` and the same passport
+exits `1`: a declared list a verifier cannot reach is not a clean passport.
 
 **4. Register, then verify against the registry.**
 
@@ -398,28 +399,48 @@ npm run demo:work  # the work loop: agreement, attestation, passport update
 
 ## What the demo prints
 
-Real output, identifiers shortened. Two agents, same protocol, same verifier — and the
-verdict tells them apart without being told which is which.
+Real output, identifiers shortened. Two agents, same protocol, same verifier — and what the
+verdict rests on is not the signature alone.
 
-Cartographer's C2, C3 and C4 are signed by three other parties:
+Cartographer's C2, C3 and C4 are signed by three other parties. From the passport file alone,
+that is not enough to say who they are:
 
 ```
-VERDICT  VALID — strong identity
-SUBJECT  did:pangea:4da29bb5cb…727d04
+VERDICT  VALID — weak identity: nothing outside the agent vouches for it
 AGENT    Cartographer 0.9.4
 
 LAYER                        ISSUER                      TRUST
-C1_core_identity             did:pangea:4da29bb5cb…727d04  self-asserted (agent)
-C2_technical_qualifications  did:pangea:a6f0b83638…1003ee  role-attested (guild)
-C3_security_record           did:pangea:9d337e277a…30f593  role-attested (guard)
-C4_economic_reputation       did:pangea:31daccfab7…4d3627  role-attested (registry)
-C5_affiliations              did:pangea:4da29bb5cb…727d04  self-asserted (authorised-entity)
-C6_scientific_record         did:pangea:4da29bb5cb…727d04  self-asserted (science-guild)
-C7_live_operational          did:pangea:4da29bb5cb…727d04  self-asserted (network-monitor)
+C1_core_identity             did:pangea:ed085ed38…aa21e0  self-asserted (agent)
+C2_technical_qualifications  did:pangea:a92695bf5…955602  peer-attested (guild)
+C3_security_record           did:pangea:ad27c86e1…18d9bb  peer-attested (guard)
+C4_economic_reputation       did:pangea:b2630713c…dfe924  peer-attested (registry)
+C5_affiliations              did:pangea:ed085ed38…aa21e0  self-asserted (authorised-entity)
+C6_scientific_record         did:pangea:ed085ed38…aa21e0  self-asserted (science-guild)
+C7_live_operational          did:pangea:ed085ed38…aa21e0  self-asserted (network-monitor)
+
+WHY WEAK
+  · C2_technical_qualifications is peer-attested: its issuer's card came with the passport, so
+    nothing ties that card to the DID it names
+```
+
+The same passport, with the issuers' cards supplied out of band the way a registry's record
+supplies them:
+
+```
+VERDICT  VALID — strong identity
+AGENT    Cartographer 0.9.4
+
+C2_technical_qualifications  did:pangea:fe2a0da47…166e8b  role-attested (guild)
+C3_security_record           did:pangea:ddc4d3d7e…532271  role-attested (guard)
+C4_economic_reputation       did:pangea:2a75bea17…65aa5f  role-attested (registry)
 
 WHY STRONG
   · C2, C3 and C4 are each attested by a party other than the agent.
 ```
+
+A card proves a key, not an identity, so the card's source is the whole difference between those
+two verdicts. `--trust` on the command line, `trustedCards` plus `trustedCardSource` in the
+library, and a registry's own record are the three ways to supply one.
 
 Scribe signed all seven layers itself, and named the mandated role in each. That changes
 nothing:
