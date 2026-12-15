@@ -236,7 +236,7 @@ export async function verifyRegistrationPossession(
     return verdict;
   }
   const current = card.card.payload;
-  const record = findKey(current, fragment);
+  const record = findKey(current, fragment, { at: options.now ?? new Date() });
   if (record) {
     try {
       await compactVerify(options.possession, publicJwkFromMultibase(record.public_key_multibase));
@@ -292,7 +292,7 @@ async function successorKey(
     errors.push(`the presented C1 is for ${next.did}, not ${current.did}`);
     return null;
   }
-  const candidate = findKey(next, fragment);
+  const candidate = findKey(next, fragment, { at: new Date() });
   if (candidate === null || candidate.active_until !== null) {
     errors.push(
       `key ${fragment} is not a current key of this DID: it is neither in the record's card nor a current key of the card presented with this registration`,

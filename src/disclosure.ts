@@ -34,7 +34,7 @@ import { canonicalize, sha3_256Hex } from "./canonical.js";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
-import { findKey } from "./identity.js";
+import { findKey, instantOf } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type IsoDateTime } from "./types.js";
 import { verifyCompletionAttestation } from "./work.js";
@@ -472,7 +472,7 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
       fail("authority-key", `kid names ${did} but the credential is issued by ${payload.iss}`);
       return verdict;
     }
-    const record = findKey(cardPayload.payload, fragment);
+    const record = findKey(cardPayload.payload, fragment, { at: instantOf(payload.iat) });
     if (!record) {
       fail("authority-key", `key ${fragment} is not in ${payload.iss}'s archive`);
       return verdict;

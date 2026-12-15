@@ -19,7 +19,13 @@ import type { AgentKeyPair, C1CoreIdentity, KeyRecord, KeyRole } from "./types.j
 export function findKey(
   c1: C1CoreIdentity,
   keyId: string,
-  options: { includeRetired?: boolean; at?: Date } = {},
+  /**
+   * `at` is the instant the key has to have been current at, and it is required: a default of "the
+   * wall clock" made every caller that did not think about it judge a signature by when the
+   * verifier happens to run, which refuses everything a rotated key ever signed and makes a test
+   * pass or fail depending on the machine's date (SECURITY-REVIEW-OPS, docs-versus-code lens 2).
+   */
+  options: { at: Date; includeRetired?: boolean },
 ): KeyRecord | null {
   const record = c1.key_archive.find((entry) => entry.key_id === keyId) ?? null;
   if (record === null) return null;
@@ -30,8 +36,17 @@ export function findKey(
   if (record.active_until === null || record.active_until === undefined) return record;
   const retiredAt = Date.parse(record.active_until);
   if (Number.isNaN(retiredAt)) return null;
-  const at = (options.at ?? new Date()).getTime();
+  const at = options.at.getTime();
   return retiredAt <= at ? null : record;
+}
+
+/**
+ * The instant a credential was signed, from its `iat`. A credential with no usable `iat` is judged
+ * as if it were signed now, which is the strict reading: a key retired since then is not accepted,
+ * and every other check refuses the credential for the missing claim anyway.
+ */
+export function instantOf(iat: unknown): Date {
+  return typeof iat === "number" && Number.isFinite(iat) ? new Date(iat * 1000) : new Date();
 }
 
 /** The key of a role that is current (no active_until). */
