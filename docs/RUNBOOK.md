@@ -92,6 +92,13 @@ against the voucher. If the issuer was wrong but is not revoked, revoke it: that
 strike real and stops the voucher attesting anyone else. `GET /vouches/<did>` shows the record and
 each voucher's strike count, so you can see the effect.
 
+## Taking a backup
+
+`oap registry backup --dir /data --out backup.json` does not need the registry stopped: it takes the
+directory's write lock for the length of the copy, so the backup is a snapshot of a quiescent
+directory. If a writer holds the lock for five seconds the backup refuses and names
+`registry.lock`; run it again rather than stopping the registry.
+
 ## Restoring after a loss
 
 ```bash
