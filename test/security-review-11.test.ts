@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The eleventh pass: the possession proof is public, so it has to name the registry it was signed
+ * for.
+ *
+ * The tenth pass made a claim count only when the DID's own key authorised it, checked against the
+ * card the verifier holds from the DID's home. The proof that carries that authorisation is served
+ * at `GET /registry/<did>`, because a verifier that cannot read it cannot run the check. What the
+ * check did not do was read the `home_registry` the statement names, so a registry on a verifier's
+ * trust list could read the proof out of the DID's home record, write a record of its own carrying
+ * that proof and that credentials hash, serve a log entry, and have the disagreement treated as
+ * evidence: one GET and one write, and any DID in the ecosystem is refused by every verifier that
+ * trusts the registry. That is the veto the tenth pass closed, reopened through the fix.
+ *
+ * These tests are the copy, not the forged card: the hostile registry has no key of the victim's
+ * and does not need one. It reuses the DID's own signature for a claim the DID never made.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  assemblePassport,
+  didDocumentForRegistration,
+  generateAgentIdentity,
+  monitorRegistries,
+  RegistryClient,
+  registryEndpoint,
+  sampleC1,
+  SAMPLE_SCRIBE,
+  startRegistryServer,
+  statusEntry,
+  verifyFederatedPassport,
+  type AgentIdentity,
+  type EquivocationProof,
+  type PassportEnvelope,
+  type IssuerRole,
+  type RegistryEndpoint,
+  type RegistryKind,
+  type RegistryRecord,
+  type RunningRegistry,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+interface Fed {
+  start(trust?: RegistryEndpoint[]): Promise<RunningRegistry>;
+  close(): Promise<void>;
+}
+
+function federation(): Fed {
+  const dirs: string[] = [];
+  const registries: RunningRegistry[] = [];
+  return {
+    async start(trust: RegistryEndpoint[] = []): Promise<RunningRegistry> {
+      const dir = mkdtempSync(join(tmpdir(), "oap-review-11-"));
+      dirs.push(dir);
+      const registry = await startRegistryServer({
+        dir,
+        port: 0,
+        now: () => NOW,
+        ...(trust.length > 0 ? { trust } : {}),
+      });
+      registries.push(registry);
+      return registry;
+    },
+    async close(): Promise<void> {
+      for (const registry of registries) await registry.close();
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function endpointOf(registry: RunningRegistry): RegistryEndpoint {
+  return registryEndpoint(registry.registryDid, registry.url);
+}
+
+/** Register a DID at this registry, homed here, and return its passport. */
+async function registerHere(home: RunningRegistry, identity?: AgentIdentity): Promise<PassportEnvelope> {
+  const who = identity ?? generateAgentIdentity();
+  const client = new RegistryClient(home.url);
+  const reserved = await client.reserve(who.did);
+  assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+  const index = reserved.body.status_list_index as number;
+  const passport = await assemblePassport({
+    subjectDid: who.did,
+    now: NOW,
+    homeRegistry: home.registryDid,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(who, SAMPLE_SCRIBE, NOW),
+        issuerDid: who.did,
+        issuerRole: "agent",
+        issuerKey: who.keys.verification,
+        credentialStatus: statusEntry(home.listId, index),
+      },
+    ],
+  });
+  const document = await didDocumentForRegistration(passport, who, NOW);
+  const registered = await client.register({ passport, didDocument: document, identity: who });
+  assert.equal(registered.status, 201, JSON.stringify(registered.body));
+  return passport;
+}
+
+/**
+ * Write a record into this registry's own store, the way a hostile operator would: no `/register`,
+ * no proof of its own, just the entry and the head it signs over it. The facts it publishes are
+ * copied from the DID's genuine record, proof included.
+ */
+function plantRecord(
+  registry: RunningRegistry,
+  did: string,
+  genuine: RegistryRecord,
+  overrides: { kind?: RegistryKind; issuerRole?: IssuerRole | null; passportHash?: string; credentialsHash?: string } = {},
+): void {
+  registry.store.register({
+    did,
+    kind: overrides.kind ?? "agent",
+    issuerRole: overrides.issuerRole ?? null,
+    passportHash: overrides.passportHash ?? genuine.passport_hash,
+    credentialsHash: overrides.credentialsHash ?? genuine.credentials_hash,
+    c1Credential: genuine.c1_credential,
+    didDocument: genuine.did_document,
+    possession: genuine.possession,
+    now: NOW,
+  });
+}
+
+test("a registry that copies the DID's public possession proof refuses nothing", async () => {
+  // The copy attack, exactly: the hostile registry holds no key of the victim's. It reads the proof
+  // the home publishes, plants a record of its own with the same credentials hash and that proof,
+  // and its log then disagrees with the home's. Before the home comparison, both claims verified
+  // against the DID's card, so the disagreement refused the DID.
+  const fed = federation();
+  try {
+    const home = await fed.start();
+    const hostile = await fed.start();
+    const victim = generateAgentIdentity();
+    const passport = await registerHere(home, victim);
+
+    // The hostile registry copies the genuine record's proof rather than minting anything.
+    const genuine = home.store.get(victim.did) as RegistryRecord;
+    assert.notEqual(genuine, null);
+    const copied = genuine.possession;
+    assert.equal(typeof copied, "string", "the home record serves the proof a verifier needs");
+    const served = (await (await fetch(`${home.url}/registry/${encodeURIComponent(victim.did)}`)).json()) as {
+      possession?: string;
+      did_document_hash?: string;
+    };
+    assert.equal(served.possession, copied, "the proof is public material on the record, by design");
+
+    plantRecord(hostile, victim.did, genuine);
+
+    const monitor = await monitorRegistries({ registries: [endpointOf(home), endpointOf(hostile)], now: NOW });
+    assert.deepEqual(monitor.errors, []);
+    assert.equal(monitor.findings.length, 1, "the monitor sees two registrations of one DID");
+    const proof = monitor.findings[0] as EquivocationProof;
+
+    const verdict = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(home), endpointOf(hostile)],
+      equivocationProofs: [proof],
+      now: NOW,
+    });
+    assert.equal(
+      verdict.valid,
+      true,
+      `a copied proof must not refuse the DID that signed it: ${verdict.errors.join("; ")}`,
+    );
+    const check = verdict.checks.find((entry) => entry.id === "equivocation");
+    assert.equal(check?.status, "skipped");
+    assert.match(String(check?.detail), /not signed by a key this DID holds for the registry making it/);
+    // And the verifier can make that comparison because the record publishes the document hash the
+    // statement commits to; without it a claim cannot be tied to the document the record holds.
+    assert.equal(typeof served.did_document_hash, "string", "the record publishes the document hash the proof commits to");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a claim that republishes the proof under another kind or role is not authorised", async () => {
+  // The statement commits to the kind and the role as well as the document, so a registry that
+  // copies it cannot turn an agent's registration into an issuer's, and a verifier comparing the
+  // published record to the statement catches it before the home does.
+  const fed = federation();
+  try {
+    const home = await fed.start();
+    const hostile = await fed.start();
+    const victim = generateAgentIdentity();
+    const passport = await registerHere(home, victim);
+    const genuine = home.store.get(victim.did) as RegistryRecord;
+    plantRecord(hostile, victim.did, genuine, { kind: "issuer", issuerRole: "guild" });
+
+    const monitor = await monitorRegistries({ registries: [endpointOf(home), endpointOf(hostile)], now: NOW });
+    const proof = monitor.findings[0] as EquivocationProof;
+    const verdict = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(home), endpointOf(hostile)],
+      equivocationProofs: [proof],
+      now: NOW,
+    });
+    assert.equal(verdict.valid, true, verdict.errors.join("; "));
+    assert.equal(verdict.checks.find((entry) => entry.id === "equivocation")?.status, "skipped");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a DID registered twice by its own key is still refused", async () => {
+  // The other direction of the same rule: two homes, each registration authorised by the DID for the
+  // registry that made it, is still evidence, and the passport is still refused.
+  const fed = federation();
+  try {
+    const first = await fed.start();
+    const second = await fed.start();
+    const victim = generateAgentIdentity();
+    const passport = await registerHere(first, victim);
+    await registerHere(second, victim);
+
+    const monitor = await monitorRegistries({ registries: [endpointOf(first), endpointOf(second)], now: NOW });
+    const proof = monitor.findings[0] as EquivocationProof;
+    const verdict = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(first), endpointOf(second)],
+      equivocationProofs: [proof],
+      now: NOW,
+    });
+    assert.equal(verdict.valid, false, "a DID registered at two homes by its own key is refused");
+    assert.equal(verdict.checks.find((entry) => entry.id === "equivocation")?.status, "fail");
+  } finally {
+    await fed.close();
+  }
+});

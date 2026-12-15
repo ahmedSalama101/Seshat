@@ -477,7 +477,9 @@ test("a registry's fabricated registration of a DID does not refuse that DID's p
     );
     const check = verdict.checks.find((entry) => entry.id === "equivocation");
     assert.equal(check?.status, "skipped");
-    assert.match(String(check?.detail), /no claim is signed by a key this DID holds/);
+    // The wording is deliberate: the DID's own registration here *is* authorised, and it is the
+    // hostile registry's claim that is not, which is what the detail now says (eleventh pass).
+    assert.match(String(check?.detail), /not signed by a key this DID holds for the registry making it/);
 
     // And the DID's own two registrations still are evidence: same rule, the other way round.
     const otherHome = await fed.start();
