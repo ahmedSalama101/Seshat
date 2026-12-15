@@ -22,6 +22,11 @@ services:
       # The certificate and key, read-only. Mounted rather than baked: a certificate in an image
       # is a certificate nobody rotates.
       - ./deploy/tls:/tls:ro
+    environment:
+      # The probe fetches https://127.0.0.1:8443/ready, and Node refuses a certificate it does not
+      # trust: without this the healthcheck can never pass against a private CA, and the container
+      # is marked unhealthy while it is serving perfectly. The CA is the one mounted below.
+      NODE_EXTRA_CA_CERTS: /tls/fullchain.pem
     command:
       - registry
       - serve
