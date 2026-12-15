@@ -1264,3 +1264,20 @@ test("a vouch counts only from a party whose card the verifier holds, and not fr
     await fed.close();
   }
 });
+
+test("the registries asked are named once each", async () => {
+  // The walk appends the endpoint it located to the chain, so the home was in `reached` twice: every
+  // issuer was asked twice and `registries_asked` reported one registry too many for a two-registry
+  // chain.
+  const fed = federation();
+  try {
+    const b = await fed.start();
+    const a = await fed.start([endpointOf(b)]);
+    const subject = await passportHomedAt(b, { name: "Subject" });
+    const result = await verifyFederatedPassport(subject.passport, { anchors: [endpointOf(a)], now: NOW });
+    assert.equal(new Set(result.registries_asked).size, result.registries_asked.length, "no registry is named twice");
+    assert.deepEqual([...result.registries_asked].sort(), [a.registryDid, b.registryDid].sort(), "and both are named");
+  } finally {
+    await fed.close();
+  }
+});

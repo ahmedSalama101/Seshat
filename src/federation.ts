@@ -1133,7 +1133,13 @@ export async function verifyFederatedPassport(
   // for the card of every third-party issuer in the passport. Asking only the subject's home left an
   // issuer homed elsewhere with its card unrequested, which made "three separate parties" mean "one
   // registry holding all four DIDs" (INTEROP review 3, F3).
-  const reached: RegistryEndpoint[] = [...reachedEndpoints];
+  // One entry per registry. `reachedEndpoints` already ends with the home (the walk appends the
+  // endpoint it located), and pushing it again asked every issuer twice and reported one registry too
+  // many in `registries_asked` (SECURITY-REVIEW-2, third pass).
+  const reached: RegistryEndpoint[] = [];
+  for (const endpoint of reachedEndpoints) {
+    if (!reached.some((seen) => seen.did === endpoint.did)) reached.push(endpoint);
+  }
   if (home !== null && homeUrl !== null && !reached.some((endpoint) => endpoint.did === home)) {
     reached.push(registryEndpoint(home, homeUrl));
   }
