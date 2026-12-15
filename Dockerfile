@@ -3,9 +3,10 @@
 #
 # A registry in a container.
 #
-# NOT EXECUTED. There is no docker binary in the environment this was written in, so this file has
-# never been built or run. It is written carefully and it is unproven; docs/DEPLOYMENT.md says the
-# same thing and shows the same deployment proved without a container.
+# Built and run by the `image` job in .github/workflows/ci.yml on every push: the job builds this
+# file, starts the image behind a certificate from a private CA, and lets the HEALTHCHECK below
+# decide, then fetches /health through that CA. docs/DEPLOYMENT.md shows the same deployment proved
+# without a container.
 
 FROM node:22-alpine AS build
 WORKDIR /app
