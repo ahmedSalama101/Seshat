@@ -282,7 +282,7 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 | 5 | `meta-consistency` | `issued_at`, `last_updated`, `valid_until` match the layer credentials |
 | 6 | `registry-binding` | `passport_meta.issuing_registry` equals the `oap.home_registry` claim in C1; `skipped` when neither names a home (§16.3) |
 | 7 | `passport-expiry` | `valid_until` is in the future (60 s skew) |
-| 8 | `creator-binding` | `creator_did` is a DID; if `creator_attestation` is present it MUST verify |
+| 8 | `creator-binding` | `creator_did` is a DID; if `creator_attestation` is present it MUST verify against a key of the creator resolved from a card the verifier chose, and a card the passport shipped cannot vouch for it (`skipped`, with the reason) |
 | 9 | `update-proof` | if `previous_version_hash` is set, the proof MUST verify under an assertion key in the archive |
 | 10 | `revocation` | no layer `jti` and not the subject DID appear in the supplied list; `skipped` when no list is given |
 | 11 | `live-freshness` | only when requested: C7 timestamp at most 300 s old |
