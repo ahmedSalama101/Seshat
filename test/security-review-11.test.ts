@@ -26,6 +26,9 @@ import test from "node:test";
 import {
   assemblePassport,
   didDocumentForRegistration,
+  registrationPossession,
+  renewPassport,
+  rotateKey,
   generateAgentIdentity,
   monitorRegistries,
   RegistryClient,
@@ -38,6 +41,7 @@ import {
   type AgentIdentity,
   type EquivocationProof,
   type PassportEnvelope,
+  type C1CoreIdentity,
   type IssuerRole,
   type RegistryEndpoint,
   type RegistryKind,
@@ -231,5 +235,123 @@ test("a DID registered twice by its own key is still refused", async () => {
     assert.equal(verdict.checks.find((entry) => entry.id === "equivocation")?.status, "fail");
   } finally {
     await fed.close();
+  }
+});
+
+test("a card cannot move a retirement later and reopen the window the record closed", async () => {
+  // Eleventh pass, finding 3: `archiveNotAnExtension` refused a card that un-retires a key, but not
+  // one that moves the instant. The record retires verification-1 at 11:00; a card claiming 13:00
+  // was accepted, and a passport signed at 12:00 by the retired key then reported signature pass.
+  const dir = mkdtempSync(join(tmpdir(), "oap-reopen-"));
+  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
+  try {
+    const victim = generateAgentIdentity();
+    const reserved = await new RegistryClient(registry.url).reserve(victim.did);
+    const index = reserved.body.status_list_index as number;
+    const first = await assemblePassport({
+      subjectDid: victim.did,
+      now: NOW,
+      homeRegistry: registry.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(victim, SAMPLE_SCRIBE, NOW),
+          issuerDid: victim.did,
+          issuerRole: "agent",
+          issuerKey: victim.keys.verification,
+          credentialStatus: statusEntry(registry.listId, index),
+        },
+      ],
+    });
+    const firstDocument = await didDocumentForRegistration(first, victim, NOW);
+    assert.equal(
+      (await new RegistryClient(registry.url).register({ passport: first, didDocument: firstDocument, identity: victim }))
+        .status,
+      201,
+    );
+
+    // The holder rotates at NOW and reports it, so the record now retires verification-1 at NOW.
+    const rotation = rotateKey({
+      c1: sampleC1(victim, SAMPLE_SCRIBE, NOW),
+      role: "verification",
+      assertionKey: victim.keys.assertion,
+      // Retired an hour from now, so the record holds a retirement that has not happened yet and the
+      // key being replaced can still sign the report at the registry's clock.
+      now: new Date(NOW.getTime() + 60 * 60 * 1000),
+    });
+    const rotatedIdentity = { ...victim, keys: { ...victim.keys, verification: rotation.newKey } };
+    const justBefore = NOW;
+    const rotatedPassport = await renewPassport({
+      previous: first,
+      c1: rotation.c1,
+      identity: rotatedIdentity,
+      now: NOW,
+      credentialStatus: statusEntry(registry.listId, index),
+      homeRegistry: registry.registryDid,
+    });
+    const rotatedDocument = await didDocumentForRegistration(rotatedPassport, rotatedIdentity, NOW);
+    const { oap_possession: _carried, ...plainRotated } = rotatedDocument as typeof rotatedDocument & {
+      oap_possession?: string;
+    };
+    const reported = await new RegistryClient(registry.url).register({
+      passport: rotatedPassport,
+      didDocument: rotatedDocument,
+      possession: await registrationPossession({
+        passport: rotatedPassport,
+        identity: victim,
+        didDocument: plainRotated,
+        homeRegistry: registry.registryDid,
+        now: justBefore,
+      }),
+    });
+    assert.equal(reported.status, 201, JSON.stringify(reported.body));
+
+    // Now the same card, with the retirement pushed two hours later. The record closed the window at
+    // NOW; this card reopens it, and a passport signed at NOW + 1h by the retired key would report
+    // signature pass.
+    const later = new Date(NOW.getTime() + 3 * 60 * 60 * 1000).toISOString();
+    const reopened: C1CoreIdentity = {
+      ...rotation.c1,
+      key_archive: rotation.c1.key_archive.map((entry) =>
+        entry.key_id === "verification-1" ? { ...entry, active_until: later } : entry,
+      ),
+    };
+    const reopenedPassport = await renewPassport({
+      previous: first,
+      c1: reopened,
+      identity: rotatedIdentity,
+      now: NOW,
+      credentialStatus: statusEntry(registry.listId, index),
+      homeRegistry: registry.registryDid,
+    });
+    const reopenedDocument = await didDocumentForRegistration(reopenedPassport, rotatedIdentity, NOW);
+    const { oap_possession: _reopenedCarried, ...plainReopened } = reopenedDocument as typeof reopenedDocument & {
+      oap_possession?: string;
+    };
+    const result = await new RegistryClient(registry.url).register({
+      passport: reopenedPassport,
+      didDocument: reopenedDocument,
+      possession: await registrationPossession({
+        passport: reopenedPassport,
+        identity: victim,
+        didDocument: plainReopened,
+        homeRegistry: registry.registryDid,
+        now: justBefore,
+      }),
+    });
+    assert.equal(result.status, 409, JSON.stringify(result.body));
+    assert.match(
+      String((result.body as { error?: string }).error),
+      /moves verification-1's retirement from .* to .*: a card cannot reopen a window the record has closed/,
+    );
+
+    // And the record still retires verification-1 where the rotation put it.
+    const card = (await (await fetch(`${registry.url}/card/${encodeURIComponent(victim.did)}`)).json()) as {
+      c1_credential: string;
+    };
+    assert.equal(card.c1_credential, rotation.c1 === null ? "" : rotatedPassport.credentials.C1_core_identity);
+  } finally {
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

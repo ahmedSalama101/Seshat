@@ -447,7 +447,10 @@ and key resolution refuses an entry whose `active_until` has passed: a retired v
 cannot sign a layer, a retired assertion key cannot authorise an update proof, and a possession
 proof cannot be completed with one. This is enforced where keys are resolved, not at each call
 site, because the check has to hold for every verifier including ones added later
-(SECURITY-REVIEW-CRYPTO-STATE 1). What it does not yet cover: a DID document presented to a
+(SECURITY-REVIEW-CRYPTO-STATE 1). The instant is part of the record, not a detail of it: a
+registration that presents a card moving a retirement or a revocation later is refused, because
+un-retiring a key and moving the date are the same move, and the second one reopens the window the
+first would have closed. What it does not yet cover: a DID document presented to a
 registry that lists a retired key in `assertionMethod` is still accepted, because the document
 verifier has no archive to compare against. That gap is named here rather than implied closed.
 

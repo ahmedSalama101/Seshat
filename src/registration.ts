@@ -305,8 +305,29 @@ function archiveNotAnExtension(record: C1CoreIdentity, presented: C1CoreIdentity
     if (held.revoked_at !== null && held.revoked_at !== undefined && (next.revoked_at === null || next.revoked_at === undefined)) {
       return `the card presented with this registration un-revokes ${held.key_id}, which the record holds as revoked since ${held.revoked_at}: a revoked key does not come back`;
     }
+    // And it cannot move the date later either. Un-retiring the key was refused; moving the instant
+    // is the same move with the field still filled in, and it reopens the window the record closed:
+    // a key the record retired at 11:00, presented as retired at 13:00, signs for 12:00 again
+    // (eleventh pass, finding 3).
+    const heldUntil = instantOrNull(held.active_until);
+    const nextUntil = instantOrNull(next.active_until);
+    if (heldUntil !== null && nextUntil !== null && nextUntil > heldUntil) {
+      return `the card presented with this registration moves ${held.key_id}'s retirement from ${held.active_until} to ${next.active_until}: a card cannot reopen a window the record has closed`;
+    }
+    const heldRevoked = instantOrNull(held.revoked_at);
+    const nextRevoked = instantOrNull(next.revoked_at);
+    if (heldRevoked !== null && nextRevoked !== null && nextRevoked > heldRevoked) {
+      return `the card presented with this registration moves ${held.key_id}'s revocation from ${held.revoked_at} to ${next.revoked_at}: a card cannot reopen a window the record has closed`;
+    }
   }
   return null;
+}
+
+/** A date field as milliseconds, or null when it is absent or unreadable. */
+function instantOrNull(value: string | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : at;
 }
 
 async function decodePossession(
