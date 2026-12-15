@@ -24,6 +24,9 @@ import {
   FileStatusListFetcher,
   generateAgentIdentity,
   HttpStatusListFetcher,
+  emptyRevocationList,
+  formatPolicy,
+  formatVerifyReport,
   issueStatusListCredential,
   MemoryStatusListFetcher,
   revokedIndexes,
@@ -216,6 +219,29 @@ test("a passport whose status lists check out verifies as valid, not valid-unche
   assert.equal(result.status, "valid", result.errors.join("\n"));
   assert.equal(result.valid, true);
   assert.ok(result.checks.some((check) => check.id === "status-lists" && check.status === "pass"));
+});
+
+test("a declared status entry that was never read leaves the passport unchecked, whatever the local list says", async () => {
+  // The combination that produced the argument in the twelfth pass: a local revocation list that
+  // passes, and a declared status entry nobody consulted. The local list answers what this operator
+  // has decided to distrust; it cannot stand in for the issuer's own revocation mechanism being
+  // read, so the word at the top is valid-unchecked and the STATUS line shows both paths.
+  const { passport } = await workerWithStatus();
+  const result = await verifyPassport(passport, {
+    revocations: emptyRevocationList(NOW),
+    allowUncheckedRevocation: true,
+    now: NOW,
+  });
+  assert.equal(result.status, "valid-unchecked", result.errors.join("\n"));
+  assert.equal(result.checks.find((check) => check.id === "revocation")?.status, "pass", "the local list was read and passed");
+  assert.equal(result.checks.find((check) => check.id === "status-lists")?.status, "skipped");
+  const policy = formatPolicy(result.policy).join("\n");
+  assert.match(policy, /^STATUS {6}local revocation list checked, status lists no, lists skipped yes$/m, policy);
+  assert.match(
+    formatVerifyReport(result).split("\n")[0] ?? "",
+    /^VERDICT {2}VALID \(revocation unchecked\)/,
+    "the word at the top says so too",
+  );
 });
 
 test("the verdict prints the freshness policy it applied and the oldest list age it measured", async () => {

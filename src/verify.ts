@@ -1266,10 +1266,21 @@ async function verifyPassportUnguarded(
   // is a revocation check; a status list that passed is a revocation check; anything else leaves the
   // passport `valid-unchecked`, whatever else about it verified. Leaving that to a line three rows
   // further down was the shape this pass set out to remove (twelfth pass).
+  // A passport that declares a status entry and never had that entry consulted is `valid-unchecked`,
+  // whatever a local revocation list says: the local list answers what this operator has decided to
+  // distrust, and it cannot stand in for the issuer's own revocation mechanism being read. A local
+  // list that passed counts only when there was no declared entry left unread (twelfth pass).
   const revocationChecked = checks.find((c) => c.id === "revocation")?.status === "pass";
   const statusListsChecked = checks.find((c) => c.id === "status-lists")?.status === "pass";
+  const declaresStatusEntry = result.layers.some((layer) => layer.present && layer.credentialStatus !== null);
+  const declaredListUnread =
+    declaresStatusEntry && checks.find((c) => c.id === "status-lists")?.status === "skipped";
   result.valid = !anyFail;
-  result.status = anyFail ? "invalid" : revocationChecked || statusListsChecked ? "valid" : "valid-unchecked";
+  result.status = anyFail
+    ? "invalid"
+    : declaredListUnread || (!revocationChecked && !statusListsChecked)
+      ? "valid-unchecked"
+      : "valid";
 
   if (result.status === "invalid") {
     result.headline = "INVALID";
