@@ -93,11 +93,18 @@ export interface VerifyResult {
 export interface VerifyOptions {
   revocations?: RevocationList | null;
   /**
-   * Cards the verifier got from a source it trusts (a registry's record, its own list), by DID.
-   * A card in `passport.issuers` is the presenter's word and cannot lift a layer to
-   * `role-attested` on its own.
+   * Cards the verifier got from a source it trusts, by DID. What makes them trusted is
+   * `trustedCardSource`: a map alone says nothing about where the bytes came from, and a caller
+   * that echoes the passport's own cards into this map has not added a source.
    */
   trustedCards?: Record<string, string>;
+  /**
+   * Where the cards in `trustedCards` came from. Required for them to count: a card is worth what
+   * its source is worth, so a caller must name the source rather than let membership in a map
+   * stand in for one (INTEROP report, docs-versus-code lens 1). Absent means the cards are the
+   * presenter's word, whatever map they arrived in.
+   */
+  trustedCardSource?: "registry-record" | "own-list";
   /**
    * Where to fetch status lists from. When a credential declares one and this is absent,
    * verification fails: an unchecked credential is not a clean one.
@@ -171,6 +178,8 @@ interface LayerContext {
   issuerCards: Record<string, string>;
   /** Every DID whose card this verification can see, including the subject's own. */
   cards: Record<string, string>;
+  /** Where the caller said its `trustedCards` came from, if it said. */
+  trustedCardSource?: "registry-record" | "own-list";
 }
 
 /** Resolve the public key a credential's kid names: the subject's own archive, or an issuer card's. */
@@ -187,6 +196,10 @@ async function resolveSignerKey(
   ctx: LayerContext,
   kid: string,
   issuerDid: string,
+  /** The instant the credential was signed. A key retired after that instant still signed it, so
+   * judging retirement by the wall clock would refuse every credential a rotated key ever signed
+   * (INTEROP report, docs-versus-code lens 2). */
+  at?: Date,
 ): Promise<{ publicKeyMultibase: string; keyId: string } | { error: string }> {
   let did: string;
   let fragment: string;
@@ -216,9 +229,9 @@ async function resolveSignerKey(
     card = verified.card.payload;
   }
 
-  const record = findKey(card, fragment);
+  const record = findKey(card, fragment, at ? { at } : {});
   if (!record) {
-    return { error: `key ${fragment} is not in ${did}'s key archive` };
+    return { error: `key ${fragment} is not in ${did}'s key archive${at ? ` at ${at.toISOString()}` : ""}` };
   }
   return { publicKeyMultibase: record.public_key_multibase, keyId: record.key_id };
 }
@@ -313,7 +326,12 @@ async function verifyLayerCredential(
     );
   }
 
-  const resolved = await resolveSignerKey(ctx, header.kid, payload.iss);
+  const resolved = await resolveSignerKey(
+    ctx,
+    header.kid,
+    payload.iss,
+    isDateSeconds(payload.iat) ? new Date(payload.iat * 1000) : undefined,
+  );
   if ("error" in resolved) {
     fail("issuer-key", resolved.error);
     return verdict;
@@ -451,7 +469,10 @@ async function verifyLayerCredential(
       `the card for ${payload.iss} came with the passport; this layer is ${verdict.trust} whatever the card says`,
     );
   } else {
-    pass("issuer-card-source", `the card for ${payload.iss} came from a source this verifier trusts`);
+    pass(
+      "issuer-card-source",
+      `the card for ${payload.iss} came from a source this verifier named (${String(ctx.trustedCardSource)})`,
+    );
   }
   verdict.valid = verdict.checks.every((check) => check.status !== "fail");
   return verdict;
@@ -600,14 +621,30 @@ async function verifyPassportUnguarded(
   // to entropy, so nothing binds a card to a DID except a source the verifier trusts. A layer
   // attested by a presenter-supplied card is therefore capped below `role-attested` unless the
   // caller passes the same card as trusted input (SECURITY-REVIEW 1, spec 11).
+  // A card is the presenter's unless the caller supplied a DIFFERENT card for that DID from a
+  // source of its own. Echoing the passport's own bytes back through `trustedCards` says nothing
+  // about where they came from: a forged card for a DID the caller trusts would otherwise lift the
+  // cap and reach "strong identity", which is SECURITY-REVIEW 1 finding 1 through the documented
+  // offline path.
   const presenterCards = new Set(Object.keys(doc.issuers ?? {}));
-  for (const did of Object.keys(options.trustedCards ?? {})) presenterCards.delete(did);
+  const independentCards: Record<string, string> = {};
+  const declaredSource = options.trustedCardSource;
+  for (const [did, trusted] of Object.entries(options.trustedCards ?? {})) {
+    // A card is the presenter's unless the caller named a source for it. Echoing the passport's
+    // own bytes back through `trustedCards` is not a source, and a forged card for a DID the
+    // caller trusts would otherwise lift the cap and reach "strong identity": SECURITY-REVIEW 1
+    // finding 1 through the documented offline path.
+    if (declaredSource === undefined) continue;
+    presenterCards.delete(did);
+    independentCards[did] = trusted;
+  }
   const ctx: LayerContext = {
     subjectC1,
     presenterCards,
     homeRegistry,
     issuerCards: doc.issuers ?? {},
-    cards: { ...(doc.issuers ?? {}), [subjectDid]: c1Credential },
+    cards: { ...(doc.issuers ?? {}), ...independentCards, [subjectDid]: c1Credential },
+    ...(declaredSource !== undefined ? { trustedCardSource: declaredSource } : {}),
   };
   const statusCache = new Map<string, StatusListVerdict>();
 
