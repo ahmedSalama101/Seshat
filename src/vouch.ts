@@ -126,6 +126,8 @@ export interface VouchSource {
 }
 
 export interface VouchRecord {
+  /** The signed vouch, when the registry kept it: what a verifier needs to check it itself. */
+  vouch?: string | null;
   voucher: string;
   subject: string;
   role: string | null;
@@ -150,7 +152,13 @@ export function vouchBook(source: VouchSource): {
   const vouches: VouchRecord[] = source
     .logEntries()
     .filter((entry) => entry.type === "vouch" && typeof entry.voucher === "string")
-    .map((entry) => ({ voucher: entry.voucher as string, subject: entry.did, role: entry.role ?? null, at: entry.at }));
+    .map((entry) => ({
+      voucher: entry.voucher as string,
+      subject: entry.did,
+      role: entry.role ?? null,
+      at: entry.at,
+      vouch: typeof entry.vouch === "string" ? entry.vouch : null,
+    }));
   const gone = (did: string): boolean => {
     const record = source.get(did);
     return record !== null && (record.revoked || record.deactivated);
