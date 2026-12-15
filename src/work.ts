@@ -818,6 +818,12 @@ async function resolveAttestationKey(
   const card = await c1For(ctx, did);
   if (!card) return { error: `no verified C1 credential for ${did}, so its key cannot be resolved offline` };
   const record = findKey(card, fragment, { at });
+  // A completion attestation is signed by the client's verification key: an assertion key signs
+  // what the DID says about itself, and letting one sign an attestation about somebody else's work
+  // is the separation R-033 draws, undone (SECURITY-REVIEW-DOCS 12).
+  if (record && record.role !== "verification") {
+    return { error: `the attestation is signed by ${fragment}, which is a ${record.role} key: a completion attestation is signed with the client's verification key` };
+  }
   if (!record) return { error: `key ${fragment} is not in ${did}'s key archive` };
   return { publicKeyMultibase: record.public_key_multibase, keyId: record.key_id };
 }
