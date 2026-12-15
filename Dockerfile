@@ -3,23 +3,25 @@
 #
 # A registry in a container.
 #
-# NOT EXECUTED. There is no docker binary in the environment this was written in, so this file has
-# never been built or run. It is written carefully and it is unproven; docs/DEPLOYMENT.md says the
-# same thing and shows the same deployment proved without a container.
+# Built and run by the `image` job in .github/workflows/ci.yml on every push: the job builds this
+# file, starts the image behind a certificate from a private CA, and lets the HEALTHCHECK below
+# decide, then fetches /health through that CA. docs/DEPLOYMENT.md shows the same deployment proved
+# without a container.
 
 FROM node:22-alpine AS build
 WORKDIR /app
 # One runtime dependency, and the lockfile is the only thing that decides which one.
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY tsconfig.json ./
-# The build compiles what tsconfig includes, which is src, demo and test: src/cli.ts imports
-# ../demo/work.js for `oap work demo`, so a stage that copies only src fails to typecheck. Copying
-# the three directories the compiler is told about is what makes the stage match the build.
+COPY tsconfig.json tsconfig.image.json ./
+# src/cli.ts imports ../demo/work.js for `oap work demo`, so a stage that copies only src fails to
+# typecheck. The image build compiles src and demo through tsconfig.image.json, which is exactly the
+# set of directories copied here: the repository tsconfig also includes test/, and .dockerignore
+# keeps test/ out of the build context, so a COPY of it cannot resolve (the first real build failed
+# on precisely that).
 COPY src ./src
 COPY demo ./demo
-COPY test ./test
-RUN npm run build
+RUN npm run build:image
 
 FROM node:22-alpine AS runtime
 WORKDIR /app
@@ -33,8 +35,14 @@ USER oap
 EXPOSE 8080
 VOLUME ["/data"]
 # /ready, not /health: a draining registry is healthy and must not receive traffic.
+#
+# The target is a variable because the probe has to follow the server: the first real run of this
+# image served on 8443 over TLS while the probe fetched 8080, so the container reported unhealthy
+# for ever while it was answering on the port it was told to use. Set OAP_HEALTHCHECK_URL to the
+# URL the process actually serves - https, and the same port, when TLS is on.
+ENV OAP_HEALTHCHECK_URL=http://127.0.0.1:8080/ready
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:8080/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch(process.env.OAP_HEALTHCHECK_URL).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # --require-https behind a proxy that terminates TLS; the registry still refuses plain HTTP for
 # anything but the probe paths, and the probe uses /ready over the loopback.
 ENTRYPOINT ["node", "dist/src/cli.js"]
