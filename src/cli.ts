@@ -180,7 +180,8 @@ const USAGE = `oap — Open Agent Passport ${CLI_VERSION}
       --status-lists or --status-list-url says how to reach it, and fails when neither does:
       --allow-unchecked-revocation is the explicit way to accept one that was not checked.
                  [--tier gold]                     check a tier credential, offline
-  oap registry serve --dir <dir> [--port 8080] [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
+  oap registry serve --dir <dir> [--port 8080] [--host <addr>] [--public-url <url>]
+                     [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
                      [--max-registrations <n>]
                      [--log-json] [--require-https] [--drain-delay <s>] [--drain-timeout <s>]
               [--rate-limit <requests-per-minute> | --no-rate-limit]
@@ -250,6 +251,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "equivocation-proof",
   "force",
   "home-registry",
+  "host",
   "id",
   "json",
   "keys",
@@ -268,6 +270,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "out-keys",
   "outcome",
   "port",
+  "public-url",
   "quality",
   "rate-limit",
   "reason",
@@ -1063,6 +1066,15 @@ async function cmdDidResolve(args: Args): Promise<number> {
 async function cmdRegistryServe(args: Args): Promise<number> {
   const dir = requireFlag(args, "dir");
   const portFlag = flagString(args, "port");
+  // A container has to bind the interface it is published on; the library defaults to loopback,
+  // which inside a container is unreachable from outside it. `--public-url` is what the status list
+  // and trust list identifiers are built from, so a registry behind a proxy publishes the URL the
+  // world uses rather than the address it happens to listen on.
+  const hostFlag = flagString(args, "host");
+  const publicUrlFlag = flagString(args, "public-url");
+  if (publicUrlFlag !== null && !/^https?:\/\/[^\s]+$/.test(publicUrlFlag)) {
+    throw new Error(`--public-url must be an http(s) URL, got ${JSON.stringify(publicUrlFlag)}`);
+  }
   const useSqlite = flagString(args, "db") === "sqlite";
   const rateFlag = flagString(args, "rate-limit");
   const noRateLimit = flagBool(args, "no-rate-limit");
@@ -1177,6 +1189,8 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     ...(logger ? { logger } : {}),
     ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
     ...(portFlag ? { port: Number(portFlag) } : {}),
+    ...(hostFlag !== null ? { host: hostFlag } : {}),
+    ...(publicUrlFlag !== null ? { publicBaseUrl: publicUrlFlag.replace(/\/+$/, "") } : {}),
     ...(rateLimit !== undefined ? { rateLimit } : {}),
     ...(trust.length > 0 ? { trust } : {}),
     ...(depthFlag !== null ? { maxTrustChainDepth: Number(depthFlag) } : {}),
