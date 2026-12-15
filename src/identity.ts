@@ -27,15 +27,39 @@ export function findKey(
    */
   options: { at: Date; includeRetired?: boolean },
 ): KeyRecord | null {
-  const record = c1.key_archive.find((entry) => entry.key_id === keyId) ?? null;
+  const { byId, duplicates } = archiveIndex(c1);
+  // One id, two entries: this verifier cannot say which one a signature was meant to be checked
+  // against, so it says no rather than picking one (tenth pass).
+  if (duplicates.includes(keyId)) return null;
+  const record = byId.get(keyId) ?? null;
   if (record === null) return null;
   if (options.includeRetired) return record;
   return keyRefusal(c1, keyId, options) === null ? record : null;
 }
 
+/**
+ * The archive as one index, with the rule that makes it usable: a `key_id` names one entry.
+ *
+ * Two entries with the same id gave two answers to the same question - `findKey` took the first by
+ * id, `currentKey` the first of a role that was still current - so one signed artefact read two
+ * ways in the field that decides which key a signature is checked against (tenth pass). Every
+ * resolver in the library goes through this index now, and a duplicate is reported rather than
+ * resolved.
+ */
+export function archiveIndex(c1: C1CoreIdentity): { byId: Map<string, KeyRecord>; duplicates: string[] } {
+  const byId = new Map<string, KeyRecord>();
+  const duplicates = new Set<string>();
+  for (const entry of c1.key_archive ?? []) {
+    if (typeof entry.key_id !== "string") continue;
+    if (byId.has(entry.key_id)) duplicates.add(entry.key_id);
+    else byId.set(entry.key_id, entry);
+  }
+  return { byId, duplicates: [...duplicates] };
+}
+
 /** Why a key cannot be used at an instant, or null when it can. */
 export interface KeyRefusal {
-  reason: "missing" | "retired" | "revoked";
+  reason: "missing" | "retired" | "revoked" | "duplicate" | "ambiguous";
   /** The instant the key stopped being usable, for `retired` and `revoked`. */
   at: string | null;
 }
@@ -56,7 +80,11 @@ export function keyRefusal(
   keyId: string,
   options: { at: Date },
 ): KeyRefusal | null {
-  const record = c1.key_archive.find((entry) => entry.key_id === keyId);
+  const { byId, duplicates } = archiveIndex(c1);
+  if (duplicates.includes(keyId)) {
+    return { reason: "duplicate", at: null };
+  }
+  const record = byId.get(keyId);
   if (record === undefined) return { reason: "missing", at: null };
   const at = options.at.getTime();
   // A record with no `active_until` is current. Absent and null mean the same thing here, and a
@@ -86,6 +114,10 @@ export function describeKeyRefusal(keyId: string, refusal: KeyRefusal, did: stri
       return `key ${keyId} was retired at ${String(refusal.at)}, so it is not a key ${did} speaks with at that instant`;
     case "revoked":
       return `key ${keyId} was revoked at ${String(refusal.at)}, so it is not a key ${did} speaks with after that`;
+    case "duplicate":
+      return `key ${keyId} appears more than once in ${did}'s archive, so there is no single key a signature could be checked against`;
+    case "ambiguous":
+      return `${did}'s archive names more than one current key for the role ${keyId}, so there is no single key that role speaks with`;
   }
 }
 
@@ -100,14 +132,15 @@ export function instantOf(iat: unknown): Date {
 
 /** The key of a role that is current (no active_until). */
 export function currentKey(c1: C1CoreIdentity, role: KeyRole): KeyRecord | null {
-  return (
-    c1.key_archive.find(
-      (entry) =>
-        entry.role === role &&
-        entry.active_until === null &&
-        (entry.revoked_at === null || entry.revoked_at === undefined),
-    ) ?? null
+  const current = c1.key_archive.filter(
+    (entry) =>
+      entry.role === role &&
+      entry.active_until === null &&
+      (entry.revoked_at === null || entry.revoked_at === undefined),
   );
+  // A role named twice as current is two answers to "which key does this role speak with", and
+  // picking the first was how one artefact read two ways (tenth pass). Fail closed instead.
+  return current.length === 1 ? (current[0] as KeyRecord) : null;
 }
 
 /** Highest generation used so far for a role, so a new key never reuses an id. */

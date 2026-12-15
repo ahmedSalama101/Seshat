@@ -22,6 +22,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalize } from "./canonical.js";
 import { isDidPangea, keyIdFor, publicJwkFromMultibase } from "./didpangea.js";
+import { archiveIndex, currentKey } from "./identity.js";
 import { signingKey } from "./keys.js";
 import { httpRequest, type HttpTransport } from "./http.js";
 import { PassportError } from "./issue.js";
@@ -158,7 +159,16 @@ export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promi
   }
   const now = options.now ?? new Date();
 
-  const verificationMethod: DidVerificationMethod[] = c1.key_archive.map((record) => ({
+  // The same index every resolver uses: one id, one entry, and a duplicate refused rather than
+  // emitted twice. A document with four verification methods over three ids is a document whose
+  // reader has to guess which one a signature means (tenth pass).
+  const archive = archiveIndex(c1);
+  if (archive.duplicates.length > 0) {
+    throw new PassportError(
+      `C1 names the key ${archive.duplicates.map((id: string) => JSON.stringify(id)).join(", ")} more than once, so no single key answers for it`,
+    );
+  }
+  const verificationMethod: DidVerificationMethod[] = [...archive.byId.values()].map((record) => ({
     id: `${c1.did}#${record.key_id}`,
     type: record.type,
     controller: c1.did,
@@ -166,7 +176,7 @@ export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promi
   }));
 
   const current = (role: "verification" | "assertion" | "agreement"): string | null => {
-    const record = c1.key_archive.find((entry) => entry.role === role && entry.active_until === null);
+    const record = currentKey(c1, role);
     return record ? `${c1.did}#${record.key_id}` : null;
   };
   const authentication = current("verification");
@@ -189,8 +199,10 @@ export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promi
       creator_did: c1.creator_did ?? null,
       ...(c1.agent_name ? { agent_name: c1.agent_name } : {}),
       ...(c1.agent_version ? { agent_version: c1.agent_version } : {}),
-      key_archive: c1.key_archive.map((record) => record.key_id),
-      retired_keys: c1.key_archive.filter((record) => record.active_until !== null).map((record) => record.key_id),
+      key_archive: [...archive.byId.keys()],
+      retired_keys: [...archive.byId.values()]
+        .filter((record) => record.active_until !== null)
+        .map((record) => record.key_id),
       ...(options.deactivated ? { deactivated: true } : {}),
       ...(options.homeRegistry ? { home_registry: options.homeRegistry } : {}),
       ...(options.passportHash ? { passport_hash: options.passportHash } : {}),

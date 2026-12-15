@@ -218,10 +218,24 @@ function checkC1(c: Checker, value: unknown, path: string): void {
     }
   }
 
+  // One id, one entry. Each entry validated on its own left two entries claiming the same key id
+  // accepted everywhere, and `findKey` and `currentKey` then answered the same question differently
+  // on the same bytes (tenth pass).
+  const archiveIds = new Map<string, number>();
   c.each(layer.key_archive, `${path}.key_archive`, (item, itemPath) => {
     const entry = c.obj(item, itemPath);
     if (!entry) return;
     c.str(entry.key_id, `${itemPath}.key_id`);
+    if (typeof entry.key_id === "string") {
+      const seen = (archiveIds.get(entry.key_id) ?? 0) + 1;
+      archiveIds.set(entry.key_id, seen);
+      if (seen > 1) {
+        c.fail(
+          `${itemPath}.key_id`,
+          `${JSON.stringify(entry.key_id)} appears ${seen} times in this archive: a key id has to name exactly one key, or two verifiers reading the same card can resolve different keys`,
+        );
+      }
+    }
     if (typeof entry.key_id === "string" && !KEY_ID.test(entry.key_id)) {
       c.fail(`${itemPath}.key_id`, "must be <role>-<generation>, e.g. verification-1");
     } else if (typeof entry.key_id === "string") {
