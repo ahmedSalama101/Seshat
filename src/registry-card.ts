@@ -13,7 +13,7 @@
 
 import { compactVerify } from "jose";
 import { isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
-import { findKey, instantOf } from "./identity.js";
+import { describeKeyRefusal, findKey, instantOf, keyRefusal } from "./identity.js";
 import { validateLayerPayload } from "./schema.js";
 import { decodeCredentialHeader, decodeLayerCredential } from "./issue.js";
 import type { C1CoreIdentity } from "./types.js";
@@ -71,7 +71,12 @@ export async function verifyRegistryCard(
       if (did !== payload.iss) errors.push(`kid names ${did} but the card is issued by ${payload.iss}`);
       const record = findKey(c1, fragment, { at: instantOf(payload.iat) });
       if (!record) {
-        errors.push(`key ${fragment} is not in ${payload.iss}'s archive`);
+        const refusal = keyRefusal(c1, fragment, { at: instantOf(payload.iat) });
+        errors.push(
+          refusal === null
+            ? `key ${fragment} is not usable for ${payload.iss}`
+            : describeKeyRefusal(fragment, refusal, payload.iss),
+        );
       } else {
         await compactVerify(credential, publicJwkFromMultibase(record.public_key_multibase));
       }
