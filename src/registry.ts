@@ -2357,8 +2357,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       try {
         process.kill(owner, 0);
         return true;
-      } catch {
-        return false;
+      } catch (error) {
+        // EPERM is "the process exists and belongs to somebody else", not "there is no process":
+        // reading it as dead lets a registry take over a lock a live process of another user holds,
+        // which is two writers on one store (SECURITY-REVIEW-2 F6).
+        return (error as NodeJS.ErrnoException).code === "EPERM";
       }
     })();
     if (alive) {
