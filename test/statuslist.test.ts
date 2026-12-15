@@ -218,6 +218,25 @@ test("a passport whose status lists check out verifies as valid, not valid-unche
   assert.ok(result.checks.some((check) => check.id === "status-lists" && check.status === "pass"));
 });
 
+test("the verdict prints the freshness policy it applied and the oldest list age it measured", async () => {
+  // Twelfth pass: a three-second-old list under a one-hour policy and a ten-hour-old list under no
+  // policy read the same, although the verifier had measured the age in both cases. The numbers go
+  // in the verdict; the operator decides what they mean.
+  const { passport, fetcher } = await workerWithStatus();
+  const noPolicy = await verifyPassport(passport, { statusLists: fetcher, now: NOW });
+  assert.equal(noPolicy.freshness.maxAgeSeconds, null, "no policy is a fact, printed as null");
+  assert.equal(typeof noPolicy.freshness.oldestListAgeSeconds, "number", JSON.stringify(noPolicy.freshness));
+  assert.ok((noPolicy.freshness.oldestListAgeSeconds ?? -1) >= 0);
+
+  const policy = await verifyPassport(passport, {
+    statusLists: fetcher,
+    now: NOW,
+    maxStatusListAgeSeconds: 3600,
+  });
+  assert.equal(policy.freshness.maxAgeSeconds, 3600);
+  assert.equal(typeof policy.freshness.oldestListAgeSeconds, "number");
+});
+
 test("a revoked credential makes the passport invalid", async () => {
   const { passport, fetcher } = await workerWithStatus({ revokedIndex: 5 });
   const result = await verifyPassport(passport, { statusLists: fetcher, now: NOW });

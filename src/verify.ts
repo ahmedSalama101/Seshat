@@ -66,6 +66,12 @@ export interface LayerVerdict {
   credentialId: string | null;
   issuedAt: string | null;
   expiresAt: string | null;
+  /**
+   * The age in seconds of the oldest status list this layer was checked against, when one was
+   * checked. Reported so a verdict can print it: the verifier measured it either way, and a verdict
+   * that hides it cannot be read for freshness (twelfth pass).
+   */
+  statusListAgeSeconds?: number;
   checks: CheckResult[];
   errors: string[];
 }
@@ -85,6 +91,14 @@ export interface VerifyResult {
    * `strong` without saying which rule produced it reads the same for both (twelfth pass).
    */
   strengthRule: "attested-issuers" | "role-attested-only" | null;
+  /**
+   * The freshness policy this verifier applied and the oldest list age it measured, as numbers.
+   *
+   * `maxAgeSeconds: null` means no policy was set, which is a fact about the verification, not a
+   * judgement about it: the age is printed either way and the operator decides whether it is
+   * acceptable (twelfth pass).
+   */
+  freshness: { maxAgeSeconds: number | null; oldestListAgeSeconds: number | null };
   checks: CheckResult[];
   errors: string[];
   subject: {
@@ -477,6 +491,11 @@ async function verifyLayerCredential(
     if (result.state === "valid") pass("status-list", result.detail);
     else if (result.state === "unchecked") skip("status-list", result.detail);
     else fail("status-list", result.detail);
+    // The age the verifier already measured, kept so the verdict can print it: a three-second-old
+    // list under a one-hour policy and a ten-hour-old list under no policy used to read the same.
+    if (typeof result.ageSeconds === "number" && Number.isFinite(result.ageSeconds)) {
+      verdict.statusListAgeSeconds = Math.max(verdict.statusListAgeSeconds ?? 0, result.ageSeconds);
+    }
   }
 
   verdict.trust = trustLevelFor({
@@ -542,6 +561,7 @@ export async function verifyPassport(
       headline: "INVALID",
       strengthReasons: [],
       strengthRule: null,
+      freshness: { maxAgeSeconds: options.maxStatusListAgeSeconds ?? null, oldestListAgeSeconds: null },
       checks: [{ id: "envelope-format", status: "fail", detail: reason }],
       errors: [`envelope-format: ${reason}`],
       subject: null,
@@ -588,6 +608,7 @@ async function verifyPassportUnguarded(
     headline: "INVALID",
     strengthReasons: [],
     strengthRule: null,
+    freshness: { maxAgeSeconds: options.maxStatusListAgeSeconds ?? null, oldestListAgeSeconds: null },
     checks,
     errors,
     subject: null,
@@ -1133,6 +1154,13 @@ async function verifyPassportUnguarded(
   // without an attestation list are `role-attested`, which is a different word on purpose.
   result.strength = strong ? (options.attestedIssuers ? "strong" : "role-attested") : "weak";
   result.strengthRule = strong ? (options.attestedIssuers ? "attested-issuers" : "role-attested-only") : null;
+  const ages = result.layers
+    .map((layer) => layer.statusListAgeSeconds)
+    .filter((age): age is number => typeof age === "number" && Number.isFinite(age));
+  result.freshness = {
+    maxAgeSeconds: options.maxStatusListAgeSeconds ?? null,
+    oldestListAgeSeconds: ages.length > 0 ? Math.max(...ages) : null,
+  };
   result.strengthReasons = strong
     ? [
         options.attestedIssuers
