@@ -1403,6 +1403,9 @@ async function cmdTierVerify(args: Args): Promise<number> {
   const workerDid = workerPath ? (decodeLayerCredential(passports[1]?.credentials.C1_core_identity as string).layer as { did: string }).did : undefined;
 
   const trustedCards = trustedPath ? cardsFromPassports(passports[passports.length - 1] as PassportEnvelope) : undefined;
+  // `--trust` names cards the operator chose, which is a source; the file it points at is the
+  // operator's own list, not the passport's.
+  const trustedCardSource = trustedCards ? ("own-list" as const) : undefined;
   // The client's nonce, when the verifier has it: a credential binds its completion by a salted
   // commitment, so this is what says which completion that is.
   const nonce = flagString(args, "nonce");
@@ -1410,7 +1413,7 @@ async function cmdTierVerify(args: Args): Promise<number> {
   const verdict = await verifyTierCredential({
     credential: readText(credentialPath),
     ctx: { cards: cardsFromPassports(...passports) },
-    ...(trustedCards ? { trustedCards } : {}),
+    ...(trustedCards ? { trustedCards, trustedCardSource } : {}),
     ...(nonce ? { nonce } : {}),
     ...(attestationPath ? { attestation: readText(attestationPath) } : {}),
     ...(workerDid ? { expectedSubject: workerDid } : {}),

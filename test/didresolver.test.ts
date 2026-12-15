@@ -250,3 +250,59 @@ test("the http source maps 404 to a miss, 500 to an error, and reads a document"
 test("a resolver with no sources is a programming error, not a silent notFound", () => {
   assert.throws(() => new PangeaResolver({ sources: [] }), /at least one document source/);
 });
+
+test("retirement is taken from a key record the verifier holds, never from the document", async () => {
+  const { identity, document } = await agent();
+  // Offline there is nothing to compare the document against, and the document is signed by the
+  // party the retirement rule constrains. So the check says it could not be made, rather than
+  // passing: a verdict that implies it was checked is worse than one that admits it was not.
+  const offline = await verifyDidDocument(document);
+  assert.equal(offline.valid, true);
+  const skipped = (offline.checks ?? []).find((check) => check.id === "key-retirement");
+  assert.equal(skipped?.status, "skipped");
+  assert.match(skipped?.detail ?? "", /cannot be known/);
+
+  // A record the verifier holds says the assertion key was retired. The document still names it in
+  // assertionMethod, which is what a subject can do to itself when its own word is the authority.
+  const assertionKeyId = String(document.assertionMethod[0]).split("#")[1] as string;
+  const refused = await verifyDidDocument(document, {
+    trustedKeyArchive: {
+      [identity.did]: [
+        {
+          key_id: assertionKeyId,
+          role: "assertion",
+          type: "Ed25519VerificationKey2020",
+          public_key_multibase: String(document.verificationMethod[0]?.publicKeyMultibase),
+          active_from: "2026-01-01T00:00:00Z",
+          active_until: "2026-06-01T00:00:00Z",
+          revoked_at: null,
+        },
+      ],
+    },
+    now: NOW,
+  });
+  assert.equal(refused.valid, false);
+  assert.match(refused.errors.join(" "), /retired/);
+  assert.equal((refused.checks ?? []).find((check) => check.id === "key-retirement")?.status, "fail");
+
+  // The same document against a record that says the key is current passes that check, so the
+  // refusal above is the record speaking and not the mere presence of a record.
+  const current = await verifyDidDocument(document, {
+    trustedKeyArchive: {
+      [identity.did]: [
+        {
+          key_id: assertionKeyId,
+          role: "assertion",
+          type: "Ed25519VerificationKey2020",
+          public_key_multibase: String(document.verificationMethod[0]?.publicKeyMultibase),
+          active_from: "2026-01-01T00:00:00Z",
+          active_until: null,
+          revoked_at: null,
+        },
+      ],
+    },
+    now: NOW,
+  });
+  assert.equal(current.valid, true);
+  assert.equal((current.checks ?? []).find((check) => check.id === "key-retirement")?.status, undefined);
+});
