@@ -6,7 +6,7 @@ import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
-import { findKey } from "./identity.js";
+import { findKey, instantOf } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
@@ -229,7 +229,7 @@ async function resolveSignerKey(
     card = verified.card.payload;
   }
 
-  const record = findKey(card, fragment, at ? { at } : {});
+  const record = findKey(card, fragment, { at: at ?? new Date() });
   if (!record) {
     return { error: `key ${fragment} is not in ${did}'s key archive${at ? ` at ${at.toISOString()}` : ""}` };
   }
@@ -519,6 +519,17 @@ export async function verifyPassport(
   }
 }
 
+/** The `iat` of a compact JWS payload, or undefined when it cannot be read. */
+function creatorAttestationIat(jws: unknown): number | undefined {
+  if (typeof jws !== "string") return undefined;
+  try {
+    const payload = JSON.parse(Buffer.from(jws.split(".")[1] ?? "", "base64url").toString("utf8")) as { iat?: unknown };
+    return typeof payload.iat === "number" ? payload.iat : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function verifyPassportUnguarded(
   envelope: PassportEnvelope | string,
   options: VerifyOptions = {},
@@ -787,7 +798,7 @@ async function verifyPassportUnguarded(
           skip("creator-binding", "creator attestation present but no creator card to resolve its key");
         } else {
           const cardPayload = decodeLayerCredential(card);
-          const record = findKey(cardPayload.layer as C1CoreIdentity, parseKeyId(kid).fragment);
+          const record = findKey(cardPayload.layer as C1CoreIdentity, parseKeyId(kid).fragment, { at: instantOf(creatorAttestationIat(doc.creator_attestation)) });
           if (!record) {
             fail("creator-binding", "creator attestation names a key that is not in the creator's archive");
           } else {
@@ -832,7 +843,7 @@ async function verifyPassportUnguarded(
           `update proof expired at ${isoText(proof.exp)}: an old proof must not authorise a new update`,
         );
       } else {
-        const record = findKey(subjectC1, fragment);
+        const record = findKey(subjectC1, fragment, { at: now });
         if (!record || record.role !== "assertion") {
           fail("update-proof", `update proof was signed by ${fragment}, which is not an assertion key`);
         } else {

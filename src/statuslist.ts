@@ -29,7 +29,7 @@ import { CompactSign } from "jose";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
-import { findKey } from "./identity.js";
+import { findKey, instantOf } from "./identity.js";
 import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStatus } from "./types.js";
 import { compactVerify } from "jose";
 import { readFileSync } from "node:fs";
@@ -323,7 +323,7 @@ async function verifyStatusListCredentialUnguarded(options: {
         } else {
           const { did, fragment } = parseKeyId(header.kid);
           if (did !== payload.iss) errors.push(`kid names ${did} but the list is issued by ${payload.iss}`);
-          const record = findKey(cardPayload.layer as C1CoreIdentity, fragment);
+          const record = findKey(cardPayload.layer as C1CoreIdentity, fragment, { at: instantOf(payload.iat) });
           if (!record) {
             errors.push(`key ${fragment} is not in ${payload.iss}'s archive`);
           } else {
