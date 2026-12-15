@@ -42,7 +42,16 @@ export interface CheckResult {
 }
 
 export type VerifyStatus = "valid" | "valid-unchecked" | "invalid";
-export type Strength = "strong" | "weak";
+/**
+ * What the passport's identity is worth.
+ *
+ * `role-attested` exists because `strong` was awarded under two different rules: with an
+ * attestation list the attesting parties themselves have to be vouched for, and without one nothing
+ * about their standing is checked. One word for both meant a library caller's "strong" and a
+ * federated "strong" were indistinguishable in the output, so the weaker rule gets its own word
+ * rather than the same word and a longer sentence (twelfth pass).
+ */
+export type Strength = "strong" | "role-attested" | "weak";
 
 export interface LayerVerdict {
   layer: LayerKey;
@@ -69,6 +78,13 @@ export interface VerifyResult {
   headline: string;
   /** Why the passport is strong or weak, in plain words. */
   strengthReasons: string[];
+  /**
+   * Which rule awarded `strong`, when it was awarded. Two rules exist and they are not the same
+   * strength: with `attestedIssuers` the attesting parties themselves have to be vouched for by a
+   * party the verifier accepts; without it, "attested" is all that was checked. A verdict that says
+   * `strong` without saying which rule produced it reads the same for both (twelfth pass).
+   */
+  strengthRule: "attested-issuers" | "role-attested-only" | null;
   checks: CheckResult[];
   errors: string[];
   subject: {
@@ -525,6 +541,7 @@ export async function verifyPassport(
       strength: "weak",
       headline: "INVALID",
       strengthReasons: [],
+      strengthRule: null,
       checks: [{ id: "envelope-format", status: "fail", detail: reason }],
       errors: [`envelope-format: ${reason}`],
       subject: null,
@@ -570,6 +587,7 @@ async function verifyPassportUnguarded(
     strength: "weak",
     headline: "INVALID",
     strengthReasons: [],
+    strengthRule: null,
     checks,
     errors,
     subject: null,
@@ -1111,9 +1129,16 @@ async function verifyPassportUnguarded(
       `C4 economic reputation is self-issued, but ${result.work.counted} verified client completion(s) vouch for the work: peer-attested, not role-attested`,
     );
   }
-  result.strength = strong ? "strong" : "weak";
+  // "strong" is only ever the rule that checks the attesting parties' own standing. The same layers
+  // without an attestation list are `role-attested`, which is a different word on purpose.
+  result.strength = strong ? (options.attestedIssuers ? "strong" : "role-attested") : "weak";
+  result.strengthRule = strong ? (options.attestedIssuers ? "attested-issuers" : "role-attested-only") : null;
   result.strengthReasons = strong
-    ? ["C2, C3 and C4 are each attested by a party other than the agent."]
+    ? [
+        options.attestedIssuers
+          ? "C2, C3 and C4 are each attested by a party other than the agent, and each of those parties is vouched for by a party this verifier accepts."
+          : "C2, C3 and C4 are each attested by a party other than the agent. This verifier supplied no attestation list, so no attesting party's own standing was checked: this is role-attested, and no attesting party was shown to be accepted.",
+      ]
     : [...reasons, "Treat every self-asserted claim as the agent's own account of itself."];
 
   result.homeRegistry = signedHome;
@@ -1126,8 +1151,10 @@ async function verifyPassportUnguarded(
 
   if (result.status === "invalid") {
     result.headline = "INVALID";
-  } else if (strong) {
+  } else if (result.strength === "strong") {
     result.headline = "VALID — strong identity";
+  } else if (result.strength === "role-attested") {
+    result.headline = "VALID — role-attested identity: the attesting parties' own standing was not checked";
   } else {
     result.headline = "VALID — weak identity: nothing outside the agent vouches for it";
   }
