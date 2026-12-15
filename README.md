@@ -46,9 +46,10 @@ status list      http://127.0.0.1:8080/statuslist
 store            registry-data (json file)
 rate limit       120 requests/minute per client, sliding window
 trust list       http://127.0.0.1:8080/trustlist (0 registries accepted)
-routes: GET /health /did/pangea/<id> /statuslist /trustlist /card /registry /registry/<did>
-        /log /log/head /log/entry/<i> /ui
-        POST /register /verify /revoke /deactivate (the last two need the admin token)
+routes: GET /health /ready /metrics /did/pangea/<id> /statuslist /trustlist /card /card/<did>
+             /registry /registry/<did> /log /log/head /log/entry/<i> /vouches/<did> /ui /ui/agent/<did>
+        POST /register /verify /status/reserve /vouch
+        POST /revoke /deactivate /status/release /vouch/anchor (admin token)
 ```
 
 Add `--tls-cert cert.pem --tls-key key.pem` and it serves HTTPS instead, printing `https://`
