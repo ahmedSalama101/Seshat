@@ -416,3 +416,83 @@ test("the registry itself refuses a passport whose DID has two homes", async () 
     await fed.close();
   }
 });
+
+test("a registry's fabricated registration of a DID does not refuse that DID's passport", async () => {
+  // Tenth pass, the equivocation veto: a first registration at any registry is authorised by a key in
+  // the card it presents, so a listed registry could register any DID with a card of its own, pair it
+  // with the genuine entry at the DID's home, and get the passport refused by everyone who trusts it.
+  // A claim only counts as evidence when its possession proof verifies against the card the verifier
+  // holds for the DID, which a hostile registry cannot produce.
+  const fed = federation();
+  try {
+    const home = await fed.start();
+    const hostile = await fed.start();
+    const victim = generateAgentIdentity();
+    const genuine = await registerHere(home, victim);
+
+    // The hostile registry registers the same DID with a card of its own, signed by its own key.
+    const attacker = generateAgentIdentity();
+    const reserved = await new RegistryClient(hostile.url).reserve(victim.did);
+    assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+    const forgedPayload = { ...sampleC1(attacker, SAMPLE_SCRIBE, NOW), did: victim.did };
+    const forged = await assemblePassport({
+      subjectDid: victim.did,
+      now: NOW,
+      homeRegistry: hostile.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: forgedPayload,
+          issuerDid: victim.did,
+          issuerRole: "agent",
+          issuerKey: attacker.keys.verification,
+          credentialStatus: statusEntry(hostile.listId, reserved.body.status_list_index as number),
+        },
+      ],
+    });
+    const forgedDocument = await didDocumentForRegistration(forged, { ...attacker, did: victim.did }, NOW);
+    const squatted = await new RegistryClient(hostile.url).register({
+      passport: forged,
+      didDocument: forgedDocument,
+      identity: { ...attacker, did: victim.did },
+    });
+    assert.equal(squatted.status, 201, JSON.stringify(squatted.body));
+
+    // The monitor still reports the disagreement: two logs, two homes.
+    const monitor = await monitorRegistries({ registries: [endpointOf(home), endpointOf(hostile)], now: NOW });
+    assert.deepEqual(monitor.errors, []);
+    assert.equal(monitor.findings.length, 1, "the monitor sees two registrations of one DID");
+    const proof = monitor.findings[0] as EquivocationProof;
+
+    // But it refuses nothing: the hostile registration was not authorised by a key the DID holds.
+    const verdict = await verifyFederatedPassport(genuine, {
+      anchors: [endpointOf(home), endpointOf(hostile)],
+      equivocationProofs: [proof],
+      now: NOW,
+    });
+    assert.equal(
+      verdict.valid,
+      true,
+      `a hostile registry must not be able to refuse an honest DID: ${verdict.errors.join("; ")}`,
+    );
+    const check = verdict.checks.find((entry) => entry.id === "equivocation");
+    assert.equal(check?.status, "skipped");
+    assert.match(String(check?.detail), /no claim is signed by a key this DID holds/);
+
+    // And the DID's own two registrations still are evidence: same rule, the other way round.
+    const otherHome = await fed.start();
+    await registerHere(otherHome, victim);
+    const realProof = (await monitorRegistries({
+      registries: [endpointOf(home), endpointOf(otherHome)],
+      now: NOW,
+    })).findings[0] as EquivocationProof;
+    const refused = await verifyFederatedPassport(genuine, {
+      anchors: [endpointOf(home), endpointOf(otherHome)],
+      equivocationProofs: [realProof],
+      now: NOW,
+    });
+    assert.equal(refused.valid, false, "a DID registered twice by its own key is still refused");
+  } finally {
+    await fed.close();
+  }
+});

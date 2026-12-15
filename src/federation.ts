@@ -1196,6 +1196,20 @@ export async function verifyFederatedPassport(
   const evidence = await checkEquivocationEvidence({
     subjectDid,
     proofs: options.equivocationProofs ?? [],
+    // The DID's card, from the registry on the walk that speaks for it. A claim whose registration
+    // was not authorised by a key in this card is a registry's word, not the DID's.
+    // The card this verifier holds for the DID, from the home the walk located - not from the home
+    // a claim names, because the claim is the thing being doubted. A registration authorised by a
+    // key in this card was authorised by the DID; one signed with a card its own registry minted was
+    // not, whatever the claim says.
+    didCardFor: async () => {
+      if (homeUrl === null || home === null) return null;
+      try {
+        return await directory.issuerCard(registryEndpoint(home, homeUrl), subjectDid);
+      } catch {
+        return null;
+      }
+    },
     trustedRegistries: new Set([
       ...(options.anchors ?? []).map((anchor) => anchor.did),
       ...chain,
