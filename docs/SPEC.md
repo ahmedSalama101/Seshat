@@ -1813,6 +1813,11 @@ nonce from the presentation. The explicit `--allow-no-challenge` compatibility m
 RFC 9901; it retains the audience, signature and age checks, gives no freshness proof tied to a
 verifier challenge, and the verification report names `no-challenge mode` as a skipped nonce check.
 
+Normal verification requires the relying party to supply the expected audience. It never takes that
+value from the presentation. The library's separate `inspectPresentation` operation can check
+a presentation's internal consistency without an expected audience. It reports `audience` as
+`skipped` and returns a diagnostic report, not a verification verdict.
+
 ### 19.5 What the verifier checks
 
 The layer checks are the same ones a passport gets, run on the credential with the disclosed claims

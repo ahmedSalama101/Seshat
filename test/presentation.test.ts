@@ -22,6 +22,7 @@ import {
   SAMPLE_SCRIBE,
   serializeSdJwt,
   verifyPresentation,
+  inspectPresentation,
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
@@ -236,4 +237,28 @@ test("a presentation has no challenge only after explicit opt-in, which is visib
   const notice = explicit.presentationChecks.find((check) => check.id === "verifier-nonce");
   assert.equal(notice?.status, "skipped");
   assert.match(notice.detail, /no-challenge mode/);
+});
+
+test("normal verification refuses a presentation without a caller-supplied audience", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({ passport, holderKey: identity.keys.verification, aud: VERIFIER,
+    nonce: NONCE, now: NOW, disclose: { C1_core_identity: [] } });
+  for (const options of [{ ...OPTIONS, nonce: NONCE }, { ...OPTIONS, nonce: NONCE, aud: " " }]) {
+    // An untyped JavaScript caller can omit the audience despite the library's TypeScript contract.
+    await assert.rejects(Reflect.apply(verifyPresentation, undefined, [document, options]), /caller-supplied audience/);
+  }
+});
+
+
+test("explicit presentation inspection marks audience unchecked and returns no verification verdict", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({ passport, holderKey: identity.keys.verification, aud: VERIFIER,
+    nonce: NONCE, now: NOW, disclose: { C1_core_identity: [] } });
+  const inspected = await inspectPresentation(document, { ...OPTIONS, nonce: NONCE });
+  assert.equal(inspected.audience, "unchecked");
+  assert.equal(inspected.otherChecksPassed, true);
+  assert.equal(inspected.presentationChecks.find((check) => check.id === "audience")?.status, "skipped");
+  assert.equal("valid" in inspected, false);
+  const changed = await inspectPresentation({ ...document, aud: "other-recipient" }, { ...OPTIONS, nonce: NONCE });
+  assert.equal(changed.otherChecksPassed, false, "the signed audience must still match the declared audience");
 });
