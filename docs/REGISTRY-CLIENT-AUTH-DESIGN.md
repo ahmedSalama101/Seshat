@@ -62,10 +62,18 @@ possession proof, and the operator's authority adds nothing to it.
 
 ## 4. Separating admin from public
 
-Admin routes move to their own listener: `oap registry serve --admin-port 8081`, bound to loopback by
-default, and the public socket refuses those paths outright. The alternative - keeping one socket and
-relying on the path check - is what exists today and is what a routing or proxy mistake turns into a
-public admin API.
+Set `oap registry serve --admin-port 8081` to put `POST /revoke`, `/deactivate`,
+`/status/release`, and `/vouch/anchor` on a separate listener bound to `127.0.0.1`. The public
+listener refuses these paths regardless of the credentials supplied. The admin listener still
+requires authorization and does not serve public endpoints. Point existing operator commands at
+the admin URL printed at startup. Both listeners use the same registry state and shut down together.
+If `--require-https` is set, configure TLS on the registry itself for the admin listener; it does not
+accept a forwarded protocol header as proof of TLS.
+
+**The split is opt-in.** An operator who never sets `--admin-port` keeps the old exposure: the same
+socket serves public and admin routes, and authorization is the only barrier on those admin routes.
+`POST /revoke/self` stays on the public listener and takes only a request signed by the registered
+subject for its own DID. It does not accept the admin bearer token.
 
 Operator keys are DIDs in `operator-keys.json`, each with a role (`operator`, `guard`). The bearer
 token stays as a **bootstrap only**: `--allow-admin-token` accepts it for one migration window, logs a
