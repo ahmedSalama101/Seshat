@@ -8,6 +8,7 @@
  * Each test here fails on the build before its fix; the property is asserted, not the mechanism.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -148,7 +149,6 @@ test("a registration cannot move the record's card backwards to before a rotatio
     registrationPossession,
     rotateKey,
     renewPassport,
-    startRegistryServer,
     statusEntry,
   } = await import("../src/index.js");
 

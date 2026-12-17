@@ -9,6 +9,7 @@
  * there was no `/replication/checkpoint`, no checkpoint module, no replica mode, and no promote.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, listenForTest, closeServerForTest, NETWORK_TIMEOUT_MS } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { createServer, request as nodeRequest } from "node:http";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,7 +37,6 @@ import {
   SAMPLE_SCRIBE,
   sampleC1,
   SqliteRegistryStore,
-  startRegistryServer,
   statusEntry,
   verifyRegistryCheckpoint,
   type AgentIdentity,
@@ -811,8 +811,8 @@ test("startup polling never installs a lower status-list serial, even after a ch
   const file = join(dir, "checkpoint.jwt");
   writeFileSync(file, previous);
   const upstream = createServer((_request, response) => response.end(older));
-  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+  await listenForTest(upstream);
+  t.after(() => closeServerForTest(upstream));
   const address = upstream.address() as { port: number };
   const replica = await startRegistryServer({
     dir,
@@ -858,9 +858,9 @@ test("verified contact with a behind primary keeps the installed healthy replica
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "checkpoint.jwt"), current);
   const upstream = createServer((_request, response) => response.end(behind));
-  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  await listenForTest(upstream);
   const { port } = upstream.address() as { port: number };
-  t.after(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+  t.after(() => closeServerForTest(upstream));
   const replica = await startRegistryServer({ dir, port: 0, replication: { replica: {
     primaryUrl: `http://127.0.0.1:${port}`, primaryDid: identity.did, primaryKey: identity.keys.verification.publicKeyMultibase,
     token: TOKEN, pollSeconds: 3600, maxLagSeconds: LONG,
@@ -887,8 +887,8 @@ test("a replica verification request keeps its labelled checkpoint through a con
   const next = await checkpointFrom(primary);
   let response = initial;
   const upstream = createServer((_request, out) => out.end(response));
-  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+  await listenForTest(upstream);
+  t.after(() => closeServerForTest(upstream));
   const { port } = upstream.address() as { port: number };
   const replica = await startRegistryServer({ dir: replicaDir, port: 0, now: () => NOW,
     replication: replicaOptions(primary, { primaryUrl: `http://127.0.0.1:${port}`, pollSeconds: 1 }) as never });
@@ -896,9 +896,10 @@ test("a replica verification request keeps its labelled checkpoint through a con
   const body = JSON.stringify({ passport });
   let send: ReturnType<typeof nodeRequest> | undefined;
   const answer = new Promise<{ revision: string | undefined; revoked: boolean }>((resolve, reject) => {
-    send = nodeRequest(`${replica.url}/verify`, { method: "POST",
+    send = nodeRequest(`${replica.url}/verify`, { method: "POST", signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS),
       headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } }, (incoming) => {
       let text = "";
+      incoming.on("error", reject);
       incoming.setEncoding("utf8");
       incoming.on("data", (chunk) => { text += chunk; });
       incoming.on("end", () => {

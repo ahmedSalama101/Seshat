@@ -5,11 +5,11 @@
  * `oap present` from the terminal: make one, then check it as the verifier it was made for.
  */
 
+import { spawnSyncForTest as spawnSync } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
   assemblePassport,

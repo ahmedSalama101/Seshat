@@ -5,6 +5,7 @@
  * Phase 6: the database backend and the browser surface.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +20,6 @@ import {
   SAMPLE_SCRIBE,
   sampleC1,
   SqliteRegistryStore,
-  startRegistryServer,
   statusEntry,
   type AgentIdentity,
   type PassportEnvelope,

@@ -13,6 +13,7 @@
  *    named, and both halves of that are tested.
  */
 
+import { startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,6 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   httpRequest,
-  startRegistryServer,
   type RateLimitOptions,
   type RunningRegistry,
 } from "../src/index.js";

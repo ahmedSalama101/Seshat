@@ -6,6 +6,7 @@
  * resolve it back, and refuse every document that does not prove itself.
  */
 
+import { listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -208,18 +209,13 @@ async function withServer<T>(status: number, body: string, run: (base: string) =
     response.writeHead(status, { "content-type": "application/did+json" });
     response.end(body);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  await listenForTest(server);
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
   try {
     return await run(`http://127.0.0.1:${port}`);
   } finally {
-    await new Promise<void>((resolve) => {
-      // Idle keep-alive sockets keep `close` from calling back, and on Node 20 that hung the whole
-      // file's cleanup: the tests passed and the process never exited.
-      server.closeAllConnections();
-      server.close(() => resolve());
-    });
+    await closeServerForTest(server);
   }
 }
 

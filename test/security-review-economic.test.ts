@@ -17,6 +17,7 @@
  * registries this file starts on loopback.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,7 +44,6 @@ import {
   sampleC3,
   sampleC4,
   signWorkAgreement,
-  startRegistryServer,
   statusEntry,
   summarizeWorkRecord,
   verifyCompletionAttestation,

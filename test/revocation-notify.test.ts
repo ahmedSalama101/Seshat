@@ -11,11 +11,11 @@
  * verification time, instead of reading `valid-unchecked` and refusing it afterwards.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, spawnForTest as spawn, waitForChildForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
 import test from "node:test";
 import {
   assemblePassport,
@@ -25,7 +25,6 @@ import {
   RegistryClient,
   SAMPLE_SCRIBE,
   sampleC1,
-  startRegistryServer,
   statusEntry,
   verifyPassport,
   type PassportEnvelope,
@@ -175,7 +174,7 @@ test("the CLI's watch prints the change and exits when asked for one", async () 
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-    const exited = new Promise<number | null>((resolve) => child.on("close", (code) => resolve(code)));
+    const exited = waitForChildForTest(child, "close");
 
     await new Promise((resolve) => setTimeout(resolve, 400));
     const revoked = await admin(registry, dir, "/revoke", { did, reason: "cli" });
@@ -236,17 +235,17 @@ test("the CLI's --require-revocation-checked refuses a passport it would otherwi
     const path = join(dir, "passport.json");
     writeFileSync(path, JSON.stringify(passport));
     const cli = join(process.cwd(), "dist", "src", "cli.js");
-    const plain = await new Promise<number | null>((resolve) => {
+    const plain = await new Promise<number | null>((resolve, reject) => {
       const child = spawn(process.execPath, [cli, "verify", path], { stdio: "ignore" });
-      child.on("close", (code) => resolve(code));
+      void waitForChildForTest(child, "close").then(resolve, reject);
     });
     assert.equal(plain, 2, "without the flag, valid-unchecked keeps its own exit code");
 
-    const run = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
+    const run = await new Promise<{ code: number | null; stdout: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [cli, "verify", path, "--require-revocation-checked"], { stdio: ["ignore", "pipe", "ignore"] });
       let stdout = "";
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
-      child.on("close", (code) => resolve({ code, stdout }));
+      void waitForChildForTest(child, "close").then((code) => resolve({ code, stdout }), reject);
     });
     assert.equal(run.code, 1, run.stdout);
     assert.match(run.stdout, /FAIL\s+revocation-required/);
