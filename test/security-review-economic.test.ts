@@ -75,6 +75,9 @@ interface Harness {
 async function harness(options: { maxRegistrations?: number; vouchBudget?: number } = {}): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "oap-econ-"));
   const registry = await startRegistryServer({
+    // Bare reservations: the weaker path on purpose.
+    requireSignedReservations: false,
+
     dir,
     port: 0,
     now: () => NOW,
@@ -1016,7 +1019,10 @@ test("poc: a counterfeit client's attestation is indistinguishable from a real o
 test("an unauthenticated party cannot permanently exhaust a registry's registration capacity", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-econ-cap-"));
   let now = new Date(NOW.getTime());
-  let registry = await startRegistryServer({ dir, port: 0, maxRegistrations: 3, now: () => now });
+  let registry = await startRegistryServer({
+    // Bare reservations: the weaker path on purpose.
+    requireSignedReservations: false,
+ dir, port: 0, maxRegistrations: 3, now: () => now });
   try {
     const client = new RegistryClient(registry.url);
     for (let i = 0; i < 3; i += 1) {
@@ -1056,7 +1062,10 @@ test("an unauthenticated party cannot permanently exhaust a registry's registrat
 
     // And it survives a restart: the reservations are in the store, not in memory.
     await registry.close();
-    registry = await startRegistryServer({ dir, port: 0, maxRegistrations: 3, now: () => now });
+    registry = await startRegistryServer({
+    // Bare reservations: the weaker path on purpose.
+    requireSignedReservations: false,
+ dir, port: 0, maxRegistrations: 3, now: () => now });
     assert.equal((await new RegistryClient(registry.url).reserve(victim.did, { identity: victim, now: NOW })).status, 507);
 
     // Past the reservation's life they are released, and the victim gets a bit: the denial is

@@ -42,7 +42,10 @@ const sqliteUnavailable = (() => {
 const DID = `did:pangea:${"a".repeat(64)}`;
 
 async function serve(dir: string, extra: Record<string, unknown> = {}): Promise<RunningRegistry> {
-  return await startRegistryServer({ dir, port: 0, now: () => NOW, ...extra });
+  return await startRegistryServer({
+    // Reservations here are incidental to backup and restore, and use a bare DID: this registry
+    // deliberately runs the weaker reservation path, which still exists for clients without keys.
+    requireSignedReservations: false, dir, port: 0, now: () => NOW, ...extra });
 }
 
 test("a JSON registry backs up and restores, and the restored one serves the same DID", async () => {

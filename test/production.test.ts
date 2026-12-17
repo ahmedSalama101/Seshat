@@ -27,7 +27,9 @@ interface Running {
 }
 
 function serve(args: string[]): Running {
-  const child = spawn(process.execPath, [CLI, "registry", "serve", ...args], {
+  // This suite drives the registry over plain HTTP with bare reservations, so it opts into the
+  // weaker reservation path explicitly; the default is signed reservations.
+  const child = spawn(process.execPath, [CLI, "registry", "serve", "--allow-unsigned-reservations", ...args], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let text = "";

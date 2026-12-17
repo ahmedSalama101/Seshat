@@ -19,9 +19,9 @@ import { generateAgentIdentity, RegistryClient, startRegistryServer } from "../s
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
-test("a registry that requires signed reservations refuses an unsigned one and takes a signed one", async () => {
+test("by default the registry refuses an unsigned reservation and accepts a signed one", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-reserve-signed-"));
-  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, requireSignedReservations: true });
+  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const client = new RegistryClient(registry.url);
     const identity = generateAgentIdentity();
@@ -40,7 +40,16 @@ test("a registry that requires signed reservations refuses an unsigned one and t
 
 test("an unsigned burst is bounded by the reservation cap, not by politeness", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-reserve-cap-"));
-  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, maxRegistrations: 3, rateLimit: false });
+  const registry = await startRegistryServer({
+    dir,
+    port: 0,
+    now: () => NOW,
+    maxRegistrations: 3,
+    rateLimit: false,
+    // The fallback path is what this test is about: with the signed default on, an unsigned
+    // reservation is refused before the cap is ever reached.
+    requireSignedReservations: false,
+  });
   try {
     const client = new RegistryClient(registry.url);
     const statuses: number[] = [];
@@ -66,6 +75,7 @@ test("the per-client rate limit refuses a burst before the cap is reached", asyn
     now: () => NOW,
     maxRegistrations: 1000,
     rateLimit: { max: 3, windowMs: 60_000 },
+    requireSignedReservations: false,
   });
   try {
     const client = new RegistryClient(registry.url);

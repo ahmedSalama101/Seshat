@@ -717,9 +717,10 @@ export interface RegistryServerOptions {
    */
   allowAdminToken?: boolean;
   /**
-   * Require a reservation to be signed by the key its C1 names. Off by default: the reservation
-   * happens before a passport exists, so a client has to carry a self-signed C1 to make one, and not
-   * every client does yet. With it off, the bound on reservations is the rate limit and the cap.
+   * Require a reservation to be signed by the key its C1 names. **On by default**: a reservation
+   * spends a bit of a bounded list, and an open one lets an anonymous party occupy bits until the TTL.
+   * Turning it off is a deliberate downgrade, and the only thing that bounds reservations then is the
+   * rate limit and the cap (docs/REGISTRY-CLIENT-AUTH-DESIGN.md §7).
    */
   requireSignedReservations?: boolean;
   /** Defaults to the JSON-file store. Pass a SqliteRegistryStore for the database backend. */
@@ -1466,7 +1467,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   const operatorDids = options.operatorDids ?? [];
   const guardDids = options.guardDids ?? [];
   const allowAdminToken = options.allowAdminToken ?? true;
-  const requireSignedReservations = options.requireSignedReservations ?? false;
+  const requireSignedReservations = options.requireSignedReservations ?? true;
   const seenNonces = new Map<string, number>();
   let warnedAboutAdminToken = false;
 
@@ -1484,11 +1485,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   };
 
   /**
-   * Whether a reservation is bound to the party making it.
+   * Whether the caller holds the key in its supplied C1.
    *
-   * The body carries the subject's own C1 credential. Three things have to agree: the C1 is about
+   * The body carries a self-signed C1 credential. Three things have to agree: the C1 is about
    * `did`, the C1's signature verifies under the key it names, and the request is signed by that same
-   * key for that same DID. A reservation with no C1 and no signature is refused: an open write that
+   * key for that same DID label. This does not prove ownership of the DID. A reservation with no C1 and no signature is refused: an open write that
    * spends a bit of a bounded list is the shape of the review finding this closes.
    */
   const reservationBinding = async (
@@ -2027,15 +2028,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           if (typeof did !== "string" || !isDidPangea(did)) {
             return json(response, { status: 400, body: { error: "did must be a did:pangea identifier" } });
           }
-          // A reservation is a write, and it used to be an open one. It now has to be bound to the
-          // party that will register: the request carries the subject's own C1, the C1's key signs the
-          // request, and the DID in all three - body, C1 and signature - has to be the same one. A DID
-          // is derived from entropy, not from a key, so nothing else ties a reservation to a holder.
-          // A reservation is a write, and an open one spends a bit of a bounded list on anyone's say.
-          // Requiring a signature here is right in principle and needs every client to hold the DID's
-          // keys, which the tests and the CLI do not all do yet, so it is opt-in for now: the bound
-          // that applies by default is the per-client rate limit and the reservation cap, argued in
-          // docs/REGISTRY-CLIENT-AUTH-DESIGN.md §7.
+          // By default the caller proves possession of the key named in its supplied C1.
+          // Matching DID labels do not establish ownership of an unregistered DID.
           const binding = requireSignedReservations
             ? await reservationBinding(request, url, body)
             : { ok: true, problems: [] };
@@ -2044,7 +2038,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               status: 401,
               body: {
                 error:
-                  "a reservation must be signed by the key its C1 names, and the C1 must be the subject's own",
+                  "a reservation must be signed by the key its C1 names, and the self-signed C1 must name the requested DID",
                 problems: binding.problems,
               },
             });
