@@ -382,6 +382,17 @@ export class SqliteRegistryStore implements RegistryBackend {
     return rows.map((row) => Number(row.idx));
   }
 
+  reservations(): { did: string; index: number; reserved_at: string | null }[] {
+    const rows = this.db
+      .prepare("SELECT did, status_list_index AS idx, reserved_at FROM reservations ORDER BY status_list_index")
+      .all() as unknown as { did: string; idx: number; reserved_at: string | null }[];
+    return rows.map((row) => ({ did: row.did, index: Number(row.idx), reserved_at: row.reserved_at ?? null }));
+  }
+
+  nextIndex(): number {
+    return Number(this.meta("next_index") ?? "0");
+  }
+
   reservedCount(): number {
     // A DID that registered after reserving holds both, and counting it twice made the list look
     // fuller than it is (SECURITY-REVIEW-CRYPTO-STATE 7).

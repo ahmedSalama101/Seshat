@@ -15,6 +15,33 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — read-only replicas, from signed complete checkpoints
+
+One operator can now run a primary and any number of read-only replicas for one registry DID
+(docs/SPEC.md §21, docs/REGISTRY-REPLICATION-DESIGN.md).
+
+The public log is evidence, not a write-ahead log: it carries no C1 cards, DID documents, possession
+proofs or reservation mutations, and status-list publication moves the serial without adding an entry.
+A replica therefore cannot rebuild this state from `/log`, and tree size is not a status-list serial.
+What replicates is a complete signed checkpoint - records, reservations and their times, the allocation
+high-water mark, the exact signed status-list bytes and serial, the log, and a signed tree head over
+it - under the registry's own verification key, with a fencing epoch and a revision that only moves
+forward.
+
+A replica verifies before it installs anything: the card, the pin the operator supplied, the
+signature, the root recomputed from the entries it carries, the signed head over the same tree, and
+agreement between the status list's bits and the records. A checkpoint that does not extend the
+installed one is a fork, kept as evidence and not installed. Installation is a rename, so no request
+sees one checkpoint's records beside another's status list. Reads are served from the installed
+checkpoint and labelled with `x-registry-epoch`, `x-registry-revision`, `x-log-tree-size`,
+`x-log-root` and `x-checkpoint-iat`; `/ready` fails before the first checkpoint, on a stale contact,
+on a checkpoint older than the lag bound, and on a detected fork.
+
+`oap registry promote --dir <dir>` writes the replicated state into a store and advances the epoch. It
+needs the registry's signing key, which is deliberately not replicated, and it does not fence anything:
+a disconnected old primary must be fenced or shut down before promotion, in those words, because an
+epoch cannot reach a node that cannot be reached. Forks are detectable, not prevented.
+
 ### Changed — signed reservations are the default
 
 `requireSignedReservations` now defaults to **on**: `POST /status/reserve` must carry a self-signed
