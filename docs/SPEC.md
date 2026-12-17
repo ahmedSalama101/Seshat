@@ -265,6 +265,16 @@ So the rule is about where the card came from, not whether its signature checks 
 | the passport's own `issuers` map | `peer-attested` - somebody signed it, and this verifier cannot say who |
 | a source the verifier trusts: a registry's record for that DID, a list it was configured with, the caller's `trustedCards` | `role-attested` |
 
+Offline, the cards a verifier holds itself are supplied as `trustedCards` in the library and with
+`oap verify --trusted-cards <file|dir>` on the command line, which sets `trustedCardSource` to
+`own-list`. That flag reads two shapes: a card file (`{ "did": ..., "c1_credential": ... }`, what
+`GET /card/<did>` returns) and a passport, from which only the subject's own C1 is taken. The second
+rule is what keeps the flag honest: a passport also carries an `issuers` map, and those are the
+presenter's copies of other parties' cards, so reading them would launder exactly the cards the flag
+exists to replace. Pointing the flag at the passport being verified therefore adds one card, for that
+passport's own subject, and nothing else. It is refused together with `--registry`, where the cards
+come from the registries the walk reached.
+
 A layer capped this way carries the check `issuer-card-source: skipped`, and the passport cannot
 be `strong`: "strong" is reserved for a layer attested by a party the verifier can identify from
 something other than the presenter. The consequence is worth stating plainly, because it changes
