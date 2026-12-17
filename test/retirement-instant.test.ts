@@ -23,7 +23,9 @@ import test from "node:test";
 const JUDGED_NOW = new Set([
   "src/registration.ts: a proof of possession authorises a registration now",
   "src/registration.ts: a successor key must be current now",
-  "src/verify.ts: an update proof authorises an update now",
+  // A credential with no readable iat has no instant of its own; it fails validity-window anyway,
+  // and resolving its key at the wall clock is the strict reading rather than a lenient one.
+  "src/verify.ts: a credential with no readable iat has no instant of its own",
 ]);
 
 test("every findKey call takes an instant, and only a new authorisation takes the current one", () => {
