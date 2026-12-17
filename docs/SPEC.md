@@ -1201,6 +1201,36 @@ holds the record, because registration refuses a passport that names another one
 Re-registering the same DID replaces the record and keeps its index, so a revoked DID stays
 revoked until an operator clears it.
 
+**The shapes on the wire.** Three JSON Schemas are normative for the messages a client sends
+and receives here, and the trust list credential has its own (§16.3). They are shapes, not
+checks: everything above and in §14.2 still applies to a body that conforms.
+
+| Message | Schema |
+| --- | --- |
+| `POST /register` body | [registration request](schemas/registry/v1.0/register-request.schema.json) |
+| `POST /register` 201 body | [registration response](schemas/registry/v1.0/register-response.schema.json) |
+| `GET /registry/<did>` 200 body | [record](schemas/registry/v1.0/registry-record.schema.json) |
+
+Four rules a schema cannot express, and what each of them is for:
+
+* **The record is what the registry saw, not what the party is.** `kind` and `issuer_role` are the
+  claims the registration carried, recorded as claims. A record is not a verdict about the party,
+  and `contested: true` is evidence that somebody tried, not a finding against the holder (§14.2).
+* **A served record carries no credential material.** `did_document` is the document's identifier,
+  not the document, and the C1 credential is not in the record at all: it is served by
+  `GET /card/<did>`. That is deliberate — a verifier holds a card from a source it chose, and a
+  record that shipped the card would invite it to accept the one the registry was given (§7.1).
+* **`home_registry` is always a DID.** A record written before federation has none stored, and it
+  is read as homed at the registry that serves it. A record is never served with a null home, so a
+  reader never has to decide what that would mean.
+* **A registration's proof of possession authorises that registration, at that registry, then.**
+  It is checked when the record is written, against a key the DID's card holds, over the passport
+  being registered, and it names the registry it authorises. Checking it later says the DID
+  authorised this record; it does not say the passport was valid at any earlier instant, and it
+  does not say the DID still endorses what the record says (§16.7). A record written before the
+  proof was kept carries `possession: null`, and a verifier that needs one refuses that record
+  rather than assuming the best.
+
 ### 14.2 What "registered" means, and what a contested DID means
 
 It means the registry has seen a passport that verifies and a DID document whose proof checks
@@ -1600,6 +1630,20 @@ payload may be read twice, but different signed content under one serial is refu
 checks shared state again after signature verification before updating it. `--seen-serials <file>`
 keeps those observations across command-line runs. A legacy numeric entry detects a lower serial
 but has no digest until a list at that serial or higher is verified.
+
+The credential itself is normative per
+[the trust list schema](schemas/trust-list/v1.0/trust-list-credential.schema.json). Two rules the
+schema cannot express:
+
+* **The serial belongs to the listing registry.** It is monotonic for the life of that registry and
+  persisted, so a restart cannot reset it and a verifier cannot be shown a rollback. Two registries
+  that publish the same URL are two publishers: a serial means nothing across issuers, which is why
+  a verifier remembers it per issuer DID rather than per list identifier alone.
+* **A repeated DID adds one edge, not two.** A list may name the same registry more than once, and
+  a reader must not let a later entry for a DID it has already read replace that entry's `url` or
+  widen its `max_path_length`: the first entry is the one that counts. A list that names its own
+  issuer adds no edge, because a registry vouching for itself proves nothing. `url` is compared with
+  trailing slashes stripped, so two spellings of one address are one registry.
 
 ### 16.4 Proving equivocation: the log, the monitor, the proof
 

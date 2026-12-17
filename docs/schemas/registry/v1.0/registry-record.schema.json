@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:seshat:schema:registry:v1.0:record",
+  "title": "Seshat registry record",
+  "description": "The JSON body of GET /registry/<did> (200). SPEC sections 14.1 and 14.2 are normative for what a record means; this file is normative for its shape. A record is what the registry has seen, not a verdict about the party: `kind` and `issuer_role` are claims the registration carried.",
+  "type": "object",
+  "properties": {
+    "did": { "type": "string", "pattern": "^did:seshat:[0-9a-f]{64}(?![\\s\\S])" },
+    "kind": { "enum": ["agent", "issuer"] },
+    "issuer_role": {
+      "enum": ["agent", "guild", "platform", "guard", "registry", "authorised-entity", "science-guild", "network-monitor", null]
+    },
+    "registered_at": { "type": "string", "minLength": 1, "description": "RFC 3339 instant of the registration this record holds." },
+    "passport_hash": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The hash over the layer payloads. It does not change when a credential is re-signed, which is why it is not what home binding compares."
+    },
+    "credentials_hash": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The hash over the credential JWTs as presented. Home binding compares this: a record with this value is this passport, not merely a passport from this DID."
+    },
+    "possession": {
+      "type": ["string", "null"],
+      "description": "The proof of possession that authorised this registration, kept so a verifier can ask who authorised the record rather than taking the registry's word. Null on records written before it was kept: a verifier that needs one refuses a record without it rather than assuming the best."
+    },
+    "did_document": {
+      "type": "string",
+      "description": "The DID document's id, not the document: the document itself is served by the DID's resolver, and the C1 credential by GET /card/<did>. A record carries neither, so a verifier that needs a card holds one from a source it chose (§7.1)."
+    },
+    "did_document_hash": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The hash of the document the possession proof commits to, so a verifier can see which document the DID authorised."
+    },
+    "status_list_index": { "type": "integer", "minimum": 0 },
+    "home_registry": {
+      "type": "string",
+      "pattern": "^did:seshat:[0-9a-f]{64}(?![\\s\\S])",
+      "description": "The registry that speaks for this DID. Always a DID here, never null: a record stored before federation is read as homed at the registry serving it. Registration refuses a passport that names another home, so this is the serving registry for every record it holds (§16.3)."
+    },
+    "revoked": { "type": "boolean" },
+    "revoked_at": { "type": ["string", "null"] },
+    "revoked_reason": { "type": ["string", "null"] },
+    "deactivated": { "type": "boolean" },
+    "deactivated_at": { "type": ["string", "null"] },
+    "deactivated_reason": { "type": ["string", "null"] },
+    "contested": {
+      "type": "boolean",
+      "description": "Somebody presented a registration for this DID that the record's key refused. Evidence, not a verdict: a contest is not a refusal and does not make a passport invalid (§14.2)."
+    }
+  },
+  "required": [
+    "did",
+    "kind",
+    "issuer_role",
+    "registered_at",
+    "passport_hash",
+    "credentials_hash",
+    "did_document",
+    "did_document_hash",
+    "status_list_index",
+    "home_registry",
+    "revoked",
+    "deactivated",
+    "contested"
+  ],
+  "additionalProperties": true
+}
