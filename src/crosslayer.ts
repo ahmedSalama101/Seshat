@@ -24,7 +24,7 @@
  * trusted issuers are for.
  */
 
-import { decodeLayerCredential } from "./issue.js";
+import { materializeSdLayer } from "./sdjwt-layer.js";
 import type { C1CoreIdentity, LayerKey, PassportEnvelope } from "./types.js";
 
 /** A dated entry a layer carries, and the path that names it, for the message that reports it. */
@@ -104,9 +104,12 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
   const problems: string[] = [];
   const c1Credential = passport.credentials?.C1_core_identity;
   if (typeof c1Credential !== "string") return problems;
+  // Read through the same materialisation the verifier uses: a selective layer's claims live in its
+  // disclosures, and decoding the issuer's JWT alone would compare a layer with most of its fields
+  // missing - which is how this check used to pass over every SD-JWT layer without saying so.
   let c1: C1CoreIdentity;
   try {
-    c1 = decodeLayerCredential(c1Credential).layer as C1CoreIdentity;
+    c1 = materializeSdLayer(c1Credential).payload.layer as unknown as C1CoreIdentity;
   } catch {
     return problems;
   }
@@ -119,7 +122,7 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
     if (layer === "C1_core_identity") continue;
     let payload: unknown;
     try {
-      payload = decodeLayerCredential(credential).layer;
+      payload = materializeSdLayer(credential).payload.layer;
     } catch {
       continue;
     }

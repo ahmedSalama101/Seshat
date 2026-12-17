@@ -189,3 +189,49 @@ test("a passport that carries only C1 has nothing to contradict", async () => {
   });
   assert.deepEqual(crossLayerProblems(passport), []);
 });
+
+test("a pre-dating field inside a selective layer fails by path, not silently", async () => {
+  const identity = generateAgentIdentity();
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  c2.credentials[0]!.assessment_date = "2025-01-01T00:00:00.000Z";
+  // The claim is made disclosable and the passport carries every disclosure, so the value arrives in
+  // a disclosure rather than in the issuer's JWT. Reading the JWT alone found nothing to compare and
+  // this check passed over the layer without saying so.
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: c2,
+        issuerDid: identity.did,
+        issuerRole: "guild",
+        issuerKey: identity.keys.verification,
+        selective: ["credentials", "declared_capabilities"],
+        required: ["declared_capabilities"],
+      },
+    ],
+  });
+  assert.ok((passport.credentials.C2_technical_qualifications as string).includes("~"), "the layer is selective");
+
+  const problems = crossLayerProblems(passport);
+  assert.equal(problems.length, 1, problems.join("; "));
+  assert.match(problems[0]!, /C2\.credentials\[0\]\.assessment_date/);
+  assert.match(problems[0]!, /before this identity was created/);
+
+  // And the verdict carries it, rather than reporting a passport with contradicting layers as valid.
+  const result = await verifyPassport(passport, {
+    now: NOW,
+    allowUncheckedStatusList: true,
+    allowUncheckedRevocation: true,
+  });
+  const check = result.checks.find((entry) => entry.id === "cross-layer");
+  assert.equal(check?.status, "fail", check?.detail);
+});

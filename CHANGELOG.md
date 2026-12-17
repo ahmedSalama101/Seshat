@@ -16,6 +16,14 @@ the document disagreed with itself and with its own vectors. This entry is the r
 that report ranked it.
 
 
+
+### Fixed — the cross-layer check now reads a selective layer
+
+`crossLayerProblems` decoded each credential with `decodeLayerCredential`, which cannot read an
+SD-JWT compact string, so every selective layer was skipped in silence and R-023's checks never ran on
+it. It reads through `materializeSdLayer` now, the same path the verifier uses, so a pre-dating field
+that arrived in a disclosure is found and named by path (`test/crosslayer.test.ts`).
+
 ### Fixed — a test file that could hang instead of failing
 
 `test/security-review-ops-1.test.ts` made seven bare `fetch` calls. `fetch` has no timeout, so on a
