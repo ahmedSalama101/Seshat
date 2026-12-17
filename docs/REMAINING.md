@@ -105,21 +105,23 @@ verification.
 
 ## Found by running the suite
 
-Not a review pass: a defect the suite itself reported on 2026-12-15, recorded here because the fix
-is only durable if the reason it went red is written down.
+Not a review pass: defects the suite itself reported, on 2026-12-15 and again on 2026-12-17, recorded
+here because the fix is only durable if the reason it went red is written down.
 
 | Finding | What was wrong | Where the fix lives | What proves it |
 | --- | --- | --- | --- |
-| a CLI test expired a day after the clock its fixture was frozen at | `test/federation.test.ts` runs every registry on a clock frozen at `NOW` (2026-12-14T10:00Z), which is what makes the assertions deterministic. One test in the file reads those registries with the real clock - it spawns `oap verify`, which has no way to be told an instant - and a registry on that clock signs a trust list and a status list valid for 24 hours, so on 2026-12-15 the test failed with "the trust list expired at 2026-12-15T10:00:00.000Z" and the suite read 367/368 with nothing in the tree changed. From 2026-12-15T10:00Z on the old build fails on every run, not only that day | `test/federation.test.ts` - `federation(now)` hands the fixture its clock and still defaults to the frozen `NOW`; the CLI test starts its registries on the instant it began (`AT`) and signs everything in that test at that instant | that test: on the build before, 367/368 at 17:17 EET with the trust list named; after, `node --test dist/test/federation.test.js` is 37/37 and the whole suite is 368/368 on node 22. No other test in the suite reads a frozen-clock registry with the real clock: the three `verifyFederatedPassport` calls that omit `now` are in `test/security-review-privacy-dos.test.ts` and assert fetch counts, not validity |
-
-## Open
+| a CLI test expired a day after the clock its fixture was frozen at | `test/federation.test.ts` runs every registry on a clock frozen at `NOW` (2026-12-14T10:00Z), which is what makes the assertions deterministic. One test in the file reads those registries with the real clock - it spawns `oap verify`, which has no way to be told an instant - and a registry on that clock signs a trust list and a status list valid for 24 hours, so on 2026-12-15 the test failed with "the trust list expired at 2026-12-15T10:00:00.000Z" and the suite read 367/368 with nothing in the tree changed. From 2026-12-15T10:00Z on the old build fails on every run, not only that day | `test/federation.test.ts` - `federation(now)` hands the fixture its clock and still defaults to the frozen `NOW`; the CLI test starts its registries on the instant it began (`AT`) and signs everything in that test at that instant | that test: on the build before, 367/368 at 17:17 EET with the trust list named; after, `node --test dist/test/federation.test.js` is 37/37 and the whole suite is 368/368 on node 22 |
+| the same bomb, one file over, and the claim that there was no other one was wrong | The first version of the row above said no other test read a frozen-clock fixture with the real clock. That was checked only against `verifyFederatedPassport` calls and it was wrong twice. `test/tier-revocation.test.ts` signs a status list and a tier credential at `NOW` and reads them with the CLI, so on 2026-12-16 it failed with "status list expired at 2026-12-16T00:00:00.000Z" instead of the revocation it is about. `test/federation.test.ts:839` reads a frozen-clock registry with the CLI and asserts only that the run is refused with no VALID headline, which an expired trust list also satisfies: it kept passing while no longer testing the refusal it names | `test/tier-revocation.test.ts` - `authorityWithList(revoked, at)` and `cardFor(identity, name, at)` take the instant, and the CLI test signs at the instant it starts (`AT`); `test/federation.test.ts:839` - the same helper and the same instant | the tier test: 1 fail at 12:04 EET on 2026-12-17 on the build before, passing after, and the assertion it is about (`revoked: bit 7`) is the one it now reaches; the federation one is a passing-for-the-wrong-reason fix with no assertion of its own, since what it asserts is the refusal it now gets for the reason it names. Suite 368/368 on node 22 after both |
 
 **The rule this leaves behind, for whoever writes the next fixture.** A fixture may freeze a clock,
 and every assertion that reads it must be told the same instant. Anything that reads it with the real
 clock - a spawned CLI, a child process, a fetch against a running server - is a time bomb, because
 the artefacts a registry signs are valid for hours, not for ever. Give the fixture the instant its
 reader uses (`federation(now)` in `test/federation.test.ts` does) rather than freezing it at a date
-that only agrees with the calendar until it does not.
+that only agrees with the calendar until it does not. The second row above is what happens when that
+rule is applied to one file and the rest are assumed: grep every spawn, not the one that failed.
+
+## Open
 
 **The voucher rule, which is a decision for the owner.** Today a vouch counts only when the verifier
 holds the voucher's card from its own walk, and only when the voucher is not struck. On the federated
