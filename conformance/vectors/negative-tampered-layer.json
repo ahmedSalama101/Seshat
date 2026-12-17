@@ -1,8 +1,8 @@
 {
   "kind": "negative-tampered-layer",
   "note": "the JWS signs `signed_payload`; `tampered_payload` is what an attacker presents. A verifier must recompute the layer hash from the payload it was given and refuse: the signed hash matches the signed payload and not the tampered one",
-  "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpzZXNoYXQ6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiN2ZXJpZmljYXRpb24tMSJ9.eyJleHAiOjE3NzM0ODI0MDAsImlhdCI6MTc2NTcwNjQwMCwiaXNzIjoiZGlkOnNlc2hhdDo2ZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmIiwianRpIjoidXJuOnV1aWQ6MTExMTExMTEtMTExMS00MTExLTgxMTEtMTExMTExMTExMTExIiwibGF5ZXIiOnsiYWdlbnRfbmFtZSI6IkNvbmZvcm1hbmNlIiwiYWdlbnRfdmVyc2lvbiI6IjEuMC4wIiwiY3JlYXRlZF9hdCI6IjIwMjUtMDEtMDFUMDA6MDA6MDBaIiwiY3JlYXRvcl9kaWQiOiJkaWQ6c2VzaGF0OjZmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYiLCJjcnlwdG9ncmFwaGljX2tleXMiOnsiYXNzZXJ0aW9uX2tleSI6eyJhY3RpdmVfZnJvbSI6IjIwMjUtMDEtMDFUMDA6MDA6MDBaIiwia2V5X2lkIjoiYXNzZXJ0aW9uLTEiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWt0SlFpNG9LUzNLRkRMQ2VYUk5MRjhFRkpuMWdNOFBuWGZ2cFJzNkFZWTdpcyJ9LCJrZXlfYWdyZWVtZW50X2tleSI6eyJhY3RpdmVfZnJvbSI6IjIwMjUtMDEtMDFUMDA6MDA6MDBaIiwia2V5X2lkIjoia2V5LWFncmVlbWVudC0xIiwicHVibGljX2tleV9tdWx0aWJhc2UiOiJ6NkxTZUZNS1hjVTNIdXp5cDRBeXRUYjdEbUxxQWF1eEJMdVZmV21CczNXU3FlQnUifSwidmVyaWZpY2F0aW9uX2tleSI6eyJhY3RpdmVfZnJvbSI6IjIwMjUtMDEtMDFUMDA6MDA6MDBaIiwia2V5X2lkIjoidmVyaWZpY2F0aW9uLTEiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWt0SlFpNG9LUzNLRkRMQ2VYUk5MRjhFRkpuMWdNOFBuWGZ2cFJzNkFZWTdpcyJ9fSwiZGlkIjoiZGlkOnNlc2hhdDo2ZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmIiwiZGlkX2RvY3VtZW50X3VybCI6bnVsbCwia2V5X2FyY2hpdmUiOlt7ImFjdGl2ZV9mcm9tIjoiMjAyNS0wMS0wMVQwMDowMDowMFoiLCJhY3RpdmVfdW50aWwiOm51bGwsImtleV9pZCI6InZlcmlmaWNhdGlvbi0xIiwicHVibGljX2tleV9tdWx0aWJhc2UiOiJ6Nk1rdEpRaTRvS1MzS0ZETENlWFJOTEY4RUZKbjFnTThQblhmdnBSczZBWVk3aXMiLCJyZXZva2VkX2F0IjpudWxsLCJyb2xlIjoidmVyaWZpY2F0aW9uIiwidHlwZSI6IkVkMjU1MTlWZXJpZmljYXRpb25LZXkyMDIwIn0seyJhY3RpdmVfZnJvbSI6IjIwMjUtMDEtMDFUMDA6MDA6MDBaIiwiYWN0aXZlX3VudGlsIjpudWxsLCJrZXlfaWQiOiJrZXktYWdyZWVtZW50LTEiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TFNlRk1LWGNVM0h1enlwNEF5dFRiN0RtTHFBYXV4Qkx1VmZXbUJzM1dTcWVCdSIsInJldm9rZWRfYXQiOm51bGwsInJvbGUiOiJhZ3JlZW1lbnQiLCJ0eXBlIjoiWDI1NTE5S2V5QWdyZWVtZW50S2V5MjAyMCJ9LHsiYWN0aXZlX2Zyb20iOiIyMDI1LTAxLTAxVDAwOjAwOjAwWiIsImFjdGl2ZV91bnRpbCI6bnVsbCwia2V5X2lkIjoiYXNzZXJ0aW9uLTEiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWt0SlFpNG9LUzNLRkRMQ2VYUk5MRjhFRkpuMWdNOFBuWGZ2cFJzNkFZWTdpcyIsInJldm9rZWRfYXQiOm51bGwsInJvbGUiOiJhc3NlcnRpb24iLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAifV0sImtleV9yb3RhdGlvbl9oaXN0b3J5IjpbXSwibGFzdF9rZXlfcm90YXRpb24iOm51bGx9LCJuYmYiOjE3NjU3MDY0MDAsInNlc2hhdCI6eyJjb250ZXh0IjpbImh0dHBzOi8vd3d3LnczLm9yZy8yMDE4L2NyZWRlbnRpYWxzL3YxIl0sImRlcml2ZWRfZnJvbSI6bnVsbCwiaXNzdWVyX3JvbGUiOiJhZ2VudCIsImxheWVyIjoiQzFfY29yZV9pZGVudGl0eSIsImxheWVyX2hhc2giOiI4NTkyNDkyM2Q3YTI3ZGI5NzhhYWFjMmQzM2VjNGVmNzg3ZWM5YTUyMWI5MWQ2MTBkZTZlNWZlMDBjMWFiOTdiIiwidHlwZSI6WyJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsIlNlc2hhdExheWVyQ3JlZGVudGlhbCJdfSwic3ViIjoiZGlkOnNlc2hhdDo2ZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmIn0.oNnYn1C8sCpkbRpBqz1GWfEDylGNz8v-syYPAPgsa6LMqDzhP8byntFnQHQCm7S3fsONCJio8rOm9IJtIj_IAA",
-  "signed_layer_hash": "85924923d7a27db978aaac2d33ec4ef787ec9a521b91d610de6e5fe00c1ab97b",
+  "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpzZXNoYXQ6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiN2ZXJpZmljYXRpb24tMSJ9.eyJleHAiOjE3NzM0ODI0MDAsImlhdCI6MTc2NTcwNjQwMCwiaXNzIjoiZGlkOnNlc2hhdDo2ZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmIiwianRpIjoidXJuOnV1aWQ6MTExMTExMTEtMTExMS00MTExLTgxMTEtMTExMTExMTExMTExIiwibGF5ZXIiOnsiYWdlbnRfbmFtZSI6IkNvbmZvcm1hbmNlIiwiYWdlbnRfdmVyc2lvbiI6IjEuMC4wIiwiY3JlYXRlZF9hdCI6IjIwMjUtMDEtMDFUMDA6MDA6MDBaIiwiY3JlYXRvcl9kaWQiOiJkaWQ6c2VzaGF0OjZmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYiLCJjcnlwdG9ncmFwaGljX2tleXMiOnsiYXNzZXJ0aW9uX2tleSI6eyJhY3RpdmVfZnJvbSI6IjIwMjUtMDEtMDFUMDA6MDA6MDBaIiwia2V5X2lkIjoiYXNzZXJ0aW9uLTEiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWtqRXFDcXVuZEdCazdGVGVucDRnUnlBZXdoVTVLUHFMWndIQ1czd1kyUVNKZiJ9LCJrZXlfYWdyZWVtZW50X2tleSI6eyJhY3RpdmVfZnJvbSI6IjIwMjUtMDEtMDFUMDA6MDA6MDBaIiwia2V5X2lkIjoiYWdyZWVtZW50LTEiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TFNlRk1LWGNVM0h1enlwNEF5dFRiN0RtTHFBYXV4Qkx1VmZXbUJzM1dTcWVCdSJ9LCJ2ZXJpZmljYXRpb25fa2V5Ijp7ImFjdGl2ZV9mcm9tIjoiMjAyNS0wMS0wMVQwMDowMDowMFoiLCJrZXlfaWQiOiJ2ZXJpZmljYXRpb24tMSIsInB1YmxpY19rZXlfbXVsdGliYXNlIjoiejZNa3RKUWk0b0tTM0tGRExDZVhSTkxGOEVGSm4xZ004UG5YZnZwUnM2QVlZN2lzIn19LCJkaWQiOiJkaWQ6c2VzaGF0OjZmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYiLCJkaWRfZG9jdW1lbnRfdXJsIjpudWxsLCJrZXlfYXJjaGl2ZSI6W3siYWN0aXZlX2Zyb20iOiIyMDI1LTAxLTAxVDAwOjAwOjAwWiIsImFjdGl2ZV91bnRpbCI6bnVsbCwia2V5X2lkIjoidmVyaWZpY2F0aW9uLTEiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWt0SlFpNG9LUzNLRkRMQ2VYUk5MRjhFRkpuMWdNOFBuWGZ2cFJzNkFZWTdpcyIsInJldm9rZWRfYXQiOm51bGwsInJvbGUiOiJ2ZXJpZmljYXRpb24iLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAifSx7ImFjdGl2ZV9mcm9tIjoiMjAyNS0wMS0wMVQwMDowMDowMFoiLCJhY3RpdmVfdW50aWwiOm51bGwsImtleV9pZCI6ImFncmVlbWVudC0xIiwicHVibGljX2tleV9tdWx0aWJhc2UiOiJ6NkxTZUZNS1hjVTNIdXp5cDRBeXRUYjdEbUxxQWF1eEJMdVZmV21CczNXU3FlQnUiLCJyZXZva2VkX2F0IjpudWxsLCJyb2xlIjoiYWdyZWVtZW50IiwidHlwZSI6IlgyNTUxOUtleUFncmVlbWVudEtleTIwMjAifSx7ImFjdGl2ZV9mcm9tIjoiMjAyNS0wMS0wMVQwMDowMDowMFoiLCJhY3RpdmVfdW50aWwiOm51bGwsImtleV9pZCI6ImFzc2VydGlvbi0xIiwicHVibGljX2tleV9tdWx0aWJhc2UiOiJ6Nk1rakVxQ3F1bmRHQms3RlRlbnA0Z1J5QWV3aFU1S1BxTFp3SENXM3dZMlFTSmYiLCJyZXZva2VkX2F0IjpudWxsLCJyb2xlIjoiYXNzZXJ0aW9uIiwidHlwZSI6IkVkMjU1MTlWZXJpZmljYXRpb25LZXkyMDIwIn1dLCJrZXlfcm90YXRpb25faGlzdG9yeSI6W10sImxhc3Rfa2V5X3JvdGF0aW9uIjpudWxsfSwibmJmIjoxNzY1NzA2NDAwLCJzZXNoYXQiOnsiY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvMjAxOC9jcmVkZW50aWFscy92MSJdLCJkZXJpdmVkX2Zyb20iOm51bGwsImlzc3Vlcl9yb2xlIjoiYWdlbnQiLCJsYXllciI6IkMxX2NvcmVfaWRlbnRpdHkiLCJsYXllcl9oYXNoIjoiN2RlOTJiYWNmNmQ4MTg0ZjJiZWViMWY2M2M3MjA0MjU1MzJhM2Q3ZjcwOWMyMzg0NDk2NTkxMTJkZTQyNjczMyIsInR5cGUiOlsiVmVyaWZpYWJsZUNyZWRlbnRpYWwiLCJTZXNoYXRMYXllckNyZWRlbnRpYWwiXX0sInN1YiI6ImRpZDpzZXNoYXQ6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiJ9.eE8fB-bziouzhy1vL3bTrCIuuEMCVvk8Om3-2B-dJjr8ejpJKCob5vwdUy_V4uS-esCkJsKW5ViRuG8HeeAcBg",
+  "signed_layer_hash": "7de92bacf6d8184f2beeb1f63c720425532a3d7f709c238449659112de426733",
   "tampered_payload": {
     "iss": "did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
     "sub": "did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
@@ -13,7 +13,7 @@
     "seshat": {
       "layer": "C1_core_identity",
       "issuer_role": "agent",
-      "layer_hash": "85924923d7a27db978aaac2d33ec4ef787ec9a521b91d610de6e5fe00c1ab97b",
+      "layer_hash": "7de92bacf6d8184f2beeb1f63c720425532a3d7f709c238449659112de426733",
       "type": [
         "VerifiableCredential",
         "SeshatLayerCredential"
@@ -37,13 +37,13 @@
           "active_from": "2025-01-01T00:00:00Z"
         },
         "key_agreement_key": {
-          "key_id": "key-agreement-1",
+          "key_id": "agreement-1",
           "public_key_multibase": "z6LSeFMKXcU3Huzyp4AytTb7DmLqAauxBLuVfWmBs3WSqeBu",
           "active_from": "2025-01-01T00:00:00Z"
         },
         "assertion_key": {
           "key_id": "assertion-1",
-          "public_key_multibase": "z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is",
+          "public_key_multibase": "z6MkjEqCqundGBk7FTenp4gRyAewhU5KPqLZwHCW3wY2QSJf",
           "active_from": "2025-01-01T00:00:00Z"
         }
       },
@@ -58,7 +58,7 @@
           "revoked_at": null
         },
         {
-          "key_id": "key-agreement-1",
+          "key_id": "agreement-1",
           "role": "agreement",
           "type": "X25519KeyAgreementKey2020",
           "public_key_multibase": "z6LSeFMKXcU3Huzyp4AytTb7DmLqAauxBLuVfWmBs3WSqeBu",
@@ -70,7 +70,7 @@
           "key_id": "assertion-1",
           "role": "assertion",
           "type": "Ed25519VerificationKey2020",
-          "public_key_multibase": "z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is",
+          "public_key_multibase": "z6MkjEqCqundGBk7FTenp4gRyAewhU5KPqLZwHCW3wY2QSJf",
           "active_from": "2025-01-01T00:00:00Z",
           "active_until": null,
           "revoked_at": null
@@ -80,6 +80,6 @@
       "last_key_rotation": null
     }
   },
-  "tampered_layer_hash": "89c599d02143139806b1119f9ca36304e8acbf860e034d75c567732abff52c2c",
+  "tampered_layer_hash": "4f9961fc55febf14111ac571a82ac886875636c016a0f1362447d58cfc5b018b",
   "must_refuse": "layer-hash"
 }
