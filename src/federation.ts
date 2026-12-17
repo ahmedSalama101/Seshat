@@ -396,6 +396,12 @@ async function verifyTrustListCredentialUnguarded(options: {
   if (!Array.isArray(raw)) {
     errors.push("credentialSubject.registries must be an array");
   } else {
+    // One DID is one edge, and the first entry for it is the one that counts (SPEC §16.3). A later
+    // entry must not replace its url or widen its max_path_length: the serial is what tells a
+    // verifier it is reading a newer list, and a list that could change what it said about a
+    // registry without moving the serial would make the serial mean nothing. A list that names its
+    // own issuer adds no edge, because a registry vouching for itself proves nothing.
+    const seen = new Set<string>();
     for (const [index, entry] of raw.entries()) {
       checkDiscoveryDeadline(options.shouldStop);
       if (entry === null || typeof entry !== "object") {
@@ -403,7 +409,10 @@ async function verifyTrustListCredentialUnguarded(options: {
         continue;
       }
       try {
-        entries.push(registryEndpoint(entry.did, entry.url, entry.max_path_length));
+        const endpoint = registryEndpoint(entry.did, entry.url, entry.max_path_length);
+        if (endpoint.did === issuer || seen.has(endpoint.did)) continue;
+        seen.add(endpoint.did);
+        entries.push(endpoint);
       } catch (error) {
         errors.push(`registries[${index}]: ${error instanceof Error ? error.message : "?"}`);
       }
