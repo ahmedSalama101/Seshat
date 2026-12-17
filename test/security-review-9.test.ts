@@ -45,6 +45,9 @@ async function withRegistry<T>(
   const dir = mkdtempSync(join(tmpdir(), "oap-review9-"));
   let now = NOW;
   const registry = await startRegistryServer({
+    // This test is about the release path and the list, and reserves with a bare DID.
+    requireSignedReservations: false,
+
     dir,
     port: 0,
     now: () => now,
