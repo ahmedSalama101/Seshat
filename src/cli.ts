@@ -50,6 +50,7 @@ import {
   type PolicyDecision,
   parseAcceptancePolicy,
   decodeStatusListCredential,
+  decodeBitstring,
   didDocumentFromC1,
   FileDidSource,
   FileStatusListFetcher,
@@ -151,6 +152,8 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
                                                    two homes
               [--ca <pem>]                         trust this certificate authority for the
                                                    registries' TLS
+              [--require-revocation-checked]       refuse a passport whose revocation was not
+                                                   checked, instead of reporting valid-unchecked
               [--require-fresh-live] [--verbose] [--json]
   oap inspect <passport>                           print the claims, unverified
   oap revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
@@ -173,6 +176,10 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
   oap statuslist revoke --list <f> --index N --keys <issuer> --out <f>
                                                    revoke one index and re-sign the list
   oap statuslist show --list <f>                   read a list without trusting it
+  oap statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once] [--json]
+                                                   wait for the registry to sign a newer list,
+                                                   and print what changed; the notify path a
+                                                   verifier uses instead of polling
   oap tier issue --keys <authority> --worker <did> --client <did> --tier gold
                  --out <credential> [--attestation <id>] [--nonce-out <f>]
                  [--status-list <list-id> --status-index <n>]
@@ -283,6 +290,9 @@ export const KNOWN_FLAGS: readonly string[] = [
   "outcome",
   "policy",
   "port",
+  "require-revocation-checked",
+  "once",
+  "wait",
   "trusted-cards",
   "public-url",
   "quality",
@@ -296,6 +306,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "role",
   "rotate",
   "seen-serials",
+  "since",
   "size",
   "source",
   "state",
@@ -794,6 +805,7 @@ async function cmdVerify(args: Args): Promise<number> {
     ...(maxAgeSeconds !== undefined ? { maxStatusListAgeSeconds: maxAgeSeconds } : {}),
     ...(flagBool(args, "allow-unchecked-revocation") ? { allowUncheckedRevocation: true } : {}),
     ...(flagBool(args, "require-fresh-live") ? { requireFreshLive: true } : {}),
+    ...(flagBool(args, "require-revocation-checked") ? { requireRevocationChecked: true } : {}),
   });
   const decision = policy === null ? null : evaluateAcceptancePolicy(result, policy, { now: at });
 
@@ -1882,6 +1894,58 @@ async function cmdStatuslistShow(args: Args): Promise<number> {
   return 0;
 }
 
+/**
+ * Wait for a registry's status list to move, and print what moved.
+ *
+ * This is the verifier's side of the notify path: instead of polling on a timer and accepting
+ * whatever latency the timer has, a caller holds one request open and the registry answers the
+ * moment it signs a list newer than the serial the caller already holds (SPEC 9.1). `--once` makes
+ * it usable from a script that wants the next change rather than a stream.
+ */
+async function cmdStatuslistWatch(args: Args): Promise<number> {
+  const base = requireFlag(args, "url").replace(/\/+$/, "");
+  const listUrl = base.endsWith("/statuslist") ? base : `${base}/statuslist`;
+  const waitFlag = flagString(args, "wait");
+  const wait = waitFlag === null ? 25 : parseSeconds(waitFlag, "wait");
+  if (wait < 1 || wait > 30) {
+    throw new Error("--wait must be between 1 and 30 seconds: a registry refuses to hold a request longer than that");
+  }
+  const fetcher = new HttpStatusListFetcher({ ...caFromFlags(args) });
+  const sinceFlag = flagString(args, "since");
+  let serial: number;
+  if (sinceFlag !== null) {
+    if (!/^[0-9]+$/.test(sinceFlag)) throw new Error(`--since must be a serial number, got ${JSON.stringify(sinceFlag)}`);
+    serial = Number(sinceFlag);
+  } else {
+    const current = await fetcher.fetch(listUrl);
+    if (current === null) throw new Error(`${listUrl} holds no list to start from`);
+    const payload = decodeStatusListCredential(current);
+    const found = payload.credentialSubject.serial;
+    if (typeof found !== "number") throw new Error(`${listUrl} publishes no serial, so there is no way to tell a newer list from an older one`);
+    serial = found;
+  }
+
+  const json = flagBool(args, "json");
+  const once = flagBool(args, "once");
+  if (!json) process.stdout.write(`watching ${listUrl} from serial ${serial}\n`);
+  for (;;) {
+    const update = await fetcher.fetchSince(listUrl, serial, wait);
+    if (!update.changed) continue;
+    const next = update.serial ?? serial + 1;
+    // The bits, read without trusting the list: `watch` reports what moved, and a verifier that
+    // needs the signature checked runs `oap verify`, which checks it against the issuer's card.
+    const bits = update.credential === null ? null : decodeBitstring(decodeStatusListCredential(update.credential).credentialSubject.encodedList);
+    const revoked = bits === null ? [] : revokedIndexes({ size: bits.length * 8, bits });
+    serial = next;
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ serial, revoked, at: new Date().toISOString() })}\n`);
+    } else {
+      process.stdout.write(`serial ${serial}${revoked.length === 0 ? " (nothing revoked)" : ` (${revoked.length} revoked: ${revoked.join(", ")})`}\n`);
+    }
+    if (once) return 0;
+  }
+}
+
 async function cmdStatuslist(args: Args): Promise<number> {
   const sub = args.positional[0];
   const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
@@ -1892,6 +1956,8 @@ async function cmdStatuslist(args: Args): Promise<number> {
       return await cmdStatuslistRevoke(rest);
     case "show":
       return await cmdStatuslistShow(rest);
+    case "watch":
+      return await cmdStatuslistWatch(rest);
     default:
       process.stderr.write(`unknown statuslist command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
       return 1;
