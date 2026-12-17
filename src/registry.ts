@@ -24,6 +24,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
+import { authorizeRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as net from "node:net";
@@ -702,6 +703,18 @@ function isAdmin(store: { adminToken: string }, request: { headers: { authorizat
 
 export interface RegistryServerOptions {
   dir: string;
+  /**
+   * DIDs that may act as this registry's operator, and DIDs it recognises as guards. A signed
+   * request from one of these carries the authority the shared admin token used to carry on its own,
+   * and unlike the token it says which party acted (docs/REGISTRY-CLIENT-AUTH-DESIGN.md).
+   */
+  operatorDids?: string[];
+  guardDids?: string[];
+  /**
+   * Whether the shared admin token is still accepted. On by default for one migration window, with a
+   * warning on every use: it says someone holds a string, not who they are.
+   */
+  allowAdminToken?: boolean;
   /** Defaults to the JSON-file store. Pass a SqliteRegistryStore for the database backend. */
   store?: RegistryBackend;
   port?: number;
@@ -1085,6 +1098,22 @@ async function readText(request: IncomingMessage, limit = 2 * 1024 * 1024): Prom
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/**
+ * Whether this request may make this call, and who made it.
+ *
+ * A signed request is checked first: the signature is over the method, path, query, body hash, this
+ * registry's DID, an instant and a nonce, so it says which DID acted and cannot be replayed. The
+ * shared admin token is still accepted when `allowAdminToken` is on, and then the caller is recorded
+ * as the operator with no DID - which is exactly the limitation it has.
+ */
+interface CallerVerdict {
+  ok: boolean;
+  did: string | null;
+  /** "signed" or "admin-token": how the caller proved itself, for the log. */
+  via: "signed" | "admin-token" | "none";
+  problems: string[];
+}
+
 async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -1411,6 +1440,66 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   const listWaiters = new Set<() => void>();
   const wakeListWaiters = (): void => {
     for (const wake of [...listWaiters]) wake();
+  };
+
+  // --- who is calling ------------------------------------------------------
+  const operatorDids = options.operatorDids ?? [];
+  const guardDids = options.guardDids ?? [];
+  const allowAdminToken = options.allowAdminToken ?? true;
+  const seenNonces = new Map<string, number>();
+  let warnedAboutAdminToken = false;
+
+  /** The verification key a DID's registered card names, for checking a signed request. */
+  const keyForDid = (did: string): string | null => {
+    const record = store.get(did);
+    if (!record) return null;
+    try {
+      const payload = decodeLayerCredential(record.c1_credential);
+      const key = (payload.layer as C1CoreIdentity)?.cryptographic_keys?.verification_key?.public_key_multibase;
+      return typeof key === "string" ? key : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const callerOf = async (
+    route: string,
+    request: IncomingMessage,
+    url: URL,
+    targetDid: string | null,
+    body: unknown,
+  ): Promise<CallerVerdict> => {
+    if (signedRequestFrom(request.headers.authorization) !== null) {
+      const verdict = await verifyRequestSignature({
+        authorization: request.headers.authorization,
+        method: request.method ?? "GET",
+        path: url.pathname,
+        query: url.search.replace(/^\?/, ""),
+        body,
+        registry: store.registryDid,
+        resolveKey: (did) => keyForDid(did),
+        seenNonces,
+        now: clock(),
+      });
+      if (!verdict.ok) return { ok: false, did: verdict.did, via: "signed", problems: verdict.problems };
+      const authority = authorizeRequest({ route, callerDid: verdict.did, targetDid, operatorDids, guardDids });
+      if (!authority.ok) return { ok: false, did: verdict.did, via: "signed", problems: authority.problems };
+      return { ok: true, did: verdict.did, via: "signed", problems: [] };
+    }
+    if (allowAdminToken && isAdmin(store, request)) {
+      if (!warnedAboutAdminToken) {
+        warnedAboutAdminToken = true;
+        process.stderr.write(
+          "warning: the admin token was used to authorise a request. It says someone holds a string, not which DID acted; sign the request instead (docs/REGISTRY-CLIENT-AUTH-DESIGN.md).\n",
+        );
+      }
+      // The token is coarse by definition: it authorises whatever the route does, for any DID, which
+      // is exactly why it is on its way out. Holding it is the whole credential, so the authority
+      // table does not apply to it - a table that could not tell one holder from another would only
+      // pretend to be a rule.
+      return { ok: true, did: null, via: "admin-token", problems: [] };
+    }
+    return { ok: false, did: null, via: "none", problems: ["no signed request and no admin token"] };
   };
   /** How long a caller may hold the connection open, in seconds. Bounded, so a request cannot pin a socket for ever. */
   const MAX_STATUS_LIST_WAIT_SECONDS = 30;
@@ -1917,9 +2006,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // An operator clearing a reservation that never became a record. Without this, a bit taken
         // by someone who never came back waits for the TTL.
         if (method === "POST" && path === "/status/release") {
-          if (!isAdmin(store, request)) return json(response, { status: 401, body: { error: "the registry admin token is required" } });
           const body = (await readBody(request)) as { did?: unknown } | null;
           if (typeof body?.did !== "string") return json(response, { status: 400, body: { error: "did is required" } });
+          const caller = await callerOf("POST /status/release", request, url, body.did, body);
+          if (!caller.ok) {
+            return json(response, { status: 401, body: { error: "releasing a reservation is the subject's or the operator's", problems: caller.problems } });
+          }
           const released = store.releaseReservation(body.did);
           return json(response, { status: released ? 200 : 404, body: { released, did: body.did } });
         }
@@ -2389,11 +2481,15 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "POST" && path === "/revoke") {
-          if (!isAdmin(store, request)) {
-            return json(response, { status: 401, body: { error: "the registry admin token is required" } });
-          }
           const body = (await readBody(request)) as { did?: string; reason?: string } | null;
           if (!body?.did) return json(response, { status: 400, body: { error: "did is required" } });
+          const caller = await callerOf("POST /revoke", request, url, body.did, body);
+          if (!caller.ok) {
+            return json(response, {
+              status: 401,
+              body: { error: "a revocation needs a signed request from the subject, an operator or a guard", problems: caller.problems },
+            });
+          }
           try {
             const record = store.revoke(body.did, body.reason ?? "unspecified", clock());
             // A revocation changes the list, and a caller waiting on `since` should hear it now
@@ -2409,11 +2505,15 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "POST" && path === "/deactivate") {
-          if (!isAdmin(store, request)) {
-            return json(response, { status: 401, body: { error: "the registry admin token is required" } });
-          }
           const body = (await readBody(request)) as { did?: string; reason?: string } | null;
           if (!body?.did) return json(response, { status: 400, body: { error: "did is required" } });
+          const caller = await callerOf("POST /deactivate", request, url, body.did, body);
+          if (!caller.ok) {
+            return json(response, {
+              status: 401,
+              body: { error: "deactivation is final, so only the operator may do it", problems: caller.problems },
+            });
+          }
           try {
             const record = store.deactivate(body.did, body.reason ?? "unspecified", clock());
             wakeListWaiters();

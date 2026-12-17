@@ -14,6 +14,20 @@
 
 export * from "./types.js";
 export {
+  authorizeRequest,
+  canonicalRequest,
+  signRequest,
+  signedRequestFrom,
+  verifyRequestSignature,
+  AUTHORITY,
+  REQUEST_MAX_AGE_SECONDS,
+  REQUEST_SIGNATURE_SCHEME,
+  type AuthorizeOptions,
+  type RequestSignatureVerdict,
+  type RouteRule,
+  type SignedRequestFields,
+} from "./registry-auth.js";
+export {
   signThresholdShare,
   thresholdStatement,
   verifyThresholdQuorum,
