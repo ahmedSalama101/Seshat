@@ -2337,6 +2337,20 @@ relying party decides whether it trusts that set, the same way it decides whethe
 | --- | --- |
 | `threshold-quorum` | at least `k` distinct declared signers authenticated by the verifier signed this passport's statement |
 
+**Which clock judges a signer's key.** A share carries no timestamp of its own: the statement it signs
+is about the assembly, and a share is the signer saying "this passport, now". So the verifier cannot
+judge the key at the share's making; it judges it at the moment it reads the signer's card, and the key
+it accepts is the one that card publishes as current. A share signed by a key the signer has since
+rotated away from is refused, however well the signature verifies, and a signer that rotates has to
+re-sign. That is the opposite of a layer credential's signature, which is judged at its own `iat` and
+survives a later retirement; the two rules differ because one artifact dates itself and the other does
+not.
+
+**What a quorum does not say.** It says these signers vouched for this assembly at some point while
+their current key was current. It does not date the vouching, and it does not say the signers still
+endorse anything: a share is a signature by a key, not a live opinion. A relying party that needs
+"within the last hour" has to ask the signers again.
+
 A share counts once per signer. A second share from a signer already counted is rejected and named,
 because otherwise one party could fill a 3-of-5 quorum alone. A share from a DID the passport did not
 declare is rejected and named. The subject cannot be a declared signer or submit a share. A share
