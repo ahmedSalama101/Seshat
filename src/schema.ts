@@ -600,8 +600,25 @@ export function validateEnvelopeShell(value: unknown): ValidationResult {
   const envelope = c.obj(value, "passport");
   if (!envelope) return { ok: false, issues: c.issues };
 
-  if (envelope.seshat_passport_version !== PASSPORT_FILE_VERSION) {
-    c.fail("seshat_passport_version", `must be ${JSON.stringify(PASSPORT_FILE_VERSION)}`);
+  // The envelope member and `passport_meta.seshat_version` are one claim written twice, so they
+  // have to agree: a file that says 1.0 outside and 1.1 inside is a file two readers describe
+  // differently, and the outer member is what a reader that never parses the metadata sees.
+  if (envelope.seshat_passport_version !== SESHAT_VERSION && envelope.seshat_passport_version !== SESHAT_VERSION_SELECTIVE) {
+    c.fail(
+      "seshat_passport_version",
+      `must be ${JSON.stringify(SESHAT_VERSION)} or ${JSON.stringify(SESHAT_VERSION_SELECTIVE)}`,
+    );
+  } else {
+    const meta = envelope.passport_meta;
+    const metaVersion = meta !== null && typeof meta === "object" && !Array.isArray(meta)
+      ? (meta as Record<string, unknown>).seshat_version
+      : undefined;
+    if (typeof metaVersion === "string" && metaVersion !== envelope.seshat_passport_version) {
+      c.fail(
+        "seshat_passport_version",
+        `says ${JSON.stringify(envelope.seshat_passport_version)} but passport_meta.seshat_version says ${JSON.stringify(metaVersion)}: one of the two is wrong, and a reader that trusts either is reading a different file`,
+      );
+    }
   }
   validatePassportMeta(envelope.passport_meta);
 
