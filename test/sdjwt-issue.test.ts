@@ -238,3 +238,53 @@ test("a plain passport is 1.0 in both places", async () => {
   assert.equal(passport.passport_meta.seshat_version, SESHAT_VERSION);
   assert.equal((await verifyPassport(passport, { now: NOW })).valid, true);
 });
+
+/**
+ * What can be made disclosable, exactly. SPEC §19.2 said "claims" without saying which shapes those
+ * are, so an implementer could reasonably have read it as a JSON path or as per-element disclosure of
+ * an array. The mechanism here is one disclosure per top-level member of `layer`: a nested path is
+ * refused by name rather than silently disclosed, and an array member travels whole, so its elements
+ * are not individually hideable.
+ */
+test("only a top-level member of a layer can be made disclosable", async () => {
+  const identity = generateAgentIdentity();
+  const payload = sampleC2(SAMPLE_SCRIBE, NOW);
+
+  // A nested path is not a claim this mechanism can move: the member `declared_limitations` holds an
+  // object, and naming a path into it is refused rather than quietly disclosing the whole object.
+  await assert.rejects(
+    () => issueLayerCredential({
+      layer: "C2_technical_qualifications",
+      payload,
+      subjectDid: identity.did,
+      issuerDid: identity.did,
+      issuerRole: "agent",
+      issuerKey: identity.keys.verification,
+      now: NOW,
+      selective: ["declared_limitations.not_suitable_for"],
+    }),
+    /has no claim/,
+  );
+
+  // An array member is one disclosure holding the whole array.
+  const issued = await issueLayerCredential({
+    layer: "C2_technical_qualifications",
+    payload: sampleC2(SAMPLE_SCRIBE, NOW),
+    subjectDid: identity.did,
+    issuerDid: identity.did,
+    issuerRole: "agent",
+    issuerKey: identity.keys.verification,
+    now: NOW,
+    selective: ["declared_limitations"],
+  });
+  const parsed = parseSdJwt(issued);
+  assert.equal(parsed.disclosures.length, 1, "one member, one disclosure, whatever it holds");
+  const disclosed = JSON.parse(Buffer.from(parsed.disclosures[0] as string, "base64url").toString("utf8")) as unknown[];
+  assert.equal(disclosed[1], "declared_limitations");
+  assert.equal(typeof disclosed[2], "object");
+  const rebuilt = materializeSdLayer(issued);
+  assert.deepEqual(
+    (rebuilt.payload.layer as unknown as Record<string, unknown>).declared_limitations,
+    (sampleC2(SAMPLE_SCRIBE, NOW) as unknown as Record<string, unknown>).declared_limitations,
+  );
+});

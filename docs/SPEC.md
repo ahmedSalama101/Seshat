@@ -2156,6 +2156,24 @@ and the passport hash are untouched and stay SHA3-256.
 
 Naming a claim the layer does not carry is refused at issuance, by name.
 
+**What a claim is, exactly.** A disclosable claim is one **top-level member of `layer`**, by name. A
+JSON path is not a claim: `selective: ["declared_limitations.not_suitable_for"]` is refused by name,
+because the mechanism moves members out of an object and has no notion of reaching into one. An array
+member travels as a single disclosure holding the whole array, so its elements are not individually
+hideable; an implementation that wants per-element disclosure is describing a different mechanism.
+Nesting below a disclosed member is therefore all-or-nothing: disclose `declared_limitations` and the
+verifier sees everything inside it.
+
+**Freshness of a presentation.** A presentation carries `created_at`, and it is informational: the
+holder writes it, no signature covers it on its own, and there is no maximum age a verifier applies to
+it. What makes a presentation fresh is the challenge: the verifier's `nonce` and `aud` are inside the
+key-binding JWT, the holder can only answer a challenge it was given, and a replayed presentation
+fails the nonce check. A verifier that wants an expiry on presentations has to issue a nonce with one,
+which is its own policy and not part of this version. The layer credentials a presentation carries keep
+their own `exp`, which is checked as usual.
+
+
+
 ### 19.2 The version, and why it moves
 
 A passport carrying a selective layer is written as `1.1`, in both `seshat_passport_version` and
