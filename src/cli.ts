@@ -83,11 +83,13 @@ import {
   MANDATED_ROLES,
   parseRevocationList,
   PassportError,
+  presentPassport,
   renewPassport,
   rotateKey,
   sampleC1,
   statusEntry,
   validateLayers,
+  verifyPresentation,
   verifyPassport,
   type AgentIdentity,
   type AgentKeyFile,
@@ -98,6 +100,7 @@ import {
   type LayerKey,
   type LayerPayload,
   type PassportEnvelope,
+  type PresentationDocument,
   type CompletionOutcome,
   type EquivocationProof,
   type FederatedVerifyResult,
@@ -179,6 +182,10 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
   oap statuslist revoke --list <f> --index N --keys <issuer> --out <f>
                                                    revoke one index and re-sign the list
   oap statuslist show --list <f>                   read a list without trusting it
+  oap present --keys <identity> --passport <p> --aud <did> [--disclose C2:claim,claim] [--nonce n]
+                                                   make a presentation: the layers you choose, with
+                                                   the claims you choose opened (SD-JWT+KB)
+  oap present --presentation <file> --aud <did>    check a presentation made for you
   oap chain verify <file...|dir> [--json]          a history of passport versions: ordered,
                                                    gap-free, one DID, with its Merkle root
   oap statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once] [--json]
@@ -296,6 +303,10 @@ export const KNOWN_FLAGS: readonly string[] = [
   "policy",
   "port",
   "counterparty-attestations",
+  "disclose",
+  "aud",
+  "passport",
+  "presentation",
   "require-revocation-checked",
   "once",
   "wait",
@@ -2050,6 +2061,75 @@ async function cmdStatuslist(args: Args): Promise<number> {
  * question one version cannot: are these files one DID's history, in order, with no gap and nothing
  * re-signed behind them, and what is the single value a party can commit to?
  */
+/**
+ * `oap present`: make a presentation, or check one.
+ *
+ * Making one needs the subject's key file, because the key bindings are signed with its verification
+ * key. Checking one needs nothing but the file and the audience this verifier answers to.
+ */
+async function cmdPresent(args: Args): Promise<number> {
+  const aud = flagString(args, "aud");
+  const file = flagString(args, "presentation");
+  if (file) {
+    if (!aud) throw new Error("present --presentation needs --aud: a presentation is made for a verifier, and checking it means naming yourself");
+    const document = JSON.parse(readFileSync(resolve(file), "utf8")) as PresentationDocument;
+    const result = await verifyPresentation(document, {
+      aud,
+      ...(flagString(args, "nonce") ? { nonce: flagString(args, "nonce") as string } : {}),
+      allowUncheckedStatusList: true,
+      allowUncheckedRevocation: flagBool(args, "allow-unchecked-revocation"),
+    });
+    if (flagBool(args, "json")) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      process.stdout.write(`PRESENTATION  ${result.valid ? "valid" : "INVALID"}\n`);
+      process.stdout.write(`SUBJECT       ${result.subject?.did ?? "?"}\n`);
+      process.stdout.write(`LAYERS        ${result.layers.filter((layer) => layer.present).map((layer) => layer.layer).join(", ") || "none"}\n`);
+      for (const check of result.presentationChecks) {
+        process.stdout.write(`  ${check.status === "pass" ? "ok  " : "FAIL"}  ${check.id}: ${check.detail}\n`);
+      }
+      for (const error of result.errors) process.stdout.write(`ERROR   ${error}\n`);
+    }
+    return result.valid ? 0 : 1;
+  }
+
+  const passportPath = flagString(args, "passport");
+  const keysPath = flagString(args, "keys");
+  if (!passportPath || !keysPath) throw new Error("present needs --passport and --keys, or --presentation to check one");
+  if (!aud) throw new Error("present needs --aud: a key binding that names nobody can be replayed to anybody");
+  const identity = loadIdentity(keysPath);
+  const passport = readPassport(resolve(passportPath));
+  const disclose: Partial<Record<LayerKey, string[]>> = {};
+  // One flag, several layers: `--disclose C2:a,b;C5:c`. The parser keeps one value per flag name, so
+  // a repeated --disclose would silently keep only the last one.
+  const specs = (flagString(args, "disclose") ?? "").split(";").map((spec) => spec.trim()).filter((spec) => spec.length > 0);
+  for (const spec of specs) {
+    const [layer, claims] = spec.split(":");
+    if (!layer || !(LAYER_KEYS as readonly string[]).includes(layer)) {
+      throw new Error(`--disclose names ${JSON.stringify(layer ?? "")}, which is not a layer`);
+    }
+    disclose[layer as LayerKey] = (claims ?? "").split(",").map((claim) => claim.trim()).filter((claim) => claim.length > 0);
+  }
+  if (Object.keys(disclose).length === 0) throw new Error("present needs at least one --disclose <layer>:<claim,...>");
+  const document = await presentPassport({
+    passport,
+    disclose,
+    holderKey: identity.keys.verification,
+    aud,
+    ...(flagString(args, "nonce") ? { nonce: flagString(args, "nonce") as string } : {}),
+  });
+  const out = flagString(args, "out");
+  if (out) {
+    writeFileSync(resolve(out), `${JSON.stringify(document, null, 2)}\n`);
+    process.stdout.write(`presentation  ${out}\n`);
+    process.stdout.write(`subject       ${document.subject}\n`);
+    process.stdout.write(`layers        ${Object.keys(document.layers).join(", ")}\n`);
+  } else {
+    process.stdout.write(`${JSON.stringify(document, null, 2)}\n`);
+  }
+  return 0;
+}
+
 async function cmdChain(args: Args): Promise<number> {
   const sub = args.positional[0];
   const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
@@ -2196,6 +2276,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdStatuslist(args);
     case "chain":
       return await cmdChain(args);
+    case "present":
+      return await cmdPresent(args);
     case "tier":
       return await cmdTier(args);
     case "registry":
