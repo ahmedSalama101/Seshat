@@ -73,3 +73,27 @@ test("the command reader visits every known candidate, never a service URL or a 
   assert.ok(!calls.some(([, path]) => path === "/registry" || path.includes("outside")));
   assert.equal(calls.filter(([, path]) => path === `/registry/${encodeURIComponent(did)}`).length, 4);
 });
+
+test("collection preserves an observed claim but stops before resolving after the deadline", async () => {
+  const anchor = await fixture("a");
+  const did = generateAgentIdentity().did;
+  let expired = false;
+  const requests: string[] = [];
+  const json = (value: unknown) => ({ status: 200, body: JSON.stringify(value), headers: {} });
+  const read: DiscoveryReader = async (endpoint, path) => {
+    requests.push(path);
+    if (path === "/card") return json(anchor.card);
+    if (path === "/ready") return json({ ready: true, registry_did: endpoint.did });
+    if (path === `/registry/${encodeURIComponent(did)}`) return json({ did, home_registry: endpoint.did,
+      revoked: false, deactivated: false });
+    if (path === `/card/${encodeURIComponent(did)}`) expired = true;
+    return json({});
+  };
+  const input = { did, read, maxRegistries: 8, shouldStop: () => expired,
+    directory: new RegistryDirectory({ anchors: [anchor.endpoint], maxChainDepth: 0, now: () => NOW }) };
+  const report = await collectDiscoveryReads(input);
+  assert.equal(report.candidates.length, 1);
+  assert.equal(report.candidates[0]?.verified, false);
+  assert.ok(!requests.some((path) => path.startsWith("/did/")));
+  assert.match(report.problems.join(" "), /deadline/);
+});

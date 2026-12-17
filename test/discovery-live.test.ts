@@ -121,3 +121,22 @@ test("a connection that stalls cannot outlive the discovery operation budget", a
   assert.equal(result.requestsAttempted, 1);
   assert.match(result.problems.join(" "), /deadline/);
 });
+
+test("the deadline includes normalization and does not inspect later anchors after expiry", async () => {
+  const did = generateAgentIdentity().did;
+  let laterAnchorRead = false;
+  const budget = { timeoutMs: 5 };
+  const first = { did: generateAgentIdentity().did, get url() {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    return "https://127.0.0.1";
+  } };
+  const second = { did: generateAgentIdentity().did, get url() {
+    laterAnchorRead = true;
+    return "https://127.0.0.2";
+  } };
+  const result = await discoverDid({ did, anchors: [first, second], budget });
+  assert.equal(laterAnchorRead, false);
+  assert.equal(result.outcome, "incomplete");
+  assert.equal(result.requestsAttempted, 0);
+  assert.match(result.problems.join(" "), /deadline/);
+});
