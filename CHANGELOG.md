@@ -9,6 +9,16 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## 1.0.0
 
+### Fixed: the status list verifier was looser than the schema it publishes
+
+The published schema requires a non-empty `jti`, integer `iat` and `nbf`, a positive `serial`, a
+`credentialSubject.type` of `BitstringStatusList`, and a verification-key signature. The verifier
+treated several of those as optional: it accepted a list with no `jti`, an `iat` that was not whole
+seconds, `serial: 0`, any subject type, and a signature from an assertion key. It also read an entry
+whose `id` named a different index, and an index written with a leading zero. Each is now refused.
+`issueStatusListCredential` no longer omits the serial when the caller names none: it carries 1, so a
+first list is one its own verifier accepts.
+
 ### Fixed: a presenter-supplied card could decide whether a credential was revoked
 
 When a layer's status entry named a list published by a party other than the credential's issuer,
