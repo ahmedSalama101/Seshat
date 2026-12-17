@@ -24,10 +24,19 @@ audit path (`src/chain.ts`, `test/chain.test.ts`, SPEC §18.1). The leaf is `pas
 renewal that changes no layer payload is indistinguishable from the version before it; the command
 says so rather than guessing.
 
-`verifyPassport` now records a `cross-layer` check: a field a layer uses to name another party by DID
-must carry a DID, in C2 and C5 (`src/crosslayer.ts`, `test/crosslayer.test.ts`, SPEC §18.2). The
-narrower second rule - nothing a layer records may predate the identity's creation - is written, run
-and left off, because the library's own samples violate it.
+`verifyPassport` now records a `cross-layer` check (`src/crosslayer.ts`, `test/crosslayer.test.ts`,
+SPEC §18.2), with two rules: nothing a layer records as having happened to the agent may predate the
+identity's creation (C2's assessment date, C3's last assessment, C5's four dated fields), and a field
+a layer uses to name another party by DID must carry a DID (C2 and C5). Both fail by path.
+
+Writing the first rule found the samples breaking it - C2's assessment was dated January and C3's
+certification February while C1 put the identity's creation in March - so the sample dates now count
+back from `now` instead of naming fixed month indices, which also removes a year-boundary bug where
+the identity could be created after its own credentials.
+
+Two files with the same `passport_hash` are the same version, and `oap chain verify` collapses them
+and says how many it collapsed instead of refusing the chain. The leaf stays `passport_hash`: a
+timestamp or counter in the leaf would commit the root to something the passport does not say.
 
 ### Added — independence as a field, and a way to examine it from the command line
 
