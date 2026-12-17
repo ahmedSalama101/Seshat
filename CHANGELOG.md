@@ -9,6 +9,14 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## 1.0.0
 
+### Added: a complete quorum envelope vector
+
+SPEC §20 defined the statement every share signs and what the verifier counts, and left the envelope
+itself to be inferred. `conformance/vectors/quorum-envelope.json` is a complete passport with a
+3-of-3 quorum, the three signer cards beside it, the statement bytes and the counted set, and the
+runner checks the statement, every share's payload and the counted set against it. §20.1 now states
+the member names, the base64url form and that `valid_until` is signed as written.
+
 ### Added: the chain reports a revision instead of collapsing it
 
 `passport_hash` covers the layer payloads, so a renewal that reissues the same claims under new

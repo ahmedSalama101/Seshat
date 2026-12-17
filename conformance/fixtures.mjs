@@ -274,5 +274,59 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     },
   });
 
+  // 7. A complete passport with a 3-of-3 quorum of ordinary signatures (SPEC 20). The statement
+  // is about the assembly, the signers are DIDs the passport declares, and their cards are supplied
+  // beside the passport because a card the passport carries does not authenticate a quorum signer.
+  const quorumSubject = fixedIdentity(impl, "quorum-subject");
+  const quorumSigners = ["a", "b", "c"].map((tag) => fixedIdentity(impl, `quorum-signer-${tag}`));
+  const quorumBase = await impl.assemblePassport({
+    subjectDid: quorumSubject.did,
+    now,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: impl.sampleC1(quorumSubject, impl.SAMPLE_SCRIBE, now),
+      issuerDid: quorumSubject.did,
+      issuerRole: "agent",
+      issuerKey: quorumSubject.keys.verification,
+    }],
+  });
+  const declared = {
+    ...quorumBase,
+    passport_meta: {
+      ...quorumBase.passport_meta,
+      threshold: { k: 3, n: 3, signers: quorumSigners.map((signer) => signer.did) },
+    },
+  };
+  const statement = impl.thresholdStatement(declared);
+  const shares = [];
+  for (const signer of quorumSigners) {
+    shares.push(await impl.signThresholdShare({ statement, signerDid: signer.did, key: signer.keys.verification, now }));
+  }
+  const quorumPassport = { ...declared, passport_signature: { statement, shares } };
+  const signerCards = {};
+  for (const signer of quorumSigners) signerCards[signer.did] = await cardOf(impl, signer, now);
+  const quorumVerdict = await impl.verifyPassport(quorumPassport, {
+    now,
+    trustedCards: signerCards,
+    trustedCardSource: "conformance vector",
+  });
+  const quorum = await impl.verifyThresholdQuorum(quorumPassport, { cards: signerCards });
+  write("quorum-envelope.json", {
+    kind: "quorum-envelope",
+    now: now.toISOString(),
+    note: "a complete passport whose quorum is three ordinary Ed25519 signatures over one statement, not a threshold signature. The statement bytes are base64url of canonical JSON of {seshat_version, passport_hash, valid_until}; every share signs exactly those bytes; a share counts once per declared signer and only with a card the verifier obtained itself",
+    passport: quorumPassport,
+    statement,
+    signer_cards: signerCards,
+    expected: {
+      met: quorum.met,
+      counted: quorum.counted,
+      k: quorum.k,
+      n: quorum.n,
+      status: quorumVerdict.status,
+      quorum_check: (quorumVerdict.checks.find((check) => check.id === "threshold-quorum") ?? {}).status,
+    },
+  });
+
   return files;
 }
