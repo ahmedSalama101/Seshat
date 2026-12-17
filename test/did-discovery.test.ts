@@ -138,6 +138,26 @@ for (const scenario of ["assertion role", "duplicate payload member", "duplicate
   });
 }
 
+test("an endpoint conflict keeps a registry reachable by an independent path", async () => {
+  const [a, b, child, witness] = await Promise.all([registry("a"), registry("b"), registry("child"), registry("witness")]);
+  const conflicting = { ...a.endpoint, url: "https://other.example" };
+  for (const earlyConflict of [false, true]) {
+    const { read, calls } = reader([a, b, child, witness], new Map([
+      [a.endpoint.did, await list(a, [child.endpoint])],
+      [b.endpoint.did, await list(b, [child.endpoint, { ...witness.endpoint, max_path_length: 1 }])],
+      [witness.endpoint.did, await list(witness, [conflicting])],
+    ]));
+    const result = await new RegistryDirectory({ anchors: earlyConflict ? [a.endpoint, b.endpoint, witness.endpoint]
+      : [a.endpoint, b.endpoint], now: () => NOW }).walkScope(read, 8);
+    const childPath = result.paths.find((path) => path.at(-1)?.did === child.endpoint.did);
+    assert.deepEqual(childPath?.map((endpoint) => endpoint.did), [b.endpoint.did, child.endpoint.did]);
+    assert.match(result.errors.join(" "), /conflicting/);
+    assert.ok(!result.paths.some((path) => path.some((endpoint) => endpoint.did === a.endpoint.did)));
+    assert.equal(calls.filter(([url]) => url === child.endpoint.url).length, 1);
+    assert.ok(!calls.some(([url]) => url === conflicting.url));
+  }
+});
+
 test("a registry limit leaves an unchecked path, rather than consuming its card", async () => {
   const [a, b] = await Promise.all([registry("a"), registry("b")]);
   const { read, calls } = reader([a, b], new Map([[a.identity.did, await list(a, [b.endpoint])]]));
