@@ -895,12 +895,13 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
     // publisher is one it chose. Anyone else serving that URL is not a party to this credential.
     const named = listId.split("#")[0] as string;
     if (verdict.list.issuer !== named) {
-      return {
-        state: "invalid",
-        listId,
-        index,
-        detail: `${listId} is served by ${verdict.list.issuer}, which is neither the issuer of this credential (${options.issuerDid}) nor the party its status entry names (${named}): a list from anyone else can revoke a credential they never issued`,
-      };
+      // A DID-form identifier names a publisher. A URL-form one names a place: it says nothing about
+      // who may answer for the bit, so the only publisher a URL can carry is the credential's own
+      // issuer. Saying "the party its entry names" about a URL was the confusion this line had.
+      const detail = isDidSeshat(named)
+        ? `${listId} is served by ${verdict.list.issuer}, which is neither the issuer of this credential (${String(options.issuerDid)}) nor the DID its status entry names (${named}): a list from anyone else can revoke a credential they never issued`
+        : `${listId} is a URL, so the status entry names a place and no publisher: a list reached there can only be the credential's issuer's own, and this one is served by ${verdict.list.issuer}`;
+      return { state: "invalid", listId, index, detail };
     }
   }
   if (
