@@ -34,29 +34,29 @@ import {
 const NOW = new Date("2026-12-15T00:00:00Z");
 
 /** The authority's own card, the way any other test builds one. */
-async function cardFor(identity: AgentIdentity, name: string): Promise<string> {
+async function cardFor(identity: AgentIdentity, name: string, at: Date = NOW): Promise<string> {
   return await issueLayerCredential({
     layer: "C1_core_identity",
-    payload: sampleC1(identity, { ...SAMPLE_SCRIBE, name, creatorDid: identity.did }, NOW),
+    payload: sampleC1(identity, { ...SAMPLE_SCRIBE, name, creatorDid: identity.did }, at),
     subjectDid: identity.did,
     issuerDid: identity.did,
     issuerRole: "agent",
     issuerKey: identity.keys.verification,
-    now: NOW,
+    now: at,
   });
 }
 
-async function authorityWithList(revoked: number[]) {
+async function authorityWithList(revoked: number[], at: Date = NOW) {
   const authority = generateAgentIdentity();
   const worker = generateAgentIdentity();
   const client = generateAgentIdentity();
-  const card = await cardFor(authority, "Tier Authority");
+  const card = await cardFor(authority, "Tier Authority", at);
   const listId = `${authority.did}#statuslist`;
   const list = await issueStatusListCredential({
     issuerDid: authority.did,
     issuerKey: authority.keys.verification,
     revoked,
-    now: NOW,
+    now: at,
     serial: 1,
   });
   return { authority, worker, client, card, listId, list };
@@ -233,19 +233,24 @@ test("the command line checks the entry too, and refuses when it cannot reach th
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { assemblePassport, statusListFileName } = await import("../src/index.js");
-  const { authority, worker, client, listId, list } = await authorityWithList([7]);
+  // The reader here is the CLI, which verifies at the real clock and cannot be told an instant, so
+  // everything this test signs is signed at the instant it starts: a status list signed at the
+  // frozen NOW expired for that reader, and this test failed on 2026-12-16 with "status list
+  // expired at 2026-12-16T00:00:00.000Z" instead of the revocation it is about.
+  const AT = new Date();
+  const { authority, worker, client, listId, list } = await authorityWithList([7], AT);
   const passport = await assemblePassport({
     subjectDid: authority.did,
     layers: [
       {
         layer: "C1_core_identity",
-        payload: sampleC1(authority, { ...SAMPLE_SCRIBE, name: "Tier Authority", creatorDid: authority.did }, NOW),
+        payload: sampleC1(authority, { ...SAMPLE_SCRIBE, name: "Tier Authority", creatorDid: authority.did }, AT),
         issuerDid: authority.did,
         issuerRole: "agent",
         issuerKey: authority.keys.verification,
       },
     ],
-    now: NOW,
+    now: AT,
   });
   const dir = mkdtempSync(join(tmpdir(), "oap-tier-status-"));
   const passportPath = join(dir, "authority.json");
@@ -261,7 +266,7 @@ test("the command line checks the entry too, and refuses when it cannot reach th
     clientDid: client.did,
     tier: "gold",
     statusList: { listId, index: 7 },
-    now: NOW,
+    now: AT,
   });
   writeFileSync(credentialPath, issued.credential);
   const cli = join(process.cwd(), "dist", "src", "cli.js");
