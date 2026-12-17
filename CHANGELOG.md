@@ -9,6 +9,13 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## 1.0.0
 
+### Fixed: the passport's two version members disagreed on a selective passport
+
+`seshat_passport_version` was always `1.0`, while `passport_meta.seshat_version` became `1.1` as
+soon as a layer was selective. A reader that stopped at the outer member and one that parsed the
+metadata were reading two different files. Both members now carry the same value, and a passport
+where they disagree is refused with `envelope-format` rather than resolved in favour of one of them.
+
 ### Fixed: a revoked credential was recorded at the wrong bit
 
 `setBit` and `bitAt` counted bit `i` from the least significant bit of byte `i/8`, while SPEC §9.1

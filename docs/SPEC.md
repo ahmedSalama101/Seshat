@@ -1968,9 +1968,11 @@ Naming a claim the layer does not carry is refused at issuance, by name.
 
 ### 19.2 The version, and why it moves
 
-A passport carrying a selective layer is written as `0.4`. `verifyPassport` refuses a version that
-disagrees with the file, in either direction: a `1.0` passport holding a selective layer, or a `1.1`
-passport holding none.
+A passport carrying a selective layer is written as `1.1`, in both `seshat_passport_version` and
+`passport_meta.seshat_version`; a passport with none is `1.0` in both. The two members are one claim
+written twice, and `verifyPassport` refuses a file where they disagree. It also refuses a version
+that disagrees with the file, in either direction: a `1.0` passport holding a selective layer, or a
+`1.1` passport holding none.
 
 The rule exists because of what an old reader would do. A non-selective verifier's schema does not reject
 unknown members, so it would read a selective layer with the disclosable claims silently missing and

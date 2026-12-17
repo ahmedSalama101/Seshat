@@ -339,7 +339,9 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
   };
 
   return {
-    seshat_passport_version: PASSPORT_FILE_VERSION,
+    // The envelope member and the metadata say the same thing. A selective passport is 1.1 in
+    // both places; carrying 1.0 in one and 1.1 in the other is two answers to one question.
+    seshat_passport_version: meta.seshat_version,
     passport_meta: meta,
     credentials,
     issuers: options.issuerCards ?? {},
@@ -559,12 +561,13 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     now,
   });
 
+  const version = Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
+    ? SESHAT_VERSION_SELECTIVE
+    : SESHAT_VERSION;
   return {
-    seshat_passport_version: PASSPORT_FILE_VERSION,
+    seshat_passport_version: version,
     passport_meta: {
-      seshat_version: Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
-        ? SESHAT_VERSION_SELECTIVE
-        : SESHAT_VERSION,
+      seshat_version: version,
       schema_did: SESHAT_SCHEMA_ID,
       issued_at: new Date(Math.min(...issued)).toISOString(),
       last_updated: new Date(Math.max(...issued)).toISOString(),
