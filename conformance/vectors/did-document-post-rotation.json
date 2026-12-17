@@ -1,0 +1,77 @@
+{
+  "kind": "did-document-rotation",
+  "now": "2026-03-10T00:00:00.000Z",
+  "note": "the document reissued after the assertion key rotated. Its proof is made by the new key, the retired key stays in verificationMethod and is listed in `seshat.retired_keys`, and the retired key must not verify the document",
+  "document": {
+    "@context": [
+      "https://www.w3.org/ns/did/v1",
+      "https://w3id.org/security/suites/ed25519-2020/v1",
+      "https://w3id.org/security/suites/x25519-2020/v1"
+    ],
+    "id": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df",
+    "controller": [
+      "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df"
+    ],
+    "verificationMethod": [
+      {
+        "id": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#verification-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df",
+        "publicKeyMultibase": "z6MknuZz24SVYMes1hCPVEBLR2aUaji4fTAFFmHHKn9cA1nw"
+      },
+      {
+        "id": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#assertion-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df",
+        "publicKeyMultibase": "z6MkuYw1JiRDJFXMufZ7ZKC8DRBekiyp4Gi5AUjUJWdXH4to"
+      },
+      {
+        "id": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#agreement-1",
+        "type": "X25519KeyAgreementKey2020",
+        "controller": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df",
+        "publicKeyMultibase": "z6LSkxXz6RyDcRUk1MeF7pJiVDYSFxfVpK8ej88FZ94ifYfd"
+      },
+      {
+        "id": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#assertion-2",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df",
+        "publicKeyMultibase": "z6MkqdXiELDV4G8mpG2SPA8he1YJtLApkoo6RrC2FinTtUAY"
+      }
+    ],
+    "authentication": [
+      "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#verification-1"
+    ],
+    "assertionMethod": [
+      "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#assertion-2"
+    ],
+    "keyAgreement": [
+      "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#agreement-1"
+    ],
+    "seshat": {
+      "creator_did": "did:seshat:2222222222222222222222222222222222222222222222222222222222222222",
+      "agent_name": "Scribe",
+      "agent_version": "1.2.0",
+      "key_archive": [
+        "verification-1",
+        "assertion-1",
+        "agreement-1",
+        "assertion-2"
+      ],
+      "retired_keys": [
+        "assertion-1"
+      ]
+    },
+    "proof": {
+      "type": "JsonWebSignature2020",
+      "created": "2026-03-11T00:00:00.000Z",
+      "proofPurpose": "assertionMethod",
+      "verificationMethod": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#assertion-2",
+      "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6ImRpZC1kb2N1bWVudCIsImtpZCI6ImRpZDpzZXNoYXQ6NTFjNDExNjJmODNmZTAyOTgxZWM2YjgwZjQ5M2QzZTdlZWYxOWE3ZTE4NTU5YzhhMTYzNzUzYjY4NmEzMDZkZiNhc3NlcnRpb24tMiJ9.eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvbnMvZGlkL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMvZWQyNTUxOS0yMDIwL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMveDI1NTE5LTIwMjAvdjEiXSwiYXNzZXJ0aW9uTWV0aG9kIjpbImRpZDpzZXNoYXQ6NTFjNDExNjJmODNmZTAyOTgxZWM2YjgwZjQ5M2QzZTdlZWYxOWE3ZTE4NTU5YzhhMTYzNzUzYjY4NmEzMDZkZiNhc3NlcnRpb24tMiJdLCJhdXRoZW50aWNhdGlvbiI6WyJkaWQ6c2VzaGF0OjUxYzQxMTYyZjgzZmUwMjk4MWVjNmI4MGY0OTNkM2U3ZWVmMTlhN2UxODU1OWM4YTE2Mzc1M2I2ODZhMzA2ZGYjdmVyaWZpY2F0aW9uLTEiXSwiY29udHJvbGxlciI6WyJkaWQ6c2VzaGF0OjUxYzQxMTYyZjgzZmUwMjk4MWVjNmI4MGY0OTNkM2U3ZWVmMTlhN2UxODU1OWM4YTE2Mzc1M2I2ODZhMzA2ZGYiXSwiaWQiOiJkaWQ6c2VzaGF0OjUxYzQxMTYyZjgzZmUwMjk4MWVjNmI4MGY0OTNkM2U3ZWVmMTlhN2UxODU1OWM4YTE2Mzc1M2I2ODZhMzA2ZGYiLCJrZXlBZ3JlZW1lbnQiOlsiZGlkOnNlc2hhdDo1MWM0MTE2MmY4M2ZlMDI5ODFlYzZiODBmNDkzZDNlN2VlZjE5YTdlMTg1NTljOGExNjM3NTNiNjg2YTMwNmRmI2FncmVlbWVudC0xIl0sInNlc2hhdCI6eyJhZ2VudF9uYW1lIjoiU2NyaWJlIiwiYWdlbnRfdmVyc2lvbiI6IjEuMi4wIiwiY3JlYXRvcl9kaWQiOiJkaWQ6c2VzaGF0OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJrZXlfYXJjaGl2ZSI6WyJ2ZXJpZmljYXRpb24tMSIsImFzc2VydGlvbi0xIiwiYWdyZWVtZW50LTEiLCJhc3NlcnRpb24tMiJdLCJyZXRpcmVkX2tleXMiOlsiYXNzZXJ0aW9uLTEiXX0sInZlcmlmaWNhdGlvbk1ldGhvZCI6W3siY29udHJvbGxlciI6ImRpZDpzZXNoYXQ6NTFjNDExNjJmODNmZTAyOTgxZWM2YjgwZjQ5M2QzZTdlZWYxOWE3ZTE4NTU5YzhhMTYzNzUzYjY4NmEzMDZkZiIsImlkIjoiZGlkOnNlc2hhdDo1MWM0MTE2MmY4M2ZlMDI5ODFlYzZiODBmNDkzZDNlN2VlZjE5YTdlMTg1NTljOGExNjM3NTNiNjg2YTMwNmRmI3ZlcmlmaWNhdGlvbi0xIiwicHVibGljS2V5TXVsdGliYXNlIjoiejZNa251WnoyNFNWWU1lczFoQ1BWRUJMUjJhVWFqaTRmVEFGRm1ISEtuOWNBMW53IiwidHlwZSI6IkVkMjU1MTlWZXJpZmljYXRpb25LZXkyMDIwIn0seyJjb250cm9sbGVyIjoiZGlkOnNlc2hhdDo1MWM0MTE2MmY4M2ZlMDI5ODFlYzZiODBmNDkzZDNlN2VlZjE5YTdlMTg1NTljOGExNjM3NTNiNjg2YTMwNmRmIiwiaWQiOiJkaWQ6c2VzaGF0OjUxYzQxMTYyZjgzZmUwMjk4MWVjNmI4MGY0OTNkM2U3ZWVmMTlhN2UxODU1OWM4YTE2Mzc1M2I2ODZhMzA2ZGYjYXNzZXJ0aW9uLTEiLCJwdWJsaWNLZXlNdWx0aWJhc2UiOiJ6Nk1rdVl3MUppUkRKRlhNdWZaN1pLQzhEUkJla2l5cDRHaTVBVWpVSldkWEg0dG8iLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAifSx7ImNvbnRyb2xsZXIiOiJkaWQ6c2VzaGF0OjUxYzQxMTYyZjgzZmUwMjk4MWVjNmI4MGY0OTNkM2U3ZWVmMTlhN2UxODU1OWM4YTE2Mzc1M2I2ODZhMzA2ZGYiLCJpZCI6ImRpZDpzZXNoYXQ6NTFjNDExNjJmODNmZTAyOTgxZWM2YjgwZjQ5M2QzZTdlZWYxOWE3ZTE4NTU5YzhhMTYzNzUzYjY4NmEzMDZkZiNhZ3JlZW1lbnQtMSIsInB1YmxpY0tleU11bHRpYmFzZSI6Ino2TFNreFh6NlJ5RGNSVWsxTWVGN3BKaVZEWVNGeGZWcEs4ZWo4OEZaOTRpZllmZCIsInR5cGUiOiJYMjU1MTlLZXlBZ3JlZW1lbnRLZXkyMDIwIn0seyJjb250cm9sbGVyIjoiZGlkOnNlc2hhdDo1MWM0MTE2MmY4M2ZlMDI5ODFlYzZiODBmNDkzZDNlN2VlZjE5YTdlMTg1NTljOGExNjM3NTNiNjg2YTMwNmRmIiwiaWQiOiJkaWQ6c2VzaGF0OjUxYzQxMTYyZjgzZmUwMjk4MWVjNmI4MGY0OTNkM2U3ZWVmMTlhN2UxODU1OWM4YTE2Mzc1M2I2ODZhMzA2ZGYjYXNzZXJ0aW9uLTIiLCJwdWJsaWNLZXlNdWx0aWJhc2UiOiJ6Nk1rcWRYaUVMRFY0RzhtcEcyU1BBOGhlMVlKdExBcGtvbzZSckMyRmluVHRVQVkiLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAifV19.1fL5NaAyhaAPjLiWWsBvxdVBJVbvTDr-hB8ODlsnUPJJPDQfu7hNJaOvgViy5Kp0L1wPo6FgSqVgAn0naA0ZAQ"
+    }
+  },
+  "did": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df",
+  "retired_key": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#assertion-1",
+  "proving_key": "did:seshat:51c41162f83fe02981ec6b80f493d3e7eef19a7e18559c8a163753b686a306df#assertion-2",
+  "retired_key_multibase": "z6MkuYw1JiRDJFXMufZ7ZKC8DRBekiyp4Gi5AUjUJWdXH4to",
+  "new_key_multibase": "z6MkqdXiELDV4G8mpG2SPA8he1YJtLApkoo6RrC2FinTtUAY"
+}

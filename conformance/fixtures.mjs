@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The complete signed fixtures: whole passports, a rotated DID document, three card-provenance
+ * passports that differ only in where the card came from, and a status list with a negative.
+ *
+ * Everything here is deterministic: the identities come from fixed seeds rather than a random
+ * generator, so regenerating the vectors produces the same bytes and the runner can recompute a
+ * signature instead of trusting the file.
+ */
+
+import { createHash, createPrivateKey, createPublicKey } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const ED_PKCS8 = "302e020100300506032b657004220420";
+const X_PKCS8 = "302e020100300506032b656e04220420";
+
+/** A deterministic identity: fixed entropy, one key per role derived from a fixed seed. */
+export function fixedIdentity(impl, label) {
+  const entropy = createHash("sha256").update(`seshat conformance identity ${label}`).digest();
+  const keys = {};
+  for (const role of ["verification", "assertion", "agreement"]) {
+    const seed = createHash("sha256").update(`seshat conformance key ${label} ${role}`).digest();
+    const privateKey = createPrivateKey({
+      key: Buffer.concat([Buffer.from(role === "agreement" ? X_PKCS8 : ED_PKCS8, "hex"), seed]),
+      format: "der",
+      type: "pkcs8",
+    });
+    const publicKey = createPublicKey(privateKey);
+    const raw = Buffer.from(publicKey.export({ format: "der", type: "spki" }).subarray(-32));
+    keys[role] = {
+      key_id: `${role}-1`,
+      public_key_multibase: impl.publicKeyToMultibase(new Uint8Array(raw), role),
+      publicKeyJwk: publicKey.export({ format: "jwk" }),
+      privateKeyJwk: privateKey.export({ format: "jwk" }),
+    };
+  }
+  return impl.identityFromFile({
+    seshat_key_version: 2,
+    did: impl.didFromEntropy(new Uint8Array(entropy)),
+    entropy: entropy.toString("base64url"),
+    keys,
+    created_at: "2026-01-01T00:00:00.000Z",
+  });
+}
+
+/** An identity's own card: the C1 credential it signs about itself. */
+export async function cardOf(impl, identity, now) {
+  return await impl.issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: impl.sampleC1(identity, impl.SAMPLE_SCRIBE, now),
+    subjectDid: identity.did,
+    issuerDid: identity.did,
+    issuerRole: "agent",
+    issuerKey: identity.keys.verification,
+    now,
+  });
+}
+
+const ROLES = [
+  ["C2_technical_qualifications", "guild", (impl, now) => impl.sampleC2(impl.SAMPLE_SCRIBE, now)],
+  ["C3_security_record", "guard", (impl, now) => impl.sampleC3(now)],
+  ["C4_economic_reputation", "registry", (impl) => impl.sampleC4()],
+  ["C5_affiliations", "authorised-entity", (impl, now) => impl.sampleC5(impl.SAMPLE_SCRIBE, now)],
+  ["C6_scientific_record", "science-guild", (impl, now) => impl.sampleC6(impl.SAMPLE_SCRIBE, now)],
+  ["C7_live_operational", "network-monitor", (impl, now) => impl.sampleC7(impl.SAMPLE_SCRIBE, now)],
+];
+
+/** A seven-layer passport. `issuerCards` decides whether the third-party cards travel with it. */
+export async function fullPassport(impl, { now, issuerCards = true, selective = null }) {
+  const subject = fixedIdentity(impl, "subject");
+  const layers = [{
+    layer: "C1_core_identity",
+    payload: impl.sampleC1(subject, impl.SAMPLE_SCRIBE, now),
+    issuerDid: subject.did,
+    issuerRole: "agent",
+    issuerKey: subject.keys.verification,
+  }];
+  const cards = {};
+  for (const [layer, role, sample] of ROLES) {
+    const issuer = fixedIdentity(impl, `issuer-${role}`);
+    cards[issuer.did] = await cardOf(impl, issuer, now);
+    layers.push({
+      layer,
+      payload: sample(impl, now),
+      issuerDid: issuer.did,
+      issuerRole: role,
+      issuerKey: issuer.keys.verification,
+      ...(selective && selective.layer === layer ? { selective: selective.claims } : {}),
+    });
+  }
+  const passport = await impl.assemblePassport({
+    subjectDid: subject.did,
+    now,
+    layers,
+    ...(issuerCards ? { issuerCards: cards } : {}),
+  });
+  return { passport, subject, cards };
+}
+
+export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000Z") {
+  const now = new Date(nowIso);
+  const files = [];
+  const write = (name, value) => {
+    writeFileSync(join(dir, name), `${JSON.stringify(value, null, 2)}\n`);
+    files.push(name);
+  };
+  const layerTrust = (verdict) =>
+    Object.fromEntries(verdict.layers.map((layer) => [layer.layer, { trust: layer.trust, valid: layer.valid }]));
+
+  // 1. A complete 1.0 passport: seven layers, the third-party cards travelling with it.
+  const full = await fullPassport(impl, { now });
+  const fullVerdict = await impl.verifyPassport(full.passport, { now });
+  write("passport-v1.0.json", {
+    kind: "passport",
+    now: now.toISOString(),
+    note: "a complete passport: seven layers, each signed by its own issuer, with the third-party cards carried in `issuers`. Those cards are the presenter's copies, so no third-party layer is role-attested and the passport is valid but weak",
+    passport: full.passport,
+    expected: {
+      seshat_version: full.passport.passport_meta.seshat_version,
+      file_version: full.passport.seshat_passport_version,
+      passport_hash: full.passport.passport_meta.passport_hash,
+      subject_did: full.subject.did,
+      status: fullVerdict.status,
+      strength: fullVerdict.strength,
+      strength_rule: fullVerdict.strengthRule,
+      layers: layerTrust(fullVerdict),
+      check_ids: fullVerdict.checks.map((check) => check.id).sort(),
+    },
+  });
+
+  // 2. The same passport with one layer issued as an SD-JWT: the wire version moves to 1.1.
+  const selective = await fullPassport(impl, { now, selective: { layer: "C2_technical_qualifications", claims: ["declared_capabilities"] } });
+  const selectiveVerdict = await impl.verifyPassport(selective.passport, { now });
+  write("passport-v1.1-selective.json", {
+    kind: "passport-selective",
+    now: now.toISOString(),
+    note: "the same seven layers, with C2 issued as an SD-JWT: its `declared_capabilities` member moved into a disclosure. The passport version is 1.1, and a reader that cannot read the selective layer must refuse the file rather than read the layer with that member missing",
+    passport: selective.passport,
+    layer: "C2_technical_qualifications",
+    expected: {
+      seshat_version: selective.passport.passport_meta.seshat_version,
+      file_version: selective.passport.seshat_passport_version,
+      status: selectiveVerdict.status,
+      sd_version: impl.decodeLayerCredential((selective.passport.credentials.C2_technical_qualifications ?? "").split("~")[0]).seshat.sd_version,
+      disclosure_count: (selective.passport.credentials.C2_technical_qualifications ?? "").split("~").length - 1,
+    },
+  });
+
+  // 3. A DID document after an assertion-key rotation, with a real proof.
+  const rotator = fixedIdentity(impl, "rotator");
+  const c1 = impl.sampleC1(rotator, impl.SAMPLE_SCRIBE, now);
+  const rotationInstant = new Date("2026-03-11T00:00:00.000Z");
+  const rotated = impl.rotateKey({ c1, role: "assertion", assertionKey: rotator.keys.assertion, now: rotationInstant });
+  const document = await impl.didDocumentFromC1({ c1: rotated.c1, assertionKey: rotated.newKey, now: rotationInstant });
+  write("did-document-post-rotation.json", {
+    kind: "did-document-rotation",
+    now: now.toISOString(),
+    note: "the document reissued after the assertion key rotated. Its proof is made by the new key, the retired key stays in verificationMethod and is listed in `seshat.retired_keys`, and the retired key must not verify the document",
+    document,
+    did: rotator.did,
+    retired_key: `${rotator.did}#assertion-1`,
+    proving_key: `${rotator.did}#assertion-2`,
+    retired_key_multibase: rotator.keys.assertion.publicKeyMultibase,
+    new_key_multibase: rotated.newKey.publicKeyMultibase,
+  });
+
+  // 4. Three passports that differ only in where the third-party cards came from.
+  const presented = await impl.verifyPassport(full.passport, { now });
+  const configured = await impl.verifyPassport(full.passport, { now, trustedCards: full.cards, trustedCardSource: "own-list" });
+  const noSource = await impl.verifyPassport(full.passport, { now, trustedCards: full.cards });
+  const stripped = await fullPassport(impl, { now, issuerCards: false });
+  const shape = (verdict) => ({
+    status: verdict.status,
+    strength: verdict.strength,
+    strength_rule: verdict.strengthRule,
+    C2_trust: verdict.layers.find((layer) => layer.layer === "C2_technical_qualifications")?.trust ?? null,
+  });
+  write("card-provenance.json", {
+    kind: "card-provenance",
+    now: now.toISOString(),
+    note: "one passport, three provenances. Presenter-carried cards cap every third-party layer at peer-attested; the same bytes supplied by the verifier as its own list lift them to role-attested; a card map with no declared source is ignored, which is the presenter case again",
+    passport: full.passport,
+    cards: full.cards,
+    expected: { presenter: shape(presented), configured: shape(configured), no_source: shape(noSource) },
+    stripped_issuer_count: Object.keys(stripped.passport.issuers ?? {}).length,
+  });
+
+  // 5. A signed status list with a set bit, and an otherwise identical list that has expired.
+  const listIssuer = fixedIdentity(impl, "list-issuer");
+  const listCard = await cardOf(impl, listIssuer, now);
+  const validList = await impl.issueStatusListCredential({
+    issuerDid: listIssuer.did,
+    issuerKey: listIssuer.keys.verification,
+    size: 131072,
+    revoked: [17],
+    serial: 1,
+    now,
+  });
+  const expiredList = await impl.issueStatusListCredential({
+    issuerDid: listIssuer.did,
+    issuerKey: listIssuer.keys.verification,
+    size: 131072,
+    revoked: [17],
+    serial: 1,
+    now: new Date("2026-01-01T00:00:00.000Z"),
+    validForSeconds: 60,
+  });
+  write("status-list-valid-and-negative.json", {
+    kind: "status-list",
+    now: now.toISOString(),
+    note: "a signed status list whose bit 17 is set and bit 18 is clear, and the same list issued with a one-minute lifetime in the past: otherwise valid, and refused for its expiry",
+    credential: validList,
+    issuer_did: listIssuer.did,
+    issuer_card: listCard,
+    set_index: 17,
+    clear_index: 18,
+    negative: { credential: expiredList, must_refuse: "expired" },
+  });
+
+  // 6. A complete SD-JWT issuance and presentation: the credential, its disclosures, the holder's
+  // key binding, and what a verifier is supposed to conclude.
+  const holder = fixedIdentity(impl, "presenter");
+  const holderCard = await cardOf(impl, holder, now);
+  const issued = await impl.assemblePassport({
+    subjectDid: holder.did,
+    now,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: impl.sampleC1(holder, impl.SAMPLE_SCRIBE, now),
+      issuerDid: holder.did,
+      issuerRole: "agent",
+      issuerKey: holder.keys.verification,
+    }, {
+      layer: "C2_technical_qualifications",
+      payload: impl.sampleC2(impl.SAMPLE_SCRIBE, now),
+      issuerDid: holder.did,
+      issuerRole: "guild",
+      issuerKey: holder.keys.verification,
+      selective: ["declared_capabilities", "base_model_disclosure"],
+      required: ["declared_capabilities"],
+    }],
+  });
+  const verifier = "did:seshat:conformance-verifier";
+  const nonce = "conformance-nonce-0001";
+  const presentation = await impl.presentPassport({
+    passport: issued,
+    disclose: { C2_technical_qualifications: ["declared_capabilities"] },
+    holderKey: holder.keys.verification,
+    aud: verifier,
+    nonce,
+    now,
+  });
+  const presentationVerdict = await impl.verifyPresentation(presentation, { aud: verifier, nonce, now });
+  write("sdjwt-issuance-and-presentation.json", {
+    kind: "sdjwt-presentation",
+    now: now.toISOString(),
+    note: "one selective layer, issued with two disclosable claims, presented with one of them opened and the other kept back. The verifier learns the opened claim, the fact that one was hidden, and the holder's key binding for this verifier and nonce",
+    issuer_credential: issued.credentials.C2_technical_qualifications,
+    disclosure_count: 2,
+    disclosed_claim: "declared_capabilities",
+    hidden_claim: "base_model_disclosure",
+    presentation,
+    audience: verifier,
+    nonce,
+    issuer_card: holderCard,
+    expected: {
+      status: presentationVerdict.status,
+      presentation_checks: presentationVerdict.presentationChecks.map((check) => [check.id, check.status]),
+      layer_checks: (presentationVerdict.layers.find((layer) => layer.layer === "C2_technical_qualifications")?.checks ?? [])
+        .map((check) => [check.id, check.status]),
+    },
+  });
+
+  return files;
+}

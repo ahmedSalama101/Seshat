@@ -466,4 +466,10 @@ writeFileSync(
   )}\n`,
 );
 
-process.stdout.write(`wrote 11 vectors to ${dir}\n`);
+// 12-16. The complete signed fixtures, written by their own module because they need real
+// identities, a rotated archive and three card provenances rather than one small object.
+const { writeFixtures } = await import("./fixtures.mjs");
+const impl = await import("../dist/src/index.js");
+const fixtures = await writeFixtures(impl, dir);
+
+process.stdout.write(`wrote 11 vectors and ${fixtures.length} complete fixtures to ${dir}\n`);

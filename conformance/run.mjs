@@ -237,6 +237,227 @@ checks["negative-status-list-self-signed"] = (vector) => {
   return problems;
 };
 
+/**
+ * The complete fixtures: whole passports, a rotated DID document, three card provenances and a
+ * status list. Each check recomputes what it can from the bytes - hashes, signatures, bits - and
+ * compares the verdict the implementation reaches with the verdict the vector states.
+ */
+function layerHashesFromCredentials(credentials) {
+  const hashes = {};
+  for (const [layer, credential] of Object.entries(credentials)) {
+    if (typeof credential !== "string") continue;
+    const jws = credential.split("~")[0];
+    const payload = JSON.parse(Buffer.from(jws.split(".")[1] ?? "", "base64url").toString("utf8"));
+    hashes[layer] = sha3(Buffer.from(canonicalize(payload.layer), "utf8"));
+    if (payload.seshat.layer_hash !== hashes[layer]) {
+      hashes[layer] = `payload names ${payload.seshat.layer_hash}, bytes hash to ${hashes[layer]}`;
+    }
+  }
+  return hashes;
+}
+
+function cardKeyJwk(cardJws, kid) {
+  const card = JSON.parse(Buffer.from(cardJws.split(".")[1] ?? "", "base64url").toString("utf8"));
+  const fragment = kid.split("#")[1];
+  const record = card.layer.key_archive.find((entry) => entry.key_id === fragment);
+  return record === undefined ? null : impl.publicJwkFromMultibase(record.public_key_multibase);
+}
+
+checks.passport = async (vector) => {
+  const problems = [];
+  const passport = vector.passport;
+  const hashes = layerHashesFromCredentials(passport.credentials);
+  const recomputed = sha3(Buffer.from(canonicalize(hashes), "utf8"));
+  if (recomputed !== vector.expected.passport_hash) {
+    problems.push(`passport_hash is ${recomputed}, expected ${vector.expected.passport_hash}`);
+  }
+  if (passport.passport_meta.passport_hash !== vector.expected.passport_hash) {
+    problems.push("the envelope's passport_hash is not the stated one");
+  }
+  // Every layer signature, checked against the card that travels with the passport, or against the
+  // subject's own C1 for the layer it signs about itself.
+  const subjectCard = passport.credentials.C1_core_identity;
+  for (const [layer, credential] of Object.entries(passport.credentials)) {
+    if (typeof credential !== "string") continue;
+    const jws = credential.split("~")[0];
+    const header = JSON.parse(Buffer.from(jws.split(".")[0] ?? "", "base64url").toString("utf8"));
+    const payload = JSON.parse(Buffer.from(jws.split(".")[1] ?? "", "base64url").toString("utf8"));
+    const card = payload.iss === vector.expected.subject_did ? subjectCard : passport.issuers[payload.iss];
+    if (typeof card !== "string") {
+      problems.push(`${layer}: no card for ${payload.iss}`);
+      continue;
+    }
+    const jwk = cardKeyJwk(card, header.kid ?? "");
+    if (jwk === null) problems.push(`${layer}: the card has no key for ${header.kid}`);
+    else if (!verifyJws(jws, jwk)) problems.push(`${layer}: the layer signature does not verify`);
+  }
+  const verdict = await impl.verifyPassport(passport, { now: new Date(vector.now) });
+  if (verdict.status !== vector.expected.status) problems.push(`status is ${verdict.status}, expected ${vector.expected.status}`);
+  if (verdict.strength !== vector.expected.strength) problems.push(`strength is ${verdict.strength}, expected ${vector.expected.strength}`);
+  if (verdict.strengthRule !== vector.expected.strength_rule) problems.push("strengthRule differs");
+  for (const [layer, expected] of Object.entries(vector.expected.layers)) {
+    const found = verdict.layers.find((entry) => entry.layer === layer);
+    if (!found) problems.push(`${layer} is missing from the verdict`);
+    else if (found.trust !== expected.trust || found.valid !== expected.valid) {
+      problems.push(`${layer} is ${found.trust}/${found.valid}, expected ${expected.trust}/${expected.valid}`);
+    }
+  }
+  const ids = verdict.checks.map((check) => check.id).sort();
+  if (JSON.stringify(ids) !== JSON.stringify(vector.expected.check_ids)) problems.push("the check ids differ");
+  return problems;
+};
+
+checks["passport-selective"] = async (vector) => {
+  const problems = [];
+  const passport = vector.passport;
+  const credential = passport.credentials[vector.layer];
+  if (typeof credential !== "string") return ["the selective layer is missing"];
+  const parts = credential.split("~");
+  if (parts.length - 1 !== vector.expected.disclosure_count) problems.push("the disclosure count differs");
+  if (passport.passport_meta.seshat_version !== vector.expected.seshat_version) {
+    problems.push(`the wire version is ${passport.passport_meta.seshat_version}, expected ${vector.expected.seshat_version}`);
+  }
+  const issuer = JSON.parse(Buffer.from((parts[0] ?? "").split(".")[1] ?? "", "base64url").toString("utf8"));
+  if (issuer.seshat.sd_version !== vector.expected.sd_version) problems.push("the layer's sd_version differs");
+  if ("declared_capabilities" in issuer.layer) problems.push("the disclosed claim is still in the clear layer");
+  const verdict = await impl.verifyPassport(passport, { now: new Date(vector.now) });
+  if (verdict.status !== vector.expected.status) problems.push(`status is ${verdict.status}, expected ${vector.expected.status}`);
+  return problems;
+};
+
+checks["did-document-rotation"] = async (vector) => {
+  const problems = [];
+  const document = vector.document;
+  if (document.proof?.verificationMethod !== vector.proving_key) problems.push("the proof names a key other than the new assertion key");
+  if (!(document.oap?.retired_keys ?? document.seshat?.retired_keys ?? []).includes(vector.retired_key.split("#")[1])) {
+    problems.push("the retired key is not listed in retired_keys");
+  }
+  const verdict = await impl.verifyDidDocument(document, { now: new Date("2026-03-12T00:00:00.000Z") });
+  if (!verdict.valid) problems.push(`the document does not verify: ${verdict.errors.join("; ")}`);
+  // Independent check: the proof must not verify under the retired key.
+  const jws = document.proof?.jws ?? "";
+  const [header, body, signature] = jws.split(".");
+  const signingInput = Buffer.from(`${header}.${body}`, "utf8");
+  const retired = createPublicKey({
+    key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(impl.multibaseToPublicKey(vector.retired_key_multibase).raw).toString("base64url") },
+    format: "jwk",
+  });
+  if (verify(null, signingInput, retired, Buffer.from(signature ?? "", "base64url"))) {
+    problems.push("the document verifies under the retired key, so the rotation proves nothing");
+  }
+  const current = createPublicKey({
+    key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(impl.multibaseToPublicKey(vector.new_key_multibase).raw).toString("base64url") },
+    format: "jwk",
+  });
+  if (!verify(null, signingInput, current, Buffer.from(signature ?? "", "base64url"))) {
+    problems.push("the document does not verify under the new assertion key");
+  }
+  return problems;
+};
+
+checks["card-provenance"] = async (vector) => {
+  const problems = [];
+  const now = new Date(vector.now);
+  const runs = {
+    presenter: await impl.verifyPassport(vector.passport, { now }),
+    configured: await impl.verifyPassport(vector.passport, { now, trustedCards: vector.cards, trustedCardSource: "own-list" }),
+    no_source: await impl.verifyPassport(vector.passport, { now, trustedCards: vector.cards }),
+  };
+  for (const [name, verdict] of Object.entries(runs)) {
+    const expected = vector.expected[name];
+    const c2 = verdict.layers.find((layer) => layer.layer === "C2_technical_qualifications");
+    if (verdict.strength !== expected.strength) problems.push(`${name}: strength is ${verdict.strength}, expected ${expected.strength}`);
+    if (c2?.trust !== expected.C2_trust) problems.push(`${name}: C2 is ${c2?.trust}, expected ${expected.C2_trust}`);
+    if (verdict.status !== expected.status) problems.push(`${name}: status is ${verdict.status}, expected ${expected.status}`);
+  }
+  if (runs.presenter.strength === runs.configured.strength) {
+    problems.push("the presenter and configured runs agree, so this vector proves nothing");
+  }
+  return problems;
+};
+
+checks["status-list"] = async (vector) => {
+  const problems = [];
+  const ctx = { cards: { [vector.issuer_did]: vector.issuer_card } };
+  const valid = await impl.verifyStatusListCredential({ credential: vector.credential, ctx, now: new Date(vector.now) });
+  if (!valid.valid) problems.push(`the positive list does not verify: ${valid.errors.join("; ")}`);
+  const decoded = JSON.parse(Buffer.from(vector.credential.split(".")[1] ?? "", "base64url").toString("utf8"));
+  const bits = impl.decodeBitstring(decoded.credentialSubject.encodedList);
+  if ((bits[vector.set_index >> 3] & (0x80 >> (vector.set_index & 7))) === 0) problems.push("the stated bit is not set");
+  if ((bits[vector.clear_index >> 3] & (0x80 >> (vector.clear_index & 7))) !== 0) problems.push("the stated clear bit is set");
+  const negative = await impl.verifyStatusListCredential({ credential: vector.negative.credential, ctx, now: new Date(vector.now) });
+  if (negative.valid) problems.push("the negative list verifies, so it proves nothing");
+  else if (!negative.errors.join(" ").includes(vector.negative.must_refuse)) {
+    problems.push(`the negative list fails for another reason: ${negative.errors.join("; ")}`);
+  }
+  return problems;
+};
+
+/**
+ * A complete selective issuance and presentation: the issuer's credential with its disclosures, the
+ * holder's key binding, and what a verifier concludes. The binding is recomputed here rather than
+ * taken from the file: `sd_hash` over the issuer JWT and the disclosures presented with it.
+ */
+checks["sdjwt-presentation"] = async (vector) => {
+  const problems = [];
+  const issuerCredential = vector.issuer_credential;
+  const issuerParts = issuerCredential.split("~");
+  const disclosures = issuerParts.slice(1).filter((part) => part !== "");
+  if (disclosures.length !== vector.disclosure_count) {
+    problems.push(`the issuance carries ${disclosures.length} disclosure(s), expected ${vector.disclosure_count}`);
+  }
+  const names = disclosures.map((disclosure) => JSON.parse(Buffer.from(disclosure, "base64url").toString("utf8"))[1]);
+  for (const name of [vector.disclosed_claim, vector.hidden_claim]) {
+    if (!names.includes(name)) problems.push(`the issuance carries no disclosure for ${name}`);
+  }
+  const issuerPayload = JSON.parse(Buffer.from(issuerParts[0].split(".")[1] ?? "", "base64url").toString("utf8"));
+  if (!Array.isArray(issuerPayload._sd) || issuerPayload._sd.length !== disclosures.length) {
+    problems.push("the issuer payload's _sd does not hold one digest per disclosure");
+  }
+  for (const name of [vector.disclosed_claim, vector.hidden_claim]) {
+    if (name in issuerPayload.layer) problems.push(`${name} is in the clear layer, so its disclosure proves nothing`);
+  }
+
+  const presented = vector.presentation.layers.C2_technical_qualifications;
+  if (typeof presented !== "string") return ["the presentation carries no C2 layer"];
+  const parts = presented.split("~");
+  const issuerJwt = parts[0] ?? "";
+  const kb = parts[parts.length - 1] ?? "";
+  const opened = parts.slice(1, -1).filter((part) => part !== "");
+  if (opened.length !== 1) problems.push(`the presentation opens ${opened.length} disclosure(s), expected 1`);
+  const openedName = opened.length === 1
+    ? JSON.parse(Buffer.from(opened[0], "base64url").toString("utf8"))[1]
+    : null;
+  if (openedName !== vector.disclosed_claim) problems.push(`the presentation opens ${JSON.stringify(openedName)}`);
+
+  const binding = JSON.parse(Buffer.from(kb.split(".")[1] ?? "", "base64url").toString("utf8"));
+  if (binding.aud !== vector.audience) problems.push("the key binding names another audience");
+  if (binding.nonce !== vector.nonce) problems.push("the key binding names another nonce");
+  // sd_hash covers the issuer JWT and the disclosures presented, joined by "~" with a trailing "~".
+  const covered = `${[issuerJwt, ...opened].join("~")}~`;
+  const expectedHash = createHash("sha256").update(Buffer.from(covered, "utf8")).digest("base64url");
+  if (binding.sd_hash !== expectedHash) problems.push("the key binding's sd_hash does not cover exactly these disclosures");
+
+  const verdict = await impl.verifyPresentation(vector.presentation, {
+    aud: vector.audience,
+    nonce: vector.nonce,
+    now: new Date(vector.now),
+  });
+  if (verdict.status !== vector.expected.status) problems.push(`status is ${verdict.status}, expected ${vector.expected.status}`);
+  for (const [id, status] of vector.expected.presentation_checks) {
+    const found = verdict.presentationChecks.find((check) => check.id === id);
+    if (!found) problems.push(`the presentation check ${id} is missing`);
+    else if (found.status !== status) problems.push(`${id} is ${found.status}, expected ${status}`);
+  }
+  const wrongAudience = await impl.verifyPresentation(vector.presentation, {
+    aud: "did:seshat:somebody-else",
+    nonce: vector.nonce,
+    now: new Date(vector.now),
+  });
+  if (wrongAudience.status !== "invalid") problems.push("the presentation verifies for another audience");
+  return problems;
+};
+
 let failed = 0;
 let total = 0;
 for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
