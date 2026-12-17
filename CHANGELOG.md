@@ -9,6 +9,15 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## 1.0.0
 
+### Fixed: a third-party layer accepted a status list from a stranger
+
+A layer signed by one party could declare a status entry naming a list that another, unrelated
+party served, and the verifier read that list's bit: whoever controlled the URL could revoke, or
+un-revoke, a credential they had never issued. A third-party layer's list must now be signed by that
+layer's issuer, or by the party the credential's own status entry names in `statusListCredential`.
+Any other signer is refused rather than reported unchecked. The subject-credential rules are
+unchanged.
+
 ### Fixed: the passport's two version members disagreed on a selective passport
 
 `seshat_passport_version` was always `1.0`, while `passport_meta.seshat_version` became `1.1` as

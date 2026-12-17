@@ -630,3 +630,68 @@ test("a credential revoked at index 17 reads revoked, at the bit the specificati
   });
   assert.equal(checked.state, "revoked", `index 17 must read revoked: ${checked.detail}`);
 });
+
+/**
+ * A third-party layer's list has to be published by that layer's issuer, or by the party the
+ * credential's own status entry names. Otherwise whoever can serve the list URL revokes, or
+ * un-revokes, a credential they never issued: a guild's C2 could be cleared by a stranger.
+ */
+test("a third-party layer's list must come from its issuer or the party its entry names", async () => {
+  const issuer = generateAgentIdentity();
+  const subject = generateAgentIdentity();
+  const stranger = generateAgentIdentity();
+  const issuerPassport = await assemblePassport({
+    subjectDid: issuer.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+      issuerDid: issuer.did,
+      issuerRole: "agent",
+      issuerKey: issuer.keys.verification,
+    }],
+  });
+  const strangerPassport = await assemblePassport({
+    subjectDid: stranger.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(stranger, SAMPLE_SCRIBE, NOW),
+      issuerDid: stranger.did,
+      issuerRole: "agent",
+      issuerKey: stranger.keys.verification,
+    }],
+  });
+  const cards = { ...cardsFromPassports(issuerPassport), ...cardsFromPassports(strangerPassport) };
+  const issuerListId = `${issuer.did}#statuslist`;
+  const strangerListId = `${stranger.did}#statuslist`;
+  const issuerList = await issueStatusListCredential({
+    serial: 1, issuerDid: issuer.did, issuerKey: issuer.keys.verification, id: issuerListId, size: 64, now: NOW,
+  });
+  const strangerList = await issueStatusListCredential({
+    serial: 1, issuerDid: stranger.did, issuerKey: stranger.keys.verification, id: strangerListId, size: 64, now: NOW,
+  });
+  const fetcher = new MemoryStatusListFetcher({ [issuerListId]: issuerList, [strangerListId]: strangerList });
+
+  // The issuer's own list: checked, and clear.
+  const own = await checkStatusEntry({
+    entry: statusEntry(issuerListId, 3), fetcher, ctx: { cards }, subjectDid: subject.did,
+    issuerDid: issuer.did, now: NOW,
+  });
+  assert.equal(own.state, "valid", own.detail);
+
+  // A list the credential's entry names by DID: the issuer chose that publisher, so it counts.
+  const named = await checkStatusEntry({
+    entry: statusEntry(strangerListId, 3), fetcher, ctx: { cards }, subjectDid: subject.did,
+    issuerDid: issuer.did, now: NOW,
+  });
+  assert.equal(named.state, "valid", named.detail);
+
+  // The same list, fetched from the entry's URL but signed by somebody the entry never names.
+  const swapped = await checkStatusEntry({
+    entry: statusEntry(issuerListId, 3), fetcher: { name: "swapped", fetch: async () => strangerList }, ctx: { cards },
+    subjectDid: subject.did, issuerDid: issuer.did, now: NOW,
+  });
+  assert.equal(swapped.state, "invalid", swapped.detail);
+  assert.match(swapped.detail, /neither the issuer of this credential/);
+});
