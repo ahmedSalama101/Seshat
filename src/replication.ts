@@ -28,7 +28,7 @@ import { keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { HttpError, httpRequest } from "./http.js";
 import { findKey, instantOf } from "./identity.js";
 import { decodeCredentialHeader, PassportError } from "./issue.js";
-import { signingKey } from "./keys.js";
+import { identityFromFile, signingKey, type AgentKeyFile } from "./keys.js";
 import { leafHash, merkleRoot, verifyTreeHead, type LogEntry } from "./log.js";
 import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
 import { bitAt, decodeBitstring, decodeStatusListCredential } from "./statuslist.js";
@@ -432,16 +432,27 @@ export function compareCheckpoints(previous: CheckpointPayload, next: Checkpoint
 // Installing (replica side)
 // ---------------------------------------------------------------------------
 
-/** The checkpoint this directory holds, unverified: verification needs the pinned key. */
+/** A missing checkpoint is a fresh directory; a present but unreadable one is an error. */
 export function loadInstalledCheckpoint(dir: string): string | null {
   const path = join(dir, CHECKPOINT_FILE);
-  if (!existsSync(path)) return null;
   try {
-    const text = readFileSync(path, "utf8").trim();
-    return text === "" ? null : text;
-  } catch {
-    return null;
+    return readFileSync(path, "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
+}
+
+/** Use this for state loaded from disk, not an untrusted candidate received during polling. */
+export async function verifyInstalledCheckpoint(
+  checkpoint: string,
+  pin: { expectedIssuer: string; pinnedKey: string },
+): Promise<VerifiedCheckpoint> {
+  const verdict = await verifyRegistryCheckpoint({ checkpoint, ...pin });
+  if (verdict.checkpoint === null) {
+    throw new PassportError(`installed checkpoint could not be verified: ${verdict.errors.join("; ")}`);
+  }
+  return verdict.checkpoint;
 }
 
 /**
@@ -746,31 +757,30 @@ export class ReplicaStore implements RegistryBackend {
  * It does not fence anything. The operator has to stop the old primary; an epoch in a new checkpoint
  * cannot reach a node that cannot be reached.
  */
-export function promoteReplicaDirectory(options: { dir: string; now?: Date }): {
+export async function promoteReplicaDirectory(options: { dir: string; now?: Date }): Promise<{
   epoch: number;
   registryDid: string;
   records: number;
   treeSize: number;
-} {
+}> {
   const checkpoint = loadInstalledCheckpoint(options.dir);
   if (checkpoint === null) {
     throw new PassportError(
       `${options.dir} holds no ${CHECKPOINT_FILE}: there is no replicated state here to promote`,
     );
   }
-  const payload = readCheckpointPayload(checkpoint);
   const keysFile = join(options.dir, "registry.keys.json");
   if (!existsSync(keysFile)) {
     throw new PassportError(
-      `${options.dir} holds ${payload.iss}'s state but no registry.keys.json: promotion needs that registry's signing key, which is not replicated. Copy it from the primary you have fenced or shut down, then run this again`,
+      `${options.dir} holds no registry.keys.json: promotion needs the registry's signing key from the fenced primary`,
     );
   }
-  const keys = JSON.parse(readFileSync(keysFile, "utf8")) as { did?: unknown };
-  if (keys.did !== payload.iss) {
-    throw new PassportError(
-      `${keysFile} holds keys for ${String(keys.did)}, not ${payload.iss}: this directory replicates one registry and cannot be promoted to sign for another`,
-    );
-  }
+  // The key file arrives out of band. The checkpoint cannot choose its own issuer or trust anchor.
+  const identity = identityFromFile(JSON.parse(readFileSync(keysFile, "utf8")) as AgentKeyFile);
+  const { payload } = await verifyInstalledCheckpoint(checkpoint, {
+    expectedIssuer: identity.did,
+    pinnedKey: identity.keys.verification.publicKeyMultibase,
+  });
   const storeFile = join(options.dir, "registry.json");
   if (existsSync(storeFile)) {
     throw new PassportError(
