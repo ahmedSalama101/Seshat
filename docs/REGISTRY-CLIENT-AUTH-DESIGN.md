@@ -95,3 +95,38 @@ should be visible as such.
 3. **Whether `POST /register` needs an operator.** My recommendation: no. It already carries a
    possession proof, and an operator gate would make the registry a permissioned system, which is a
    different product. The operator keeps the power to revoke and deactivate.
+
+## 7. Reservations: what bounds an open one
+
+A reservation spends a bit of a bounded list, and it used to be an open write - which was a review
+finding once, so "open" needs an argument rather than a shrug.
+
+**The right fix is in the code and can be turned on.** `requireSignedReservations` makes a reservation
+carry the subject's own C1 credential and a signed request from the key that C1 names; the registry
+checks that the C1 is about the DID, that its signature verifies, and that the request was signed by
+that same key for that same DID. A DID is derived from entropy, not from a key, so that C1 is the only
+thing that can tie a reservation to a holder. It is off by default because a reservation happens
+*before* a passport exists - the passport has to declare the status entry the reservation hands out -
+so every client would have to carry a self-signed C1, and not every client does yet.
+
+**What bounds it while it is off**, both enforced by the registry and neither negotiable by a caller:
+
+* **The reservation cap.** `maxRegistrations` bounds how many bits can be reserved at all; past it
+  every reservation is refused with 507. A flood cannot reserve more than the list holds.
+* **The per-client rate limit.** A client is bounded by `max` requests per `windowMs`, keyed on the
+  socket address (or a trusted `X-Forwarded-For`), and past it the answer is 429 with a `retry-after`.
+  A single client cannot make reservations faster than the window allows.
+
+Together they bound the damage to "a client can hold at most the cap, and only as fast as the window
+allows", and the bits it holds are released by the TTL path and by `POST /status/release`. What is
+*not* bounded is who may hold one: an open reservation means an anonymous party can occupy bits until
+the TTL, which is a denial of service against other registrants rather than against the list's
+integrity.
+
+`test/registry-reserve-bound.test.ts` holds all three: a signed reservation is accepted and an
+unsigned one refused when the registry requires signing; a burst past the cap gets 507 and only the cap
+is handed out; a burst inside the cap gets 429 once the window is spent.
+
+**The next step, and why it is a step and not a switch:** turn `requireSignedReservations` on by
+default once the CLI and the test fixtures all sign their reservations. That is a client change, not a
+registry one, which is why it is not in this PR.

@@ -356,7 +356,7 @@ test("invariant: an online refusal of a passport the offline verifier accepts na
   try {
     const client = new RegistryClient(registry.url);
     const subject = generateAgentIdentity();
-    const reserved = await client.reserve(subject.did);
+    const reserved = await client.reserve(subject.did, { identity: subject, now: NOW });
     assert.equal(reserved.status, 200);
     const index = reserved.body.status_list_index as number;
     const passport = await assemblePassport({

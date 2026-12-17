@@ -257,3 +257,62 @@ export function authorizeRequest(options: AuthorizeOptions): { ok: boolean; prob
       return { ok: false, problems: [`${options.route} has an unknown rule ${JSON.stringify(entry.rule)}`] };
   }
 }
+
+/**
+ * The C1 a reservation carries, built from the subject's own keys.
+ *
+ * A reservation happens before a passport exists - the passport has to declare the status entry the
+ * reservation hands out - so there is no issued C1 to send. This is the smallest credential that can
+ * bind the reservation to a key: the subject's DID, its verification key, signed by that key. The
+ * registry checks the signature and that the DID matches; it does not treat this as a passport.
+ */
+export async function reservationBindingC1(options: {
+  identity: { did: string; keys: { verification: AgentKeyPair } };
+  now?: Date;
+}): Promise<string> {
+  const now = options.now ?? new Date();
+  const key = options.identity.keys.verification;
+  const layer = {
+    did: options.identity.did,
+    did_document_url: null,
+    agent_name: "reservation",
+    agent_version: "0",
+    created_at: now.toISOString(),
+    creator_did: null,
+    cryptographic_keys: {
+      verification_key: {
+        key_id: key.keyId,
+        key_type: "Ed25519VerificationKey2020",
+        public_key_multibase: key.publicKeyMultibase,
+        active_from: now.toISOString(),
+        active_until: null,
+        revoked_at: null,
+      },
+      key_agreement_key: null,
+      assertion_key: null,
+    },
+    key_archive: [],
+    key_rotation_history: [],
+    last_key_rotation: null,
+  };
+  const payload = {
+    iss: options.identity.did,
+    sub: options.identity.did,
+    jti: `urn:uuid:reservation-${now.getTime()}`,
+    nbf: Math.floor(now.getTime() / 1000),
+    iat: Math.floor(now.getTime() / 1000),
+    exp: Math.floor(now.getTime() / 1000) + 300,
+    oap: {
+      layer: "C1_core_identity",
+      issuer_role: "agent",
+      layer_hash: hashOf(layer),
+      type: ["VerifiableCredential"],
+      context: [],
+      derived_from: null,
+    },
+    layer,
+  };
+  return await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: `${options.identity.did}#${key.keyId}` })
+    .sign(await importJWK(key.privateKeyJwk, "EdDSA"));
+}

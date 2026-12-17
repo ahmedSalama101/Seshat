@@ -16,6 +16,7 @@ export * from "./types.js";
 export {
   authorizeRequest,
   canonicalRequest,
+  reservationBindingC1,
   signRequest,
   signedRequestFrom,
   verifyRequestSignature,
