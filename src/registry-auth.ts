@@ -23,7 +23,8 @@ import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, write
 import { join } from "node:path";
 import { CompactSign, compactVerify, importJWK } from "jose";
 import { canonicalize, hashOf } from "./canonical.js";
-import { parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didpangea.js";
+import { isDateSeconds } from "./time.js";
 import type { AgentKeyPair } from "./types.js";
 
 /** The scheme name in the Authorization header. */
@@ -96,8 +97,8 @@ export interface VerifyRequestOptions {
   body: unknown;
   /** The registry's own DID, which the signature must name. */
   registry: string;
-  /** Resolve a DID's current verification key, as a multibase string. */
-  resolveKey: (did: string, at?: Date) => string | null;
+  /** Resolve the exact verification key named by the fragment at the signed instant. */
+  resolveKey: (did: string, at: Date, fragment: string) => string | null;
   /** Optional in-memory replay cache for standalone callers, with inclusive acceptance deadlines. */
   seenNonces?: Map<string, number>;
   /** Atomic nonce claim when the caller owns persistent replay protection. Takes priority over seenNonces. */
@@ -159,24 +160,28 @@ export async function verifyRequestSignature(options: VerifyRequestOptions): Pro
   const jws = signedRequestFrom(options.authorization);
   if (jws === null) return { ok: false, did: null, problems: ["no signed request: the Authorization header is not OAP-Sig"] };
 
-  let header: Record<string, unknown>;
   let claims: SignedRequestFields;
   try {
     const protectedHeader = JSON.parse(Buffer.from(jws.split(".")[0] ?? "", "base64url").toString("utf8")) as Record<string, unknown>;
-    header = protectedHeader;
     if (protectedHeader.typ !== "oap-request+jws") {
       return { ok: false, did: null, problems: [`the request is typed ${JSON.stringify(protectedHeader.typ)} rather than "oap-request+jws"`] };
     }
     const kid = protectedHeader.kid;
     if (typeof kid !== "string") return { ok: false, did: null, problems: ["the signed request carries no kid"] };
-    const { did } = parseKeyId(kid);
+    const { did, fragment } = parseKeyId(kid);
+    if (protectedHeader.alg !== "EdDSA" || roleOfFragment(fragment) !== "verification") {
+      return { ok: false, did: null, problems: [`${kid} is not an EdDSA verification key for a signed request`] };
+    }
     // The signed instant is inside the payload, and a key retired after that instant still signed the
     // request, so the key is resolved as of it rather than as of now.
     const unverified = JSON.parse(Buffer.from(jws.split(".")[1] ?? "", "base64url").toString("utf8")) as { iat?: unknown };
-    const signedAt = typeof unverified.iat === "number" ? new Date(unverified.iat * 1000) : undefined;
-    const multibase = options.resolveKey(did, signedAt);
+    if (!isDateSeconds(unverified.iat) || !Number.isSafeInteger(unverified.iat)) {
+      return { ok: false, did: null, problems: ["the signed request carries no usable iat"] };
+    }
+    const signedAt = new Date(unverified.iat * 1000);
+    const multibase = options.resolveKey(did, signedAt, fragment);
     if (multibase === null) {
-      return { ok: false, did: null, problems: [`no key for ${did}, so its signature cannot be checked`] };
+      return { ok: false, did: null, problems: [`no verification key ${kid} at the signed instant`] };
     }
     const verified = await compactVerify(jws, publicJwkFromMultibase(multibase));
     const covered = new TextDecoder().decode(verified.payload);
