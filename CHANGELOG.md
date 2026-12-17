@@ -9,6 +9,14 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## 1.0.0
 
+### Added: the chain reports a revision instead of collapsing it
+
+`passport_hash` covers the layer payloads, so a renewal that reissues the same claims under new
+credential bytes hashes the same as the version before it. The chain collapsed the two and said
+"counted once", which hid the only event that happened. It now reports the hash under `revisions` as
+well, `seshat chain verify` prints a `REVISED` line, and SPEC §18.1 says what a payload version and a
+credential-envelope revision are and why an update proof with `prev == next` authorises the second.
+
 ### Fixed: a status list's serial memory kept the number and forgot the list
 
 A verifier remembered the highest serial it had read from an issuer and nothing else, so a different
