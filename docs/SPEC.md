@@ -97,6 +97,13 @@ replaced it, when, and which assertion key authorised it. A rotation MUST NOT al
 DID, MUST close the retired key with `active_until`, and MUST leave the retired key in the
 archive.
 
+**Identifier references.** Fields that name a DID, such as `creator_did`, qualification
+`issuer_did`, and affiliation DIDs, require a bare DID, not a DID URL with a path, query,
+or fragment. Foreign methods are accepted in those reference fields by their generic
+[DID Core syntax](https://www.w3.org/TR/did-core/#did-syntax); this does not resolve or verify
+them. A `did:pangea` reference must use exactly 64 lowercase hexadecimal characters after
+`did:pangea:`, with no suffix. Key IDs and fields explicitly defined as URLs have their own rules.
+
 **Creator binding.** C1 MUST carry `creator_did`, the professional accountable for the
 agent. An optional `creator_attestation` — a JWS by the creator over
 `{iss: creator, sub: agent, typ: "oap-creator-attestation"}` — is verified when present.

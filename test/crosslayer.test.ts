@@ -17,6 +17,8 @@ import {
   crossLayerProblems,
   generateAgentIdentity,
   issueLayerCredential,
+  isDid,
+  validateLayerPayload,
   SAMPLE_SCRIBE,
   sampleC1,
   sampleC2,
@@ -243,6 +245,33 @@ test("a DID prefix without the method and identifier does not pass the cross-lay
   c2.credentials[0]!.issuer_did = "did:only-a-method";
   const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), c2);
   assert.match(crossLayerProblems(passport).join("; "), /C2\.credentials\[0\]\.issuer_did.*rather than a DID/);
+});
+
+test("credential references accept bare foreign DIDs, not malformed DIDs or DID URLs", async () => {
+  const identity = generateAgentIdentity();
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  const pangea = `did:pangea:${"a".repeat(64)}`;
+  for (const did of [pangea, "did:web:example.org:people:Ahmed", "did:key:z6M123", "did:example:a%3Ab::b-d_e.f"]) {
+    assert.equal(isDid(did), true, did);
+    assert.equal(validateLayerPayload("C1_core_identity", { ...c1, creator_did: did }).ok, true, did);
+  }
+  for (const did of ["did:pangea:short", `did:pangea:${"A".repeat(64)}`, `${pangea}:suffix`, `${pangea}/path`,
+    `${pangea}?query=1`, `${pangea}#key`, `${pangea}\n`, "did:Web:example.org", "did:web:",
+    "did:web:example.org:", "did:web:example.org/path", "did:web:example.org#key", "did:example:bad%2", "did:example:a b"]) {
+    assert.equal(isDid(did), false, JSON.stringify(did));
+    const validation = validateLayerPayload("C1_core_identity", { ...c1, creator_did: did });
+    assert.ok(validation.issues.some((issue) => issue.path.endsWith(".creator_did")), JSON.stringify(validation.issues));
+  }
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  c2.credentials[0]!.issuer_did = "did:pangea:short";
+  const c5 = sampleC5(SAMPLE_SCRIBE, NOW);
+  c5.guild_memberships[0]!.guild_did = "did:web:example.org#key";
+  const passport = await passportWith(identity, c5, c2);
+  const verdict = await verifyPassport(passport, { now: NOW, allowUncheckedStatusList: true, allowUncheckedRevocation: true });
+  assert.equal(verdict.valid, false);
+  const detail = verdict.checks.find((check) => check.id === "cross-layer")?.detail ?? "";
+  assert.match(detail, /C2\.credentials\[0\]\.issuer_did/);
+  assert.match(detail, /C5\.guild_memberships\[0\]\.guild_did/);
 });
 
 test("a malformed nested layer member keeps its schema verdict without aborting cross-layer verification", async () => {
