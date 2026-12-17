@@ -79,6 +79,8 @@ export interface AcceptancePolicy {
   requireThresholdQuorum?: boolean;
   /** If set, at least k independently authenticated signers must be on this relying-party list. */
   trustedQuorumSigners?: string[];
+  /** Both declared k and the number of counted signers that this policy accepts must reach this floor. */
+  minQuorumSigners?: number;
 }
 
 /** The three words a verdict can carry, weakest first. */
@@ -203,17 +205,31 @@ export function evaluateAcceptancePolicy(
     }
   }
 
-  if (policy.requireThresholdQuorum === true || policy.trustedQuorumSigners !== undefined) {
+  const check = verdict.checks.find((entry) => entry.id === "threshold-quorum");
+  const quorum = verdict.quorum;
+  const allowedSigners = policy.trustedQuorumSigners === undefined ? null : new Set(policy.trustedQuorumSigners);
+  const trustedCount = new Set(quorum?.counted.filter((did) => allowedSigners === null || allowedSigners.has(did))).size;
+  if (policy.requireThresholdQuorum === true || allowedSigners !== null) {
     rules += 1;
-    const check = verdict.checks.find((entry) => entry.id === "threshold-quorum");
-    const quorum = verdict.quorum;
     if (check?.status !== "pass" || quorum?.met !== true) {
       reject("requireThresholdQuorum", `the independently authenticated quorum is not met: ${check?.detail ?? "no quorum was verified"}`);
-    } else if (policy.trustedQuorumSigners !== undefined) {
-      const allowed = new Set(policy.trustedQuorumSigners);
-      const trusted = quorum.counted.filter((did) => allowed.has(did)).length;
-      if (trusted < quorum.k) {
-        reject("trustedQuorumSigners", `${trusted} of ${quorum.k} required signers are on the relying party's list`);
+    } else if (allowedSigners !== null && trustedCount < quorum.k) {
+      reject("trustedQuorumSigners", `${trustedCount} of ${quorum.k} required signers are on the relying party's list`);
+    }
+  }
+  if (policy.minQuorumSigners !== undefined) {
+    rules += 1;
+    const minimum = policy.minQuorumSigners;
+    if (!Number.isSafeInteger(minimum) || minimum < 1) {
+      reject("minQuorumSigners", "the policy's minimum must be a positive safe integer");
+    } else if (check?.status !== "pass" || quorum?.met !== true) {
+      reject("minQuorumSigners", `no independently authenticated quorum met the policy's minimum of ${minimum}`);
+    } else {
+      if (quorum.k < minimum) {
+        reject("minQuorumSigners", `the passport declares k=${quorum.k}, below the relying party's minimum of ${minimum}`);
+      }
+      if (trustedCount < minimum) {
+        reject("minQuorumSigners", `${trustedCount} counted signers meet the relying party's criteria; the minimum is ${minimum}`);
       }
     }
   }
@@ -331,6 +347,7 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
     "requireIndependence",
     "requireThresholdQuorum",
     "trustedQuorumSigners",
+    "minQuorumSigners",
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) fail(`unknown field ${JSON.stringify(key)}; known fields are ${[...allowed].join(", ")}`);
@@ -365,6 +382,11 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
   if (raw.requireThresholdQuorum !== undefined) {
     if (typeof raw.requireThresholdQuorum !== "boolean") fail("requireThresholdQuorum must be true or false");
     policy.requireThresholdQuorum = raw.requireThresholdQuorum;
+  }
+  if (raw.minQuorumSigners !== undefined) {
+    const value = raw.minQuorumSigners;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) fail("minQuorumSigners must be a positive safe integer");
+    policy.minQuorumSigners = value;
   }
   if (raw.trustedQuorumSigners !== undefined) {
     const signers = raw.trustedQuorumSigners;
