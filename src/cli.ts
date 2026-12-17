@@ -41,6 +41,7 @@ import {
   RegistryClient,
   SqliteRegistryStore,
   startRegistryServer,
+  promoteReplicaDirectory,
   assertTrustedProxyList,
   decodeTierCredential,
   describeTierVerdict,
@@ -212,6 +213,13 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--host <addr>] [--public-url <url>]
                      [--admin-port <port>]  put admin routes on a separate loopback listener
+                     [--replication-token <token>]  serve signed checkpoints at
+                                                   /replication/checkpoint to a replica holding
+                                                   this token; unset means the route does not exist
+                     [--replica-of <url> --replica-did <did> --replica-key <multibase>
+                      --replica-token <token>]  serve as a read-only replica of that primary:
+                                                   reads come from the last checkpoint it
+                                                   verified, writes are refused
                      [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
                      [--max-registrations <n>] [--status-list-capacity <bits>]
                      [--log-json] [--require-https] [--allow-unsigned-reservations]
@@ -321,6 +329,15 @@ export const KNOWN_FLAGS: readonly string[] = [
   "reason",
   "registry",
   "require-fresh-live",
+  "replica-ca",
+  "replica-did",
+  "replica-key",
+  "replica-max-lag",
+  "replica-max-stale",
+  "replica-of",
+  "replica-poll",
+  "replica-token",
+  "replication-token",
   "require-https",
   "revocations",
   "revoke",
@@ -1452,8 +1469,58 @@ async function cmdRegistryServe(args: Args): Promise<number> {
         process.stdout.write(`${JSON.stringify(record)}\n`);
       }
     : undefined;
+  // Replication: a primary issues checkpoints, a replica serves reads from one. The pin is not
+  // optional on a replica - a checkpoint carries the registry's own self-signed card, so without a
+  // key the operator names, a replica believes whatever key the checkpoint it fetched names.
+  const replicationToken = flagString(args, "replication-token");
+  const replicaOf = flagString(args, "replica-of");
+  const replicaDid = flagString(args, "replica-did");
+  const replicaKey = flagString(args, "replica-key");
+  const replicaToken = flagString(args, "replica-token");
+  if (replicaOf !== null) {
+    for (const [flag, value] of [
+      ["--replica-did", replicaDid],
+      ["--replica-key", replicaKey],
+      ["--replica-token", replicaToken],
+    ] as const) {
+      if (value === null) throw new Error(`${flag} is required with --replica-of: a replica needs the primary named and pinned`);
+    }
+    if (replicationToken !== null) throw new Error("--replication-token is for a primary; a replica does not serve checkpoints");
+    if (useSqlite) throw new Error("--db sqlite is for a primary: a replica's state is the checkpoint it installed");
+  }
+  const replicaCa = flagString(args, "replica-ca");
+  const replicaNumber = (flag: string): number | undefined => {
+    const raw = flagString(args, flag);
+    if (raw === null) return undefined;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value <= 0) throw new Error(`--${flag} must be a positive integer, got ${raw}`);
+    return value;
+  };
+  const replication =
+    replicaOf !== null
+      ? {
+          replica: {
+            primaryUrl: replicaOf,
+            primaryDid: replicaDid as string,
+            primaryKey: replicaKey as string,
+            token: replicaToken as string,
+            ...(replicaCa !== null ? { ca: readFileSync(replicaCa, "utf8") } : {}),
+            ...(replicaNumber("replica-poll") !== undefined ? { pollSeconds: replicaNumber("replica-poll") as number } : {}),
+            ...(replicaNumber("replica-max-stale") !== undefined
+              ? { maxStaleSeconds: replicaNumber("replica-max-stale") as number }
+              : {}),
+            ...(replicaNumber("replica-max-lag") !== undefined
+              ? { maxLagSeconds: replicaNumber("replica-max-lag") as number }
+              : {}),
+          },
+        }
+      : replicationToken !== null
+        ? { token: replicationToken }
+        : undefined;
+
   const registry = await startRegistryServer({
     dir,
+    ...(replication !== undefined ? { replication } : {}),
     ...(logger ? { logger } : {}),
     ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
     ...(portFlag ? { port: Number(portFlag) } : {}),
@@ -1478,6 +1545,10 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   const boundHost = hostFlag ?? "127.0.0.1";
   process.stdout.write(`registry listening on ${tls ? "https" : "http"}://${boundHost}:${boundPort}${tls ? " (HTTPS)" : ""}\n`);
   if (registry.adminUrl) process.stdout.write(`admin loopback   ${registry.adminUrl}\n`);
+  if (replicaOf !== null) {
+    process.stdout.write(`replica of       ${replicaOf} (read-only; writes answer 403)\n`);
+    process.stdout.write(`pinned key       ${replicaKey}\n`);
+  }
   if (publicUrlFlag !== null) process.stdout.write(`public url       ${registry.url}\n`);
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
   process.stdout.write(`status list      ${registry.listId}\n`);
@@ -1501,6 +1572,11 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   );
   process.stdout.write(
     "             /registry /registry/<did> /log /log/head /log/entry/<i> /vouches/<did> /ui /ui/agent/<did>\n",
+  );
+  process.stdout.write(
+    replicationToken !== null
+      ? "             /replication/checkpoint (replication token)\n"
+      : "             /replication/checkpoint (off: set --replication-token to serve checkpoints)\n",
   );
   process.stdout.write("        POST /register /verify /status/reserve /vouch /revoke/self\n");
   process.stdout.write(registry.adminUrl
@@ -1563,6 +1639,28 @@ async function cmdRegistryRestore(args: Args): Promise<number> {
     result.identity_checked_against_store
       ? "identity  the store's own DID was read and matches the keys\n"
       : "identity  NOT checked: this runtime cannot read the store's DID (node:sqlite is missing), so the keys were not compared with the store\n",
+  );
+  return 0;
+}
+
+/**
+ * Promote a replica directory to a writable primary.
+ *
+ * It writes the replicated state into a store, advances the epoch and removes the checkpoint. It
+ * does not fence the old primary: nothing this command can do reaches a node that cannot be reached,
+ * and the epoch it writes is a label for the new generation, not a switch. The warning says so.
+ */
+async function cmdRegistryPromote(args: Args): Promise<number> {
+  const dir = requireFlag(args, "dir");
+  const promoted = promoteReplicaDirectory({ dir });
+  process.stdout.write(
+    `promoted ${dir} to a writable primary for ${promoted.registryDid}\n` +
+      `epoch            ${promoted.epoch} (a checkpoint from an older epoch is now stale)\n` +
+      `records          ${promoted.records}\n` +
+      `log entries      ${promoted.treeSize}\n` +
+      "the old primary must be fenced or shut down before this one takes writes: an epoch in a\n" +
+      "new checkpoint does not reach a primary that cannot be reached, and a write it acknowledged\n" +
+      "before replication is lost with it.\n",
   );
   return 0;
 }
@@ -1788,6 +1886,8 @@ async function cmdRegistry(args: Args): Promise<number> {
       return await cmdRegistryStatusEntry(rest);
     case "trustlist":
       return await cmdRegistryTrustlist(rest);
+    case "promote":
+      return await cmdRegistryPromote(rest);
     case "verify":
       return await cmdRegistryVerify(rest);
     default:

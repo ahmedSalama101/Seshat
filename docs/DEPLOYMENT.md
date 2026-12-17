@@ -76,6 +76,45 @@ it with its own certificate and let the proxy pass through. Either way, name the
 set `X-Forwarded-For` with `--trusted-proxy`; a rate limiter that reads that header from anyone is
 a rate limiter anyone can bypass.
 
+## A replica
+
+One primary writes; any number of replicas serve reads for the same DID. The primary needs a token
+and nothing else:
+
+```bash
+node dist/src/cli.js registry serve --dir /data --port 8443 --public-url https://registry.example.org \
+  --replication-token "$(head -c 32 /dev/urandom | base64)"
+
+node dist/src/cli.js registry serve --dir /replica --port 8444 --public-url https://replica.example.org \
+  --replica-of https://registry.example.org \
+  --replica-did did:pangea:<the primary's id> \
+  --replica-key <the primary's verification key, multibase> \
+  --replica-token <the same token>
+```
+
+The key comes from the primary's `/card`, and pinning it is not optional: a checkpoint carries the
+registry's own self-signed card, so without a pin the replica would trust whatever key the checkpoint
+it just fetched named. `--replica-max-stale` (default 60s) and `--replica-max-lag` (default 120s) are
+the bounds `/ready` enforces.
+
+The replica's directory holds `checkpoint.jwt` and nothing else that matters. It has no admin token
+and no signing key, so it cannot revoke, deactivate or publish a trust list, and every write answers
+`403 readOnly`. Answers carry `x-registry-epoch`, `x-registry-revision`, `x-log-tree-size`,
+`x-log-root` and `x-checkpoint-iat`.
+
+To promote a replica after the old primary is gone:
+
+```bash
+# 1. fence or shut down the old primary first: an epoch cannot reach a node that cannot be reached
+cp /data/registry.keys.json /replica/registry.keys.json
+node dist/src/cli.js registry promote --dir /replica
+node dist/src/cli.js registry serve --dir /replica --port 8443 --replication-token ...
+```
+
+`promote` refuses a directory without the registry's key file, which is deliberately not replicated:
+every replica holding the registry's private key is every replica that can be turned into a second
+writer.
+
 ## Health and readiness
 
 - `GET /health` says the process is alive and reports what the store holds.

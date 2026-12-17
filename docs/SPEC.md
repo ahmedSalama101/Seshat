@@ -1872,3 +1872,126 @@ verdict records what happened, the policy decides whether it is enough.
 No version bump accompanies this section. The members are additive, and an older verifier ignoring
 them is safe in a way that an older verifier ignoring a hidden claim is not: it misses an extra
 assurance rather than accepting a claim it could not see.
+
+## 21. Replication: one writer, several read-only copies
+
+A registry DID is one writer. This section adds read-only replicas of that writer: they serve the
+records, the status list and the log, and they write nothing. It is opt-in in both directions, and a
+registry that never sets it behaves exactly as section 14 describes.
+
+### 21.1 Why the log cannot be replayed into state
+
+The public log of section 18 is evidence. It does not carry C1 cards, DID documents, registration
+possession proofs or reservation mutations, and publishing a status list moves its serial without
+adding a log entry at all. A replica that read `/log` would therefore hold no records to serve and
+would have to guess the status-list serial. Tree size is not a status-list serial and a log entry is
+not a record.
+
+What replicates is a **checkpoint**: the state itself, signed as one statement.
+
+### 21.2 The checkpoint
+
+A checkpoint is a compact JWS signed by the registry's verification key, the one its card publishes.
+Its payload is `typ: "oap-registry-checkpoint"` and:
+
+| Field | Meaning |
+| --- | --- |
+| `iss` | the registry DID, which is also `state.registry_did` |
+| `epoch` | the fencing generation. A promotion advances it |
+| `revision` | strictly increasing within an epoch, independent of tree size and status-list serial |
+| `tree_size`, `root` | the log length and Merkle root the checkpoint carries |
+| `tree_head` | the registry's signed tree head over that same log, so `/log/head` means the same thing on a replica |
+| `iat` | seconds since the epoch. A checkpoint is a statement about the past and does not expire |
+| `state` | the state below |
+
+`state` carries the records (with C1, DID document and possession proof), the reservations and their
+times, the allocation high-water mark, the exact signed status-list bytes with their serial, the log
+entries, and the registry's own card. It never carries private keys, the admin token or operator
+configuration.
+
+### 21.3 Verify before installing
+
+A replica verifies a candidate completely, and installs nothing that fails:
+
+1. the JWS is compact, `alg` is EdDSA, and its `kid` names a key of `iss`;
+2. the carried registry card verifies on its own terms (section 14), and the key it names is **the key
+   the operator pinned**. A card is self-signed: it proves the holder of a key produced it and says
+   nothing about which key, so without a pin a replica would believe whatever key the checkpoint it
+   just fetched named;
+3. the checkpoint signature verifies under that key;
+4. the root is recomputed from the carried entries and equals `root`, the entry count equals
+   `tree_size`, and the signed `tree_head` covers the same tree;
+5. the status list's issuer, serial and bits agree with the records: every revoked or deactivated
+   record has its bit set, every live record does not, and no bit is set for an index no record in
+   this checkpoint holds.
+
+### 21.4 Stale, repeat, fork
+
+Comparing a verified candidate with the installed checkpoint:
+
+- a **lower epoch**, a **lower revision in the same epoch**, or a **smaller tree** is stale, whatever
+  its revision says;
+- the same epoch, revision, root and tree size is a repeat, and installing it changes nothing;
+- the same epoch and revision with a different root is a fork: two checkpoints cannot both be true at
+  one position;
+- otherwise the candidate's first `tree_size` leaves have to reproduce the installed root. If they do,
+  it is new; if they do not, it is a fork.
+
+An inclusion proof for one leaf does not show that one tree extends another, which is why the check is
+the prefix and not a proof. A fork is **detectable evidence, not prevented**: the replica keeps the
+checkpoint it has, records the contradiction, and stops claiming readiness. It does not replace one
+branch with the other, and it does not report the primary to anyone.
+
+### 21.5 Installing, and what a replica serves
+
+A verified checkpoint is written whole and renamed over the installed one, and only then does the
+replica answer from it: a request never sees records from one checkpoint beside the status list of
+another.
+
+A replica serves `/registry`, `/registry/<did>`, `/did/pangea/<id>`, `/card`, `/card/<did>`,
+`/statuslist`, `/log`, `/log/head`, `/log/entry/<i>`, `/health`, `/ready` and `POST /verify`, from the
+one checkpoint it holds. `/statuslist` is the primary's exact signed bytes, never a re-signing: a
+replica holds no key, and a list it signed would be a claim by nobody. `/trustlist` is refused for the
+same reason. Every other write is refused with `403 readOnly`, by the route rather than by a store that
+throws.
+
+Every answer carries the state that produced it: `x-registry-epoch`, `x-registry-revision`,
+`x-log-tree-size`, `x-log-root` and `x-checkpoint-iat`. A reader that cannot see which state answered
+cannot tell a replica's answer from a primary's.
+
+### 21.6 Readiness
+
+A replica's `/ready` is 503, naming the reason, when:
+
+- no checkpoint has been verified yet;
+- the last verified contact with the primary is older than the configured bound;
+- the checkpoint it serves was produced longer ago than the configured lag bound;
+- the primary served a checkpoint that did not verify, or one that contradicts the installed
+  checkpoint (a fork).
+
+A primary that serves something merely **older** does not make a replica unready: the replica's own
+state is the newer one, and the refusal is reported in `/ready` as `last_refusal` beside a 200 rather
+than replacing it. Serving stale state is not a freshness guarantee either way; verifiers still
+enforce status-list expiry and their own maximum age.
+
+### 21.7 Promotion and fencing
+
+`oap registry promote --dir <dir>` turns a replica's directory into a writable primary: it writes the
+replicated state into a store, advances the epoch and removes the checkpoint. It refuses a directory
+with no checkpoint, and it refuses one with no `registry.keys.json` for the replicated DID, because the
+signing key is not replicated: copying the registry's private key into every replica is exactly what
+section 21.2 keeps out of the checkpoint.
+
+**A disconnected old primary must be fenced or shut down before promotion.** A higher epoch in a new
+checkpoint cannot tell a disconnected node to stop writing; the epoch labels the new generation, and
+the operator supplies the fence. Do not auto-promote on loss of contact.
+
+The primary keeps writing while isolated. A write it acknowledged before replication can be lost if
+that primary is permanently lost: this design promises neither synchronous durability nor write
+availability.
+
+### 21.8 What this is not
+
+This is not consensus, and it does not change the rules for equivocation evidence between different
+operators (section 18.5). One operator's replicas detect one operator's fork. A registry that serves
+two different checkpoints to two replicas is caught only if an operator compares what they received.
