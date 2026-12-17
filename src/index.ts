@@ -39,10 +39,12 @@ export {
 export {
   presentPassport,
   verifyPresentation,
+  inspectPresentation,
   PRESENTATION_VERSION,
   REQUIRED_CLAIMS,
   type PresentationDocument,
   type PresentationResult,
+  type PresentationInspectionResult,
   type PresentOptions,
 } from "./presentation.js";
 export { layerPayloadForHash, materializeSdLayer, type MaterializedLayer } from "./sdjwt-layer.js";
