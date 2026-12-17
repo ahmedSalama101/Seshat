@@ -15,6 +15,20 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — independence as a field, and a way to examine it from the command line
+
+The work record now carries `independence: { checked, loops, reason }` beside `circular`, and the
+`independence` check row reports the same fact in the same words, so a person reading the checks and
+a policy reading the verdict cannot disagree. `oap verify --counterparty-attestations <file|dir>`
+supplies the other side's attestations (a raw JWS, a JSON string, an array of them, or their own
+passport, which carries the card that makes their signatures checkable), which is the only way a
+loop can be seen from one passport. The wording says what was examined and what would examine it
+instead of a flat "independence not checked".
+
+A loop is still a discount and not a failure: the attestations verify and do not count, and the
+passport stays valid. A relying party that will not accept an unexamined record asks for
+`requireIndependence` in its policy, which refuses it with the reason named.
+
 ### Added — revocation that arrives, and a caller's minimum policy for it
 
 `GET /statuslist?since=<serial>&wait=<seconds>` holds a request until the registry has a list newer

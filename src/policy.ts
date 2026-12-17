@@ -62,6 +62,14 @@ export interface AcceptancePolicy {
   maxStatusListAgeSeconds?: number;
   /** Require that revocation was actually checked, rather than skipped or allowed unchecked. */
   requireRevocationChecked?: boolean;
+  /**
+   * Require that the work record's attestations were examined for a loop, and that none was found.
+   *
+   * A loop is not a verification failure: the attestations verify and are discounted, so the
+   * passport stays valid with nothing counted. Whether an unexamined record is acceptable is the
+   * relying party's judgement, which is why this is a policy rule and not a check that fails.
+   */
+  requireIndependence?: boolean;
 }
 
 /** The three words a verdict can carry, weakest first. */
@@ -186,6 +194,16 @@ export function evaluateAcceptancePolicy(
     }
   }
 
+  if (policy.requireIndependence === true) {
+    rules += 1;
+    const independence = verdict.work.independence;
+    if (!independence.checked) {
+      reject("requireIndependence", `the work record's independence was not examined: ${independence.reason}`);
+    } else if (independence.loops > 0) {
+      reject("requireIndependence", `the work record's attestations form ${independence.loops} loop(s), so they are not independent`);
+    }
+  }
+
   for (const requirement of policy.layers ?? []) {
     const prefix = `layers.${requirement.layer}`;
     const required = requirement.required !== false;
@@ -287,6 +305,7 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
     "maxPassportAgeSeconds",
     "maxStatusListAgeSeconds",
     "requireRevocationChecked",
+    "requireIndependence",
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) fail(`unknown field ${JSON.stringify(key)}; known fields are ${[...allowed].join(", ")}`);
@@ -312,6 +331,10 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
   if (raw.requireRevocationChecked !== undefined) {
     if (typeof raw.requireRevocationChecked !== "boolean") fail("requireRevocationChecked must be true or false");
     policy.requireRevocationChecked = raw.requireRevocationChecked;
+  }
+  if (raw.requireIndependence !== undefined) {
+    if (typeof raw.requireIndependence !== "boolean") fail("requireIndependence must be true or false");
+    policy.requireIndependence = raw.requireIndependence;
   }
 
   if (raw.layers !== undefined) {
