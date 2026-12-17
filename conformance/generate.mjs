@@ -94,11 +94,13 @@ const layer = {
   created_at: KEY_FROM,
   creator_did: DID,
   cryptographic_keys: {
-    verification_key: { key_id: "verification-1", public_key_multibase: publicKeyMultibase, active_from: KEY_FROM },
-    key_agreement_key: { key_id: "agreement-1", public_key_multibase: xMultibase, active_from: KEY_FROM },
+    // The three slots are a type and a key, as the published C1 schema says: `key_id` and
+    // `active_from` are archive members, not slot members.
+    verification_key: { type: "Ed25519VerificationKey2020", public_key_multibase: publicKeyMultibase },
+    key_agreement_key: { type: "X25519KeyAgreementKey2020", public_key_multibase: xMultibase },
     // The three slots hold distinct key material (SPEC §6): an assertion key that is the verification
     // key under another name is one key wearing two roles, which the schema forbids.
-    assertion_key: { key_id: "assertion-1", public_key_multibase: assertionMultibase, active_from: KEY_FROM },
+    assertion_key: { type: "Ed25519VerificationKey2020", public_key_multibase: assertionMultibase },
   },
   key_archive: [
     {
