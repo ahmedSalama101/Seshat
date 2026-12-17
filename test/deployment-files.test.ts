@@ -148,10 +148,14 @@ test("the compose service, its port and its probe agree, and CI brings it up", (
   assert.equal(probe?.[2], served, `the probe fetches ${probe?.[2]} and the service serves ${served}`);
   assert.equal(probe?.[1], "https", "over TLS, because that is what the service serves");
 
-  // And CI actually runs it: a file nothing executes is the caveat this replaced.
+  // And CI actually runs it: a file nothing executes is the caveat this replaced. The job calls the
+  // proof script, so the script is what has to bring compose up and empty the volume; checking both
+  // links is the difference between "CI mentions it" and "CI runs it".
   const workflow = read(join(".github", "workflows", "ci.yml"));
-  assert.match(workflow, /docker compose up -d --build/, "a CI job brings compose up");
-  assert.match(workflow, /docker compose down -v/, "and tears it down");
+  assert.match(workflow, /scripts\/prove-compose-deployment\.sh/, "a CI job runs the compose proof");
+  const proof = read(join("scripts", "prove-compose-deployment.sh"));
+  assert.match(proof, /docker compose up -d --build/, "the proof brings compose up");
+  assert.match(proof, /docker compose down -v/, "and empties the volume, which is how a restore is proved");
 });
 
 test("the compose healthcheck can trust the certificate it is mounted", () => {

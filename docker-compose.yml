@@ -41,7 +41,7 @@ services:
       - --tls-key
       - /tls/privkey.pem
       - --public-url
-      - https://registry.example.org
+      - https://registry.example.org:8443
       - --log-json
     healthcheck:
       # The probe is over TLS to the same port the world uses, with the CA mounted: a health check
