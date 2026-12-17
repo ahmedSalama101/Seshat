@@ -130,6 +130,14 @@ export interface PresentationResult extends VerifyResult {
   presentationChecks: CheckResult[];
 }
 
+type PresentationCheckOptions = VerifyOptions & { nonce?: string; allowNoChallenge?: boolean };
+
+/** A diagnostic report, not an audience-verified presentation verdict. */
+export interface PresentationInspectionResult extends Omit<PresentationResult, "valid" | "status" | "headline"> {
+  audience: "unchecked";
+  otherChecksPassed: boolean;
+}
+
 /**
  * Check a presentation.
  *
@@ -141,7 +149,27 @@ export interface PresentationResult extends VerifyResult {
  */
 export async function verifyPresentation(
   document: PresentationDocument,
-  options: VerifyOptions & { nonce?: string; aud?: string; allowNoChallenge?: boolean } = {},
+  options: PresentationCheckOptions & { aud: string },
+): Promise<PresentationResult> {
+  if (typeof options?.aud !== "string" || options.aud.trim() === "") {
+    throw new Error("presentation verification requires a non-empty caller-supplied audience");
+  }
+  return await checkPresentation(document, options, options.aud);
+}
+
+/** Inspect signatures, binding and disclosures without claiming the presentation targets this verifier. */
+export async function inspectPresentation(
+  document: PresentationDocument,
+  options: PresentationCheckOptions = {},
+): Promise<PresentationInspectionResult> {
+  const { valid, status: _status, headline: _headline, ...diagnostics } = await checkPresentation(document, options, null);
+  return { ...diagnostics, otherChecksPassed: valid, audience: "unchecked" };
+}
+
+async function checkPresentation(
+  document: PresentationDocument,
+  options: PresentationCheckOptions,
+  expectedAudience: string | null,
 ): Promise<PresentationResult> {
   const now = options.now ?? new Date();
   const presentationChecks: CheckResult[] = [];
@@ -163,11 +191,14 @@ export async function verifyPresentation(
   const namedHolder = c1VerificationKey ? publicJwkFromMultibase(c1VerificationKey) : null;
   const holderMatches = namedHolder !== null && (namedHolder as { x?: string }).x === (document.holder_key as { x?: string }).x;
   add("holder-key", holderMatches, holderMatches ? "the binding key is the one C1 names" : "the presentation's holder key is not the key C1 names");
-  if (options.aud !== undefined) {
-    const audienceMatches = document.aud === options.aud;
+  if (expectedAudience === null) {
+    presentationChecks.push({ id: "audience", status: "skipped", detail: "inspection only: the intended verifier was not checked" });
+  } else {
+    const audienceMatches = document.aud === expectedAudience;
     add("audience", audienceMatches, audienceMatches ? "the presentation names this verifier" :
       `the presentation was made for ${JSON.stringify(document.aud)}, not for this verifier`);
   }
+  if (typeof document.aud !== "string" || document.aud.trim() === "") throw new Error("the presentation declares no audience");
 
   if (options.nonce === undefined && options.allowNoChallenge === true) {
     presentationChecks.push({ id: "verifier-nonce", status: "skipped", detail: "no-challenge mode: verifier nonce was not checked" });
@@ -196,12 +227,16 @@ export async function verifyPresentation(
       issuerJwt: parsed.issuerJwt,
       disclosures: parsed.disclosures,
       holderKey: document.holder_key,
-      aud: options.aud ?? document.aud,
+      // Inspection checks that the signed audience agrees with the document, not whom it targets.
+      aud: expectedAudience ?? document.aud,
       ...(options.nonce !== undefined ? { nonce: options.nonce } : {}),
       ...(options.allowNoChallenge === true ? { allowNoChallenge: true } : {}),
       now,
     });
-    add(`kb-jwt:${key}`, binding.ok, binding.ok ? "signed by the holder key, for this verifier, over these disclosures" : binding.problems.join("; "));
+    const bindingDetail = expectedAudience === null
+      ? "signed by the holder key over these disclosures and the declared audience"
+      : "signed by the holder key, for this verifier, over these disclosures";
+    add(`kb-jwt:${key}`, binding.ok, binding.ok ? bindingDetail : binding.problems.join("; "));
 
     // Required claims: the issuer's list and this verifier's own, both of which must be visible.
     const cleartext = materialized.payload.layer as unknown as Record<string, unknown>;
