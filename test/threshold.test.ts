@@ -224,6 +224,33 @@ test("the relying party checks its own allowed signers, even when the verifier c
   assert.equal(evaluateAcceptancePolicy(verdict, matchingPolicy).decision, "accept");
 });
 
+test("the relying party's quorum minimum applies to counted shares and the declared k", async () => {
+  const { passport, signers } = await fixture();
+  const allowed = signers.map((signer) => signer.did);
+  const verify = async (k: number, n: number, count: number) => {
+    passport.passport_meta.threshold = { k, n, signers: allowed.slice(0, n) };
+    passport.passport_signature = { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, count)) };
+    return await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  };
+  const policy = { trustedQuorumSigners: allowed, minQuorumSigners: 3 };
+  const two = await verify(2, 2, 2);
+  assert.equal(two.quorum?.met, true);
+  assert.equal(evaluateAcceptancePolicy(two, policy).decision, "reject");
+  const lowDeclared = await verify(2, 5, 3);
+  assert.equal(lowDeclared.quorum?.counted.length, 3);
+  assert.match(evaluateAcceptancePolicy(lowDeclared, policy).violations.map((row) => row.detail).join(" "), /declares k=2/);
+  const three = await verify(3, 5, 3);
+  assert.equal(evaluateAcceptancePolicy(three, policy).decision, "accept");
+  assert.equal(evaluateAcceptancePolicy(three, { minQuorumSigners: 4 }).decision, "reject");
+  const untrusted = evaluateAcceptancePolicy(three, { ...policy, trustedQuorumSigners: allowed.slice(1) });
+  assert.equal(untrusted.decision, "reject");
+  assert.match(untrusted.violations.find((row) => row.rule === "minQuorumSigners")?.detail ?? "", /2 counted signers/);
+  assert.equal(parseAcceptancePolicy({ minQuorumSigners: 3 }).minQuorumSigners, 3);
+  for (const value of [0, -1, 1.5, "3", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseAcceptancePolicy({ minQuorumSigners: value }), /positive safe integer/);
+  }
+});
+
 test("JSON quorum policy accepts only booleans and counts the enabled rule", async () => {
   const { passport, signers } = await fixture();
   passport.passport_signature = { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 3)) };
