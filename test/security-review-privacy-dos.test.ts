@@ -97,6 +97,9 @@ async function registry(
   options: { maxRegistrations?: number; trust?: ReturnType<typeof registryEndpoint>[]; clock?: () => Date } = {},
 ): Promise<RunningRegistry> {
   const started = await startRegistryServer({
+    // An unauthenticated squatter is the subject of this test, so the weaker path is the point.
+    requireSignedReservations: false,
+
     dir: scratch(),
     port: 0,
     rateLimit: false,
@@ -486,7 +489,10 @@ test("poc: every reservation rewrites the whole registry file, so filling the li
   // registry writes do not grow with the number of reservations already held. The amplification
   // asserted below then stays near 1.
   const dir = scratch();
-  const home = await startRegistryServer({ dir, port: 0, rateLimit: false, now: () => NOW });
+  const home = await startRegistryServer({
+    // An unauthenticated squatter is the subject of this test, so the weaker path is the point.
+    requireSignedReservations: false,
+ dir, port: 0, rateLimit: false, now: () => NOW });
   registries.push(home);
   const client = new RegistryClient(home.url);
   const file = join(dir, "registry.json");
