@@ -1977,9 +1977,10 @@ A replica's `/ready` is 503, naming the reason, when:
 - the primary served a checkpoint that did not verify, or one that contradicts the installed
   checkpoint (a fork).
 
-A primary that serves something merely **older** does not make a replica unready: the replica's own
-state is the newer one, and the refusal is reported in `/ready` as `last_refusal` beside a 200 rather
-than replacing it. Serving stale state is not a freshness guarantee either way; verifiers still
+An authentic but older checkpoint counts as verified contact without replacing the installed state.
+The route reports the refusal as `last_refusal` independently of current readiness. A valid response
+clears an earlier verification failure, but a detected fork latches in `replication-fork.json` across
+restarts and stops installation until an operator clears it. Serving stale state is not a freshness guarantee either way; verifiers still
 enforce status-list expiry and their own maximum age.
 
 ### 21.7 Promotion and fencing

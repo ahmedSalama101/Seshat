@@ -111,7 +111,12 @@ An absent file means a fresh replica; a present file that fails verification pre
 than being overwritten by the next poll. When started from a valid saved checkpoint, the replica can
 serve that state while disconnected, but `/ready` does not count the disk read as verified contact.
 
-The replica's directory holds `checkpoint.jwt` and nothing else that matters. It has no admin token
+A detected fork writes `replication-fork.json` and stops checkpoint installation and promotion.
+The replica still serves its last verified checkpoint with its existing labels. After inspecting the
+conflict and deciding which primary to use, stop the replica, preserve the diagnostic file, remove the
+latch file, and restart. A routine restart or later successful contact does not clear the latch.
+
+The replica's captured state is stored in `checkpoint.jwt`. It has no admin token
 and no signing key, so it cannot revoke, deactivate or publish a trust list, and every write answers
 `403 readOnly`. Answers carry `x-registry-epoch`, `x-registry-revision`, `x-log-tree-size`,
 `x-log-root` and `x-checkpoint-iat`.

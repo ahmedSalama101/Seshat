@@ -2004,7 +2004,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // `/health` says the process is alive; `/ready` says it can take work. They are different
         // questions, and a load balancer needs the second one: during a drain the process is
         // healthy and must stop receiving traffic.
-        if (method === "GET" && path === "/ready") {
+        if ((method === "GET" || method === "HEAD") && path === "/ready") {
           if (draining) {
             return json(response, {
               status: 503,
@@ -2050,7 +2050,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         // HEAD is GET without a body, per HTTP: a probe should not get a 404.
-        if (method === "HEAD" && (path === "/health" || path === "/ready")) {
+        if (method === "HEAD" && path === "/health") {
           response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
           return response.end();
         }
@@ -3237,10 +3237,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         if (comparison.verdict === "stale" || comparison.verdict === "fork") {
           // Nothing is written. A fork is kept as evidence in the refusal, not installed over the
           // checkpoint it contradicts.
+          replicaStore.markContact();
           replicaStore.recordRefusal(comparison.verdict, comparison.reasons);
           return;
         }
-        if (comparison.verdict === "new") {
+        if (comparison.verdict === "new" && !replicaStore.hasFork()) {
           installCheckpoint(options.dir, verdict.checkpoint.checkpoint);
           replicaStore.adopt(verdict.checkpoint);
           registryCard = verdict.checkpoint.payload.state.registry_card;

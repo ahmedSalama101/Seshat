@@ -21,6 +21,7 @@
  *     fences or shuts it down before promotion.
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CompactSign, compactVerify } from "jose";
@@ -39,6 +40,7 @@ import type { RegistryBackend, RegistryRecord } from "./registry.js";
 export const CHECKPOINT_TYPE = "oap-registry-checkpoint";
 /** Where an installed checkpoint lives inside a replica's directory. */
 export const CHECKPOINT_FILE = "checkpoint.jwt";
+const FORK_LATCH_FILE = "replication-fork.json";
 /** Epoch and revision, in the registry's own directory. Not part of the replicated state. */
 export const REPLICATION_COUNTERS_FILE = "replication.json";
 
@@ -530,15 +532,26 @@ export class ReplicaStore implements RegistryBackend {
   private reservationList: { did: string; index: number; reserved_at: string | null }[] = [];
   private nextIndexValue = 0;
   private readonly configuredDid: string;
-  /** Wall clock of the last fetch that reached the primary, whatever it answered. */
+  /** Wall clock of the last authentic checkpoint response, even when it was stale. */
   lastContactAt: number | null = null;
-  /** The last candidate this replica would not install, and why. Readiness reads it. */
+  private latestInvalid: string[] | null = null;
+  private latchedFork: string[] | null = null;
+  /** History of the most recent refusal, kept even after current health recovers. */
   refusal: { kind: "invalid" | "stale" | "fork" | "unreachable"; reasons: string[]; at: number } | null = null;
 
   constructor(options: { dir: string; registryDid?: string }) {
     this.dir = options.dir;
     mkdirSync(this.dir, { recursive: true });
     this.configuredDid = options.registryDid ?? "";
+    try {
+      const held = JSON.parse(readFileSync(join(this.dir, FORK_LATCH_FILE), "utf8")) as { reasons?: unknown };
+      if (!Array.isArray(held.reasons) || held.reasons.some((reason) => typeof reason !== "string")) {
+        throw new PassportError("the replica fork latch is unreadable");
+      }
+      this.latchedFork = held.reasons;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
 
   get registryDid(): string {
@@ -571,10 +584,27 @@ export class ReplicaStore implements RegistryBackend {
 
   markContact(at: number = Date.now()): void {
     this.lastContactAt = at;
+    this.latestInvalid = null;
+  }
+
+  hasFork(): boolean {
+    return this.latchedFork !== null;
   }
 
   recordRefusal(kind: "invalid" | "stale" | "fork" | "unreachable", reasons: string[], at: number = Date.now()): void {
     this.refusal = { kind, reasons, at };
+    if (kind === "invalid") this.latestInvalid = reasons;
+    if (kind === "fork" && this.latchedFork === null) {
+      this.latchedFork = reasons;
+      const latch = join(this.dir, FORK_LATCH_FILE);
+      const temp = `${latch}.${randomUUID()}.tmp`;
+      try {
+        writeFileSync(temp, `${JSON.stringify({ reasons, at })}\n`, { mode: 0o600, flag: "wx" });
+        renameSync(temp, latch);
+      } finally {
+        rmSync(temp, { force: true });
+      }
+    }
   }
 
   /**
@@ -614,19 +644,19 @@ export class ReplicaStore implements RegistryBackend {
       root: installed.payload.root,
       checkpoint_age_seconds: age,
     };
-    if (this.refusal?.kind === "fork") {
+    if (this.latchedFork !== null) {
       return {
         ready: false,
-        reason: `a fork was detected: ${this.refusal.reasons.join("; ")}. This replica keeps serving its last verified checkpoint and stops claiming readiness until an operator looks`,
+        reason: `a fork was detected: ${this.latchedFork.join("; ")}. This replica keeps serving its last verified checkpoint until an operator clears the fork latch`,
         served,
         last_contact_seconds_ago: lastContactSecondsAgo,
         last_refusal: refusal,
       };
     }
-    if (this.refusal?.kind === "invalid") {
+    if (this.latestInvalid !== null) {
       return {
         ready: false,
-        reason: `the primary served a checkpoint that does not verify: ${this.refusal.reasons.slice(0, 3).join("; ")}`,
+        reason: `the primary served a checkpoint that does not verify: ${this.latestInvalid.slice(0, 3).join("; ")}`,
         served,
         last_contact_seconds_ago: lastContactSecondsAgo,
         last_refusal: refusal,
@@ -770,6 +800,7 @@ export async function promoteReplicaDirectory(options: { dir: string; now?: Date
   records: number;
   treeSize: number;
 }> {
+  if (existsSync(join(options.dir, FORK_LATCH_FILE))) throw new PassportError("resolve and clear the replica fork latch before promotion");
   const checkpoint = loadInstalledCheckpoint(options.dir);
   if (checkpoint === null) {
     throw new PassportError(
