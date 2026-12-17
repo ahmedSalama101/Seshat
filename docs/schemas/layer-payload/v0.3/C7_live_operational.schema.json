@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:oap:schema:layer-payload:v0.3:C7_live_operational",
+  "title": "Open Agent Passport C7_live_operational payload",
+  "description": "Normative complete layer object, not the enclosing credential. Used by wire v0.3 and for reconstructed v0.4 layers. See SPEC section 6 for additional checks.",
+  "type": "object",
+  "properties": {
+    "timestamp": {
+      "$ref": "#/$defs/timestamp"
+    },
+    "availability": {
+      "$ref": "#/$defs/unit"
+    },
+    "current_load": {
+      "$ref": "#/$defs/unit"
+    },
+    "available_capacity": {
+      "$ref": "#/$defs/unit"
+    },
+    "current_sla": {
+      "type": "object",
+      "properties": {
+        "availability_target": {
+          "$ref": "#/$defs/unit"
+        },
+        "latency_p99_ms": {
+          "$ref": "#/$defs/count"
+        },
+        "quality_floor": {
+          "$ref": "#/$defs/unit"
+        }
+      },
+      "required": [
+        "availability_target",
+        "latency_p99_ms",
+        "quality_floor"
+      ],
+      "additionalProperties": true
+    },
+    "temporary_restrictions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/nonEmptyString"
+      }
+    },
+    "maintenance_windows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "starts_at": {
+            "$ref": "#/$defs/timestamp"
+          },
+          "ends_at": {
+            "$ref": "#/$defs/timestamp"
+          },
+          "reason": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "reason"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "routing_hints": {
+      "type": "object",
+      "properties": {
+        "preferred_domains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "current_specializations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "collaboration_openness": {
+          "$ref": "#/$defs/unit"
+        }
+      },
+      "required": [
+        "preferred_domains",
+        "current_specializations",
+        "collaboration_openness"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "timestamp",
+    "availability",
+    "current_load",
+    "available_capacity",
+    "current_sla",
+    "temporary_restrictions",
+    "maintenance_windows",
+    "routing_hints"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unit": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])",
+      "format": "date-time",
+      "description": "An RFC 3339 date-time with a numeric offset or uppercase Z. The pattern checks spelling; calendar validity also applies."
+    }
+  }
+}

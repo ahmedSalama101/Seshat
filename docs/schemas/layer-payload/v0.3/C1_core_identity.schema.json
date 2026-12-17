@@ -1,0 +1,525 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:oap:schema:layer-payload:v0.3:C1_core_identity",
+  "title": "Open Agent Passport C1_core_identity payload",
+  "description": "Normative complete layer object, not the enclosing credential. Used by wire v0.3 and for reconstructed v0.4 layers. See SPEC section 6 for additional checks.",
+  "type": "object",
+  "properties": {
+    "did": {
+      "$ref": "#/$defs/pangeaDid"
+    },
+    "did_document_url": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "agent_name": {
+      "$ref": "#/$defs/plainText"
+    },
+    "agent_version": {
+      "$ref": "#/$defs/plainText"
+    },
+    "created_at": {
+      "$ref": "#/$defs/timestamp"
+    },
+    "creator_did": {
+      "$ref": "#/$defs/bareDid"
+    },
+    "cryptographic_keys": {
+      "type": "object",
+      "properties": {
+        "verification_key": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "Ed25519VerificationKey2020"
+            },
+            "public_key_multibase": {
+              "$ref": "#/$defs/ed25519Multibase"
+            }
+          },
+          "required": [
+            "type",
+            "public_key_multibase"
+          ],
+          "additionalProperties": true
+        },
+        "assertion_key": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "Ed25519VerificationKey2020"
+            },
+            "public_key_multibase": {
+              "$ref": "#/$defs/ed25519Multibase"
+            }
+          },
+          "required": [
+            "type",
+            "public_key_multibase"
+          ],
+          "additionalProperties": true
+        },
+        "key_agreement_key": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "X25519KeyAgreementKey2020"
+            },
+            "public_key_multibase": {
+              "$ref": "#/$defs/x25519Multibase"
+            }
+          },
+          "required": [
+            "type",
+            "public_key_multibase"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "verification_key",
+        "assertion_key",
+        "key_agreement_key"
+      ],
+      "additionalProperties": true
+    },
+    "key_archive": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "key_id": {
+                "type": "string",
+                "pattern": "^verification-[0-9]+(?![\\s\\S])"
+              },
+              "role": {
+                "const": "verification"
+              },
+              "type": {
+                "const": "Ed25519VerificationKey2020"
+              },
+              "public_key_multibase": {
+                "$ref": "#/$defs/ed25519Multibase"
+              },
+              "active_from": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "active_until": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "revoked_at": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "key_id",
+              "role",
+              "type",
+              "public_key_multibase",
+              "active_from",
+              "active_until",
+              "revoked_at"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key_id": {
+                "type": "string",
+                "pattern": "^assertion-[0-9]+(?![\\s\\S])"
+              },
+              "role": {
+                "const": "assertion"
+              },
+              "type": {
+                "const": "Ed25519VerificationKey2020"
+              },
+              "public_key_multibase": {
+                "$ref": "#/$defs/ed25519Multibase"
+              },
+              "active_from": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "active_until": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "revoked_at": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "key_id",
+              "role",
+              "type",
+              "public_key_multibase",
+              "active_from",
+              "active_until",
+              "revoked_at"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key_id": {
+                "type": "string",
+                "pattern": "^agreement-[0-9]+(?![\\s\\S])"
+              },
+              "role": {
+                "const": "agreement"
+              },
+              "type": {
+                "const": "X25519KeyAgreementKey2020"
+              },
+              "public_key_multibase": {
+                "$ref": "#/$defs/x25519Multibase"
+              },
+              "active_from": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "active_until": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "revoked_at": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "key_id",
+              "role",
+              "type",
+              "public_key_multibase",
+              "active_from",
+              "active_until",
+              "revoked_at"
+            ],
+            "additionalProperties": true
+          }
+        ]
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "const": "verification"
+              },
+              "active_until": {
+                "type": "null"
+              },
+              "revoked_at": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "role",
+              "active_until",
+              "revoked_at"
+            ]
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "const": "assertion"
+              },
+              "active_until": {
+                "type": "null"
+              },
+              "revoked_at": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "role",
+              "active_until",
+              "revoked_at"
+            ]
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "const": "agreement"
+              },
+              "active_until": {
+                "type": "null"
+              },
+              "revoked_at": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "role",
+              "active_until",
+              "revoked_at"
+            ]
+          },
+          "minContains": 0,
+          "maxContains": 1
+        }
+      ],
+      "description": "Key IDs must be unique in the array, even for entries with different material or times. See SPEC section 6."
+    },
+    "key_rotation_history": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "key_id": {
+                "type": "string",
+                "pattern": "^verification-[0-9]+(?![\\s\\S])"
+              },
+              "role": {
+                "const": "verification"
+              },
+              "rotated_at": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "previous_key_multibase": {
+                "$ref": "#/$defs/ed25519Multibase"
+              },
+              "new_key_multibase": {
+                "$ref": "#/$defs/ed25519Multibase"
+              },
+              "signed_by": {
+                "$ref": "#/$defs/assertionKeyId"
+              },
+              "reason": {
+                "$ref": "#/$defs/nonEmptyString"
+              }
+            },
+            "required": [
+              "key_id",
+              "role",
+              "rotated_at",
+              "previous_key_multibase",
+              "new_key_multibase",
+              "signed_by",
+              "reason"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key_id": {
+                "type": "string",
+                "pattern": "^assertion-[0-9]+(?![\\s\\S])"
+              },
+              "role": {
+                "const": "assertion"
+              },
+              "rotated_at": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "previous_key_multibase": {
+                "$ref": "#/$defs/ed25519Multibase"
+              },
+              "new_key_multibase": {
+                "$ref": "#/$defs/ed25519Multibase"
+              },
+              "signed_by": {
+                "$ref": "#/$defs/assertionKeyId"
+              },
+              "reason": {
+                "$ref": "#/$defs/nonEmptyString"
+              }
+            },
+            "required": [
+              "key_id",
+              "role",
+              "rotated_at",
+              "previous_key_multibase",
+              "new_key_multibase",
+              "signed_by",
+              "reason"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key_id": {
+                "type": "string",
+                "pattern": "^agreement-[0-9]+(?![\\s\\S])"
+              },
+              "role": {
+                "const": "agreement"
+              },
+              "rotated_at": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "previous_key_multibase": {
+                "$ref": "#/$defs/x25519Multibase"
+              },
+              "new_key_multibase": {
+                "$ref": "#/$defs/x25519Multibase"
+              },
+              "signed_by": {
+                "$ref": "#/$defs/assertionKeyId"
+              },
+              "reason": {
+                "$ref": "#/$defs/nonEmptyString"
+              }
+            },
+            "required": [
+              "key_id",
+              "role",
+              "rotated_at",
+              "previous_key_multibase",
+              "new_key_multibase",
+              "signed_by",
+              "reason"
+            ],
+            "additionalProperties": true
+          }
+        ]
+      }
+    },
+    "last_key_rotation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "did",
+    "did_document_url",
+    "agent_name",
+    "agent_version",
+    "created_at",
+    "creator_did",
+    "cryptographic_keys",
+    "key_archive",
+    "key_rotation_history",
+    "last_key_rotation"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "plainText": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        {
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]"
+          }
+        }
+      ],
+      "description": "Display text. It must also be valid Unicode without lone surrogates."
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])",
+      "format": "date-time",
+      "description": "An RFC 3339 date-time with a numeric offset or uppercase Z. The pattern checks spelling; calendar validity also applies."
+    },
+    "pangeaDid": {
+      "type": "string",
+      "pattern": "^did:pangea:[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "bareDid": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/pangeaDid"
+        },
+        {
+          "type": "string",
+          "pattern": "^did:(?!pangea:)[a-z0-9]+:(?:(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})*:)*(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+(?![\\s\\S])"
+        }
+      ],
+      "description": "Bare DID, not a DID URL. For foreign methods this checks DID Core syntax only, not registration or key ownership."
+    },
+    "ed25519Multibase": {
+      "type": "string",
+      "minLength": 48,
+      "maxLength": 48,
+      "pattern": "^z6Mk(?:e(?:T(?:G(?:3(?:b(?:F(?:F(?:S(?:L(?:Y(?:V(?:U(?:7(?:V(?:q(?:h(?:g(?:Z(?:x(?:q(?:r(?:6(?:Yz(?:p(?:a(?:G(?:r(?:Q(?:t(?:F(?:M(?:h(?:1(?:u(?:v(?:q(?:G(?:y(?:1(?:v(?:D(?:n(?:P|[QRSTUVWXYZabcdefghijkmnopqrstuvwxy]|z)|[opqrstuvwxy][1-9A-HJ-NP-Za-km-z]|z[1-9A-HJ-NP-Za-km-z])|[EFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{2}|z[1-9A-HJ-NP-Za-km-z]{2})|[wxy][1-9A-HJ-NP-Za-km-z]{3}|z[1-9A-HJ-NP-Za-km-z]{3})|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{4}|z[1-9A-HJ-NP-Za-km-z]{4})|z[1-9A-HJ-NP-Za-km-z]{5})|[HJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{6}|z[1-9A-HJ-NP-Za-km-z]{6})|[rstuvwxy][1-9A-HJ-NP-Za-km-z]{7}|z[1-9A-HJ-NP-Za-km-z]{7})|[wxy][1-9A-HJ-NP-Za-km-z]{8}|z[1-9A-HJ-NP-Za-km-z]{8})|[vwxy][1-9A-HJ-NP-Za-km-z]{9}|z[1-9A-HJ-NP-Za-km-z]{9})|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{10}|z[1-9A-HJ-NP-Za-km-z]{10})|[ijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{11}|z[1-9A-HJ-NP-Za-km-z]{11})|[NPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{12}|z[1-9A-HJ-NP-Za-km-z]{12})|[GHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{13}|z[1-9A-HJ-NP-Za-km-z]{13})|[uvwxy][1-9A-HJ-NP-Za-km-z]{14}|z[1-9A-HJ-NP-Za-km-z]{14})|[RSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{15}|z[1-9A-HJ-NP-Za-km-z]{15})|[stuvwxy][1-9A-HJ-NP-Za-km-z]{16}|z[1-9A-HJ-NP-Za-km-z]{16})|[HJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{17}|z[1-9A-HJ-NP-Za-km-z]{17})|[bcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{18}|z[1-9A-HJ-NP-Za-km-z]{18})|[qrstuvwxy][1-9A-HJ-NP-Za-km-z]{19}|z[1-9A-HJ-NP-Za-km-z]{19})|[Zabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{21}|z[1-9A-HJ-NP-Za-km-z]{21})|[789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{22}|z[1-9A-HJ-NP-Za-km-z]{22})|[stuvwxy][1-9A-HJ-NP-Za-km-z]{23}|z[1-9A-HJ-NP-Za-km-z]{23})|[rstuvwxy][1-9A-HJ-NP-Za-km-z]{24}|z[1-9A-HJ-NP-Za-km-z]{24})|y[1-9A-HJ-NP-Za-km-z]{25}|z[1-9A-HJ-NP-Za-km-z]{25})|[abcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{26}|z[1-9A-HJ-NP-Za-km-z]{26})|[hijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{27}|z[1-9A-HJ-NP-Za-km-z]{27})|[ijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{28}|z[1-9A-HJ-NP-Za-km-z]{28})|[rstuvwxy][1-9A-HJ-NP-Za-km-z]{29}|z[1-9A-HJ-NP-Za-km-z]{29})|[WXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{30}|z[1-9A-HJ-NP-Za-km-z]{30})|[89ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{31}|z[1-9A-HJ-NP-Za-km-z]{31})|[VWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{32}|z[1-9A-HJ-NP-Za-km-z]{32})|[WXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{33}|z[1-9A-HJ-NP-Za-km-z]{33})|[Zabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{34}|z[1-9A-HJ-NP-Za-km-z]{34})|[MNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{35}|z[1-9A-HJ-NP-Za-km-z]{35})|[TUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{36}|z[1-9A-HJ-NP-Za-km-z]{36})|[GHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{37}|z[1-9A-HJ-NP-Za-km-z]{37})|[GHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{38}|z[1-9A-HJ-NP-Za-km-z]{38})|[cdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{39}|z[1-9A-HJ-NP-Za-km-z]{39})|[456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{40}|z[1-9A-HJ-NP-Za-km-z]{40})|[HJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{41}|z[1-9A-HJ-NP-Za-km-z]{41})|[UVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{42}|z[1-9A-HJ-NP-Za-km-z]{42})|[fghijkmnopqrstuv][1-9A-HJ-NP-Za-km-z]{43}|w(?:1[1-9A-HJ-NP-Za-km-z]{42}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdef][1-9A-HJ-NP-Za-km-z]{42}|g(?:1[1-9A-HJ-NP-Za-km-z]{41}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZ][1-9A-HJ-NP-Za-km-z]{41}|a(?:1[1-9A-HJ-NP-Za-km-z]{40}|[23456789ABCDEFGHJKLMNPQ][1-9A-HJ-NP-Za-km-z]{40}|R(?:1[1-9A-HJ-NP-Za-km-z]{39}|[2345][1-9A-HJ-NP-Za-km-z]{39}|6(?:1[1-9A-HJ-NP-Za-km-z]{38}|2[1-9A-HJ-NP-Za-km-z]{38}|31(?:1[1-9A-HJ-NP-Za-km-z]{36}|2[1-9A-HJ-NP-Za-km-z]{36}|3(?:1[1-9A-HJ-NP-Za-km-z]{35}|[234567][1-9A-HJ-NP-Za-km-z]{35}|8(?:1[1-9A-HJ-NP-Za-km-z]{34}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZa][1-9A-HJ-NP-Za-km-z]{34}|b(?:1[1-9A-HJ-NP-Za-km-z]{33}|[23456789ABCD][1-9A-HJ-NP-Za-km-z]{33}|E(?:1[1-9A-HJ-NP-Za-km-z]{32}|[23456789ABCD][1-9A-HJ-NP-Za-km-z]{32}|E(?:1[1-9A-HJ-NP-Za-km-z]{31}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdef][1-9A-HJ-NP-Za-km-z]{31}|g(?:1[1-9A-HJ-NP-Za-km-z]{30}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZ][1-9A-HJ-NP-Za-km-z]{30}|a(?:1[1-9A-HJ-NP-Za-km-z]{29}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabc][1-9A-HJ-NP-Za-km-z]{29}|d(?:1[1-9A-HJ-NP-Za-km-z]{28}|[23456][1-9A-HJ-NP-Za-km-z]{28}|7(?:1[1-9A-HJ-NP-Za-km-z]{27}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrst][1-9A-HJ-NP-Za-km-z]{27}|u(?:1[1-9A-HJ-NP-Za-km-z]{26}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghij][1-9A-HJ-NP-Za-km-z]{26}|k(?:1[1-9A-HJ-NP-Za-km-z]{25}|[2345678][1-9A-HJ-NP-Za-km-z]{25}|9(?:1[1-9A-HJ-NP-Za-km-z]{24}|[2345678][1-9A-HJ-NP-Za-km-z]{24}|9(?:1[1-9A-HJ-NP-Za-km-z]{23}|2[1-9A-HJ-NP-Za-km-z]{23}|3(?:1[1-9A-HJ-NP-Za-km-z]{22}|[23456789ABCDEFGHJ][1-9A-HJ-NP-Za-km-z]{22}|K(?:1[1-9A-HJ-NP-Za-km-z]{21}|[23456789ABCDEFGHJKL][1-9A-HJ-NP-Za-km-z]{21}|M(?:1[1-9A-HJ-NP-Za-km-z]{20}|[23456789ABCDEFGHJKLMNPQRSTUVW][1-9A-HJ-NP-Za-km-z]{20}|X(?:1[1-9A-HJ-NP-Za-km-z]{19}|[234][1-9A-HJ-NP-Za-km-z]{19}|5(?:1[1-9A-HJ-NP-Za-km-z]{18}|[23][1-9A-HJ-NP-Za-km-z]{18}|4(?:1[1-9A-HJ-NP-Za-km-z]{17}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstu][1-9A-HJ-NP-Za-km-z]{17}|v(?:1[1-9A-HJ-NP-Za-km-z]{16}|[23456789A][1-9A-HJ-NP-Za-km-z]{16}|B(?:1[1-9A-HJ-NP-Za-km-z]{15}|[23456789][1-9A-HJ-NP-Za-km-z]{15}|A(?:1[1-9A-HJ-NP-Za-km-z]{14}|[2345][1-9A-HJ-NP-Za-km-z]{14}|6(?:1[1-9A-HJ-NP-Za-km-z]{13}|[23456789ABCDEFGHJ][1-9A-HJ-NP-Za-km-z]{13}|K(?:1[1-9A-HJ-NP-Za-km-z]{12}|[23456789ABCDEFGHJKLMNPQRS][1-9A-HJ-NP-Za-km-z]{12}|T(?:1[1-9A-HJ-NP-Za-km-z]{11}|[23456789A][1-9A-HJ-NP-Za-km-z]{11}|B(?:1[1-9A-HJ-NP-Za-km-z]{10}|[23][1-9A-HJ-NP-Za-km-z]{10}|4(?:1[1-9A-HJ-NP-Za-km-z]{9}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqr][1-9A-HJ-NP-Za-km-z]{9}|s(?:1[1-9A-HJ-NP-Za-km-z]{8}|[23456789ABCDE][1-9A-HJ-NP-Za-km-z]{8}|F(?:1[1-9A-HJ-NP-Za-km-z]{7}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefg][1-9A-HJ-NP-Za-km-z]{7}|h(?:1[1-9A-HJ-NP-Za-km-z]{6}|[23456789AB][1-9A-HJ-NP-Za-km-z]{6}|C(?:1[1-9A-HJ-NP-Za-km-z]{5}|[23456789ABCDEFGHJKLMN][1-9A-HJ-NP-Za-km-z]{5}|P(?:1[1-9A-HJ-NP-Za-km-z]{4}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkm][1-9A-HJ-NP-Za-km-z]{4}|n(?:1[1-9A-HJ-NP-Za-km-z]{3}|[23456789ABCDEFGHJKLMNPQR][1-9A-HJ-NP-Za-km-z]{3}|S(?:1[1-9A-HJ-NP-Za-km-z]{2}|[23456789A][1-9A-HJ-NP-Za-km-z]{2}|B(?:1[1-9A-HJ-NP-Za-km-z]|2(?:1|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcd]|e)))))))))))))))))))))))))))))))))))))))))))(?![\\s\\S])",
+      "description": "Multibase base58btc (z). The decoded value is exactly 34 bytes: ed 01 (ed25519-pub 0xed, unsigned varint) then 32 public-key bytes."
+    },
+    "x25519Multibase": {
+      "type": "string",
+      "minLength": 48,
+      "maxLength": 48,
+      "pattern": "^z6LS(?:b(?:g(?:B(?:A(?:X(?:J(?:o(?:s(?:6(?:T(?:i(?:k(?:6(?:P(?:N(?:m(?:X(?:e(?:W(?:x(?:K(?:b(?:D(?:U(?:r(?:9(?:Y(?:7(?:h(?:c(?:B(?:9(?:s(?:y(?:i(?:g(?:V(?:T(?:e(?:X(?:i(?:N(?:m(?:m|[nopqrstuvwxy]|z)|[nopqrstuvwxy][1-9A-HJ-NP-Za-km-z]|z[1-9A-HJ-NP-Za-km-z])|[PQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{2}|z[1-9A-HJ-NP-Za-km-z]{2})|[jkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{3}|z[1-9A-HJ-NP-Za-km-z]{3})|[YZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{4}|z[1-9A-HJ-NP-Za-km-z]{4})|[fghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{5}|z[1-9A-HJ-NP-Za-km-z]{5})|[UVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{6}|z[1-9A-HJ-NP-Za-km-z]{6})|[WXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{7}|z[1-9A-HJ-NP-Za-km-z]{7})|[hijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{8}|z[1-9A-HJ-NP-Za-km-z]{8})|[jkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{9}|z[1-9A-HJ-NP-Za-km-z]{9})|z[1-9A-HJ-NP-Za-km-z]{10})|[tuvwxy][1-9A-HJ-NP-Za-km-z]{11}|z[1-9A-HJ-NP-Za-km-z]{11})|[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{12}|z[1-9A-HJ-NP-Za-km-z]{12})|[CDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{13}|z[1-9A-HJ-NP-Za-km-z]{13})|[defghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{14}|z[1-9A-HJ-NP-Za-km-z]{14})|[ijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{15}|z[1-9A-HJ-NP-Za-km-z]{15})|[89ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{16}|z[1-9A-HJ-NP-Za-km-z]{16})|[Zabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{17}|z[1-9A-HJ-NP-Za-km-z]{17})|[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{18}|z[1-9A-HJ-NP-Za-km-z]{18})|[stuvwxy][1-9A-HJ-NP-Za-km-z]{19}|z[1-9A-HJ-NP-Za-km-z]{19})|[VWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{20}|z[1-9A-HJ-NP-Za-km-z]{20})|[EFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{21}|z[1-9A-HJ-NP-Za-km-z]{21})|[cdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{22}|z[1-9A-HJ-NP-Za-km-z]{22})|[LMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{23}|z[1-9A-HJ-NP-Za-km-z]{23})|y[1-9A-HJ-NP-Za-km-z]{24}|z[1-9A-HJ-NP-Za-km-z]{24})|[XYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{25}|z[1-9A-HJ-NP-Za-km-z]{25})|[fghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{26}|z[1-9A-HJ-NP-Za-km-z]{26})|[YZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{27}|z[1-9A-HJ-NP-Za-km-z]{27})|[nopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{28}|z[1-9A-HJ-NP-Za-km-z]{28})|[PQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{29}|z[1-9A-HJ-NP-Za-km-z]{29})|[QRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{30}|z[1-9A-HJ-NP-Za-km-z]{30})|[789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{31}|z[1-9A-HJ-NP-Za-km-z]{31})|[mnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{32}|z[1-9A-HJ-NP-Za-km-z]{32})|[jkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{33}|z[1-9A-HJ-NP-Za-km-z]{33})|[UVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{34}|z[1-9A-HJ-NP-Za-km-z]{34})|[789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{35}|z[1-9A-HJ-NP-Za-km-z]{35})|[tuvwxy][1-9A-HJ-NP-Za-km-z]{36}|z[1-9A-HJ-NP-Za-km-z]{36})|[pqrstuvwxy][1-9A-HJ-NP-Za-km-z]{37}|z[1-9A-HJ-NP-Za-km-z]{37})|[KLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{38}|z[1-9A-HJ-NP-Za-km-z]{38})|[YZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{39}|z[1-9A-HJ-NP-Za-km-z]{39})|[BCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{40}|z[1-9A-HJ-NP-Za-km-z]{40})|[CDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{41}|z[1-9A-HJ-NP-Za-km-z]{41})|[hijkmnopqrstuvwxy][1-9A-HJ-NP-Za-km-z]{42}|z[1-9A-HJ-NP-Za-km-z]{42})|[cdefghijkmnopqrs][1-9A-HJ-NP-Za-km-z]{43}|t(?:1[1-9A-HJ-NP-Za-km-z]{42}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrst][1-9A-HJ-NP-Za-km-z]{42}|u(?:1[1-9A-HJ-NP-Za-km-z]{41}|[23456789ABCDEFGHJKLMNPQRSTU][1-9A-HJ-NP-Za-km-z]{41}|V(?:1[1-9A-HJ-NP-Za-km-z]{40}|[23456789ABCDEFGHJKLMNPQRSTUVWX][1-9A-HJ-NP-Za-km-z]{40}|Y(?:1[1-9A-HJ-NP-Za-km-z]{39}|2(?:1[1-9A-HJ-NP-Za-km-z]{38}|[2345][1-9A-HJ-NP-Za-km-z]{38}|6(?:1[1-9A-HJ-NP-Za-km-z]{37}|[23456789ABCDEFGHJKLMNPQRSTUVWXY][1-9A-HJ-NP-Za-km-z]{37}|Z(?:1[1-9A-HJ-NP-Za-km-z]{36}|[23456789ABCDEFGHJKLMNPQRS][1-9A-HJ-NP-Za-km-z]{36}|T(?:1[1-9A-HJ-NP-Za-km-z]{35}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrs][1-9A-HJ-NP-Za-km-z]{35}|t(?:1[1-9A-HJ-NP-Za-km-z]{34}|[23456789ABCDEFGHJKLMNPQRSTUV][1-9A-HJ-NP-Za-km-z]{34}|W(?:1[1-9A-HJ-NP-Za-km-z]{33}|[23456789ABCDEFGHJKLMNPQRS][1-9A-HJ-NP-Za-km-z]{33}|T(?:1[1-9A-HJ-NP-Za-km-z]{32}|[23456789ABCDEFGHJKLMNPQRSTUV][1-9A-HJ-NP-Za-km-z]{32}|W(?:1[1-9A-HJ-NP-Za-km-z]{31}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcde][1-9A-HJ-NP-Za-km-z]{31}|f(?:1[1-9A-HJ-NP-Za-km-z]{30}|[23456789ABCDEFGHJKLMNPQRST][1-9A-HJ-NP-Za-km-z]{30}|U(?:1[1-9A-HJ-NP-Za-km-z]{29}|[23456789][1-9A-HJ-NP-Za-km-z]{29}|A(?:1[1-9A-HJ-NP-Za-km-z]{28}|[23456789A][1-9A-HJ-NP-Za-km-z]{28}|B(?:1[1-9A-HJ-NP-Za-km-z]{27}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghij][1-9A-HJ-NP-Za-km-z]{27}|k(?:1[1-9A-HJ-NP-Za-km-z]{26}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmno][1-9A-HJ-NP-Za-km-z]{26}|p(?:1[1-9A-HJ-NP-Za-km-z]{25}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefg][1-9A-HJ-NP-Za-km-z]{25}|h(?:1[1-9A-HJ-NP-Za-km-z]{24}|[23456789ABCDE][1-9A-HJ-NP-Za-km-z]{24}|F(?:1[1-9A-HJ-NP-Za-km-z]{23}|[23456789ABCDEFGHJKLMNPQRSTUV][1-9A-HJ-NP-Za-km-z]{23}|W(?:1[1-9A-HJ-NP-Za-km-z]{22}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmno][1-9A-HJ-NP-Za-km-z]{22}|p(?:1[1-9A-HJ-NP-Za-km-z]{21}|21(?:1[1-9A-HJ-NP-Za-km-z]{19}|[2345][1-9A-HJ-NP-Za-km-z]{19}|6(?:1[1-9A-HJ-NP-Za-km-z]{18}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcd][1-9A-HJ-NP-Za-km-z]{18}|e(?:1[1-9A-HJ-NP-Za-km-z]{17}|[23456789A][1-9A-HJ-NP-Za-km-z]{17}|B(?:1[1-9A-HJ-NP-Za-km-z]{16}|[23456789ABCDEFGHJKLMNPQR][1-9A-HJ-NP-Za-km-z]{16}|S(?:1[1-9A-HJ-NP-Za-km-z]{15}|[23456789ABCDEFGHJKLMNPQR][1-9A-HJ-NP-Za-km-z]{15}|S(?:1[1-9A-HJ-NP-Za-km-z]{14}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmno][1-9A-HJ-NP-Za-km-z]{14}|p(?:1[1-9A-HJ-NP-Za-km-z]{13}|[23456789ABCDE][1-9A-HJ-NP-Za-km-z]{13}|F(?:1[1-9A-HJ-NP-Za-km-z]{12}|[23456789ABCDE][1-9A-HJ-NP-Za-km-z]{12}|F(?:1[1-9A-HJ-NP-Za-km-z]{11}|[23456789ABCDEFGHJKLM][1-9A-HJ-NP-Za-km-z]{11}|N(?:1[1-9A-HJ-NP-Za-km-z]{10}|2(?:1[1-9A-HJ-NP-Za-km-z]{9}|[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdef][1-9A-HJ-NP-Za-km-z]{9}|g1(?:1[1-9A-HJ-NP-Za-km-z]{7}|[23456789ABCDEFGHJKL][1-9A-HJ-NP-Za-km-z]{7}|M(?:1[1-9A-HJ-NP-Za-km-z]{6}|[23456789ABCDEFGHJKLMN][1-9A-HJ-NP-Za-km-z]{6}|P(?:1[1-9A-HJ-NP-Za-km-z]{5}|[234][1-9A-HJ-NP-Za-km-z]{5}|5(?:1[1-9A-HJ-NP-Za-km-z]{4}|[23456789ABCDEFGH][1-9A-HJ-NP-Za-km-z]{4}|J(?:1[1-9A-HJ-NP-Za-km-z]{3}|[23456789ABCD][1-9A-HJ-NP-Za-km-z]{3}|E(?:1[1-9A-HJ-NP-Za-km-z]{2}|[23456789ABCDEFGHJK][1-9A-HJ-NP-Za-km-z]{2}|L(?:1[1-9A-HJ-NP-Za-km-z]|2(?:1|2))))))))))))))))))))))))))))))))))))))))))(?![\\s\\S])",
+      "description": "Multibase base58btc (z). The decoded value is exactly 34 bytes: ec 01 (x25519-pub 0xec, unsigned varint) then 32 public-key bytes."
+    },
+    "assertionKeyId": {
+      "type": "string",
+      "pattern": "^assertion-[0-9]+(?![\\s\\S])"
+    }
+  }
+}
