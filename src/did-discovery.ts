@@ -2,6 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 import type { IncomingHttpHeaders } from "node:http";
+import { checkDiscoveryDeadline, DiscoveryDeadlineExceeded } from "./discovery-deadline.js";
 import { isDidPangea, parseKeyId } from "./didpangea.js";
 import { verifyDidDocument, type DidDocument } from "./didresolver.js";
 import { findKey } from "./identity.js";
@@ -34,7 +35,10 @@ export async function verifyDiscoveryClaim(input: {
   card: unknown;
   resolution: unknown;
   now?: Date;
+  shouldStop?: () => boolean;
 }): Promise<DiscoveryClaimVerdict> {
+  const checkpoint = () => checkDiscoveryDeadline(input.shouldStop);
+  checkpoint();
   const record = object(input.record);
   const status: DiscoveryClaimStatus = record?.deactivated === true ? "deactivated" : record?.revoked === true ? "revoked"
     : record?.deactivated === false && record.revoked === false ? "active" : "unknown";
@@ -59,7 +63,9 @@ export async function verifyDiscoveryClaim(input: {
 
     const card = object(input.card);
     if (card?.did !== input.did || typeof card.c1_credential !== "string") return refuse("the card response does not name the exact subject DID");
+    checkpoint();
     const cardVerdict = await verifyRegistryCard(card.c1_credential, input.did);
+    checkpoint();
     if (!cardVerdict.valid || cardVerdict.card === null) return refuse(`the subject's card did not verify: ${cardVerdict.errors.join("; ")}`);
     const c1 = cardVerdict.card.payload;
     if (c1.did !== input.did || decodeLayerCredential(card.c1_credential).oap.home_registry !== input.registry) {
@@ -79,6 +85,7 @@ export async function verifyDiscoveryClaim(input: {
     }
     // Do not let the signed document alone decide which assertion keys it speaks with.
     const documentVerdict = await verifyDidDocument(rawDoc, { now, trustedKeyArchive: { [input.did]: c1.key_archive } });
+    checkpoint();
     if (!documentVerdict.valid) return refuse(`the subject's DID document did not verify: ${documentVerdict.errors.join("; ")}`);
     const doc = rawDoc as unknown as DidDocument;
     if (doc.oap?.home_registry !== input.registry) return refuse("the signed DID document does not name the reached home");
@@ -96,6 +103,7 @@ export async function verifyDiscoveryClaim(input: {
       return refuse("the DID document's signing key does not match the C1 assertion key archive");
     }
 
+    checkpoint();
     const failure = await checkPublishedRegistrationPossession({
       possession: record.possession, card: c1, registeredAt,
       expected: {
@@ -104,9 +112,11 @@ export async function verifyDiscoveryClaim(input: {
         kind: record.kind, issuer_role: record.issuer_role,
       },
     });
+    checkpoint();
     if (failure !== null) return refuse(failure);
     return { verified: true, status, errors: [] };
-  } catch {
+  } catch (error) {
+    if (error instanceof DiscoveryDeadlineExceeded) throw error;
     return refuse("the registry's claim contained an unreadable member");
   }
 }

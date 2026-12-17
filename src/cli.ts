@@ -22,7 +22,8 @@
  */
 
 import { backupRegistryDirectory, restoreRegistryBackup, type RegistryBackup } from "./backup.js";
-import { discoverDid } from "./discover.js";
+import { DEFAULT_DISCOVERY_BUDGET, discoverDidFrom, expiredDiscoveryResult, type DiscoveryResult } from "./discover.js";
+import { checkDiscoveryDeadline, DiscoveryDeadlineExceeded } from "./discovery-deadline.js";
 import { readTrustListMemory, saveTrustListMemory } from "./trust-list-memory.js";
 import { parseDiscoveryCommand } from "./discovery-command.js";
 import { isoText } from "./time.js";
@@ -2359,13 +2360,29 @@ async function cmdChain(args: Args): Promise<number> {
 }
 
 async function cmdDidDiscover(args: Args): Promise<number> {
-  const parsed = parseDiscoveryCommand(args);
-  const result = await discoverDid({
-    did: parsed.did, anchors: parsed.anchors, localOrigins: parsed.localOrigins,
-    ...(parsed.maxChainDepth === undefined ? {} : { maxChainDepth: parsed.maxChainDepth }),
-    ...(parsed.caPath === undefined ? {} : { ca: readFileSync(resolve(parsed.caPath), "utf8") }),
-  });
-  if (parsed.json) {
+  const startedAt = performance.now();
+  const shouldStop = () => performance.now() - startedAt >= DEFAULT_DISCOVERY_BUDGET.timeoutMs;
+  let result: DiscoveryResult;
+  try {
+    const parsed = parseDiscoveryCommand(args, shouldStop);
+    let ca: string | undefined;
+    if (parsed.caPath !== undefined) {
+      const path = resolve(parsed.caPath);
+      const stat = statSync(path);
+      if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error("discovery --ca must be a regular PEM file no larger than 1 MiB");
+      checkDiscoveryDeadline(shouldStop);
+      ca = readFileSync(path, "utf8");
+    }
+    result = await discoverDidFrom(startedAt, {
+      did: parsed.did, anchors: parsed.anchors, localOrigins: parsed.localOrigins,
+      ...(parsed.maxChainDepth === undefined ? {} : { maxChainDepth: parsed.maxChainDepth }),
+      ...(ca === undefined ? {} : { ca }),
+    });
+  } catch (error) {
+    if (!(error instanceof DiscoveryDeadlineExceeded)) throw error;
+    result = expiredDiscoveryResult(args.positional[0] as string);
+  }
+  if (flagBool(args, "json")) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
     const clean = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ");
