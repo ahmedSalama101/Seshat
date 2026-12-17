@@ -145,6 +145,8 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
                                                    verifier accepted exits 3
               [--trusted-cards <file|dir>]         the issuer cards this verifier holds itself,
                                                    so an offline run can reach role-attested
+              [--counterparty-attestations <f|dir>] the other side's completion attestations, so
+                                                   a loop of attestations can be seen at all
               [--registry <did@url>[,<did@url>...]] [--max-chain-depth <n>]
               [--seen-serials <file>]              verify against the DID's home registry,
                                                    reached through the registries you trust
@@ -290,6 +292,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "outcome",
   "policy",
   "port",
+  "counterparty-attestations",
   "require-revocation-checked",
   "once",
   "wait",
@@ -500,6 +503,69 @@ function loadTrustedCards(path: string): { cards: Record<string, string>; files:
     );
   }
   return { cards, files: files.length };
+}
+
+/**
+ * The counterparties' completion attestations, read from disk.
+ *
+ * A loop is invisible from one passport: it carries the attestations that point at its subject and
+ * nothing about what that subject signed for anyone else. These files are the other side, and each
+ * one is a JWS: raw, JSON-quoted, or an array of them.
+ */
+function loadCounterpartyAttestations(path: string): { attestations: string[]; cards: Record<string, string> } {
+  const target = resolve(path);
+  if (!existsSync(target)) throw new Error(`--counterparty-attestations ${path}: no such file or directory`);
+  const files = statSync(target).isDirectory()
+    ? readdirSync(target)
+        .filter((entry) => entry.endsWith(".jws") || entry.endsWith(".json"))
+        .sort()
+        .map((entry) => join(target, entry))
+    : [target];
+  const found: string[] = [];
+  const cards: Record<string, string> = {};
+  for (const file of files) {
+    const text = readFileSync(file, "utf8").trim();
+    if (text === "") continue;
+    if (text.startsWith("{")) {
+      // The other side's own record: its attestations, and the card that lets their signatures be
+      // checked. A verifier that holds only the attestations cannot verify them, so the loop stays
+      // invisible; a passport carries both.
+      const raw = JSON.parse(text) as { attestations?: unknown; credentials?: Record<string, unknown> };
+      if (Array.isArray(raw.attestations)) {
+        found.push(...(raw.attestations as unknown[]).filter((entry): entry is string => typeof entry === "string"));
+      }
+      const c1 = raw.credentials?.C1_core_identity;
+      if (typeof c1 === "string") {
+        try {
+          const did = (decodeLayerCredential(c1).layer as { did?: unknown }).did;
+          if (typeof did === "string") cards[did] = c1;
+        } catch {
+          // An unreadable card is refused where it is used.
+        }
+      }
+      continue;
+    }
+    if (text.startsWith("[")) {
+      const parsed = JSON.parse(text) as unknown;
+      if (!Array.isArray(parsed) || parsed.some((entry) => typeof entry !== "string")) {
+        throw new Error(`${file}: an attestation array must hold JWS strings`);
+      }
+      found.push(...(parsed as string[]));
+      continue;
+    }
+    if (text.startsWith('"')) {
+      const parsed = JSON.parse(text) as unknown;
+      if (typeof parsed !== "string") throw new Error(`${file}: expected a JWS string`);
+      found.push(parsed);
+      continue;
+    }
+    if (text.split(".").length !== 3) {
+      throw new Error(`${file} is not a completion attestation: expected a compact JWS, a JSON string, or an array of them`);
+    }
+    found.push(text);
+  }
+  if (found.length === 0) throw new Error(`--counterparty-attestations ${path}: no attestation found`);
+  return { attestations: found, cards };
 }
 
 function writeOut(path: string, content: string): void {
@@ -789,13 +855,23 @@ async function cmdVerify(args: Args): Promise<number> {
   const policy = loadAcceptancePolicy(args);
   const trustedCardsFlag = flagString(args, "trusted-cards");
   const trusted = trustedCardsFlag === null ? null : loadTrustedCards(trustedCardsFlag);
+  const counterpartFlag = flagString(args, "counterparty-attestations");
+  const counterpart = counterpartFlag === null ? null : loadCounterpartyAttestations(counterpartFlag);
   const at = new Date();
   const policyMaxAge = policy?.maxStatusListAgeSeconds;
   const maxAgeSeconds = maxAgeFlag ? parseSeconds(maxAgeFlag, "max-status-list-age") : policyMaxAge;
   const result = await verifyPassport(passport, {
     now: at,
     revocations: revocationsPath ? loadRevocationList(revocationsPath) : null,
-    ...(trusted !== null ? { trustedCards: trusted.cards, trustedCardSource: "own-list" as const } : {}),
+    // Cards the verifier chose, from --trusted-cards and from the counterparties' own records: both
+    // are files this verifier was pointed at, which is what `own-list` names.
+    ...(trusted !== null || (counterpart !== null && Object.keys(counterpart.cards).length > 0)
+      ? {
+          trustedCards: { ...(trusted?.cards ?? {}), ...(counterpart?.cards ?? {}) },
+          trustedCardSource: "own-list" as const,
+        }
+      : {}),
+    ...(counterpart !== null ? { counterpartAttestations: counterpart.attestations } : {}),
     ...(knownRegistries.length > 0 ? { knownRegistries } : {}),
     ...(statusUrl
       ? { statusLists: new HttpStatusListFetcher() }

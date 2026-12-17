@@ -251,7 +251,9 @@ test("a passport alone says independence was not checked, instead of implying it
   const alone = await verifyPassport(bPassport, { now: NOW });
   assert.ok(alone.checks.some((check) => check.id === "independence" && check.status === "skipped"));
   assert.ok(
-    alone.work.explanation.some((line) => /independence not checked/.test(line)),
+    // The wording names what would settle it, so a reader is not left with "not checked" and no
+    // way to check: `--counterparty-attestations` is the flag that supplies the other side.
+    alone.work.explanation.some((line) => /independence not examined/.test(line) && /--counterparty-attestations/.test(line)),
     alone.work.explanation.join("\n"),
   );
   // And with the counterparty's attestation in hand, the loop is caught.
