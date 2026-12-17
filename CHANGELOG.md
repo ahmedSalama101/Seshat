@@ -15,6 +15,23 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — selective layers at issuance, and the passport version that carries them
+
+A layer can now be issued with claims made selectively disclosable: `selective: [...]` on the layer
+input, `required: [...]` for the claims a verifier must be shown. The claims move out of `layer` into
+RFC 9901 disclosures, `_sd` and `_sd_alg` go into the signed payload, and the credential travels as
+`<issuer-jwt>~<disclosure>~…~` (`src/issue.ts`, `src/sdjwt-layer.ts`, `test/sdjwt-issue.test.ts`).
+
+A passport carrying one is written as `0.4`, and `verifyPassport` refuses a version that disagrees
+with what the file carries: a v0.3 passport holding a selective layer, or a v0.4 passport holding
+none. That is the fail-closed rule - a v0.3 reader refuses the version by name rather than reading the
+layer with its disclosable claims silently missing.
+
+Verification puts the disclosures back before any check runs (`materializeSdLayer`), so `layer-hash`
+and `passport-hash` are computed over the layer the issuer signed. A passport must carry every
+disclosure of a layer it presents; a claim kept back fails `sd-digests` rather than verifying as an
+absent claim.
+
 ### Added — SD-JWT primitives, the first stage of selective disclosure
 
 `src/sdjwt.ts` implements the RFC 9901 pieces the rest of selective disclosure is built from:

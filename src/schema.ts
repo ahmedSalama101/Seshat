@@ -7,6 +7,7 @@ import {
   LAYER_KEYS,
   OAP_SCHEMA_ID,
   OAP_VERSION,
+  OAP_VERSION_SELECTIVE,
   PASSPORT_FILE_VERSION,
   type IssuerRole,
   type LayerKey,
@@ -567,8 +568,11 @@ export function validatePassportMeta(value: unknown): ValidationResult {
   const meta = c.obj(value, "passport_meta");
   if (!meta) return { ok: false, issues: c.issues };
 
-  if (meta.oap_version !== OAP_VERSION) {
-    c.fail("passport_meta.oap_version", `unsupported version ${JSON.stringify(meta.oap_version)}; this build implements ${OAP_VERSION}`);
+  if (meta.oap_version !== OAP_VERSION && meta.oap_version !== OAP_VERSION_SELECTIVE) {
+    c.fail(
+      "passport_meta.oap_version",
+      `unsupported version ${JSON.stringify(meta.oap_version)}; this build implements ${OAP_VERSION} and ${OAP_VERSION_SELECTIVE}`,
+    );
   }
   if (meta.schema_did !== OAP_SCHEMA_ID) {
     c.fail("passport_meta.schema_did", `must be ${JSON.stringify(OAP_SCHEMA_ID)}`);

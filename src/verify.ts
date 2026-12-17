@@ -5,6 +5,7 @@ import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
 import { crossLayerProblems } from "./crosslayer.js";
+import { layerPayloadForHash, materializeSdLayer } from "./sdjwt-layer.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
 import { describeKeyRefusal, findKey, instantOf, keyRefusal } from "./identity.js";
@@ -23,6 +24,8 @@ import {
   CREDENTIAL_TYPE,
   ISSUER_ROLES,
   LAYER_KEYS,
+  OAP_VERSION,
+  OAP_VERSION_SELECTIVE,
   VC_CONTEXT,
   type C1CoreIdentity,
   type C7LiveOperational,
@@ -400,12 +403,35 @@ async function verifyLayerCredential(
 
   let header: Record<string, unknown>;
   let payload: LayerCredentialPayload;
+  // A selective layer travels as an SD-JWT: the signature is over the issuer's JWT, and the claims
+  // the issuer made disclosable live in the disclosures beside it. Materialising puts them back, so
+  // every check below reads the layer the issuer signed rather than the part of it that arrived.
+  let materialized: ReturnType<typeof materializeSdLayer>;
   try {
-    header = decodeCredentialHeader(credential);
-    payload = decodeLayerCredential(credential);
+    materialized = materializeSdLayer(credential);
+    header = decodeCredentialHeader(materialized.signed);
+    payload = materialized.payload;
   } catch (error) {
     fail("format", error instanceof PassportError ? error.message : "unreadable credential");
     return verdict;
+  }
+
+  if (materialized.selective) {
+    if (materialized.problems.length > 0) {
+      fail("sd-format", materialized.problems.join("; "));
+      return verdict;
+    }
+    // A passport carries every disclosure of a layer it presents: a claim the holder kept back
+    // cannot be checked, and a layer that cannot be checked is not verified. Presentations, where
+    // keeping a claim back is the point, are verified by their own path.
+    if (materialized.hidden.length > 0) {
+      fail(
+        "sd-digests",
+        `${materialized.hidden.length} claim(s) were kept back: a passport must carry every disclosure of a layer it presents`,
+      );
+      return verdict;
+    }
+    pass("sd-digests", `every disclosure resolves into ${layer}, and none was kept back`);
   }
 
   verdict.issuer = typeof payload.iss === "string" ? payload.iss : null;
@@ -465,7 +491,7 @@ async function verifyLayerCredential(
   pass("issuer-key", `signed by ${payload.iss}#${resolved.keyId}`);
 
   try {
-    await compactVerify(credential, publicJwkFromMultibase(resolved.publicKeyMultibase));
+    await compactVerify(materialized.signed, publicJwkFromMultibase(resolved.publicKeyMultibase));
     pass("signature", "signature verifies against the archived key");
   } catch {
     fail("signature", "signature does not verify against the key named by kid");
@@ -721,6 +747,23 @@ async function verifyPassportUnguarded(
     fail("passport-meta", `passport_meta is malformed:\n${formatIssues(metaCheck.issues)}`);
     return result;
   }
+  // The version says what the file is, so it has to agree with what the file carries: a passport
+  // with a selective layer is v0.4 (a v0.3 reader refuses the version rather than reading the layer
+  // with its disclosable claims missing), and a passport with none is v0.3.
+  const selectiveLayers = Object.values(doc.credentials ?? {}).filter(
+    (credential) => typeof credential === "string" && credential.includes("~"),
+  ).length;
+  if (doc.passport_meta.oap_version === OAP_VERSION_SELECTIVE && selectiveLayers === 0) {
+    fail("envelope-format", `passport is version ${OAP_VERSION_SELECTIVE} but carries no selective layer`);
+    return result;
+  }
+  if (doc.passport_meta.oap_version === OAP_VERSION && selectiveLayers > 0) {
+    fail(
+      "envelope-format",
+      `passport is version ${OAP_VERSION} but carries ${selectiveLayers} selective layer(s): a selective layer must be presented as ${OAP_VERSION_SELECTIVE}`,
+    );
+    return result;
+  }
   pass("envelope-format", `OAP ${doc.passport_meta.oap_version} passport file`);
 
   const c1Credential = doc.credentials.C1_core_identity;
@@ -838,7 +881,7 @@ async function verifyPassportUnguarded(
     // passport was reported as "does not match the layer hashes": an accusation of tampering against
     // an honest holder, and a check that could never serve as an integrity check (fifth pass, R1).
     try {
-      layerHashes[layer] = hashOf(decodeLayerCredential(credential).layer);
+      layerHashes[layer] = hashOf(layerPayloadForHash(credential));
     } catch {
       // A credential that cannot be decoded at all is reported by its own verdict, not here.
     }
