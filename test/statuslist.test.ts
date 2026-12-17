@@ -754,6 +754,61 @@ test("a list issued without a serial still verifies, and an entry names its own 
 });
 
 /**
+ * A serial is a number; a list is content. A verifier that remembers only the number accepts a
+ * different list at a serial it has already read, which is a forked or edited list wearing the serial
+ * of the one it replaced. The digest is what tells the two apart, and it is kept per issuer beside the
+ * serial, exactly as the trust-list memory keeps it.
+ */
+test("a different list at a serial this verifier already read is refused", async () => {
+  const issuer = generateAgentIdentity();
+  const subject = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const cards = cardsFromPassports(await assemblePassport({
+    subjectDid: issuer.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+      issuerDid: issuer.did,
+      issuerRole: "agent",
+      issuerKey: issuer.keys.verification,
+    }],
+  }));
+  const seen = new Map<string, number>();
+  const original = await issueStatusListCredential({
+    serial: 4, issuerDid: issuer.did, issuerKey: issuer.keys.verification, id: listId, size: 64, now: NOW,
+  });
+  const edited = await issueStatusListCredential({
+    serial: 4, issuerDid: issuer.did, issuerKey: issuer.keys.verification, id: listId, size: 64, now: NOW,
+    revoked: [3],
+  });
+
+  const first = await checkStatusEntry({
+    entry: statusEntry(listId, 3),
+    fetcher: new MemoryStatusListFetcher({ [listId]: original }),
+    ctx: { cards }, subjectDid: subject.did, homeRegistry: issuer.did, subjectCredential: true, seenListSerials: seen, now: NOW,
+  });
+  assert.equal(first.state, "valid", first.detail);
+
+  // The same serial, and bit 3 now set: a different list wearing the serial this verifier read.
+  const second = await checkStatusEntry({
+    entry: statusEntry(listId, 3),
+    fetcher: new MemoryStatusListFetcher({ [listId]: edited }),
+    ctx: { cards }, subjectDid: subject.did, homeRegistry: issuer.did, subjectCredential: true, seenListSerials: seen, now: NOW,
+  });
+  assert.equal(second.state, "invalid", second.detail);
+  assert.match(second.detail, /different signed content/);
+
+  // Reading the same list again is not a conflict: one serial, one list, read twice.
+  const again = await checkStatusEntry({
+    entry: statusEntry(listId, 3),
+    fetcher: new MemoryStatusListFetcher({ [listId]: original }),
+    ctx: { cards }, subjectDid: subject.did, homeRegistry: issuer.did, subjectCredential: true, seenListSerials: seen, now: NOW,
+  });
+  assert.equal(again.state, "valid", again.detail);
+});
+
+/**
  * A refused answer must not move the verifier's memory of what it has seen. The serial high-water
  * mark is shared state: writing it before the list is authorised for this credential, or before the
  * list is matched to the requested identifier, lets a response that decided nothing teach the
