@@ -9,15 +9,15 @@
  * layers that name the same party and disagree about how, and every per-layer check would pass.
  *
  * What this compares is what the layers say about each other through C1, which is the layer the
- * subject signs and the one the rest of the passport is bound to. Today that is one rule: a field a
- * layer uses to name another party by DID must carry a DID, in the layer's own terms, rather than a
- * name that happens to look like an identifier.
+ * subject signs and the one the rest of the passport is bound to. Two rules:
  *
- * A second rule - that nothing a layer records as having happened to this agent may predate the
- * identity's creation - was written and run, and is deliberately not enabled here: the library's own
- * sample payloads break it (`sampleC5`'s `membership_since` is five days before `sampleC1`'s
- * `created_at`), so enabling it turns every sample passport in the suite into a failure. That is a
- * finding about the samples, not a reason to ship a check that fails the library's own demos.
+ *  - nothing a layer records as having happened to this agent may predate the identity's creation;
+ *  - a field a layer uses to name another party by DID must carry a DID, in the layer's own terms,
+ *    rather than a name that happens to look like an identifier.
+ *
+ * The first rule caught the library's own samples when it was written: C2's assessment and C3's
+ * certification were dated January and February while C1 said the identity was created in March.
+ * The samples were wrong, not the rule, and they are fixed.
  *
  * It does not judge whether a layer's claims are true - whether the guild really assessed the agent,
  * whether an endorsement was meant - because that is what the issuer's signature and the verifier's
@@ -26,6 +26,46 @@
 
 import { decodeLayerCredential } from "./issue.js";
 import type { C1CoreIdentity, LayerKey, PassportEnvelope } from "./types.js";
+
+/** A dated entry a layer carries, and the path that names it, for the message that reports it. */
+interface DatedEntry {
+  path: string;
+  value: string;
+}
+
+/** Every date a layer records as something that happened to the agent. */
+function datedEntries(layer: LayerKey, payload: unknown): DatedEntry[] {
+  const entries: DatedEntry[] = [];
+  const record = payload as Record<string, unknown>;
+  const add = (path: string, value: unknown) => {
+    if (typeof value === "string" && !Number.isNaN(Date.parse(value))) entries.push({ path, value });
+  };
+  const listOf = (field: string): Record<string, unknown>[] =>
+    Array.isArray(record[field]) ? (record[field] as Record<string, unknown>[]) : [];
+  if (layer === "C2_technical_qualifications") {
+    listOf("credentials").forEach((entry, index) => {
+      add(`C2.credentials[${index}].assessment_date`, entry.assessment_date);
+    });
+  }
+  if (layer === "C3_security_record") {
+    const certification = (record.agentHarm_certification ?? {}) as Record<string, unknown>;
+    add("C3.agentHarm_certification.last_assessed", certification.last_assessed);
+  }
+  if (layer === "C5_affiliations") {
+    const fields: [string, string][] = [
+      ["guild_memberships", "membership_since"],
+      ["external_certifications", "issued_at"],
+      ["peer_endorsements", "date"],
+      ["strategic_partnerships", "since"],
+    ];
+    for (const [field, date] of fields) {
+      listOf(field).forEach((entry, index) => {
+        add(`C5.${field}[${index}].${date}`, entry[date]);
+      });
+    }
+  }
+  return entries;
+}
 
 /** Every field a layer uses to name another party by DID, with the path that names it. */
 function didReferences(layer: LayerKey, payload: unknown): { path: string; value: unknown }[] {
@@ -64,11 +104,14 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
   const problems: string[] = [];
   const c1Credential = passport.credentials?.C1_core_identity;
   if (typeof c1Credential !== "string") return problems;
+  let c1: C1CoreIdentity;
   try {
-    decodeLayerCredential(c1Credential).layer as C1CoreIdentity;
+    c1 = decodeLayerCredential(c1Credential).layer as C1CoreIdentity;
   } catch {
     return problems;
   }
+  if (typeof c1.created_at !== "string" || Number.isNaN(Date.parse(c1.created_at))) return problems;
+  const createdAt = Date.parse(c1.created_at);
 
   for (const [key, credential] of Object.entries(passport.credentials ?? {})) {
     if (typeof credential !== "string") continue;
@@ -79,6 +122,13 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
       payload = decodeLayerCredential(credential).layer;
     } catch {
       continue;
+    }
+    for (const entry of datedEntries(layer, payload)) {
+      if (Date.parse(entry.value) < createdAt) {
+        problems.push(
+          `${entry.path} is ${entry.value}, which is before this identity was created (${c1.created_at}): a layer cannot record something that happened to the agent before the agent existed`,
+        );
+      }
     }
     for (const reference of didReferences(layer, payload)) {
       if (typeof reference.value !== "string" || !reference.value.startsWith("did:")) {
