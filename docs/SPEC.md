@@ -454,8 +454,8 @@ to look. Only its issuer can add the entry, by reissuing it.
 | Registry-anchored issuer identity | offline, issuer identity rests on its own card; online, a verifier can require the issuer to be registered at a registry on its own chain (§16) | Offline there is nothing to check a card against. Federated verification adds a registry's word about the issuer, and the chain says who vouches for that registry. |
 | On-chain revocation | status list credentials checked at verification time (§9.1) | A list is a signed credential a verifier fetches; nothing is on-chain, and there is no chain. |
 | Reputation calibration and transfer | `ported_reputation` carried as data | Out of scope. |
-| Cross-layer consistency (R-023) | the `cross-layer` check: a field a layer uses to name another party by DID must carry a DID (§18.2) | Narrower than the paper. It compares the layers' references to each other, not whether their claims agree, and it does not yet refuse a layer that records something dated before the identity existed: the library's own samples do that, so that rule waits on the samples. |
-| Merkle version chain (R-035) | `previous_version_hash` chains passports, and `oap chain verify` orders a set of versions and roots them in a Merkle tree (§18.1) | The root is over `passport_hash` values, so a renewal that changes no layer payload produces the same hash as the version before it, and a chain cannot tell those two apart. |
+| Cross-layer consistency (R-023) | the `cross-layer` check: no layer may record something dated before the identity was created, and a field a layer uses to name another party by DID must carry a DID (§18.2) | Narrower than the paper. It compares the layers through C1 - dates and references - not whether their claims agree about a fact. |
+| Merkle version chain (R-035) | `previous_version_hash` chains passports, and `oap chain verify` orders a set of versions and roots them in a Merkle tree (§18.1) | The root is over `passport_hash` values, so a renewal that changes no layer payload produces the same hash as the version before it: the chain counts the two files as one version and says so. |
 | Completed work recorded by the registry in C4 | a two-party work agreement and a client-issued completion attestation (§12) | The paper puts completed work in C4 and names the registry as its issuer. A registry exists, but it records DIDs rather than completed work, and having it issue C4 would make one operator the authority over what work happened. So v0.3 records work as what it actually is: a claim by the client. |
 
 ## 11. Security considerations
@@ -1629,10 +1629,18 @@ chain verdict that also re-verified would be able to disagree with the passport 
 built from. A chain verdict says: these files are an ordered, gap-free history of one subject, and
 this is the root over them.
 
-One limit is worth stating plainly: the leaf is `passport_hash`, which covers the layer payloads. A
-renewal that rotates no key and changes no payload produces the same `passport_hash` as the version
-before it, and a chain cannot tell the two apart. `oap chain verify` reports that case as what it is
-rather than guessing which file is which.
+The leaf is `passport_hash`, which covers the layer payloads, and that settles what a chain can say
+about a renewal that changes nothing. A renewal that rotates no key and changes no payload produces
+the same `passport_hash` as the version before it: it is the same version, and the chain treats it as
+one. Two files with the same hash are collapsed and the verdict says how many it collapsed, rather
+than the chain inventing a way to tell two identical versions apart.
+
+```
+SAME      1 hash(es) supplied more than once, counted once: 4a0f1c9e8b2d7a63…
+```
+
+Adding a timestamp or a counter to the leaf was considered and rejected: the root would then commit
+to something the passport does not say, and a party holding the passport could not reproduce it.
 
 ### 18.2 Cross-layer consistency (R-023)
 
@@ -1640,19 +1648,30 @@ Each layer credential is verified on its own: signature, issuer authority, statu
 compared the layers to each other. The `cross-layer` check does, through C1, which the subject signs
 and every other layer is bound to.
 
-Today the rule is one: a field a layer uses to name another party by DID must carry a DID. That
-covers C2's `credentials[].issuer_did` and C5's `guild_did`, `issuer_did`, `endorser_did` and
-`partner_did`. A name that merely looks like an identifier is refused, by path:
+Two rules.
+
+**Nothing a layer records as having happened to this agent may predate the identity's creation.** That
+covers C2's `credentials[].assessment_date`, C3's `agentHarm_certification.last_assessed`, and C5's
+`membership_since`, `issued_at`, `date` and `since`. A credential that says a guild assessed the
+agent in January while C1 says the identity was created in March is wrong data, and no signature
+makes it right:
+
+```
+cross-layer: C2.credentials[0].assessment_date is 2025-01-01T00:00:00.000Z, which is before this identity was created (2026-03-10T00:00:00.000Z): a layer cannot record something that happened to the agent before the agent existed
+```
+
+Writing this rule found the library's own samples breaking it: C2's assessment was dated January and
+C3's certification February, while C1 put the identity's creation in March. The samples were wrong,
+not the rule. Their dates now count back from `now` rather than naming fixed month indices, so the
+order holds whatever the caller's clock says, and the samples satisfy the rule they exposed.
+
+**A field a layer uses to name another party by DID must carry a DID.** That covers C2's
+`credentials[].issuer_did` and C5's `guild_did`, `issuer_did`, `endorser_did` and `partner_did`. A
+name that merely looks like an identifier is refused, by path:
 
 ```
 cross-layer: C5.guild_memberships[0].guild_did is "guild-acme" rather than a DID: the layers name each other by DID
 ```
-
-A second rule is written and not enabled: nothing a layer records as having happened to this agent
-may predate the identity's creation. The library's own samples break it - `sampleC5`'s
-`membership_since` is five days before `sampleC1`'s `created_at` - so enabling it would turn every
-sample passport in the suite into a failure. That is a finding about the samples, not a check worth
-shipping against them.
 
 What the check does not do is judge whether a layer's claims are true, or whether two layers agree
 about a fact. Whether the guild really assessed the agent is the issuer's signature and the
