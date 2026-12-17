@@ -14,6 +14,15 @@
 
 export * from "./types.js";
 export {
+  evaluateAcceptancePolicy,
+  formatPolicyDecision,
+  parseAcceptancePolicy,
+  type AcceptancePolicy,
+  type LayerRequirement,
+  type PolicyDecision,
+  type PolicyViolation,
+} from "./policy.js";
+export {
   backupRegistryDirectory,
   restoreRegistryBackup,
   clearRegistryDirectory,

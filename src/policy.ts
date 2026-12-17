@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * A relying party's requirements, and the decision they produce.
+ *
+ * Verification answers what a passport *is*: which layers, who signed them, what level each one
+ * reached, whether revocation was checked. It deliberately does not answer whether that is enough,
+ * because "enough" is the relying party's judgement and not a fact about the passport. This module
+ * is where a relying party states that judgement once, as data, and gets an answer that says which
+ * rule failed.
+ *
+ * Two properties are worth stating because they decide the shape:
+ *
+ *  - **A policy can only narrow.** It is evaluated against a verdict that was already reached, so it
+ *    can refuse a passport the verifier accepted; it cannot make the verifier accept one it refused.
+ *    An `invalid` verdict is a rejection before any rule is read.
+ *  - **Every rule reports by name.** A decision says which rule failed and with what value, in the
+ *    same spirit as the verdict's checks: a decision a reader cannot trace back to a requirement is
+ *    a decision nobody can act on.
+ */
+
+import { TRUST_RANK } from "./layers.js";
+import { LAYER_KEYS } from "./types.js";
+import type { IssuerRole, LayerKey, TrustLevel } from "./types.js";
+import type { VerifyResult } from "./verify.js";
+
+/** What one layer must satisfy. A layer named here is required unless `required: false`. */
+export interface LayerRequirement {
+  layer: LayerKey;
+  /** Default true: naming a layer in a policy asks for it. */
+  required?: boolean;
+  /** The `oap.issuer_role` the credential must carry. Defaults to the role the layer mandates. */
+  roles?: IssuerRole[];
+  /** The issuers allowed to sign this layer. An empty list is refused rather than read as "any". */
+  issuers?: string[];
+  /** The minimum level this layer must reach. */
+  minTrust?: TrustLevel;
+  /** The maximum age of this credential, from its `iat`, in seconds. */
+  maxAgeSeconds?: number;
+  /** Require this credential to declare a status entry, so somebody can revoke it. */
+  requireStatusEntry?: boolean;
+}
+
+/**
+ * What a relying party requires of a passport.
+ *
+ * Absent fields are requirements that were not stated, never requirements that were waived: a
+ * policy that says nothing about freshness accepts a list of any age, and the decision says which
+ * rules it checked so that an operator can see the difference between "passed" and "not asked".
+ */
+export interface AcceptancePolicy {
+  /** A label for the decision, so a log line says which policy produced it. */
+  name?: string;
+  /** Per-layer requirements. A layer not named here is not required by this policy. */
+  layers?: LayerRequirement[];
+  /** The minimum strength for the passport as a whole. */
+  minStrength?: Strength;
+  /** The maximum age of the passport itself, from `issued_at`, in seconds. */
+  maxPassportAgeSeconds?: number;
+  /** The maximum age of the oldest status list the verification read, in seconds. */
+  maxStatusListAgeSeconds?: number;
+  /** Require that revocation was actually checked, rather than skipped or allowed unchecked. */
+  requireRevocationChecked?: boolean;
+}
+
+/** The three words a verdict can carry, weakest first. */
+export type Strength = "weak" | "role-attested" | "strong";
+
+const STRENGTH_RANK: Record<Strength, number> = { weak: 0, "role-attested": 1, strong: 2 };
+
+export interface PolicyViolation {
+  /** The rule, as `layers.<layer>.<field>` or the top-level field it came from. */
+  rule: string;
+  detail: string;
+}
+
+export interface PolicyDecision {
+  decision: "accept" | "reject";
+  /** The policy that produced this decision, echoed so a stored decision is readable alone. */
+  policy_name: string | null;
+  /** How many rules the policy stated, so "accepted" and "nothing asked" are different answers. */
+  rules_checked: number;
+  violations: PolicyViolation[];
+  /** The instant the ages were measured against, so a stored decision is reproducible. */
+  evaluated_at: string;
+}
+
+/** Seconds from an ISO timestamp to `now`, or null when the timestamp cannot be read. */
+function ageSeconds(timestamp: string | null, now: Date): number | null {
+  if (timestamp === null) return null;
+  const at = Date.parse(timestamp);
+  if (Number.isNaN(at)) return null;
+  return Math.floor((now.getTime() - at) / 1000);
+}
+
+/**
+ * Evaluate a policy against a verdict.
+ *
+ * `now` is where the ages are measured from and defaults to the clock. Pass the instant the
+ * verification used when the two must agree: a passport verified as of last week and judged by
+ * today's clock is being judged about two different moments.
+ */
+export function evaluateAcceptancePolicy(
+  verdict: VerifyResult,
+  policy: AcceptancePolicy,
+  options: {
+    now?: Date;
+    /**
+     * The federated verdict, when the passport was checked against a registry. The offline verdict
+     * a federated run carries is what the layer rules read; this is the walk's own answer, and a
+     * failed walk is a rejection like any other.
+     */
+    federated?: { valid: boolean; errors: string[] };
+  } = {},
+): PolicyDecision {
+  const now = options.now ?? new Date();
+  const violations: PolicyViolation[] = [];
+  let rules = 0;
+
+  const reject = (rule: string, detail: string): void => {
+    violations.push({ rule, detail });
+  };
+
+  // An invalid passport is not a candidate, whatever the policy asks for. Said as a rule so a
+  // decision never reads "accept" next to a failed verdict.
+  rules += 1;
+  if (verdict.status === "invalid") {
+    const why = verdict.errors.length > 0 ? verdict.errors[0] : "the verification failed";
+    reject("verdict", `the passport did not verify: ${why}`);
+  }
+
+  if (options.federated !== undefined) {
+    rules += 1;
+    if (!options.federated.valid) {
+      const why = options.federated.errors.length > 0 ? options.federated.errors[0] : "the federated verification failed";
+      reject("federation", `the passport did not verify against its registries: ${why}`);
+    }
+  }
+
+  if (policy.minStrength !== undefined) {
+    rules += 1;
+    if (STRENGTH_RANK[verdict.strength] < STRENGTH_RANK[policy.minStrength]) {
+      reject(
+        "minStrength",
+        `the passport is ${verdict.strength}, and this policy requires at least ${policy.minStrength}`,
+      );
+    }
+  }
+
+  if (policy.maxPassportAgeSeconds !== undefined) {
+    rules += 1;
+    const age = ageSeconds(verdict.issuedAt, now);
+    if (age === null) {
+      reject("maxPassportAgeSeconds", "the passport carries no readable issued_at, so its age cannot be checked");
+    } else if (age > policy.maxPassportAgeSeconds) {
+      reject(
+        "maxPassportAgeSeconds",
+        `the passport was issued ${age}s ago, and this policy allows ${policy.maxPassportAgeSeconds}s`,
+      );
+    }
+  }
+
+  if (policy.maxStatusListAgeSeconds !== undefined) {
+    rules += 1;
+    const age = verdict.freshness.oldestListAgeSeconds;
+    if (age === null) {
+      reject(
+        "maxStatusListAgeSeconds",
+        "no status list was read, so there is no list age to compare against this policy",
+      );
+    } else if (age > policy.maxStatusListAgeSeconds) {
+      reject(
+        "maxStatusListAgeSeconds",
+        `the oldest status list read was ${age}s old, and this policy allows ${policy.maxStatusListAgeSeconds}s`,
+      );
+    }
+  }
+
+  if (policy.requireRevocationChecked === true) {
+    rules += 1;
+    if (verdict.status === "valid-unchecked") {
+      reject("requireRevocationChecked", "the verdict is valid-unchecked: a declared status entry was not checked");
+    } else if (!verdict.policy.revocation_paths.local_list && !verdict.policy.revocation_paths.status_lists) {
+      reject("requireRevocationChecked", "no revocation path ran, so this policy's requirement was not met");
+    }
+  }
+
+  for (const requirement of policy.layers ?? []) {
+    const prefix = `layers.${requirement.layer}`;
+    const required = requirement.required !== false;
+    const found = verdict.layers.find((entry) => entry.layer === requirement.layer);
+
+    if (!found || !found.present) {
+      rules += 1;
+      if (required) reject(prefix, `${requirement.layer} is required by this policy and is not present`);
+      continue;
+    }
+
+    if (requirement.roles !== undefined) {
+      rules += 1;
+      if (requirement.roles.length === 0) {
+        reject(`${prefix}.roles`, "the policy lists no role for this layer, which would accept nothing; refusing rather than reading it as any role");
+      } else if (found.issuerRole === null || !requirement.roles.includes(found.issuerRole)) {
+        reject(
+          `${prefix}.roles`,
+          `${requirement.layer} was issued in role ${JSON.stringify(found.issuerRole)}, and this policy requires one of ${requirement.roles.join(", ")}`,
+        );
+      }
+    }
+
+    if (requirement.issuers !== undefined) {
+      rules += 1;
+      if (requirement.issuers.length === 0) {
+        reject(`${prefix}.issuers`, "the policy lists no issuer for this layer, which would accept nothing; refusing rather than reading it as any issuer");
+      } else if (found.issuer === null || !requirement.issuers.includes(found.issuer)) {
+        reject(
+          `${prefix}.issuers`,
+          `${requirement.layer} was issued by ${found.issuer ?? "nobody readable"}, which is not on this policy's list`,
+        );
+      }
+    }
+
+    if (requirement.minTrust !== undefined) {
+      rules += 1;
+      const level: TrustLevel | null = found.trust;
+      if (level === null) {
+        reject(`${prefix}.minTrust`, `${requirement.layer} carries no trust level, so ${requirement.minTrust} cannot be confirmed`);
+      } else if (TRUST_RANK[level] < TRUST_RANK[requirement.minTrust]) {
+        reject(
+          `${prefix}.minTrust`,
+          `${requirement.layer} is ${level}, and this policy requires at least ${requirement.minTrust}`,
+        );
+      }
+    }
+
+    if (requirement.maxAgeSeconds !== undefined) {
+      rules += 1;
+      const age = ageSeconds(found.issuedAt, now);
+      if (age === null) {
+        reject(`${prefix}.maxAgeSeconds`, `${requirement.layer} carries no readable iat, so its age cannot be checked`);
+      } else if (age > requirement.maxAgeSeconds) {
+        reject(
+          `${prefix}.maxAgeSeconds`,
+          `${requirement.layer} was issued ${age}s ago, and this policy allows ${requirement.maxAgeSeconds}s`,
+        );
+      }
+    }
+
+    if (requirement.requireStatusEntry === true) {
+      rules += 1;
+      if (found.credentialStatus === null) {
+        reject(
+          `${prefix}.requireStatusEntry`,
+          `${requirement.layer} declares no status entry, so nobody can revoke it`,
+        );
+      }
+    }
+  }
+
+  return {
+    decision: violations.length === 0 ? "accept" : "reject",
+    policy_name: policy.name ?? null,
+    rules_checked: rules,
+    violations,
+    evaluated_at: now.toISOString(),
+  };
+}
+
+/**
+ * Read a policy from untrusted JSON.
+ *
+ * Every field is checked by name and type, and an unknown field is refused rather than ignored: a
+ * policy with a typo in it is a policy that asks for less than its author thinks, and silently
+ * accepting one is how a relying party ends up with no rule where it believed it had one.
+ */
+export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
+  function fail(message: string): never {
+    throw new Error(`policy: ${message}`);
+  }
+  if (input === null || typeof input !== "object" || Array.isArray(input)) fail("must be a JSON object");
+  const raw = input as Record<string, unknown>;
+  const allowed = new Set([
+    "name",
+    "layers",
+    "minStrength",
+    "maxPassportAgeSeconds",
+    "maxStatusListAgeSeconds",
+    "requireRevocationChecked",
+  ]);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key)) fail(`unknown field ${JSON.stringify(key)}; known fields are ${[...allowed].join(", ")}`);
+  }
+
+  const policy: AcceptancePolicy = {};
+  if (raw.name !== undefined) {
+    if (typeof raw.name !== "string" || raw.name.trim() === "") fail("name must be a non-empty string");
+    policy.name = raw.name;
+  }
+  if (raw.minStrength !== undefined) {
+    if (raw.minStrength !== "weak" && raw.minStrength !== "role-attested" && raw.minStrength !== "strong") {
+      fail(`minStrength must be weak, role-attested or strong, got ${JSON.stringify(raw.minStrength)}`);
+    }
+    policy.minStrength = raw.minStrength;
+  }
+  for (const field of ["maxPassportAgeSeconds", "maxStatusListAgeSeconds"] as const) {
+    const value = raw[field];
+    if (value === undefined) continue;
+    if (!Number.isInteger(value) || (value as number) < 0) fail(`${field} must be a non-negative integer, got ${JSON.stringify(value)}`);
+    policy[field] = value as number;
+  }
+  if (raw.requireRevocationChecked !== undefined) {
+    if (typeof raw.requireRevocationChecked !== "boolean") fail("requireRevocationChecked must be true or false");
+    policy.requireRevocationChecked = raw.requireRevocationChecked;
+  }
+
+  if (raw.layers !== undefined) {
+    if (!Array.isArray(raw.layers)) fail("layers must be an array");
+    const layers: LayerRequirement[] = [];
+    const seen = new Set<string>();
+    (raw.layers as unknown[]).forEach((entry, index) => {
+      const where = `layers[${index}]`;
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) fail(`${where} must be an object`);
+      const item = entry as Record<string, unknown>;
+      const layerAllowed = new Set(["layer", "required", "roles", "issuers", "minTrust", "maxAgeSeconds", "requireStatusEntry"]);
+      for (const key of Object.keys(item)) {
+        if (!layerAllowed.has(key)) fail(`${where}: unknown field ${JSON.stringify(key)}`);
+      }
+      const layerName = item.layer;
+      if (typeof layerName !== "string") fail(`${where}.layer must be a layer key`);
+      if (!(LAYER_KEYS as readonly string[]).includes(layerName)) {
+        fail(`${where}.layer is ${JSON.stringify(layerName)}, which is not one of ${LAYER_KEYS.join(", ")}`);
+      }
+      if (seen.has(layerName)) fail(`${where}.layer names ${layerName} twice`);
+      seen.add(layerName);
+      const requirement: LayerRequirement = { layer: layerName as LayerKey };
+      const requiredValue = item.required;
+      if (requiredValue !== undefined) {
+        if (typeof requiredValue !== "boolean") fail(`${where}.required must be true or false`);
+        requirement.required = requiredValue;
+      }
+      if (item.roles !== undefined) {
+        if (!Array.isArray(item.roles) || item.roles.some((role) => typeof role !== "string")) {
+          fail(`${where}.roles must be an array of role names`);
+        }
+        requirement.roles = item.roles as IssuerRole[];
+      }
+      if (item.issuers !== undefined) {
+        if (!Array.isArray(item.issuers) || item.issuers.some((did) => typeof did !== "string")) {
+          fail(`${where}.issuers must be an array of DIDs`);
+        }
+        requirement.issuers = item.issuers as string[];
+      }
+      if (item.minTrust !== undefined) {
+        if (item.minTrust !== "self-asserted" && item.minTrust !== "peer-attested" && item.minTrust !== "role-attested") {
+          fail(`${where}.minTrust must be self-asserted, peer-attested or role-attested`);
+        }
+        requirement.minTrust = item.minTrust;
+      }
+      if (item.maxAgeSeconds !== undefined) {
+        if (!Number.isInteger(item.maxAgeSeconds) || (item.maxAgeSeconds as number) < 0) {
+          fail(`${where}.maxAgeSeconds must be a non-negative integer`);
+        }
+        requirement.maxAgeSeconds = item.maxAgeSeconds as number;
+      }
+      const statusEntryValue = item.requireStatusEntry;
+      if (statusEntryValue !== undefined) {
+        if (typeof statusEntryValue !== "boolean") fail(`${where}.requireStatusEntry must be true or false`);
+        requirement.requireStatusEntry = statusEntryValue;
+      }
+      layers.push(requirement);
+    });
+    policy.layers = layers;
+  }
+
+  return policy;
+}
+
+/** One line and, when refused, the rules that refused it. */
+export function formatPolicyDecision(decision: PolicyDecision): string[] {
+  const lines: string[] = [];
+  const label = decision.policy_name === null ? "" : ` ${decision.policy_name}`;
+  lines.push(
+    decision.decision === "accept"
+      ? `DECISION  ACCEPT${label} (${decision.rules_checked} rule(s) checked)`
+      : `DECISION  REJECT${label} (${decision.violations.length} of ${decision.rules_checked} rule(s) failed)`,
+  );
+  for (const violation of decision.violations) {
+    lines.push(`  · ${violation.rule}: ${violation.detail}`);
+  }
+  return lines;
+}
