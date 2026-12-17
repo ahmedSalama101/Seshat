@@ -765,11 +765,6 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
       ...(options.maxAgeSeconds !== undefined ? { maxAgeSeconds: options.maxAgeSeconds } : {}),
       ...(lastSeenSerial !== undefined ? { lastSeenSerial } : {}),
     });
-    if (verdict.valid && verdict.list && verdict.list.serial !== null && options.seenListSerials) {
-      const issuer = verdict.list.issuer;
-      const seen = options.seenListSerials.get(issuer) ?? 0;
-      if (verdict.list.serial > seen) options.seenListSerials.set(issuer, verdict.list.serial);
-    }
     options.cache?.set(listId, verdict);
   }
 
@@ -867,8 +862,23 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
       detail: `the list at ${listId} is actually ${verdict.list.id}`,
     };
   }
+  // Only now, with the list verified, authorised for this credential, matched to the identifier it
+  // was requested under, and its bit read, does the answer say anything about what this verifier has
+  // seen. The comparison and the write sit in one synchronous block after the last await, so two
+  // concurrent checks cannot interleave between them and leave the high-water mark lower than a
+  // serial that was accepted.
+  const remember = (): void => {
+    const seen = options.seenListSerials;
+    const serial = verdict.list?.serial ?? null;
+    if (!seen || serial === null) return;
+    const issuer = verdict.list?.issuer ?? null;
+    if (issuer === null) return;
+    const held = seen.get(issuer);
+    if (held === undefined || serial > held) seen.set(issuer, serial);
+  };
   try {
     const revoked = bitAt(verdict.list.bits, index);
+    remember();
     return revoked
       ? { ...(ageSeconds !== undefined ? { ageSeconds } : {}), state: "revoked", listId, index, detail: `revoked: bit ${index} of ${listId} is set` }
       : { ...(ageSeconds !== undefined ? { ageSeconds } : {}), state: "valid", listId, index, detail: `not revoked: bit ${index} of ${listId} is clear` };

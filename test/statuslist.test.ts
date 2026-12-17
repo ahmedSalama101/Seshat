@@ -632,6 +632,43 @@ test("a credential revoked at index 17 reads revoked, at the bit the specificati
 });
 
 /**
+ * A refused answer must not move the verifier's memory of what it has seen. The serial high-water
+ * mark is shared state: writing it before the list is authorised for this credential, or before the
+ * list is matched to the requested identifier, lets a response that decided nothing teach the
+ * verifier that it has already read a serial it never accepted.
+ */
+test("a status list that is refused does not move the serial memory", async () => {
+  const subject = generateAgentIdentity();
+  const seen = new Map<string, number>();
+  const listId = `${subject.did}#statuslist`;
+  const own = await issueStatusListCredential({
+    serial: 9, issuerDid: subject.did, issuerKey: subject.keys.verification, id: listId, size: 64, now: NOW,
+  });
+  const verdict = await checkStatusEntry({
+    entry: statusEntry(listId, 3),
+    fetcher: new MemoryStatusListFetcher({ [listId]: own }),
+    ctx: { cards: cardsFromPassports(await assemblePassport({
+      subjectDid: subject.did,
+      now: NOW,
+      layers: [{
+        layer: "C1_core_identity",
+        payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+        issuerDid: subject.did,
+        issuerRole: "agent",
+        issuerKey: subject.keys.verification,
+      }],
+    })) },
+    subjectDid: subject.did,
+    seenListSerials: seen,
+    now: NOW,
+  });
+  // The list is signed by the DID it is about, so it is refused: a subject can always clear its own
+  // bit. Nothing about it may be remembered.
+  assert.equal(verdict.state, "invalid", verdict.detail);
+  assert.equal(seen.get(subject.did), undefined, `a refused list taught the verifier serial ${seen.get(subject.did)}`);
+});
+
+/**
  * A presenter can ship the publisher's card, and `did:seshat` is not a key commitment, so a card
  * that verifies proves a signature and not who made it. A card that came with the passport must
  * therefore not decide whether a credential issued by somebody else is revoked: that is the
