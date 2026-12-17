@@ -1,6 +1,6 @@
 # DID discovery within a verifier's trust scope
 
-Status: proposal for review. No implementation, wire change, or new public endpoint.
+Status: implemented as an explicit lookup. No wire change or new public endpoint.
 
 ## The missing input
 
@@ -13,7 +13,7 @@ A `did:pangea` identifier commits to entropy, not to a key or an origin. It cann
 trust. Discovery should answer "where does a registry I already trust say this DID lives?" It
 cannot answer "where does this DID live anywhere?" or make a self-signed card proof of ownership.
 
-## Proposal: a separate, bounded lookup
+## A separate, bounded lookup
 
 Start with a named command, `oap did discover <did> --registry <did@url>[,…]`, and a corresponding
 library call. Make the anchors mandatory. Do not turn discovery on inside normal passport
@@ -83,19 +83,18 @@ the DID's independently held key, as in SPEC §16.4. Gossip does not change that
   traversal, not arbitrary access to the caller's network: reject private, local and otherwise
   non-public destinations unless the caller explicitly configured that origin for local use. This
   check must apply to the address actually connected to, not just the URL spelling.
-- Reuse the trust walk's configured depth and path-length limits. Proposed first-run limits: at
+- Reuse the trust walk's configured depth and path-length limits. Default limits: at
   most eight registries, 32 HTTP requests and ten seconds total, including failed requests and
   document checks. Return `incomplete` at the limit; do not silently widen the graph or use a
-  fallback directory. These are proposed defaults, not existing product behavior.
+  fallback directory. No request is sent after the total request or time budget is reached.
 - Do not create a durable DID index or cache negative results in the first version. A caller may
   keep existing trust-list serial memory as it does for federated verification. An unreachable,
   expired or rolled-back list cannot extend the trusted scope.
 
-## First implementation, after review
+## Implementation checks
 
-Add a bounded walk API to `RegistryDirectory`, then the exact-record discovery verifier, then the
-CLI. Reuse the existing signed trust list, registration and DID document code before considering
-new wire fields. Each stage needs its own tests. In the first usable path, test all of the following:
+The command uses a bounded `RegistryDirectory` walk and the exact-record verifier. It reuses the
+signed trust list, registration and DID document formats. Its checks include:
 
 - one valid home reached through an allowed list, with an unrelated registry never contacted;
 - all permitted registries returning 404 versus one being unavailable or over budget;
@@ -106,7 +105,5 @@ new wire fields. Each stage needs its own tests. In the first usable path, test 
 - a trust-list edge that violates path length, changes origin, or points to a disallowed address;
 - no normal verify, resolver or gossip route starts discovery implicitly.
 
-The decisions for review are narrow: use this explicit trust-walk lookup rather than a global
-index; report ambiguity instead of selecting a home; and accept or adjust the initial network
-budget. None of those decisions adds an identity recovery path or changes when federation accepts a
-registry.
+This is a trust-walk lookup rather than a global index. It reports ambiguity instead of selecting a
+home. It adds no identity recovery path and does not change when federation accepts a registry.
