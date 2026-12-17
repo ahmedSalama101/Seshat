@@ -1539,9 +1539,31 @@ mere detection of a conflict. This is separate from `OAPEquivocationProof` about
 (§16.4). See `REGISTRY-REPLICATION-DESIGN.md` for replicas and `MONITOR-GOSSIP-DESIGN.md` for the
 head report and operator commands.
 
-### 16.7 Limit of registry-backed DID discovery
+### 16.7 Scoped DID discovery
 
-When a verifier starts with only a subject DID, a discovery result can report a registration
+`oap did discover <did> --registry <did@url>[,...]` and `discoverDid()` are explicit lookups.
+They never run as fallback from verification or resolution. The lookup checks only the requested
+DID at registries reached through the caller's anchors and signed trust lists. It uses HTTPS,
+rejects redirects, and refuses non-public network addresses unless the caller explicitly opted in
+an exact configured anchor origin with `--allow-local`. The default total budget is eight registries,
+32 HTTP attempts and ten seconds. A replica answer, including a miss, needs matching checkpoint
+labels and a ready view. A replica cannot publish a trust list; when the walk would need that list,
+the lookup reports an unchecked part of the scope.
+
+| Result | Meaning | CLI exit |
+| --- | --- | --- |
+| `foundWithinScope` | Exactly one checked home claim and no unchecked part of the scope | 0 |
+| `notFoundWithinScope` | Every permitted check finished without a home claim | 1 |
+| `incomplete` | A budget, check, or unavailable registry left some part unchecked | 2 |
+| `ambiguous` | Multiple reached registries claimed to be the home; none is selected | 3 |
+
+A lookup may find a revoked or deactivated record. Its state stays visible, and finding it is not
+an acceptance or status-list verdict. A claim without a valid possession statement stays unconfirmed.
+A past registration's possession statement is checked against the published card at the time of
+signing. If the published archive cannot verify the signing key at that time, the claim stays
+unconfirmed.
+
+**Trust limit.** When a verifier starts with only a subject DID, a discovery result can report a registration
 within its configured registry trust scope. A verified path binds a registry's DID to a configured
 or signed endpoint under that verifier's policy. A checked registration binds the record to the
 card and signed DID document that registry publishes. A `did:pangea` identifier commits to
