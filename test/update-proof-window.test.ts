@@ -98,6 +98,38 @@ async function updateProofDetail(passport: PassportEnvelope): Promise<string> {
   return verdict.checks.find((check) => check.id === "update-proof")?.detail ?? "";
 }
 
+test("a key retired at the proof's own instant cannot have signed it", async () => {
+  // SPEC §8.1: eligibility is judged at `iat`, and at equality the key is already retired. The
+  // worked example used to say the verifier did not read `iat` and then signed with the retiring key
+  // at the exact retirement instant, which the table refuses.
+  const identity = generateAgentIdentity();
+  const first = await firstVersion(identity);
+  const rotation = new Date(NOW.getTime());
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  const retired = {
+    ...c1,
+    key_archive: c1.key_archive.map((entry) =>
+      entry.role === "assertion" ? { ...entry, active_until: rotation.toISOString() } : entry,
+    ),
+  };
+
+  const atTheInstant = await supersession({
+    identity, first, c1: retired,
+    iat: seconds(rotation),
+    exp: seconds(new Date(rotation.getTime() + 90 * DAY)),
+  });
+  assert.match(await updateProofDetail(atTheInstant), /retired|not a key/, "equality is already retired");
+
+  const aSecondBefore = await supersession({
+    identity, first, c1: retired,
+    iat: seconds(new Date(rotation.getTime() - 1000)),
+    exp: seconds(new Date(rotation.getTime() + 90 * DAY)),
+  });
+  const verdict = await verifyPassport(aSecondBefore, { revocations: emptyRevocationList(NOW), now: NOW });
+  const updateProof = verdict.checks.find((check) => check.id === "update-proof");
+  assert.equal(updateProof?.status, "pass", updateProof?.detail);
+});
+
 test("an update proof whose iat is in the future is refused", async () => {
   const identity = generateAgentIdentity();
   const first = await firstVersion(identity);

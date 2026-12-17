@@ -125,7 +125,9 @@ MUST carry `update_proof`: a JWS by the subject's assertion key over
 `{prev, next, iat, exp, typ: "seshat-update-proof"}`. `exp` is required, and check 9 (§8) refuses a
 proof without one: a proof that never expires authorises a supersession for ever, so one captured
 proof would be a permanent right to replace the passport it belongs to. Renewal is the only way to change C1; it
-MUST NOT re-sign any other layer.
+MUST NOT re-sign any other layer. The proof is judged on two clocks: the signing key's eligibility
+at `iat`, and `exp` at the verifier's `now`. §8.1 says which clock applies to each artifact, and the
+worked example there is dated so that the retiring key is still current when it signs.
 
 ## 4. The passport file
 
@@ -532,14 +534,19 @@ version. The payload is canonical JSON of exactly these members, and the `kid` n
 authorising key. Canonical JSON sorts the members, so the bytes start with `exp`:
 
 ```json
-{ "exp": 1805284800, "iat": 1797508800, "iss": "did:seshat:<subject>",
+{ "exp": 1805284800, "iat": 1797508799, "iss": "did:seshat:<subject>",
   "next": "<passport_hash of the new version>",
   "prev": "<passport_hash of the version being superseded>",
   "typ": "seshat-update-proof" }
 ```
 
-`iat` is the rotation instant and `exp` is the issuer's chosen expiry, 90 days after `iat` by
-default. The verifier reads `exp` and the key's eligibility at `now`; it does not read `iat`.
+`iat` is the instant the proof was made, one second before the rotation instant
+`2026-12-17T12:00:00Z`; `exp` is the issuer's chosen expiry, 90 days after `iat` by default. The
+verifier reads two clocks, not one: the signing key's eligibility at `iat`, and `exp` at `now`. That
+is why the proof is made before the rotation rather than at it. `assertion-1` retires at the rotation
+instant, and §8.1 judges eligibility at `iat` with equality meaning already retired, so a proof dated
+at that instant is refused; a proof dated one second earlier is signed while the key is still current.
+The new key becomes active at the rotation instant and signs the document, not this proof.
 
 ```json
 { "alg": "EdDSA", "typ": "JWT", "kid": "did:seshat:<subject>#assertion-1" }
