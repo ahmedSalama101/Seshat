@@ -118,7 +118,10 @@ async function passportHomedAt(
 ): Promise<Homed> {
   const identity = options.identity ?? generateAgentIdentity();
   const at = options.now ?? NOW;
-  const reserved = await new RegistryClient(home.url).reserve(identity.did);
+  // The reservation is signed at the same instant the passport is built at: a registry on the real
+  // clock refuses a signature dated days in the past, and one on a frozen clock refuses one dated in
+  // the future, so the helper has to use the clock its caller chose.
+  const reserved = await new RegistryClient(home.url).reserve(identity.did, { identity, now: at });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   assert.equal(reserved.body.registry_did, home.registryDid);
   const index = reserved.body.status_list_index as number;
@@ -560,7 +563,7 @@ test("a passport that names no home registry is refused by federated verificatio
   try {
     const b = await fed.start();
     const identity = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(identity.did);
+    const reserved = await new RegistryClient(b.url).reserve(identity.did, { identity, now: NOW });
     const index = reserved.body.status_list_index as number;
     // No `homeRegistry`: a single-registry passport, which is what every passport issued
     // before this phase looks like.
@@ -601,7 +604,7 @@ test("a status entry that names another registry's list is refused, because a re
     const b = await fed.start();
     const other = await fed.start();
     const identity = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(identity.did);
+    const reserved = await new RegistryClient(b.url).reserve(identity.did, { identity, now: NOW });
     const index = reserved.body.status_list_index as number;
     // Homed at B, but its status entry points at `other`'s list: B could never revoke it.
     const passport = await assemblePassport({
@@ -694,7 +697,7 @@ test("the home registry's cards let third-party layers be role-attested, and the
     const mizan = await issuerFor("registry", "MIZAN");
 
     const subject = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const reserved = await new RegistryClient(b.url).reserve(subject.did, { identity: subject, now: NOW });
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const index = reserved.body.status_list_index as number;
     const passport = await assemblePassport({
@@ -791,7 +794,7 @@ test("the online verdict and the federated verdict agree about strength", async 
     const mizan = await issuerFor("registry", "MIZAN");
 
     const subject = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const reserved = await new RegistryClient(b.url).reserve(subject.did, { identity: subject, now: NOW });
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const index = reserved.body.status_list_index as number;
     const passport = await assemblePassport({
@@ -894,7 +897,7 @@ test("a lying /vouches front cannot make a passport strong", async () => {
     const guard = await issuerFor("guard", "GUARD");
     const mizan = await issuerFor("registry", "MIZAN");
     const subject = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const reserved = await new RegistryClient(b.url).reserve(subject.did, { identity: subject, now: NOW });
     const index = reserved.body.status_list_index as number;
     const passport = await assemblePassport({
       subjectDid: subject.did,
@@ -1159,7 +1162,7 @@ test("a registry on the chain cannot mint a card and a vouch for the anchor's DI
     const a = await fed.start([registryEndpoint(b.registryDid, `http://127.0.0.1:${port}`)]);
 
     const subject = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const reserved = await new RegistryClient(b.url).reserve(subject.did, { identity: subject, now: NOW });
     const passport = await assemblePassport({
       subjectDid: subject.did,
       now: NOW,
@@ -1209,7 +1212,7 @@ test("a vouch counts only from a party whose card the verifier holds, and not fr
     assert.equal((await client.register({ passport: stranger.passport, didDocument: strangerDocument })).status, 201);
 
     const subject = generateAgentIdentity();
-    const reserved = await client.reserve(subject.did);
+    const reserved = await client.reserve(subject.did, { identity: subject, now: NOW });
     const passport = await assemblePassport({
       subjectDid: subject.did,
       now: NOW,
@@ -1320,7 +1323,7 @@ test("the party the verifier chose can vouch, and the verdict says where each ca
 
     const clientB = new RegistryClient(b.url);
     const subject = generateAgentIdentity();
-    const reserved = await clientB.reserve(subject.did);
+    const reserved = await clientB.reserve(subject.did, { identity: subject, now: NOW });
     const passport = await assemblePassport({
       subjectDid: subject.did,
       now: NOW,
@@ -1388,7 +1391,7 @@ test("a registry cannot answer for a card of a DID it holds no record for", asyn
     const lyingHome = await fed.start([endpointOf(middle)]);
     const client = new RegistryClient(lyingHome.url);
     const subject = generateAgentIdentity();
-    const reserved = await client.reserve(subject.did);
+    const reserved = await client.reserve(subject.did, { identity: subject, now: NOW });
     const passport = await assemblePassport({
       subjectDid: subject.did,
       now: NOW,
@@ -1503,7 +1506,7 @@ test("the reported request counters are the requests the registries served", asy
       201,
     );
     const subject = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const reserved = await new RegistryClient(b.url).reserve(subject.did, { identity: subject, now: NOW });
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const passport = await assemblePassport({
       subjectDid: subject.did,
@@ -1566,7 +1569,7 @@ test("a card the passport shipped is labelled as the passport's, not left withou
       now: NOW,
     });
     const subject = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const reserved = await new RegistryClient(b.url).reserve(subject.did, { identity: subject, now: NOW });
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const passport = await assemblePassport({
       subjectDid: subject.did,
@@ -1727,7 +1730,7 @@ test("a card the verifier already holds is not replaced by a registry below it",
     const aThroughFront = await fed.start([registryEndpoint(b.registryDid, `http://127.0.0.1:${port}`)]);
 
     const subject = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const reserved = await new RegistryClient(b.url).reserve(subject.did, { identity: subject, now: NOW });
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const passport = await assemblePassport({
       subjectDid: subject.did,
@@ -1803,7 +1806,7 @@ test("the federated report a person reads says where each card came from", async
       201,
     );
     const subject = generateAgentIdentity();
-    const reserved = await new RegistryClient(b.url).reserve(subject.did);
+    const reserved = await new RegistryClient(b.url).reserve(subject.did, { identity: subject });
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const passport = await assemblePassport({
       subjectDid: subject.did,

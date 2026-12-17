@@ -125,7 +125,7 @@ async function homedPassport(
   registry: RunningRegistry,
   identity: AgentIdentity,
 ): Promise<{ passport: PassportEnvelope; index: number }> {
-  const reserved = await new RegistryClient(registry.url).reserve(identity.did);
+  const reserved = await new RegistryClient(registry.url).reserve(identity.did, { identity: identity, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
@@ -950,7 +950,7 @@ test("an attestation about another DID is refused, not counted in this passport'
           issuerDid: workerB.did,
           issuerRole: "agent",
           issuerKey: workerB.keys.verification,
-          credentialStatus: statusEntry(h.registry.listId, (await new RegistryClient(h.registry.url).reserve(workerB.did)).body.status_list_index as number),
+          credentialStatus: statusEntry(h.registry.listId, (await new RegistryClient(h.registry.url).reserve(workerB.did, { identity: workerB, now: NOW })).body.status_list_index as number),
         },
       ],
     });
@@ -1032,7 +1032,7 @@ test("an unauthenticated party cannot permanently exhaust a registry's registrat
 
     // Within the reservation's life the victim cannot reserve either.
     const victim = generateAgentIdentity();
-    assert.equal((await client.reserve(victim.did)).status, 507);
+    assert.equal((await client.reserve(victim.did, { identity: victim, now: NOW })).status, 507);
 
     // A release route exists, and it is the operator's: without the token it refuses, and it does
     // not exist under any other name.
@@ -1057,12 +1057,12 @@ test("an unauthenticated party cannot permanently exhaust a registry's registrat
     // And it survives a restart: the reservations are in the store, not in memory.
     await registry.close();
     registry = await startRegistryServer({ dir, port: 0, maxRegistrations: 3, now: () => now });
-    assert.equal((await new RegistryClient(registry.url).reserve(victim.did)).status, 507);
+    assert.equal((await new RegistryClient(registry.url).reserve(victim.did, { identity: victim, now: NOW })).status, 507);
 
     // Past the reservation's life they are released, and the victim gets a bit: the denial is
     // temporary, which is the difference between a nuisance and a closed registry.
     now = new Date(NOW.getTime() + 901 * 1000);
-    const after = await new RegistryClient(registry.url).reserve(victim.did);
+    const after = await new RegistryClient(registry.url).reserve(victim.did, { identity: victim, now: NOW });
     assert.equal(after.status, 200, JSON.stringify(after.body));
   } finally {
     await registry.close();
@@ -1097,7 +1097,7 @@ test("poc: squatting a DID costs two POSTs and the victim bears all of it", asyn
     const client = new RegistryClient(h.registry.url);
 
     // Two calls, with keys the squatter generated a moment ago and a C1 it signed itself.
-    const reserved = await client.reserve(victim.did);
+    const reserved = await client.reserve(victim.did, { identity: victim, now: NOW });
     assert.equal(reserved.status, 200);
     const index = reserved.body.status_list_index as number;
     const squatterPassport = await assemblePassport({

@@ -49,7 +49,7 @@ async function withRegistry<T>(body: (registry: RunningRegistry, dir: string) =>
 async function registered(registry: RunningRegistry): Promise<{ passport: PassportEnvelope; did: string }> {
   const identity = generateAgentIdentity();
   const client = new RegistryClient(registry.url);
-  const reserved = await client.reserve(identity.did);
+  const reserved = await client.reserve(identity.did, { identity: identity, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const passport = await assemblePassport({
     subjectDid: identity.did,

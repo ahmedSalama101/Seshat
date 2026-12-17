@@ -159,7 +159,7 @@ async function passportFor(
 /** Register `identity` at `home` the ordinary way, so the registry holds a real record. */
 async function registerAt(home: RunningRegistry, identity: AgentIdentity): Promise<PassportEnvelope> {
   const client = new RegistryClient(home.url);
-  const reserved = await client.reserve(identity.did);
+  const reserved = await client.reserve(identity.did, { identity: identity, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const index = reserved.body.status_list_index as number;
   const passport = await passportFor(identity, { listId: home.listId, index }, home.registryDid);
@@ -444,12 +444,12 @@ test("a stranger cannot close the registry to new DIDs by reserving every status
 
   // Within the reservation's life the list really is full, and a real DID cannot get a bit.
   const victim = generateAgentIdentity();
-  assert.equal((await client.reserve(victim.did)).status, 507);
+  assert.equal((await client.reserve(victim.did, { identity: victim, now: NOW })).status, 507);
 
   // Past it, the reservations nobody came back for are released, and the same DID gets a bit and
   // registers. Fifteen minutes is the default; the registry's clock is what moves.
   now = new Date(NOW.getTime() + 901 * 1000);
-  const later = await client.reserve(victim.did);
+  const later = await client.reserve(victim.did, { identity: victim, now: NOW });
   assert.equal(later.status, 200, JSON.stringify(later.body));
   const index = (later.body as { status_list_index: number }).status_list_index;
   const passport = await passportFor(victim, { listId: home.listId, index }, home.registryDid);
@@ -473,7 +473,7 @@ test("an operator can release a reservation that never became a record", async (
   assert.equal((await client.releaseReservation(squatter, home.store.adminToken)).status, 404);
   // A record is not a reservation: a registered DID cannot be released out of the list.
   const identity = generateAgentIdentity();
-  const reserved = await client.reserve(identity.did);
+  const reserved = await client.reserve(identity.did, { identity: identity, now: NOW });
   const index = (reserved.body as { status_list_index: number }).status_list_index;
   const passport = await passportFor(identity, { listId: home.listId, index }, home.registryDid);
   const document = await didDocumentForRegistration(passport, identity, NOW);

@@ -319,7 +319,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
   const failures: FuzzFailure[] = [];
   const subjects: Subject[] = [];
   /** DIDs that only ever reserve a bit, so the reservation path is exercised on its own. */
-  const bystanders: { did: string; index: number }[] = [];
+  const bystanders: { did: string; index: number; identity: AgentIdentity }[] = [];
   /** The last status list read, so a serial that goes backwards or a bit that clears is caught. */
   let lastList: { serial: number | null; set: Set<number> } | null = null;
 
@@ -349,7 +349,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
         // A registration in flight, of a DID the registry has never held: it is the write that makes
         // the backup and the directory different, which is what the check after the restart needs.
         const fresh = generateAgentIdentity();
-        const reserved = await client.reserve(fresh.did);
+        const reserved = await client.reserve(fresh.did, { identity: fresh });
         const slot = reserved.body.status_list_index as number;
         const freshPassport = await assemblePassport({
           subjectDid: fresh.did,
@@ -479,11 +479,11 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
       if (wantsReservation) {
         const step: FuzzStep = { index, op: "reserve", detail: "" };
         const fresh = generateAgentIdentity();
-        const reserved = await client.reserve(fresh.did);
+        const reserved = await client.reserve(fresh.did, { identity: fresh });
         step.status = reserved.status;
         if (reserved.status === 200) {
           const slot = reserved.body.status_list_index as number;
-          bystanders.push({ did: fresh.did, index: slot });
+          bystanders.push({ did: fresh.did, index: slot, identity: fresh });
           step.detail = `${fresh.did} got ${slot}`;
         } else {
           step.refused = refusalOf(reserved.body);
@@ -494,13 +494,15 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
       }
       if (random() < 0.2 && bystanders.length > 0) {
         const step: FuzzStep = { index, op: "release", detail: "" };
-        const target = bystanders.shift() as { did: string; index: number };
+        const target = bystanders.shift() as { did: string; index: number; identity: AgentIdentity };
         const released = await client.releaseReservation(target.did, registry.store.adminToken);
         step.status = released.status;
         if (released.status === 200) {
           // The bit it held is not handed back out: a reused index resurrects the credential that
           // used it, which is what the ninth pass closed.
-          const again = await client.reserve(target.did);
+          // The owner re-reserves its own bit: a reservation is signed by the key it names now, so a
+          // bystander without keys could not make this call at all.
+          const again = await client.reserve(target.did, { identity: target.identity });
           const reused = again.status === 200 ? (again.body.status_list_index as number) : null;
           step.detail = `released ${target.index}, re-reserved ${String(reused)}`;
           if (reused === target.index) {
@@ -515,7 +517,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
             options.onStep?.(step);
             break;
           }
-          if (reused !== null) bystanders.push({ did: target.did, index: reused });
+          if (reused !== null) bystanders.push({ did: target.did, index: reused, identity: target.identity });
         } else {
           step.refused = refusalOf(released.body);
         }
@@ -647,7 +649,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
 
       async function newSubject(): Promise<Subject> {
         const identity = generateAgentIdentity();
-        const reserved = await client.reserve(identity.did);
+        const reserved = await client.reserve(identity.did, { identity: identity });
         const slot = reserved.body.status_list_index as number;
         const passport = await assemblePassport({
           subjectDid: identity.did,
