@@ -46,6 +46,16 @@ export function fixedIdentity(impl, label) {
   });
 }
 
+/**
+ * A UUID-shaped credential id derived from what the credential says, so regenerating the vectors
+ * produces the same bytes. `issueLayerCredential` otherwise mints a fresh UUID for every credential,
+ * which made "regenerate and diff" useless as a check.
+ */
+export function stableCredentialId(...parts) {
+  const hex = createHash("sha256").update(parts.join("\u0000")).digest("hex");
+  return `urn:uuid:${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 /** An identity's own card: the C1 credential it signs about itself. */
 export async function cardOf(impl, identity, now) {
   return await impl.issueLayerCredential({
@@ -56,6 +66,7 @@ export async function cardOf(impl, identity, now) {
     issuerRole: "agent",
     issuerKey: identity.keys.verification,
     now,
+    credentialId: stableCredentialId("card", identity.did, now.toISOString()),
   });
 }
 
@@ -77,6 +88,7 @@ export async function fullPassport(impl, { now, issuerCards = true, selective = 
     issuerDid: subject.did,
     issuerRole: "agent",
     issuerKey: subject.keys.verification,
+    credentialId: stableCredentialId("layer", "C1_core_identity", subject.did, now.toISOString()),
   }];
   const cards = {};
   for (const [layer, role, sample] of ROLES) {
@@ -88,6 +100,7 @@ export async function fullPassport(impl, { now, issuerCards = true, selective = 
       issuerDid: issuer.did,
       issuerRole: role,
       issuerKey: issuer.keys.verification,
+      credentialId: stableCredentialId("layer", layer, issuer.did, now.toISOString()),
       ...(selective && selective.layer === layer ? { selective: selective.claims } : {}),
     });
   }
@@ -145,7 +158,12 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
       file_version: selective.passport.seshat_passport_version,
       status: selectiveVerdict.status,
       sd_version: impl.decodeLayerCredential((selective.passport.credentials.C2_technical_qualifications ?? "").split("~")[0]).seshat.sd_version,
-      disclosure_count: (selective.passport.credentials.C2_technical_qualifications ?? "").split("~").length - 1,
+      // Counted from the credential, not stated: the note and the token disagreed about how many
+      // disclosures the layer carries.
+      disclosure_count: (selective.passport.credentials.C2_technical_qualifications ?? "")
+        .split("~")
+        .slice(1)
+        .filter((part) => part !== "").length,
     },
   });
 
@@ -257,9 +275,15 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
   write("sdjwt-issuance-and-presentation.json", {
     kind: "sdjwt-presentation",
     now: now.toISOString(),
-    note: "one selective layer, issued with two disclosable claims, presented with one of them opened and the other kept back. The verifier learns the opened claim, the fact that one was hidden, and the holder's key binding for this verifier and nonce",
+    note: "one selective layer, issued with two disclosable claims, presented with one of them opened and the other kept back; the C1 layer carries one disclosure of its own. The verifier learns the opened claim, the fact that one was hidden, and the holder's key binding for this verifier and nonce",
     issuer_credential: issued.credentials.C2_technical_qualifications,
-    disclosure_count: 2,
+    disclosure_count: issued.credentials.C2_technical_qualifications.split("~").slice(1).filter((part) => part !== "").length,
+    presentation_disclosures_by_layer: Object.fromEntries(
+      Object.entries(presentation.layers).map(([layerName, token]) => [
+        layerName,
+        typeof token === "string" ? (token.endsWith("~") ? token.split("~").length - 2 : token.split("~").length - 1) : 0,
+      ]),
+    ),
     disclosed_claim: "declared_capabilities",
     hidden_claim: "base_model_disclosure",
     presentation,

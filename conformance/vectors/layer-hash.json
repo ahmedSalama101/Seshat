@@ -15,13 +15,13 @@
         "active_from": "2025-01-01T00:00:00Z"
       },
       "key_agreement_key": {
-        "key_id": "key-agreement-1",
+        "key_id": "agreement-1",
         "public_key_multibase": "z6LSeFMKXcU3Huzyp4AytTb7DmLqAauxBLuVfWmBs3WSqeBu",
         "active_from": "2025-01-01T00:00:00Z"
       },
       "assertion_key": {
         "key_id": "assertion-1",
-        "public_key_multibase": "z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is",
+        "public_key_multibase": "z6MkjEqCqundGBk7FTenp4gRyAewhU5KPqLZwHCW3wY2QSJf",
         "active_from": "2025-01-01T00:00:00Z"
       }
     },
@@ -36,7 +36,7 @@
         "revoked_at": null
       },
       {
-        "key_id": "key-agreement-1",
+        "key_id": "agreement-1",
         "role": "agreement",
         "type": "X25519KeyAgreementKey2020",
         "public_key_multibase": "z6LSeFMKXcU3Huzyp4AytTb7DmLqAauxBLuVfWmBs3WSqeBu",
@@ -48,7 +48,7 @@
         "key_id": "assertion-1",
         "role": "assertion",
         "type": "Ed25519VerificationKey2020",
-        "public_key_multibase": "z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is",
+        "public_key_multibase": "z6MkjEqCqundGBk7FTenp4gRyAewhU5KPqLZwHCW3wY2QSJf",
         "active_from": "2025-01-01T00:00:00Z",
         "active_until": null,
         "revoked_at": null
@@ -57,6 +57,6 @@
     "key_rotation_history": [],
     "last_key_rotation": null
   },
-  "canonical": "{\"agent_name\":\"Conformance\",\"agent_version\":\"1.0.0\",\"created_at\":\"2025-01-01T00:00:00Z\",\"creator_did\":\"did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"cryptographic_keys\":{\"assertion_key\":{\"active_from\":\"2025-01-01T00:00:00Z\",\"key_id\":\"assertion-1\",\"public_key_multibase\":\"z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is\"},\"key_agreement_key\":{\"active_from\":\"2025-01-01T00:00:00Z\",\"key_id\":\"key-agreement-1\",\"public_key_multibase\":\"z6LSeFMKXcU3Huzyp4AytTb7DmLqAauxBLuVfWmBs3WSqeBu\"},\"verification_key\":{\"active_from\":\"2025-01-01T00:00:00Z\",\"key_id\":\"verification-1\",\"public_key_multibase\":\"z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is\"}},\"did\":\"did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"did_document_url\":null,\"key_archive\":[{\"active_from\":\"2025-01-01T00:00:00Z\",\"active_until\":null,\"key_id\":\"verification-1\",\"public_key_multibase\":\"z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is\",\"revoked_at\":null,\"role\":\"verification\",\"type\":\"Ed25519VerificationKey2020\"},{\"active_from\":\"2025-01-01T00:00:00Z\",\"active_until\":null,\"key_id\":\"key-agreement-1\",\"public_key_multibase\":\"z6LSeFMKXcU3Huzyp4AytTb7DmLqAauxBLuVfWmBs3WSqeBu\",\"revoked_at\":null,\"role\":\"agreement\",\"type\":\"X25519KeyAgreementKey2020\"},{\"active_from\":\"2025-01-01T00:00:00Z\",\"active_until\":null,\"key_id\":\"assertion-1\",\"public_key_multibase\":\"z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is\",\"revoked_at\":null,\"role\":\"assertion\",\"type\":\"Ed25519VerificationKey2020\"}],\"key_rotation_history\":[],\"last_key_rotation\":null}",
-  "expected": "85924923d7a27db978aaac2d33ec4ef787ec9a521b91d610de6e5fe00c1ab97b"
+  "canonical": "{\"agent_name\":\"Conformance\",\"agent_version\":\"1.0.0\",\"created_at\":\"2025-01-01T00:00:00Z\",\"creator_did\":\"did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"cryptographic_keys\":{\"assertion_key\":{\"active_from\":\"2025-01-01T00:00:00Z\",\"key_id\":\"assertion-1\",\"public_key_multibase\":\"z6MkjEqCqundGBk7FTenp4gRyAewhU5KPqLZwHCW3wY2QSJf\"},\"key_agreement_key\":{\"active_from\":\"2025-01-01T00:00:00Z\",\"key_id\":\"agreement-1\",\"public_key_multibase\":\"z6LSeFMKXcU3Huzyp4AytTb7DmLqAauxBLuVfWmBs3WSqeBu\"},\"verification_key\":{\"active_from\":\"2025-01-01T00:00:00Z\",\"key_id\":\"verification-1\",\"public_key_multibase\":\"z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is\"}},\"did\":\"did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"did_document_url\":null,\"key_archive\":[{\"active_from\":\"2025-01-01T00:00:00Z\",\"active_until\":null,\"key_id\":\"verification-1\",\"public_key_multibase\":\"z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is\",\"revoked_at\":null,\"role\":\"verification\",\"type\":\"Ed25519VerificationKey2020\"},{\"active_from\":\"2025-01-01T00:00:00Z\",\"active_until\":null,\"key_id\":\"agreement-1\",\"public_key_multibase\":\"z6LSeFMKXcU3Huzyp4AytTb7DmLqAauxBLuVfWmBs3WSqeBu\",\"revoked_at\":null,\"role\":\"agreement\",\"type\":\"X25519KeyAgreementKey2020\"},{\"active_from\":\"2025-01-01T00:00:00Z\",\"active_until\":null,\"key_id\":\"assertion-1\",\"public_key_multibase\":\"z6MkjEqCqundGBk7FTenp4gRyAewhU5KPqLZwHCW3wY2QSJf\",\"revoked_at\":null,\"role\":\"assertion\",\"type\":\"Ed25519VerificationKey2020\"}],\"key_rotation_history\":[],\"last_key_rotation\":null}",
+  "expected": "7de92bacf6d8184f2beeb1f63c720425532a3d7f709c238449659112de426733"
 }

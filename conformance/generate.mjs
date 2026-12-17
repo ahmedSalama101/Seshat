@@ -63,6 +63,17 @@ const xMultibase = publicKeyToMultibase(
   new Uint8Array(Buffer.from(xPublic.export({ format: "der", type: "spki" }).subarray(-32))),
   "agreement",
 );
+const assertionSeed = createHash("sha256").update("seshat conformance vector key assertion v1").digest();
+const assertionPrivate = createPrivateKey({
+  key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), assertionSeed]),
+  format: "der",
+  type: "pkcs8",
+});
+const assertionPublic = createPublicKey(assertionPrivate);
+const assertionMultibase = publicKeyToMultibase(
+  new Uint8Array(Buffer.from(assertionPublic.export({ format: "der", type: "spki" }).subarray(-32))),
+  "verification",
+);
 const KEY_FROM = "2025-01-01T00:00:00Z";
 
 function jws(payload, kid, typ) {
@@ -84,8 +95,10 @@ const layer = {
   creator_did: DID,
   cryptographic_keys: {
     verification_key: { key_id: "verification-1", public_key_multibase: publicKeyMultibase, active_from: KEY_FROM },
-    key_agreement_key: { key_id: "key-agreement-1", public_key_multibase: xMultibase, active_from: KEY_FROM },
-    assertion_key: { key_id: "assertion-1", public_key_multibase: publicKeyMultibase, active_from: KEY_FROM },
+    key_agreement_key: { key_id: "agreement-1", public_key_multibase: xMultibase, active_from: KEY_FROM },
+    // The three slots hold distinct key material (SPEC §6): an assertion key that is the verification
+    // key under another name is one key wearing two roles, which the schema forbids.
+    assertion_key: { key_id: "assertion-1", public_key_multibase: assertionMultibase, active_from: KEY_FROM },
   },
   key_archive: [
     {
@@ -98,7 +111,7 @@ const layer = {
       revoked_at: null,
     },
     {
-      key_id: "key-agreement-1",
+      key_id: "agreement-1",
       role: "agreement",
       type: "X25519KeyAgreementKey2020",
       public_key_multibase: xMultibase,
@@ -110,7 +123,7 @@ const layer = {
       key_id: "assertion-1",
       role: "assertion",
       type: "Ed25519VerificationKey2020",
-      public_key_multibase: publicKeyMultibase,
+      public_key_multibase: assertionMultibase,
       active_from: KEY_FROM,
       active_until: null,
       revoked_at: null,
