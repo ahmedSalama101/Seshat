@@ -1532,6 +1532,16 @@ mere detection of a conflict. This is separate from `OAPEquivocationProof` about
 (§16.4). See `REGISTRY-REPLICATION-DESIGN.md` for replicas and `MONITOR-GOSSIP-DESIGN.md` for the
 head report and operator commands.
 
+### 16.7 Limit of registry-backed DID discovery
+
+When a verifier starts with only a subject DID, a discovery result can report a registration
+within its configured registry trust scope. A verified path binds a registry's DID to a configured
+or signed endpoint under that verifier's policy. A checked registration binds the record to the
+card and signed DID document that registry publishes. A `did:pangea` identifier commits to
+entropy, not to a key. These checks cannot bind an unknown key to that identifier independently
+of the registry, establish global uniqueness, or replace status-list verification. Discovery does
+not grant a new trust anchor or produce an equivocation proof. See `DID-DISCOVERY-DESIGN.md`.
+
 ## 17. Policy: what a relying party requires
 
 Verification answers what a passport is. It does not answer whether that is enough, because "enough"
