@@ -3,7 +3,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * oap — command line for Open Agent Passport.
+ * oap — command line for Seshat.
  *
  *   oap keygen  --out <dir>                     create an agent: did:pangea plus three keys
  *   oap issue   --keys <f> --draft <f> --out <f> issue a passport from a draft
@@ -116,7 +116,7 @@ const CLI_VERSION = (() => {
   }
 })();
 
-const USAGE = `oap — Open Agent Passport ${CLI_VERSION}
+const USAGE = `oap — Seshat ${CLI_VERSION}
 
   oap keygen  --out <dir>                          create an agent: did:pangea + three keys
   oap issue   --keys <identity> --draft <draft>    issue a passport

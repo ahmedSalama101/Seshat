@@ -1,4 +1,4 @@
-# Security review 2 of Open Agent Passport v0.4
+# Security review 2 of Seshat v0.4
 
 Reviewed commit: `b8160bf` (main, after the first review's fixes, the conformance suite, and the two CI commits).
 Reviewed by: an independent agent whose only job was to break the protocol, not to improve it.
