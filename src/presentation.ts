@@ -154,8 +154,9 @@ export async function verifyPresentation(
   if (typeof c1 !== "string") throw new Error("a presentation must carry C1: it names the subject and the holder key");
   // The binding has to verify under the key C1 names, not under a key the presentation brought with
   // it: otherwise the holder key is the presenter's word and the binding proves possession of nothing.
+  const c1Payload = materializeSdLayer(c1).payload;
   const c1VerificationKey = (
-    materializeSdLayer(c1).payload.layer as unknown as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } }
+    c1Payload.layer as unknown as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } }
   ).cryptographic_keys?.verification_key?.public_key_multibase;
   const namedHolder = c1VerificationKey ? publicJwkFromMultibase(c1VerificationKey) : null;
   const holderMatches = namedHolder !== null && (namedHolder as { x?: string }).x === (document.holder_key as { x?: string }).x;
@@ -219,7 +220,7 @@ export async function verifyPresentation(
       issued_at: new Date(Math.min(...issued)).toISOString(),
       last_updated: new Date(Math.max(...issued)).toISOString(),
       valid_until: new Date(Math.min(...expiries)).toISOString(),
-      issuing_registry: null,
+      issuing_registry: typeof c1Payload.oap?.home_registry === "string" ? c1Payload.oap.home_registry : null,
       // Not the passport's hash and never reported as one: the verdict records `passport-hash:
       // skipped`, and this value exists only so the envelope shape validates.
       passport_hash: passportHashFrom(layerHashes),
