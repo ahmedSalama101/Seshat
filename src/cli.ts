@@ -211,6 +211,7 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
       --allow-unchecked-revocation is the explicit way to accept one that was not checked.
                  [--tier gold]                     check a tier credential, offline
   oap registry serve --dir <dir> [--port 8080] [--host <addr>] [--public-url <url>]
+                     [--admin-port <port>]  put admin routes on a separate loopback listener
                      [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
                      [--max-registrations <n>] [--status-list-capacity <bits>]
                      [--log-json] [--require-https] [--drain-delay <s>] [--drain-timeout <s>]
@@ -270,6 +271,7 @@ Exit codes for verify: 0 valid, 2 valid but revocation not checked, 1 invalid or
  */
 export const KNOWN_FLAGS: readonly string[] = [
   "allow-unchecked-revocation",
+  "admin-port",
   "attestation",
   "ca",
   "client",
@@ -1307,6 +1309,10 @@ async function cmdDidResolve(args: Args): Promise<number> {
 async function cmdRegistryServe(args: Args): Promise<number> {
   const dir = requireFlag(args, "dir");
   const portFlag = flagString(args, "port");
+  const adminPortFlag = flagString(args, "admin-port");
+  if (args.flags.has("admin-port") && (adminPortFlag === null || !/^\d+$/.test(adminPortFlag))) {
+    throw new Error("--admin-port needs an integer between 0 and 65535");
+  }
   // A container has to bind the interface it is published on; the library defaults to loopback,
   // which inside a container is unreachable from outside it. `--public-url` is what the status list
   // and trust list identifiers are built from, so a registry behind a proxy publishes the URL the
@@ -1449,6 +1455,7 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     ...(logger ? { logger } : {}),
     ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
     ...(portFlag ? { port: Number(portFlag) } : {}),
+    ...(adminPortFlag !== null ? { adminPort: Number(adminPortFlag) } : {}),
     ...(hostFlag !== null ? { host: hostFlag } : {}),
     ...(publicUrlFlag !== null ? { publicBaseUrl: publicUrlFlag.replace(/\/+$/, "") } : {}),
     ...(rateLimit !== undefined ? { rateLimit } : {}),
@@ -1467,6 +1474,7 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   const boundPort = portFlag === null ? 8080 : Number(portFlag);
   const boundHost = hostFlag ?? "127.0.0.1";
   process.stdout.write(`registry listening on ${tls ? "https" : "http"}://${boundHost}:${boundPort}${tls ? " (HTTPS)" : ""}\n`);
+  if (registry.adminUrl) process.stdout.write(`admin loopback   ${registry.adminUrl}\n`);
   if (publicUrlFlag !== null) process.stdout.write(`public url       ${registry.url}\n`);
   process.stdout.write(`registry did     ${registry.registryDid}\n`);
   process.stdout.write(`status list      ${registry.listId}\n`);
@@ -1491,8 +1499,10 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   process.stdout.write(
     "             /registry /registry/<did> /log /log/head /log/entry/<i> /vouches/<did> /ui /ui/agent/<did>\n",
   );
-  process.stdout.write("        POST /register /verify /status/reserve /vouch\n");
-  process.stdout.write("        POST /revoke /deactivate /status/release /vouch/anchor (admin token)\n");
+  process.stdout.write("        POST /register /verify /status/reserve /vouch /revoke/self\n");
+  process.stdout.write(registry.adminUrl
+    ? "admin:  POST /revoke /deactivate /status/release /vouch/anchor (loopback only)\n"
+    : "        POST /revoke /deactivate /status/release /vouch/anchor (admin token)\n");
   // Graceful shutdown: stop taking new work, finish what is in flight, then leave. A second
   // signal does not wait - an operator asking twice means it. If the signal already arrived while
   // the server was starting, this does not wait for another one.

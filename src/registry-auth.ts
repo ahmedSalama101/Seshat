@@ -199,6 +199,7 @@ export const AUTHORITY: Record<string, { rule: RouteRule; description: string }>
       "open for now: a passport must declare its status entry before it can be registered, so a client reserves before it has anything to prove itself with. Tightening it to the subject needs the client to sign the reservation, which is the next stage",
   },
   "POST /status/release": { rule: "subject-or-authority", description: "the subject, or the operator" },
+  "POST /revoke/self": { rule: "subject", description: "a signed request from the subject for its own DID" },
   "POST /revoke": { rule: "subject-or-authority", description: "the subject may always revoke itself; the operator and its guards may revoke anyone" },
   "POST /deactivate": { rule: "operator", description: "deactivation is final, so only the operator" },
   "POST /vouch": { rule: "voucher", description: "a vouch is the voucher's own statement" },
