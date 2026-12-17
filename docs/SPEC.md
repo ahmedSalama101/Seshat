@@ -448,7 +448,7 @@ to look. Only its issuer can add the entry, by reissuing it.
 | `issuing_registry`, on-chain revocation | `oap.home_registry` in C1 and `passport_meta.issuing_registry`, bound to the registry that serves the DID document; revocation by a status list credential | A registry exists and one home per DID makes the claim checkable (§16.1). Nothing is on-chain, and there is no chain. |
 | ZK proofs (`zk_security_proof`, `zk_economic_proof`) | fields accepted, never produced or verified | Out of scope. |
 | Nested VCs per C2 credential with `vc_signature` | carried as data, never verified | The layer credential is the signature that counts. |
-| Field-level selective disclosure (BBS+/SD-JWT) | layer-level disclosure, plus tier credentials for the one field that matters most (§13) | No ZK library, and no group arithmetic beyond Ed25519. A tier credential hides the client behind a commitment an authority signs; it does not hide arbitrary fields of a credential. |
+| Field-level selective disclosure (BBS+/SD-JWT) | SD-JWT (RFC 9901) presentations: a layer is issued with disclosable claims, and a holder opens the ones it chooses (§19) | It hides claims from the verifier, not the issuer or the subject: RFC 9901 keeps `iss` and `exp` in the clear and this keeps `sub` there too. So it does not replace §13 - hiding *which client* still needs the commitment, because that field names a third party. It is not zero knowledge, and two presentations of one credential are byte-identical and therefore linkable. |
 | `Fresh(C7) <= 5 min` inside `Valid()` | opt-in check, off by default | A passport lives 90 days; its live layer does not. |
 | Live monitoring feed for C7 (R-027) | C7 is a credential like any other, usually self-issued; a registry's log records its own registrations, revocations and deactivations (§16.4) | There is no feed of live C7 assertions. What a monitor can now compare is what registries said about DIDs, which is a different thing, and the trust level still says what C7 is worth. |
 | Registry-anchored issuer identity | offline, issuer identity rests on its own card; online, a verifier can require the issuer to be registered at a registry on its own chain (§16) | Offline there is nothing to check a card against. Federated verification adds a registry's word about the issuer, and the chain says who vouches for that registry. |
@@ -1677,3 +1677,127 @@ What the check does not do is judge whether a layer's claims are true, or whethe
 about a fact. Whether the guild really assessed the agent is the issuer's signature and the
 verifier's trusted issuers; whether C2's claimed capability matches C7's live behaviour is not a
 consistency question at all.
+
+## 19. Selective disclosure: showing part of a passport
+
+A passport is all-or-nothing. A verifier that wants an agent's reputation tier also gets its training
+data, its client list and its key archive. §13 hides one fact - which client vouched - with a
+commitment and an authority that already knows the answer; it cannot hide an arbitrary field. This
+section is the mechanism that can.
+
+It is RFC 9901, *Selective Disclosure for JSON Web Tokens*, and it does not replace §13. SD-JWT hides
+claims from the verifier, not the issuer or the subject: the issuer's signature is the point of the
+credential, so `iss` stays in the clear, `exp` must stay in the clear, and `sub` stays there because a
+credential about nobody is not a credential about the agent the verifier is talking to. Hiding *which
+client* remains the tier credential's job, because that field names a third party.
+
+### 19.1 Issuance
+
+Selective disclosure is decided at signing: the digests go inside the signed payload, so a holder
+cannot convert a credential that was issued whole.
+
+```
+oap issue --keys agent.json --draft passport.json     # draft names selective and required per layer
+```
+
+A layer input names the claims to make disclosable (`selective`) and the claims a verifier must be
+shown (`required`). At issuance the named claims move out of `layer` into disclosures, `_sd` and
+`_sd_alg` are written into the payload, `oap.sd_version` and `oap.required` are added, and the
+credential travels as:
+
+```
+<issuer-jwt>~<disclosure>~<disclosure>~
+```
+
+A disclosure is the base64url of a JSON array: `[salt, name, value]` for an object property,
+`[salt, value]` for an array element. The salt is 128 random bits, fresh per claim. The digest is
+SHA-256 over the *encoded* disclosure, so whitespace and key order in the JSON never matter: what the
+issuer signed is the string.
+
+**SHA-256, and not the SHA3-256 used everywhere else.** A presentation is meant to be readable by an
+off-the-shelf SD-JWT verifier, and a non-default `_sd_alg` is what makes it unreadable. The layer hash
+and the passport hash are untouched and stay SHA3-256.
+
+Naming a claim the layer does not carry is refused at issuance, by name.
+
+### 19.2 The version, and why it moves
+
+A passport carrying a selective layer is written as `0.4`. `verifyPassport` refuses a version that
+disagrees with the file, in either direction: a v0.3 passport holding a selective layer, or a v0.4
+passport holding none.
+
+The rule exists because of what an old reader would do. A v0.3 verifier's schema does not reject
+unknown members, so it would read a selective layer with the disclosable claims silently missing and
+call the passport verified. It refuses the version instead, by name, because `validatePassportMeta`
+accepts one version per build.
+
+### 19.3 What is always visible
+
+| Claim | Why it cannot be hidden |
+| --- | --- |
+| `iss`, `sub`, `jti` | the signature is the issuer's, and the credential is about this subject |
+| `iat`, `nbf`, `exp` | RFC 9901 requires `exp` in the clear, and a hidden expiry is an unbounded credential |
+| `oap.layer`, `oap.issuer_role` | these are what the trust level is computed from |
+| `oap.sd_version`, `oap.required` | a verifier has to know it is reading a selective credential, and what it must see |
+| `credentialStatus` | a holder must not be able to hide that it is revocable |
+
+A presentation that hides a declared `credentialStatus` fails. Hiding is not the same as not having
+one: a credential that declares no entry is `skipped`, which a policy can refuse with
+`requireRevocationChecked`, but a credential that declares one and withholds it is refused.
+
+### 19.4 Presentations
+
+```
+oap present --keys agent.json --passport p.json --aud did:pangea:verifier \
+            --disclose C2_technical_qualifications:declared_capabilities --out pres.json
+oap present --presentation pres.json --aud did:pangea:verifier
+```
+
+A presentation is one SD-JWT+KB per presented layer, plus the subject, the audience, the creation time
+and the holder key. C1 is always presented: it names the subject, the holder key and the home
+registry.
+
+The key binding is a JWT with `typ: kb+jwt`, `iat`, `aud` and `sd_hash` - the hash of the issuer's JWT
+and the disclosures presented with it, in the exact serialized form. It is signed by the key C1 names
+in `cryptographic_keys.verification_key`, which the verifier reads out of C1 rather than from the
+presentation: a binding to a key the credential does not name proves possession of nothing. Without a
+binding a presentation is a bearer token anyone who receives it can replay.
+
+### 19.5 What the verifier checks
+
+The layer checks are the same ones a passport gets, run on the credential with the disclosed claims
+put back. On top of them:
+
+| Check | What it holds |
+| --- | --- |
+| `holder-key` | the key the bindings verify under is the one C1 names |
+| `kb-jwt:<layer>` | `typ` is `kb+jwt`, the audience is this verifier, `sd_hash` covers exactly the disclosures that arrived, the signature verifies, and `iat` is inside the window |
+| `sd-required:<layer>` | the issuer's `oap.required` and the verifier's own per-layer minimum are both visible |
+| `sd-digests:<layer>` | every disclosure resolves into the layer; claims kept back are reported, not treated as absent |
+| `sd-format:<layer>` | a disclosure that matches no digest, shadows a claim in the clear, or is duplicated is refused |
+
+Two checks are recorded as `skipped` with their reason rather than made to pass:
+
+* **`passport-hash`**, because a subset of layers cannot reproduce the hash of the whole passport. A
+  presentation is a weaker artifact than a passport and must not borrow the passport's integrity claim.
+* **the layer `schema` check**, for a layer with claims kept back: the missing members are missing by
+  construction, and `sd-required` is what stops a holder hiding a member the verifier needs.
+
+A passport must carry every disclosure of a layer it presents; a claim kept back there fails
+`sd-digests` and the layer, rather than verifying as an absent claim.
+
+### 19.6 What it does not hide
+
+* **The subject and the issuer.** Named in the clear, by design.
+* **The layer set.** Which layers are presented, and therefore which are absent.
+* **The validity window.** `iat`, `nbf`, `exp` are visible.
+* **The revocation index and list.** Visible, so a verifier can check them.
+* **How many claims are hidden.** The number of digests in `_sd` is visible, and a credential with
+  eleven digests and one disclosure says something about what it is not showing.
+* **Linkability across presentations.** The issuer's JWT and the disclosures are byte-identical every
+  time one credential is presented, so two verifiers comparing notes can tell they saw the same
+  credential. Fresh salts per presentation would break that and are impossible: the salt is inside the
+  issuer's signature. A verifier-side blinded form needs a different scheme, not SD-JWT.
+* **Anything about the hidden values.** Selective disclosure is not zero knowledge. A disclosed value
+  is plaintext to every verifier that receives it and cannot be taken back, and a digest is only as
+  safe as its salt.

@@ -1,0 +1,9 @@
+{
+  "kind": "sd-disclosure",
+  "note": "RFC 9901 disclosure encoding and digest: base64url of [salt, name, value], and SHA-256 over the encoded string. The salt is the RFC's published example.",
+  "salt": "_26bc4LT-ac6q2KI6cBW5es",
+  "name": "family_name",
+  "value": "Möbius",
+  "disclosure": "WyJfMjZiYzRMVC1hYzZxMktJNmNCVzVlcyIsImZhbWlseV9uYW1lIiwiTcO2Yml1cyJd",
+  "digest": "TZjouOTrBKEwUNjNDs9yeMzBoQn8FFLPaJjRRmAtwrM"
+}

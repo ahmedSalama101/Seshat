@@ -15,6 +15,17 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — SPEC 19, the departures row, and a conformance vector for selective disclosure
+
+SPEC §19 documents the whole mechanism: issuance, the version rule and why it moves, what is always
+visible and why `credentialStatus` may never be hidden, presentations and key binding, the verifier's
+checks, and what selective disclosure does not hide. The departures-table row for field-level
+selective disclosure now says what is implemented and where it stops - the issuer and subject stay
+visible, it is not zero knowledge, and two presentations of one credential are linkable.
+
+`conformance/vectors/sd-disclosure.json` adds the encoding and its digest as a vector, recomputed in
+the runner from Node's own crypto rather than through the library; 15 of 15 vectors match.
+
 ### Added — presentations: showing some of a passport, and checking what was shown
 
 `presentPassport` makes one SD-JWT+KB per layer the holder chooses, with the claims it chooses opened;
