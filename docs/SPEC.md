@@ -724,12 +724,24 @@ that point at its subject. So:
 
 * `verifyPassport` accepts `counterpartAttestations`: attestations the verifier obtained from
   the counterparties' own records. They are never counted for the passport being verified;
-  they exist so a loop is visible. With them, the check `independence` reports that the
-  reciprocity question was asked and answered.
-* Without them, the check is reported `skipped` and the work record says, in words,
-  "independence not checked: one passport shows only the attestations that point at its
-  subject, so a mutual pair cannot be ruled out from it alone". The verifier is told what it
-  has not established instead of being handed a comfortable answer.
+  they exist so a loop is visible. Their signers' cards have to be available too, because an
+  attestation whose issuer cannot be named is not evidence: `trustedCards` supplies them, and
+  the command line reads both from the counterparties' passports.
+* The verdict carries `work.independence` as a field: `{ checked, loops, reason }`. `checked`
+  says the verifier was given the counterparties' evidence, `loops` how many cycles it found,
+  and `reason` says which of the two it is. The check row `independence` reports the same fact
+  in the same words, so a person reading the checks and a policy reading the verdict cannot
+  disagree.
+* Without that evidence the check is `skipped` and the work record says what was not examined
+  and what would examine it: "independence not examined: this passport carries only the
+  attestations that point at its subject, and a mutual pair is invisible without the
+  counterparties' own attestations (`oap verify --counterparty-attestations`)". The verifier is
+  told what it has not established instead of being handed a comfortable answer.
+
+**A loop is a discount, not a failure.** A record whose attestations form a cycle stays valid
+with nothing counted; the row is `pass` (it looked) with the discount named, never `fail`. A
+relying party that will not accept an unexamined or circular record says so as a policy rule,
+`requireIndependence` (§17), which is where that judgement belongs.
 
 **The residual gap, stated plainly:** a passport presented on its own cannot prove that its
 attestations are independent. Any verifier that must know has to hold the counterparties'
@@ -1526,6 +1538,7 @@ verification's own answer is read the same way, under the rule `federation`.
 | `maxPassportAgeSeconds` | the maximum age of the passport, from `issued_at` |
 | `maxStatusListAgeSeconds` | the maximum age of the oldest status list read (§9.1) |
 | `requireRevocationChecked` | refuse a verdict that did not check revocation |
+| `requireIndependence` | refuse a work record whose attestations were not examined for a loop, or that form one (§12.4) |
 
 An absent field is a requirement that was not stated, never one that was waived. The decision
 carries `rules_checked`, so "accepted" and "nothing was asked" are different answers, and every

@@ -906,6 +906,18 @@ export interface WorkRecordVerdict {
   /** Credential ids of verified attestations that were discounted as circular. */
   discounted: string[];
   circular: CircularityFinding[];
+  /**
+   * Whether independence was examined, and what it found, as data rather than as a sentence.
+   *
+   * `checked` says the verifier was given the counterparties' attestations, which is the only way
+   * a loop can be seen: one passport shows the attestations that point at its subject and nothing
+   * about what that subject signed for anyone else. `loops` is how many cycles were found among
+   * the evidence supplied, whether or not they involved this record's own attestations.
+   *
+   * This is a field and not only a check row because a relying party's policy needs to require it
+   * (§17), and because "we did not look" and "we looked and found nothing" must not read the same.
+   */
+  independence: { checked: boolean; loops: number; reason: string };
   bestTrust: TrustLevel | null;
   explanation: string[];
 }
@@ -1039,14 +1051,31 @@ export function summarizeWorkRecord(
     }
     if (context.length === 0) {
       explanation.push(
-        "independence not checked: one passport shows only the attestations that point at its subject, so a mutual pair cannot be ruled out from it alone",
+        "independence not examined: this passport carries only the attestations that point at its subject, and a mutual pair is invisible without the counterparties' own attestations (`oap verify --counterparty-attestations`)",
+      );
+    } else if (circular.length === 0) {
+      explanation.push(`independence examined against ${context.length} counterparty attestation(s): no loop found`);
+    } else {
+      explanation.push(
+        `independence examined against ${context.length} counterparty attestation(s): ${circular.length} loop(s) found`,
       );
     }
     explanation.push(
       `work record trust: ${bestTrust ?? "self-asserted"} — ${describeAttestationTrust(bestTrust ?? "self-asserted")}`,
     );
   }
+  const independence = {
+    checked: (options.context ?? []).length > 0,
+    loops: circular.length,
+    reason:
+      (options.context ?? []).length === 0
+        ? "no counterparty attestations were supplied, so a loop cannot be seen from this passport alone"
+        : circular.length === 0
+          ? `checked against ${context.length} verified counterparty attestation(s); no loop found`
+          : `${circular.length} loop(s) found among the attestations examined`,
+  };
   return {
+    independence,
     attestations: verdicts,
     present: verdicts.length,
     valid: valid.length,
