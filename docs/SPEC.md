@@ -373,6 +373,35 @@ verifier has to live with. `verifyPassport` takes it as `maxStatusListAgeSeconds
 `verifyStatusListCredential` as `maxAgeSeconds`, and the command line as
 `oap verify --max-status-list-age 10m`.
 
+**A minimum policy, for a verifier that will not accept an unchecked answer.** The freshness
+policy above says how old a list may be; it does not say that a list has to be read at all, and a
+passport whose revocation nobody checked is `valid-unchecked` rather than refused. A relying party
+that will not accept that sets `requireRevocationChecked` (the command line's
+`--require-revocation-checked`), and then the refusal is a named check, `revocation-required`,
+with the verdict `invalid` instead of a word to be read and rejected afterwards. The policy layer
+(§17) can state the same requirement as data alongside the rest of a relying party's terms.
+
+**The notify path.** A verifier that holds a list of serial `N` learns nothing until it asks again,
+and asking on a timer is a poll with a latency nobody chose. A registry therefore answers
+`GET /statuslist?since=<serial>&wait=<seconds>` by holding the request until it has a list newer
+than `since`, or until the wait runs out:
+
+* `since` is the serial the caller already holds; it MUST be a non-negative integer, and a request
+  that is not is refused `400`.
+* `wait` is a whole number of seconds, `0` to `30`. `0` is a plain read. A larger value is refused
+  `400` rather than quietly shortened, so a caller never believes it waited longer than it did.
+* The answer is `200` with the list and its serial in `x-status-list-serial` when the registry has
+  something newer, and `304` with no body when the wait runs out and it does not. The header is on
+  both, so a caller that holds a serial the registry is behind can see that from the answer.
+* A revocation wakes waiters as soon as it is recorded, so the list that carries it is signed and
+  served then, not at the next refresh.
+
+The library side is `HttpStatusListFetcher.fetchSince(id, since, waitSeconds)`, and the command
+line is `oap statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once]`, which
+prints each new serial and what it revoked. What this does not give: a durable subscription (a
+restarted verifier starts again from the serial it last saw), and any push to a party that is not
+holding a connection.
+
 `verifyPassport` refuses a passport that declares a status list when the caller supplies no
 fetcher. Passing `allowUncheckedRevocation` downgrades that to a skipped check, and is the
 only way to get the v0.3 behaviour back; it is a deliberate weakening and the report says so.

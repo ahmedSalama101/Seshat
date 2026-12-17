@@ -15,6 +15,20 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — revocation that arrives, and a caller's minimum policy for it
+
+`GET /statuslist?since=<serial>&wait=<seconds>` holds a request until the registry has a list newer
+than the one the caller holds, and answers `304` when the wait runs out with nothing to say. A
+revocation wakes those waiters as soon as it is recorded, so a verifier learns about it at the
+registry's own latency instead of at whatever interval it happened to poll on. The wait is bounded
+at 30 seconds and a longer one is refused rather than shortened. The library side is
+`HttpStatusListFetcher.fetchSince`, and the command line is
+`oap statuslist watch --url <registry> [--once]`.
+
+`requireRevocationChecked` (`--require-revocation-checked`) is the other half: a relying party that
+will not accept `valid-unchecked` can now refuse it at verification time, with a named
+`revocation-required` check, instead of reading the word and rejecting it afterwards.
+
 ### Added — trusted issuer cards offline
 
 `oap verify --trusted-cards <file|dir>` supplies the issuer cards a verifier holds itself, which is
