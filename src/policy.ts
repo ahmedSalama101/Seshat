@@ -204,6 +204,7 @@ export function evaluateAcceptancePolicy(
   }
 
   if (policy.requireThresholdQuorum === true || policy.trustedQuorumSigners !== undefined) {
+    rules += 1;
     const check = verdict.checks.find((entry) => entry.id === "threshold-quorum");
     const quorum = verdict.quorum;
     if (check?.status !== "pass" || quorum?.met !== true) {
@@ -328,6 +329,7 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
     "maxStatusListAgeSeconds",
     "requireRevocationChecked",
     "requireIndependence",
+    "requireThresholdQuorum",
     "trustedQuorumSigners",
   ]);
   for (const key of Object.keys(raw)) {
@@ -360,6 +362,10 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
     policy.requireIndependence = raw.requireIndependence;
   }
 
+  if (raw.requireThresholdQuorum !== undefined) {
+    if (typeof raw.requireThresholdQuorum !== "boolean") fail("requireThresholdQuorum must be true or false");
+    policy.requireThresholdQuorum = raw.requireThresholdQuorum;
+  }
   if (raw.trustedQuorumSigners !== undefined) {
     const signers = raw.trustedQuorumSigners;
     if (!Array.isArray(signers) || signers.length === 0 || signers.some((did) => !isDidPangea(did))) {
