@@ -332,3 +332,48 @@ test("a failed public bind closes the admin listener and releases the serve lock
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a nonce stays spent through the signed request's inclusive acceptance deadline and is then pruned", async () => {
+  const identity = generateAgentIdentity();
+  const seen = new Map<string, number>();
+  const header = await signed(identity, { iat: iat + 60 });
+  const options = {
+    authorization: header, method: "POST", path: "/revoke", query: "", body: fields().body,
+    registry: REGISTRY, resolveKey: () => identity.keys.verification.publicKeyMultibase, seenNonces: seen,
+  };
+  assert.equal((await verifyRequestSignature({ ...options, now: NOW })).ok, true);
+  const boundary = await verifyRequestSignature({ ...options, now: new Date((iat + 180) * 1000) });
+  assert.equal(boundary.ok, false);
+  assert.match(boundary.problems.join("; "), /already been used/);
+  const fresh = await signed(identity, { iat: iat + 181, nonce: "fresh" });
+  assert.equal((await verifyRequestSignature({ ...options, authorization: fresh, now: new Date((iat + 181) * 1000) })).ok, true);
+  assert.deepEqual([...seen.values()], [iat + 301]);
+});
+
+test("a registry restart does not forget an unexpired signed request nonce", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-registry-nonce-restart-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const subject = generateAgentIdentity();
+  const restartOptions = { dir, port: 0, now: () => NOW };
+  const first = await startRegistryServer(restartOptions);
+  const body = { did: subject.did, reason: "self" };
+  const authorization = await signRequest({ ...fields({ path: "/revoke/self", body, registry: first.registryDid }),
+    signerDid: subject.did, key: subject.keys.verification });
+  const submit = (url: string) => fetch(`${url}/revoke/self`, { method: "POST",
+    headers: { "content-type": "application/json", authorization }, body: JSON.stringify(body) });
+  try {
+    first.store.register({ did: subject.did, kind: "agent", passportHash: "a".repeat(64), credentialsHash: "b".repeat(64),
+      c1Credential: await c1For(subject), didDocument: { id: subject.did } as never, now: NOW });
+    assert.equal((await submit(first.url)).status, 200);
+  } finally {
+    await first.close();
+  }
+  const restarted = await startRegistryServer(restartOptions);
+  try {
+    const repeated = await submit(restarted.url);
+    assert.equal(repeated.status, 401);
+    assert.match(await repeated.text(), /already been used/);
+  } finally {
+    await restarted.close();
+  }
+});
