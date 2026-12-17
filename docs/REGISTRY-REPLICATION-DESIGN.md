@@ -23,8 +23,9 @@ verification; an authenticated range protocol can shrink that later.
 
 ## Verify before installing
 
-Check the pinned identity and checkpoint signature, the status list's issuer, ID and serial, and
-agreement between status bits and live records. Verify the signed tree head and recompute its root
+Check the pinned identity and checkpoint signature. Independently verify the list's signature
+against the pinned key as of the checkpoint time, check its issuer, ID and serial, and check agreement
+between status bits and live records. Verify the signed tree head and recompute its root
 from the fetched entries. At the previously installed tree size, recompute the prefix root from
 those same entries and compare it with the previous signed head. An inclusion proof for an
 ordinary leaf does not establish that one tree extends another.
