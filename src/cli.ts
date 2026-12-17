@@ -23,6 +23,7 @@
 
 import { backupRegistryDirectory, restoreRegistryBackup, type RegistryBackup } from "./backup.js";
 import { discoverDid } from "./discover.js";
+import { readTrustListMemory, saveTrustListMemory } from "./trust-list-memory.js";
 import { parseDiscoveryCommand } from "./discovery-command.js";
 import { isoText } from "./time.js";
 import { publishGossipConflict, startGossipMonitor, type GossipEndpoint, type GossipWatch } from "./gossip-monitor.js";
@@ -977,13 +978,8 @@ async function verifyFederated(
     throw new Error(`--max-chain-depth must be a non-negative integer, got ${depthFlag}`);
   }
   const serialsPath = flagString(args, "seen-serials");
-  const seenSerials = new Map<string, number>();
-  if (serialsPath && existsSync(serialsPath)) {
-    const raw = readJson(serialsPath) as Record<string, unknown>;
-    for (const [did, serial] of Object.entries(raw)) {
-      if (typeof serial === "number") seenSerials.set(did, serial);
-    }
-  }
+  const initialTrustLists = serialsPath ? readTrustListMemory(serialsPath) : new Map();
+  const seenTrustLists = new Map(initialTrustLists);
 
   const proofPath = flagString(args, "equivocation-proof");
   const proofs: EquivocationProof[] = [];
@@ -998,7 +994,7 @@ async function verifyFederated(
   const maxAgeSeconds = maxAgeFlag ? parseSeconds(maxAgeFlag, "max-status-list-age") : policy?.maxStatusListAgeSeconds;
   const result: FederatedVerifyResult = await verifyFederatedPassport(passport, {
     anchors,
-    seenSerials,
+    seenTrustLists,
     now: at,
     ...(proofs.length > 0 ? { equivocationProofs: proofs } : {}),
     ...caFromFlags(args),
@@ -1012,7 +1008,7 @@ async function verifyFederated(
       ? null
       : evaluateAcceptancePolicy(result.offline, policy, { now: at, federated: { valid: result.valid, errors: result.errors } });
   if (serialsPath) {
-    writeOut(serialsPath, JSON.stringify(Object.fromEntries([...seenSerials.entries()].sort()), null, 2));
+    saveTrustListMemory(serialsPath, seenTrustLists, initialTrustLists);
   }
 
   if (flagBool(args, "json")) {
