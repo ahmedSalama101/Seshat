@@ -1,8 +1,8 @@
 # Monitor gossip: two views of one log
 
-Status: design, no code. This document is what a monitor-to-monitor gossip protocol would be, what
-it would establish, and what it would not. Nothing here is implemented, and SPEC §18.5 still says
-gossip between monitors is not implemented.
+Status: head-report format and receiver-side verification implemented. Peer transport, retention,
+and operator-controlled publication are separate stages; this stage opens no listener and sends
+nothing to peers.
 
 ## The gap it fills
 
@@ -12,8 +12,9 @@ log that omits an entry is a perfectly valid head. SPEC §18.5 states the conseq
 detection requires a monitor, and a monitor sees only what it is shown.
 
 Today detection is manual and single-viewed. `oap monitor` fetches each registry's log, compares leaf
-hashes with the ones it saw last time, and writes an `OAPEquivocationProof` when two registries both
-claim one DID. Every one of those checks is one monitor looking at one registry, or at a list of
+hashes with the ones it saw last time, and records a plain observation when two registries claim one
+DID. It emits an `OAPEquivocationProof` only if both registrations verify against an independently
+supplied subject card (§16.4). Every one of those checks is one monitor looking at one registry, or at a list of
 registries one operator chose. If a registry shows monitor A one log and monitor B another, neither
 of them finds out, because neither can see the other's view.
 
@@ -33,6 +34,12 @@ One **head report**, about one registry:
 | `observer` | the monitor's DID |
 | `anchored` | boolean: whether this observer used its own configured anchor to verify the registry key |
 | `signature` | the monitor's signature over all the fields above, including `anchored` |
+
+The signature is a compact JWS with `typ: oap-gossip-head+jws`, `alg: EdDSA`, and the observer's
+verification key ID in `kid`. The payload is RFC 8785 canonical JSON of the other seven fields.
+The receiver pins the peer DID, exact key ID and public key; it never fetches a peer key based on a
+report. The carried head must match the outer registry, tree size and root, and only a registry on
+the receiver's watch list can be reported.
 
 A monitor may report observations about a registry it has not anchored. It sets `anchored: false`
 when it did not verify the registry key against its own configured anchor. An unanchored report still
