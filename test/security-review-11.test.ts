@@ -161,24 +161,18 @@ test("a registry that copies the DID's public possession proof refuses nothing",
 
     plantRecord(hostile, victim.did, genuine);
 
-    const monitor = await monitorRegistries({ registries: [endpointOf(home), endpointOf(hostile)], now: NOW });
-    assert.deepEqual(monitor.errors, []);
-    assert.equal(monitor.findings.length, 1, "the monitor sees two registrations of one DID");
-    const proof = monitor.findings[0] as EquivocationProof;
-
-    const verdict = await verifyFederatedPassport(passport, {
-      anchors: [endpointOf(home), endpointOf(hostile)],
-      equivocationProofs: [proof],
-      now: NOW,
+    const monitor = await monitorRegistries({
+      registries: [endpointOf(home), endpointOf(hostile)], now: NOW,
+      didCards: { [victim.did]: passport.credentials.C1_core_identity! },
     });
-    assert.equal(
-      verdict.valid,
-      true,
-      `a copied proof must not refuse the DID that signed it: ${verdict.errors.join("; ")}`,
-    );
-    const check = verdict.checks.find((entry) => entry.id === "equivocation");
-    assert.equal(check?.status, "skipped");
-    assert.match(String(check?.detail), /not signed by a key this DID holds for the registry making it/);
+    assert.deepEqual(monitor.errors, []);
+    assert.deepEqual(monitor.findings, [], "copied authorization cannot produce a monitor proof");
+    assert.deepEqual(monitor.observations.map((entry) => entry.did), [victim.did]);
+    const verdict = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(home), endpointOf(hostile)], equivocationProofs: monitor.findings, now: NOW,
+    });
+    assert.equal(verdict.valid, true, verdict.errors.join("; "));
+    assert.equal(verdict.checks.find((entry) => entry.id === "equivocation")?.status, "skipped");
     // And the verifier can make that comparison because the record publishes the document hash the
     // statement commits to; without it a claim cannot be tied to the document the record holds.
     assert.equal(typeof served.did_document_hash, "string", "the record publishes the document hash the proof commits to");
@@ -200,12 +194,14 @@ test("a claim that republishes the proof under another kind or role is not autho
     const genuine = home.store.get(victim.did) as RegistryRecord;
     plantRecord(hostile, victim.did, genuine, { kind: "issuer", issuerRole: "guild" });
 
-    const monitor = await monitorRegistries({ registries: [endpointOf(home), endpointOf(hostile)], now: NOW });
-    const proof = monitor.findings[0] as EquivocationProof;
+    const monitor = await monitorRegistries({
+      registries: [endpointOf(home), endpointOf(hostile)], now: NOW,
+      didCards: { [victim.did]: passport.credentials.C1_core_identity! },
+    });
+    assert.deepEqual(monitor.findings, [], "the changed registration is only an observation");
+    assert.deepEqual(monitor.observations.map((entry) => entry.did), [victim.did]);
     const verdict = await verifyFederatedPassport(passport, {
-      anchors: [endpointOf(home), endpointOf(hostile)],
-      equivocationProofs: [proof],
-      now: NOW,
+      anchors: [endpointOf(home), endpointOf(hostile)], equivocationProofs: monitor.findings, now: NOW,
     });
     assert.equal(verdict.valid, true, verdict.errors.join("; "));
     assert.equal(verdict.checks.find((entry) => entry.id === "equivocation")?.status, "skipped");
@@ -225,7 +221,11 @@ test("a DID registered twice by its own key is still refused", async () => {
     const passport = await registerHere(first, victim);
     await registerHere(second, victim);
 
-    const monitor = await monitorRegistries({ registries: [endpointOf(first), endpointOf(second)], now: NOW });
+    const monitor = await monitorRegistries({
+      registries: [endpointOf(first), endpointOf(second)], now: NOW,
+      didCards: { [victim.did]: passport.credentials.C1_core_identity! },
+    });
+    assert.equal(monitor.findings.length, 1);
     const proof = monitor.findings[0] as EquivocationProof;
     const verdict = await verifyFederatedPassport(passport, {
       anchors: [endpointOf(first), endpointOf(second)],

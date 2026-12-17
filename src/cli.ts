@@ -32,7 +32,6 @@ import {
   monitorRegistries,
   parseRegistryEndpoints,
   registryEndpoint,
-  verifyEquivocationProof,
   verifyFederatedPassport,
   verifyPassportChain,
   verifyRegistryCard,
@@ -241,8 +240,8 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
                                                    run the registry, with the browser surface
                                                    at /ui
   oap monitor --registry <did@url>[,<did@url>]    compare the registries' signed logs and
-              [--out <proofs.json>] [--state <f>]  write an equivocation proof for any DID
-              [--ca <pem>] [--json]                two of them both claim
+              [--out <proofs.json>] [--state <f>]  output proofs only with independent subject cards
+              [--trusted-cards <path>] [--ca <pem>] [--json]
   oap registry trustlist --url <u> [--ca <pem>] [--json]
                                                    print a registry's trust list, verified
                                                    against the registry's own card
@@ -1071,22 +1070,14 @@ async function cmdMonitor(args: Args): Promise<number> {
     );
   }
 
+  const trustedCardsPath = flagString(args, "trusted-cards");
   const result = await monitorRegistries({
     registries,
     ...(previous ? { previous } : {}),
+    ...(trustedCardsPath ? { didCards: loadTrustedCards(trustedCardsPath).cards } : {}),
     ...caFromFlags(args),
   });
-
-  // Verify what we are about to hand out, so a proof this tool writes is a proof that checks.
-  const verified: EquivocationProof[] = [];
-  for (const finding of result.findings) {
-    const verdict = await verifyEquivocationProof(finding, {
-      ...caFromFlags(args),
-      trustedRegistries: new Set(registries.map((registry) => registry.did)),
-    });
-    if (verdict.valid) verified.push(finding);
-    else process.stderr.write(`a finding for ${finding.did} did not verify: ${verdict.errors.join("; ")}\n`);
-  }
+  const verified = result.findings;
 
   const out = flagString(args, "out");
   if (out) writeOut(out, JSON.stringify(verified, null, 2));
@@ -1099,7 +1090,7 @@ async function cmdMonitor(args: Args): Promise<number> {
 
   if (flagBool(args, "json")) {
     process.stdout.write(
-      `${JSON.stringify({ checked: result.checked, findings: verified, errors: result.errors }, null, 2)}\n`,
+      `${JSON.stringify({ checked: result.checked, findings: verified, observations: result.observations, errors: result.errors }, null, 2)}\n`,
     );
   } else {
     for (const registry of result.checked) {
@@ -1108,9 +1099,10 @@ async function cmdMonitor(args: Args): Promise<number> {
       );
     }
     for (const error of result.errors) process.stdout.write(`ERROR  ${error}\n`);
-    if (verified.length === 0) {
-      process.stdout.write("NO FINDINGS: no DID is claimed by more than one of these registries\n");
+    for (const observation of result.observations) {
+      process.stdout.write(`OBSERVATION  ${observation.did} appears in ${observation.registries.join(", ")}; ${observation.reason}\n`);
     }
+    if (verified.length === 0) process.stdout.write("NO PROOFS: no pair of registrations was verified as authorized by its subject\n");
     for (const proof of verified) {
       process.stdout.write(
         `EQUIVOCATION  ${proof.did} is logged as homed at ${proof.claims[0].registry} and at ${proof.claims[1].registry}\n`,

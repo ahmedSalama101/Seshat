@@ -1325,7 +1325,7 @@ contacts. Walking down, the only registries contacted are the ones a trusted reg
 | `oap registry trustlist --url <u>` | prints a registry's trust list, verified against its own card |
 | `oap verify <passport> --registry <did@url>[,…] [--max-chain-depth N] [--seen-serials <file>]` | federated verification: locate the home through the anchors, then check it |
 | `POST /verify` on a registry | the same, with the registry itself as the anchor: a passport homed elsewhere is acceptable only if the registry's own trust list names that home; `equivocation_proofs` in the body are checked against the registries' own cards (§16.4) |
-| `oap monitor --registry <did@url>[,…] [--out <proofs.json>] [--state <file>] [--ca <pem>]` | compares the registries' signed logs, verifies every proof before writing it, and exits 1 when it finds one (§16.4) |
+| `oap monitor --registry <did@url>[,…] [--trusted-cards <path>] [--out <proofs.json>] [--state <file>] [--ca <pem>]` | compares signed logs; emits a proof and exits 1 when it verifies both registrations against an independently supplied subject card (§16.4); otherwise reports the observed disagreement separately |
 | `oap verify … --equivocation-proof <file>` | the same federated verification, refusing when a proof naming this DID verifies; it needs `--registry`, because checking a proof means reaching the registries that signed it |
 | `--trust <did@url>[,…]`, `--trust-file <json>` on `oap registry serve` | what the registry publishes in its trust list |
 
@@ -1381,22 +1381,22 @@ read as a node — so a log cannot be made to prove an entry that was never writ
 head carries no expiry, deliberately: it is a statement about what happened at `iat`, and a
 signature over a past statement does not go stale.
 
-**A monitor compares registries.** `oap monitor --registry <did@url>[,…]` reads the card and the
-log of every registry it is given, checks each log against the head that registry signed, and
-finds every DID that appears as a registration in two of them. For each one it builds an
-`OAPEquivocationProof`: two signed heads, the entry under each, and the audit path for each
-entry. It verifies every proof before writing it, so the file contains proofs that check out or
-nothing. `--state <file>` makes the run repeatable: handed the state a previous run wrote, the
-monitor also refuses an entry it saw before that has since changed or disappeared, which is how a
-registry that edits its own history is caught.
+**A monitor compares registries.** `oap monitor --registry <did@url>[,…]` checks the logs against their
+signed heads. If more than one log claims a DID, the operator may supply the DID's independently
+trusted C1 card through `--trusted-cards`. Only when both registrations verify against that card
+for their respective registries does the monitor emit an `OAPEquivocationProof` with the signed
+heads, entries and audit paths. Without the independently trusted card, or when either registration
+cannot be verified, the monitor emits a plain observation, not proof. `--out` contains proofs only.
+`--state` retains earlier log views so the monitor can also detect edited or missing entries.
 
-**A verifier handed a proof refuses.** Federated verification adds the `equivocation` check:
+**A verifier refuses on proof about the verified DID only after both registrations are authorized.**
+Federated verification adds the `equivocation` check:
 
 | What was supplied | Check | Effect |
 | --- | --- | --- |
 | nothing | `skipped`, with a message saying the verifier did not check | no change |
 | a proof that verifies, about another DID | `pass` | no change |
-| a proof that verifies, about this DID | `fail` | the passport is invalid, and the refusal names both registries and both tree sizes |
+| a proof that verifies and has both registrations authorized, about this DID | `fail` | the passport is invalid, and the refusal names both registries and both tree sizes |
 | a proof that does not verify | `skipped`, with the reasons | no change: a proof that does not check out is not evidence |
 
 Both heads are checked against the cards of the registries that signed them, and both entries
@@ -1426,8 +1426,8 @@ about one registry as another. A registry refuses at the door for the same reaso
 whose proof names another home is answered `409`, so a claim that could never be evidence is not
 written into a log it does not belong to.
 **An upgrade is not retroactive.** A record written before the proof was kept carries none, and a
-claim about it is unauthorised, so two registries holding such a record are reported by a monitor
-and refuse nothing: a verifier cannot tell a DID's own second registration from a registry's
+claim about it is unauthorized, so a monitor reports the conflicting logs as an observation and
+emits no proof: a verifier cannot tell a DID's own second registration from a registry's
 fabrication, and it declines to guess. The direction is right - a missing proof caps a claim rather
 than convicting a DID - but it is silent, and existing records stay un-equivocatable until the DID
 re-registers. The
@@ -1454,8 +1454,8 @@ which of the two is honest.
 
 **What the log gives, exactly.** A signed head with an inclusion proof proves *what a registry
 said, and when*. The entry cannot be denied later without the signature failing. Two registries'
-heads covering the same DID under different homes is a proof that depends on neither registry's
-cooperation nor anyone's word.
+heads covering the same DID under different homes are evidence of what those registries logged.
+They are not proof that the DID authorized both registrations.
 
 **What the log does not give.** A log proves what a registry said, not that it said everything. A
 registry can leave an entry out of its log, and a head over a log that omits it is perfectly
