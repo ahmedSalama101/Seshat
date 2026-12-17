@@ -394,6 +394,57 @@ test("max_path_length stops a registry being used as a bridge it did not agree t
   }
 });
 
+test("a repeated DID in a trust list adds one edge, and the first entry is the one that counts", async () => {
+  // SPEC §16.3: a list may name the same registry twice, and a reader must not let a later entry
+  // replace the first one's url or widen its max_path_length. A listing registry is trusted, but
+  // "trusted" is not "may change what its own list said about a registry without moving the serial
+  // past what a verifier remembers": one DID, one edge, the first one.
+  const lister = generateAgentIdentity();
+  const listed = generateAgentIdentity();
+  const { issueLayerCredential } = await import("../src/index.js");
+  const card = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: sampleC1(lister, SAMPLE_SCRIBE, NOW),
+    issuerDid: lister.did,
+    issuerRole: "agent",
+    issuerKey: lister.keys.verification,
+    subjectDid: lister.did,
+  });
+  const iat = Math.floor(NOW.getTime() / 1000);
+  const payload = {
+    iss: lister.did,
+    jti: "https://registry.example/trustlist",
+    nbf: iat,
+    iat,
+    exp: iat + 3600,
+    seshat: { type: ["VerifiableCredential", "SeshatRegistryTrustListCredential"], context: ["https://www.w3.org/2018/credentials/v1"] },
+    credentialSubject: {
+      id: "https://registry.example/trustlist#list",
+      type: "SeshatRegistryTrustList",
+      serial: 4,
+      registries: [
+        { did: listed.did, url: "https://first.example", max_path_length: 0 },
+        { did: listed.did, url: "https://second.example", max_path_length: 5 },
+        { did: lister.did, url: "https://itself.example" },
+      ],
+    },
+  };
+  const { signingKey } = await import("../src/keys.js");
+  const { keyIdFor } = await import("../src/index.js");
+  const { CompactSign } = await import("jose");
+  const credential = await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+    .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: keyIdFor(lister.did, lister.keys.verification.keyId) })
+    .sign(await signingKey(lister.keys.verification));
+
+  const verdict = await verifyTrustListCredential({ credential, issuerCard: card, expectedIssuer: lister.did, now: NOW });
+  assert.equal(verdict.valid, true, verdict.errors.join("; "));
+  const forListed = verdict.entries.filter((entry) => entry.did === listed.did);
+  assert.equal(forListed.length, 1, `one DID is one edge, got ${JSON.stringify(forListed)}`);
+  assert.equal(forListed[0]?.url, "https://first.example", "the first entry is the one that counts");
+  assert.equal(forListed[0]?.max_path_length ?? 0, 0, "a later entry must not widen the allowance");
+  assert.equal(verdict.entries.some((entry) => entry.did === lister.did), false, "a list naming its own issuer adds no edge");
+});
+
 test("a rolled-back trust list is refused, and reading the same list twice is not a rollback", async () => {
   const fed = federation();
   try {
