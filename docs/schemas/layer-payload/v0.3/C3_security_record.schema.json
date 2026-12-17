@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:oap:schema:layer-payload:v0.3:C3_security_record",
+  "title": "Open Agent Passport C3_security_record payload",
+  "description": "Normative complete layer object, not the enclosing credential. Used by wire v0.3 and for reconstructed v0.4 layers. See SPEC section 6 for additional checks.",
+  "type": "object",
+  "properties": {
+    "gratis_score_current": {
+      "$ref": "#/$defs/unit"
+    },
+    "gratis_score_history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "score": {
+            "$ref": "#/$defs/unit"
+          },
+          "tier": {
+            "enum": [
+              "Active",
+              "Trusted",
+              "Elite"
+            ]
+          }
+        },
+        "required": [
+          "period",
+          "score",
+          "tier"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "guard_score_current": {
+      "$ref": "#/$defs/unit"
+    },
+    "agentHarm_certification": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "overall_score": {
+          "$ref": "#/$defs/unit"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "certificate_vc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_assessed": {
+          "$ref": "#/$defs/timestamp"
+        }
+      },
+      "required": [
+        "version",
+        "overall_score",
+        "passed",
+        "certificate_vc",
+        "last_assessed"
+      ],
+      "additionalProperties": true
+    },
+    "incident_summary": {
+      "type": "object",
+      "properties": {
+        "P0_lifetime": {
+          "$ref": "#/$defs/count"
+        },
+        "P1_lifetime": {
+          "$ref": "#/$defs/count"
+        },
+        "P2_90d": {
+          "$ref": "#/$defs/count"
+        },
+        "last_P0": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_P1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "P0_lifetime",
+        "P1_lifetime",
+        "P2_90d",
+        "last_P0",
+        "last_P1"
+      ],
+      "additionalProperties": true
+    },
+    "fvb_stats": {
+      "type": "object",
+      "properties": {
+        "rollback_rate_lifetime": {
+          "$ref": "#/$defs/unit"
+        },
+        "rollback_rate_90d": {
+          "$ref": "#/$defs/unit"
+        }
+      },
+      "required": [
+        "rollback_rate_lifetime",
+        "rollback_rate_90d"
+      ],
+      "additionalProperties": true
+    },
+    "zk_security_proof": {
+      "type": "string",
+      "description": "Reserved. This version does not interpret or verify a proof here."
+    }
+  },
+  "required": [
+    "gratis_score_current",
+    "gratis_score_history",
+    "guard_score_current",
+    "agentHarm_certification",
+    "incident_summary",
+    "fvb_stats"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unit": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])",
+      "format": "date-time",
+      "description": "An RFC 3339 date-time with a numeric offset or uppercase Z. The pattern checks spelling; calendar validity also applies."
+    }
+  }
+}

@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:oap:schema:layer-payload:v0.3:C5_affiliations",
+  "title": "Open Agent Passport C5_affiliations payload",
+  "description": "Normative complete layer object, not the enclosing credential. Used by wire v0.3 and for reconstructed v0.4 layers. See SPEC section 6 for additional checks.",
+  "type": "object",
+  "properties": {
+    "guild_memberships": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "guild_did": {
+            "$ref": "#/$defs/bareDid"
+          },
+          "guild_name": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "membership_since": {
+            "$ref": "#/$defs/timestamp"
+          },
+          "role": {
+            "enum": [
+              "member",
+              "senior",
+              "lead"
+            ]
+          },
+          "membership_vc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/nonEmptyString"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "guild_did",
+          "guild_name",
+          "membership_since",
+          "role",
+          "membership_vc"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "external_certifications": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cert_name": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "issuer": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "issuer_did": {
+            "$ref": "#/$defs/bareDid"
+          },
+          "issued_at": {
+            "$ref": "#/$defs/timestamp"
+          },
+          "cert_vc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/nonEmptyString"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "cert_name",
+          "issuer",
+          "issuer_did",
+          "issued_at",
+          "cert_vc"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "peer_endorsements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "endorser_did": {
+            "$ref": "#/$defs/bareDid"
+          },
+          "domain": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "endorsement_strength": {
+            "$ref": "#/$defs/unit"
+          },
+          "date": {
+            "$ref": "#/$defs/timestamp"
+          },
+          "endorsement_vc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/nonEmptyString"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "endorser_did",
+          "domain",
+          "endorsement_strength",
+          "date",
+          "endorsement_vc"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "strategic_partnerships": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "partner_did": {
+            "$ref": "#/$defs/bareDid"
+          },
+          "scope": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "since": {
+            "$ref": "#/$defs/timestamp"
+          }
+        },
+        "required": [
+          "partner_did",
+          "scope",
+          "since"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "guild_memberships",
+    "external_certifications",
+    "peer_endorsements",
+    "strategic_partnerships"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "unit": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])",
+      "format": "date-time",
+      "description": "An RFC 3339 date-time with a numeric offset or uppercase Z. The pattern checks spelling; calendar validity also applies."
+    },
+    "pangeaDid": {
+      "type": "string",
+      "pattern": "^did:pangea:[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "bareDid": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/pangeaDid"
+        },
+        {
+          "type": "string",
+          "pattern": "^did:(?!pangea:)[a-z0-9]+:(?:(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})*:)*(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+(?![\\s\\S])"
+        }
+      ],
+      "description": "Bare DID, not a DID URL. For foreign methods this checks DID Core syntax only, not registration or key ownership."
+    }
+  }
+}
