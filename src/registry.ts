@@ -24,7 +24,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
-import { authorizeRequest, consumePersistedNonce, reservationBindingC1, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
+import { authorizeRequest, consumePersistedNonce, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import * as net from "node:net";
@@ -1567,6 +1567,8 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
       if (cardKid.did !== did || roleOfFragment(cardKid.fragment) !== "verification") {
         return { ok: false, problems: ["the reservation C1 must name this DID's verification key"] };
       }
+      const labelProblem = reservationCardLabelProblem(payload.layer, did, cardKid.fragment);
+      if (labelProblem !== null) return { ok: false, problems: [labelProblem] };
       key = multibase;
       cardFragment = cardKid.fragment;
     } catch (error) {

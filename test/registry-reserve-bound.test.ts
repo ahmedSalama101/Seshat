@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { reservationCardLabelProblem } from "../src/registry-auth.js";
 import { generateAgentIdentity, RegistryClient } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
@@ -37,6 +38,17 @@ test("by default the registry refuses an unsigned reservation and accepts a sign
     await registry.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("reservation card labels must match both the request DID and the verified key fragment", () => {
+  const did = generateAgentIdentity().did;
+  const differentDID = generateAgentIdentity().did;
+  const fragment = "verification-1";
+  const layer = { did, cryptographic_keys: { verification_key: { key_id: fragment } } };
+  assert.equal(reservationCardLabelProblem(layer, did, fragment), null);
+  assert.match(reservationCardLabelProblem({ ...layer, did: differentDID }, did, fragment) ?? "", /C1 layer DID/);
+  assert.match(reservationCardLabelProblem(layer, did, "verification-2") ?? "", /verification key ID/);
+  assert.match(reservationCardLabelProblem({ did }, did, fragment) ?? "", /verification key ID/);
 });
 
 test("an unsigned burst is bounded by the reservation cap, not by politeness", async () => {
