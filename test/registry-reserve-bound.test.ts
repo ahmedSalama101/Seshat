@@ -34,6 +34,8 @@ test("by default the registry refuses an unsigned reservation and accepts a sign
     const signed = await client.reserve(identity.did, { identity, now: NOW });
     assert.equal(signed.status, 200, JSON.stringify(signed.body));
     assert.equal(typeof signed.body.status_list_index, "number");
+    const { AUTHORITY } = await import("../src/registry-auth.js");
+    assert.match(AUTHORITY["POST /status/reserve"]?.description ?? "", /signed by default/i);
   } finally {
     await registry.close();
     rmSync(dir, { recursive: true, force: true });
