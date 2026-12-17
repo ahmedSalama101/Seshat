@@ -183,10 +183,10 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
   oap statuslist revoke --list <f> --index N --keys <issuer> --out <f>
                                                    revoke one index and re-sign the list
   oap statuslist show --list <f>                   read a list without trusting it
-  oap present --keys <identity> --passport <p> --aud <did> [--disclose C2:claim,claim] [--nonce n]
+  oap present --keys <identity> --passport <p> --aud <did> [--disclose C2:claim,claim] (--nonce n | --allow-no-challenge)
                                                    make a presentation: the layers you choose, with
                                                    the claims you choose opened (SD-JWT+KB)
-  oap present --presentation <file> --aud <did>    check a presentation made for you
+  oap present --presentation <file> --aud <did> (--nonce n | --allow-no-challenge)
   oap chain verify <file...|dir> [--json]          a history of passport versions: ordered,
                                                    gap-free, one DID, with its Merkle root
   oap statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once] [--json]
@@ -280,6 +280,7 @@ Exit codes for verify: 0 valid, 2 valid but revocation not checked, 1 invalid or
  */
 export const KNOWN_FLAGS: readonly string[] = [
   "allow-unchecked-revocation",
+  "allow-no-challenge",
   "admin-port",
   "attestation",
   "ca",
@@ -2186,12 +2187,16 @@ async function cmdStatuslist(args: Args): Promise<number> {
 async function cmdPresent(args: Args): Promise<number> {
   const aud = flagString(args, "aud");
   const file = flagString(args, "presentation");
+  const challengeOptions = {
+    ...(flagString(args, "nonce") !== null ? { nonce: flagString(args, "nonce") as string } : {}),
+    ...(flagBool(args, "allow-no-challenge") ? { allowNoChallenge: true } : {}),
+  };
   if (file) {
     if (!aud) throw new Error("present --presentation needs --aud: a presentation is made for a verifier, and checking it means naming yourself");
     const document = JSON.parse(readFileSync(resolve(file), "utf8")) as PresentationDocument;
     const result = await verifyPresentation(document, {
       aud,
-      ...(flagString(args, "nonce") ? { nonce: flagString(args, "nonce") as string } : {}),
+      ...challengeOptions,
       allowUncheckedStatusList: true,
       allowUncheckedRevocation: flagBool(args, "allow-unchecked-revocation"),
     });
@@ -2202,7 +2207,7 @@ async function cmdPresent(args: Args): Promise<number> {
       process.stdout.write(`SUBJECT       ${result.subject?.did ?? "?"}\n`);
       process.stdout.write(`LAYERS        ${result.layers.filter((layer) => layer.present).map((layer) => layer.layer).join(", ") || "none"}\n`);
       for (const check of result.presentationChecks) {
-        process.stdout.write(`  ${check.status === "pass" ? "ok  " : "FAIL"}  ${check.id}: ${check.detail}\n`);
+        process.stdout.write(`  ${check.status === "pass" ? "ok  " : check.status === "skipped" ? "SKIP" : "FAIL"}  ${check.id}: ${check.detail}\n`);
       }
       for (const error of result.errors) process.stdout.write(`ERROR   ${error}\n`);
     }
@@ -2232,7 +2237,7 @@ async function cmdPresent(args: Args): Promise<number> {
     disclose,
     holderKey: identity.keys.verification,
     aud,
-    ...(flagString(args, "nonce") ? { nonce: flagString(args, "nonce") as string } : {}),
+    ...challengeOptions,
   });
   const out = flagString(args, "out");
   if (out) {

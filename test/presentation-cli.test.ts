@@ -67,7 +67,7 @@ test("present from the terminal, then check it as the verifier it was made for",
       "present",
       "--keys", keysPath,
       "--passport", join(dir, "passport.json"),
-      "--aud", "did:pangea:verifier",
+      "--aud", "did:pangea:verifier", "--nonce", "test-challenge",
       "--disclose", "C1_core_identity:;C2_technical_qualifications:declared_capabilities",
       "--out", join(dir, "presentation.json"),
     ]);
@@ -77,11 +77,11 @@ test("present from the terminal, then check it as the verifier it was made for",
     const document = JSON.parse(readFileSync(join(dir, "presentation.json"), "utf8")) as { layers: Record<string, string> };
     assert.ok(document.layers.C2_technical_qualifications?.includes("~"), "the presented layer is an SD-JWT");
 
-    const checked = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:pangea:verifier"]);
+    const checked = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:pangea:verifier", "--nonce", "test-challenge"]);
     assert.equal(checked.status, 0, `${checked.out}\n${checked.err}`);
     assert.match(checked.out, /PRESENTATION {2}valid/);
 
-    const wrongAudience = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:pangea:someone-else"]);
+    const wrongAudience = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:pangea:someone-else", "--nonce", "test-challenge"]);
     assert.equal(wrongAudience.status, 1, "a presentation checked by a verifier it was not made for is refused");
     assert.match(wrongAudience.out, /rather than this verifier/);
   } finally {

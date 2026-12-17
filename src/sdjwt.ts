@@ -164,8 +164,10 @@ export interface KeyBindingOptions {
   holderKey: Jwk;
   /** The verifier this presentation is for. */
   aud: string;
-  /** Optional challenge from the verifier, echoed back in the binding. */
+  /** Challenge supplied by the verifier, echoed back in the binding. */
   nonce?: string;
+  /** Compatibility only: sign a binding without a verifier challenge. */
+  allowNoChallenge?: boolean;
   now?: Date;
 }
 
@@ -173,6 +175,10 @@ export interface KeyBindingOptions {
 export async function makeKeyBindingJwt(options: KeyBindingOptions): Promise<string> {
   if (typeof options.aud !== "string" || options.aud.length === 0) {
     throw new PassportError("a key binding needs an audience: without one it can be replayed to anyone");
+  }
+  if (!(typeof options.nonce === "string" && options.nonce.trim().length > 0) &&
+      !(options.nonce === undefined && options.allowNoChallenge === true)) {
+    throw new PassportError("a key binding requires a verifier-supplied nonce");
   }
   const now = options.now ?? new Date();
   const payload: Record<string, unknown> = {
@@ -202,6 +208,8 @@ export interface VerifyKeyBindingOptions {
   /** The verifier's own identity, which `aud` must name. */
   aud: string;
   nonce?: string;
+  /** Explicitly skip challenge verification, while still checking audience, binding and age. */
+  allowNoChallenge?: boolean;
   now?: Date;
   /** How old an `iat` may be. Defaults to five minutes. */
   maxAgeSeconds?: number;
@@ -233,8 +241,10 @@ export async function verifyKeyBindingJwt(options: VerifyKeyBindingOptions): Pro
   if (payload.aud !== options.aud) {
     problems.push(`the key binding is for ${JSON.stringify(payload.aud)} rather than this verifier (${JSON.stringify(options.aud)})`);
   }
-  if (options.nonce !== undefined && payload.nonce !== options.nonce) {
-    problems.push("the key binding does not carry the challenge this verifier issued");
+  if (typeof options.nonce === "string" && options.nonce.trim().length > 0) {
+    if (payload.nonce !== options.nonce) problems.push("the key binding does not carry the challenge this verifier issued");
+  } else if (!(options.nonce === undefined && options.allowNoChallenge === true)) {
+    problems.push("the key binding requires a verifier-supplied nonce");
   }
   const expected = sdHash(options.issuerJwt, options.disclosures);
   if (payload.sd_hash !== expected) {
@@ -285,6 +295,30 @@ export function resolveDisclosures(
     problems.push(`the credential declares _sd_alg ${JSON.stringify(declaredAlg)}, which this verifier does not accept`);
     return { claims, disclosed, hidden: [], problems };
   }
+  // RFC 9901 §4.1: a digest value may occur only once, even across different digest members.
+  const allDigests = new Set<string>();
+  const visited = new WeakSet<object>();
+  const uniqueDigests = (value: unknown): boolean => {
+    const todo = [value];
+    while (todo.length > 0) {
+      const item = todo.pop();
+      if (typeof item !== "object" || item === null || visited.has(item)) continue;
+      visited.add(item);
+      if (!Array.isArray(item)) {
+        const obj = item as Record<string, unknown>;
+        const values: unknown[] = Array.isArray(obj._sd) ? [...obj._sd] : [];
+        if (typeof obj["..."] === "string") values.push(obj["..."]);
+        for (const digest of values) {
+          if (typeof digest !== "string") continue;
+          if (allDigests.has(digest)) return false;
+          allDigests.add(digest);
+        }
+      }
+      for (const child of Object.values(item)) todo.push(child);
+    }
+    return true;
+  };
+  if (!uniqueDigests(payload)) return { claims: {}, disclosed: [], hidden: [], problems: ["duplicate digest in the SD-JWT"] };
   const digests = new Set((sd as string[] | undefined) ?? []);
   const matched = new Set<string>();
   const names = new Set<string>();
@@ -318,6 +352,7 @@ export function resolveDisclosures(
       problems.push(`the disclosure for ${JSON.stringify(parsed.name)} names a claim the credential carries in the clear`);
       continue;
     }
+    if (!uniqueDigests(parsed.value)) return { claims: {}, disclosed: [], hidden: [], problems: ["duplicate digest in the SD-JWT"] };
     matched.add(digest);
     names.add(parsed.name);
     claims[parsed.name] = parsed.value;

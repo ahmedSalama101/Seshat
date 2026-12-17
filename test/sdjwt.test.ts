@@ -168,7 +168,7 @@ test("a key binding verifies for the audience it was made for, and fails for any
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: identity.keys.verification.privateKeyJwk,
-    aud: "did:pangea:verifier",
+    aud: "did:pangea:verifier", nonce: "test-nonce",
     now: NOW,
   });
 
@@ -177,7 +177,7 @@ test("a key binding verifies for the audience it was made for, and fails for any
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: identity.keys.verification.publicKeyJwk,
-    aud: "did:pangea:verifier",
+    aud: "did:pangea:verifier", nonce: "test-nonce",
     now: NOW,
   });
   assert.deepEqual(good.problems, []);
@@ -188,7 +188,7 @@ test("a key binding verifies for the audience it was made for, and fails for any
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: identity.keys.verification.publicKeyJwk,
-    aud: "did:pangea:someone-else",
+    aud: "did:pangea:someone-else", nonce: "test-nonce",
     now: NOW,
   });
   assert.equal(wrongAudience.ok, false);
@@ -204,7 +204,7 @@ test("a key binding does not cover a different set of disclosures, and does not 
     issuerJwt,
     disclosures: [shown.disclosure],
     holderKey: identity.keys.verification.privateKeyJwk,
-    aud: "did:pangea:verifier",
+    aud: "did:pangea:verifier", nonce: "test-nonce",
     now: NOW,
   });
 
@@ -213,7 +213,7 @@ test("a key binding does not cover a different set of disclosures, and does not 
     issuerJwt,
     disclosures: [shown.disclosure, added.disclosure],
     holderKey: identity.keys.verification.publicKeyJwk,
-    aud: "did:pangea:verifier",
+    aud: "did:pangea:verifier", nonce: "test-nonce",
     now: NOW,
   });
   assert.equal(replayed.ok, false);
@@ -224,7 +224,7 @@ test("a key binding does not cover a different set of disclosures, and does not 
     issuerJwt,
     disclosures: [shown.disclosure],
     holderKey: identity.keys.verification.publicKeyJwk,
-    aud: "did:pangea:verifier",
+    aud: "did:pangea:verifier", nonce: "test-nonce",
     now: new Date(NOW.getTime() + 10 * 60 * 1000),
   });
   assert.equal(later.ok, false);
@@ -240,7 +240,7 @@ test("a key binding signed by another key does not verify", async () => {
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: impostor.keys.verification.privateKeyJwk,
-    aud: "did:pangea:verifier",
+    aud: "did:pangea:verifier", nonce: "test-nonce",
     now: NOW,
   });
   const verdict = await verifyKeyBindingJwt({
@@ -248,7 +248,7 @@ test("a key binding signed by another key does not verify", async () => {
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: holder.keys.verification.publicKeyJwk,
-    aud: "did:pangea:verifier",
+    aud: "did:pangea:verifier", nonce: "test-nonce",
     now: NOW,
   });
   assert.equal(verdict.ok, false);
@@ -267,4 +267,26 @@ test("a key binding with no audience is refused at creation", async () => {
     }),
     /needs an audience/,
   );
+});
+
+test("duplicate digest values are rejected rather than silently deduplicated", () => {
+  const first = makeDisclosure("tier", "gold");
+  const digest = disclosureDigest(first.disclosure);
+  for (const payload of [{ _sd: [digest, digest] }, { _sd: [digest], nested: { _sd: [digest] } }]) {
+    const result = resolveDisclosures(payload, [first.disclosure]);
+    assert.match(result.problems.join("; "), /duplicate digest/);
+    assert.deepEqual(result.claims, {});
+  }
+});
+
+test("key binding requires a challenge provided by the verifier, not the holder", async () => {
+  const identity = generateAgentIdentity();
+  const material = { issuerJwt: "a.b.c", disclosures: [], aud: "did:pangea:verifier", now: NOW };
+  const binding = await makeKeyBindingJwt({ ...material, nonce: "challenge", holderKey: identity.keys.verification.privateKeyJwk });
+  const options = { ...material, keyBindingJwt: binding, holderKey: identity.keys.verification.publicKeyJwk };
+  const missing = await verifyKeyBindingJwt(options);
+  assert.equal(missing.ok, false);
+  assert.match(missing.problems.join("; "), /verifier-supplied nonce/);
+  assert.equal((await verifyKeyBindingJwt({ ...options, nonce: "challenge" })).ok, true);
+  assert.equal((await verifyKeyBindingJwt({ ...options, nonce: "other" })).ok, false);
 });
