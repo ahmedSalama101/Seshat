@@ -200,8 +200,8 @@ function statusListPayload(listId: string, issuerDid: string, encoded: string): 
   return JSON.stringify({
     iss: issuerDid,
     jti: listId,
-    nbf: 1,
-    iat: 1,
+    nbf: Math.floor(NOW.getTime() / 1000),
+    iat: Math.floor(NOW.getTime() / 1000),
     exp: 4_000_000_000,
     seshat: { type: ["VerifiableCredential", "BitstringStatusListCredential"], context: [], statusPurpose: "revocation" },
     credentialSubject: { id: `${listId}#list`, type: "BitstringStatusList", statusPurpose: "revocation", encodedList: encoded, serial: 1 },

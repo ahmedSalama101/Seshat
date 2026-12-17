@@ -59,7 +59,7 @@ export function archiveIndex(c1: C1CoreIdentity): { byId: Map<string, KeyRecord>
 
 /** Why a key cannot be used at an instant, or null when it can. */
 export interface KeyRefusal {
-  reason: "missing" | "retired" | "revoked" | "duplicate" | "ambiguous";
+  reason: "missing" | "retired" | "revoked" | "duplicate" | "ambiguous" | "not-yet-active";
   /** The instant the key stopped being usable, for `retired` and `revoked`. */
   at: string | null;
 }
@@ -87,6 +87,17 @@ export function keyRefusal(
   const record = byId.get(keyId);
   if (record === undefined) return { reason: "missing", at: null };
   const at = options.at.getTime();
+  // A key that is not yet active cannot have signed anything: the archive's lower bound matters as
+  // much as its upper ones, or a key that only starts in December can vouch for a November instant.
+  if (record.active_from !== null && record.active_from !== undefined) {
+    const activeFrom = Date.parse(record.active_from);
+    // `at` is a NumericDate in whole seconds, and `active_from` carries milliseconds. A key created
+    // at 11:00:00.412 is active for the instant a signature records as 11:00:00, so the comparison
+    // runs to the end of the second `at` names rather than to its first millisecond.
+    if (!Number.isNaN(activeFrom) && activeFrom > at + 999) {
+      return { reason: "not-yet-active", at: record.active_from };
+    }
+  }
   // A record with no `active_until` is current. Absent and null mean the same thing here, and a
   // card written by another implementation may simply omit the field: treating a missing field as
   // "retired at an unreadable time" would refuse every key in it.
@@ -112,6 +123,8 @@ export function describeKeyRefusal(keyId: string, refusal: KeyRefusal, did: stri
       return `key ${keyId} is not in ${did}'s key archive`;
     case "retired":
       return `key ${keyId} was retired at ${String(refusal.at)}, so it is not a key ${did} speaks with at that instant`;
+    case "not-yet-active":
+      return `key ${keyId} only becomes active at ${String(refusal.at)}, so it cannot have signed anything before then`;
     case "revoked":
       return `key ${keyId} was revoked at ${String(refusal.at)}, so it is not a key ${did} speaks with after that`;
     case "duplicate":

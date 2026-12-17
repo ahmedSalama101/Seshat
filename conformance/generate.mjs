@@ -63,7 +63,7 @@ const xMultibase = publicKeyToMultibase(
   new Uint8Array(Buffer.from(xPublic.export({ format: "der", type: "spki" }).subarray(-32))),
   "agreement",
 );
-const KEY_FROM = "2026-01-01T00:00:00Z";
+const KEY_FROM = "2025-01-01T00:00:00Z";
 
 function jws(payload, kid, typ) {
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ, kid })).toString("base64url");

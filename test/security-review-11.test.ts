@@ -276,15 +276,24 @@ test("a card cannot move a retirement later and reopen the window the record clo
       c1: sampleC1(victim, SAMPLE_SCRIBE, NOW),
       role: "verification",
       assertionKey: victim.keys.assertion,
-      // Retired an hour from now, so the record holds a retirement that has not happened yet and the
-      // key being replaced can still sign the report at the registry's clock.
-      now: new Date(NOW.getTime() + 60 * 60 * 1000),
+      now: NOW,
     });
+    // A successor that is active from the rotation instant and a predecessor that retires a second
+    // later: the overlap is what lets the key being replaced sign the report while the card it
+    // reports already carries an active successor. A document signed by a key before it is active is
+    // not a valid document, so the fixture cannot put the successor's activation in the future.
+    const retirement = new Date(NOW.getTime() + 1000).toISOString();
+    const rotatedC1: C1CoreIdentity = {
+      ...rotation.c1,
+      key_archive: rotation.c1.key_archive.map((entry) =>
+        entry.key_id === "verification-1" ? { ...entry, active_until: retirement } : entry,
+      ),
+    };
     const rotatedIdentity = { ...victim, keys: { ...victim.keys, verification: rotation.newKey } };
     const justBefore = NOW;
     const rotatedPassport = await renewPassport({
       previous: first,
-      c1: rotation.c1,
+      c1: rotatedC1,
       identity: rotatedIdentity,
       now: NOW,
       credentialStatus: statusEntry(registry.listId, index),
@@ -307,13 +316,13 @@ test("a card cannot move a retirement later and reopen the window the record clo
     });
     assert.equal(reported.status, 201, JSON.stringify(reported.body));
 
-    // Now the same card, with the retirement pushed two hours later. The record closed the window at
-    // NOW; this card reopens it, and a passport signed at NOW + 1h by the retired key would report
-    // signature pass.
-    const later = new Date(NOW.getTime() + 3 * 60 * 60 * 1000).toISOString();
+    // Now the same card, with the retirement pushed minutes later. The record closed the window at
+    // NOW + 1s; this card reopens it, and a passport signed after the record's retirement by the
+    // retired key would report signature pass.
+    const later = new Date(NOW.getTime() + 3 * 60 * 1000).toISOString();
     const reopened: C1CoreIdentity = {
-      ...rotation.c1,
-      key_archive: rotation.c1.key_archive.map((entry) =>
+      ...rotatedC1,
+      key_archive: rotatedC1.key_archive.map((entry) =>
         entry.key_id === "verification-1" ? { ...entry, active_until: later } : entry,
       ),
     };
@@ -350,7 +359,7 @@ test("a card cannot move a retirement later and reopen the window the record clo
     const card = (await (await fetch(`${registry.url}/card/${encodeURIComponent(victim.did)}`)).json()) as {
       c1_credential: string;
     };
-    assert.equal(card.c1_credential, rotation.c1 === null ? "" : rotatedPassport.credentials.C1_core_identity);
+    assert.equal(card.c1_credential, rotatedPassport.credentials.C1_core_identity);
   } finally {
     await registry.close();
     rmSync(dir, { recursive: true, force: true });
