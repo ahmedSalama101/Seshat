@@ -1116,6 +1116,8 @@ async function verifyPassportUnguarded(
         fail("update-proof", "update proof does not chain from previous_version_hash");
       } else if (proof.next !== doc.passport_meta.passport_hash) {
         fail("update-proof", "update proof does not name this passport's hash");
+      } else if (!isDateSeconds(proof.iat) || !Number.isFinite(proof.iat)) {
+        fail("update-proof", "update proof has no iat, so there is no instant its key can be judged against");
       } else if (!isDateSeconds(proof.exp) || !Number.isFinite(proof.exp)) {
         fail("update-proof", "update proof has no exp, so it would authorise this update for ever");
       } else if (proof.exp * 1000 + skew * 1000 < now.getTime()) {
@@ -1124,7 +1126,12 @@ async function verifyPassportUnguarded(
           `update proof expired at ${isoText(proof.exp)}: an old proof must not authorise a new update`,
         );
       } else {
-        const record = findKey(subjectC1, fragment, { at: now });
+        // The proof is a signature, so its key is judged at the instant it was made, exactly as a
+        // layer signature is: a key retired after that instant still signed it, and judging the
+        // key by the wall clock made every passport that had been validly updated stop verifying
+        // once the assertion key rotated. The archive is what answers this, which is what it is for.
+        // `exp` is what bounds how long a proof by a since-retired key stays usable.
+        const record = findKey(subjectC1, fragment, { at: instantOf(proof.iat) });
         if (!record || record.role !== "assertion") {
           fail("update-proof", `update proof was signed by ${fragment}, which is not an assertion key`);
         } else {
