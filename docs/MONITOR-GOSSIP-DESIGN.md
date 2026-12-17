@@ -1,8 +1,8 @@
 # Monitor gossip: two views of one log
 
-Status: head-report format and receiver-side verification implemented. Peer transport, retention,
-and operator-controlled publication are separate stages; this stage opens no listener and sends
-nothing to peers.
+Status: signed reports, receiver-side verification, and local bounded retention are implemented.
+Peer transport and operator-controlled publication are separate stages; this stage opens no listener
+and sends nothing to peers.
 
 ## The gap it fills
 
@@ -98,6 +98,11 @@ replaced: it is kept beside the one it contradicts, because deleting either half
 Ordinary observations use per-registry retention based on local receipt time. Conflict evidence is
 stored separately from the ordinary feed and is not silently evicted. Set a separate evidence quota;
 when it fills, stop accepting further evidence and notify the operator without deleting existing evidence.
+
+The local store keeps both signed reports under the same independently checked registry anchor.
+Only local, non-conflicting observations enter its paged feed. Peer reports are not relayed, and
+neither side of a known conflict enters the feed. If a verified contradiction cannot fit the
+separate evidence quota the store retains existing evidence and holds the feed.
 
 ## What a conflict does
 
