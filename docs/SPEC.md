@@ -571,11 +571,14 @@ signed by the subject's verification key, covering the new passport hash, creden
 document hash, kind, role and home (§14.3). The record keeps the DID and replaces the stored
 passport and document.
 
-A verifier that holds the new passport and the old one accepts the chain: the old passport's update
-proof was signed by `assertion-1` while that key was current, and the new passport's proof is signed
-by `assertion-2`. A verifier that holds only the old passport after the rotation sees `update-proof`
-fail if the old passport's own proof was made by `assertion-1` and its archive closes that key
-before `now`; reissuing is what clears it.
+A verifier that holds the new passport and the old one accepts the chain. Both update proofs are
+signed by the key that was current when each was made: the old passport's by `assertion-1`, the new
+one's also by `assertion-1`, because `assertion-1` is what authorises the rotation. What `assertion-2`
+signs is the DID document that follows the rotation, not the update proof (§8.1's table judges the
+document proof at `now`, and `assertion-2` is current there). A verifier that holds only the old
+passport after the rotation keeps accepting it: its proof was made while `assertion-1` was current, and
+a later retirement does not retract that. What the old passport cannot do is authorise the *next*
+update, because that needs the new key.
 
 
 ## 9. Revocation
@@ -638,9 +641,13 @@ for a bit, and what it binds depends on its form:
 * A **DID-form identifier** (`did:seshat:<id>#statuslist`) names a publisher. The list's `iss` must be
   that DID, and a list signed by anyone else is refused however well it verifies: the entry named a
   party, and this is not it.
-* A **URL-form identifier** names a place and no publisher at all. A list reached there can only be
-  the credential's own issuer's list; a third party serving a list at a URL the entry names is
-  refused, because the entry said where to look, not who may speak.
+* A **URL-form identifier** names a place and no publisher at all. For a **self-issued subject
+  credential** whose home registry the verifier knows independently, the list at that URL may be the
+  home registry's own, and the home rule above decides whether it counts: the URL says where to look,
+  and the registry the verifier already trusts says who may speak. For a **delegated third-party
+  layer**, a URL names only a place, so the list reached there can only be the credential's own
+  issuer's list; a third party serving one at that URL is refused. The difference is that a subject's
+  home is a party the verifier established for itself, and a layer's publisher is not.
 
 In both forms the list's `jti` must equal the identifier it was fetched under, so a list cannot answer
 for a name it does not carry. The two rules together are what stops "a list is at this address" from
@@ -2237,7 +2244,7 @@ put back. On top of them:
 | Check | What it holds |
 | --- | --- |
 | `holder-key` | the key the bindings verify under is the one C1 names |
-| `kb-jwt:<layer>` | `typ` is `kb+jwt`, the audience is this verifier, `sd_hash` covers exactly the disclosures that arrived, the signature verifies, and `iat` is inside the window |
+| `kb-jwt:<layer>` | `typ` is `kb+jwt`, the audience is this verifier, `sd_hash` covers exactly the disclosures that arrived, the signature verifies, and `iat` is inside the window: at most **300 seconds** old by default, and no more than **60 seconds** in the future. Both are the verifier's, not the holder's; a verifier may shorten the age, and the challenge it issued is what makes the window meaningful |
 | `sd-required:<layer>` | the issuer's `seshat.required` and the verifier's own per-layer minimum are both visible |
 | `sd-digests:<layer>` | every disclosure resolves into the layer; claims kept back are reported, not treated as absent. Duplicate digest values are refused under [RFC 9901 §4.1](https://www.rfc-editor.org/rfc/rfc9901.html#section-4.1) |
 | `sd-format:<layer>` | a disclosure that matches no digest, shadows a claim in the clear, or is duplicated is refused |
