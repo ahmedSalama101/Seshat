@@ -8,8 +8,8 @@
  * These are the things an operator finds out the hard way, so they are run rather than described.
  */
 
+import { fetchForTest as fetch, spawnForTest as spawn, listenForTest, closeServerForTest, waitForChildForTest, NETWORK_TIMEOUT_MS } from "./fixtures/io.js";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -39,7 +39,7 @@ function serve(args: string[]): Running {
   child.stderr?.on("data", (chunk: Buffer) => {
     text += chunk.toString();
   });
-  const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
+  const exited = waitForChildForTest(child);
   return { child, output: () => text, exited };
 }
 
@@ -54,22 +54,22 @@ async function waitFor(running: Running, needle: string, timeoutMs = 40_000): Pr
 
 async function freePort(): Promise<number> {
   const net = await import("node:net");
-  return await new Promise<number>((resolve, reject) => {
-    const server = net.createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-    server.on("error", reject);
-  });
+  const server = net.createServer();
+  await listenForTest(server);
+  try {
+    const address = server.address();
+    return typeof address === "object" && address ? address.port : 0;
+  } finally {
+    await closeServerForTest(server);
+  }
 }
 
 /** A keep-alive GET, so the same socket can be used again during the drain. */
 function get(url: string, agent?: http.Agent): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
-    const request = http.get(url, { agent }, (response) => {
+    const request = http.get(url, { agent, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) }, (response) => {
       let body = "";
+      response.on("error", reject);
       response.setEncoding("utf8");
       response.on("data", (chunk: string) => {
         body += chunk;
@@ -85,9 +85,10 @@ function reserve(base: string, did: string): Promise<{ status: number; body: str
     const payload = JSON.stringify({ did });
     const request = http.request(
       `${base}/status/reserve`,
-      { method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } },
+      { method: "POST", signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS), headers: { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } },
       (response) => {
         let body = "";
+        response.on("error", reject);
         response.setEncoding("utf8");
         response.on("data", (chunk: string) => {
           body += chunk;
