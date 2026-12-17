@@ -1440,9 +1440,9 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
 
   // The registry's own C1 credential, so a verifier can resolve the key that signs its
   // status list. It is published, not secret: it is the registry's public identity.
-  let registryCard: string | undefined;
+  let primaryCard: string | undefined;
   if (replicaStore === null) {
-    registryCard = await issueLayerCredential({
+    primaryCard = await issueLayerCredential({
       layer: "C1_core_identity",
       payload: sampleC1(signingIdentity(), { ...SAMPLE_SCRIBE, name: "Pangea Registry", version: "0.4.0" }, clock()),
       subjectDid: signingIdentity().did,
@@ -1456,7 +1456,9 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
    * The registry's own card, as the routes serve it. On a replica it arrives inside the checkpoint:
    * the replica holds no key, and a card it minted would describe a different registry.
    */
+  const cardFromView = (): string | undefined => replicaStore?.installedCheckpoint()?.payload.state.registry_card ?? primaryCard;
   const registryCardFor = (): string => {
+    const registryCard = cardFromView();
     if (registryCard === undefined) {
       throw new PassportError("this replica has no checkpoint yet, so it has no registry card to publish");
     }
@@ -1910,8 +1912,9 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     response.once("finish", finish);
     response.once("close", finish);
     response.setHeader("x-request-id", requestId);
-    void (async () => {
+    const respond = async () => {
       try {
+        const registryCard = cardFromView();
         const url = new URL(request.url ?? "/", publicBaseUrl || "http://localhost");
         const path = url.pathname;
         const method = request.method ?? "GET";
@@ -2974,7 +2977,9 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                 ...(Array.isArray(body.equivocation_proofs)
                   ? { equivocationProofs: body.equivocation_proofs }
                   : {}),
-                seenStatusListSerials,
+                // The install path already enforces serial monotonicity on a replica. A later
+                // request cannot make an earlier pinned view a rollback.
+                ...(replicaStore === null ? { seenStatusListSerials } : {}),
                 acceptedAttesters: accepted.set,
               },
               // This registry is its own trust anchor: a passport homed elsewhere is
@@ -3053,7 +3058,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
                 ...(options.maxStatusListAgeSeconds !== undefined
                   ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
                   : {}),
-                seenStatusListSerials,
+                ...(replicaStore === null ? { seenStatusListSerials } : {}),
                 acceptedAttesters: acceptedFor(undefined).set,
               },
               {
@@ -3152,7 +3157,9 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           body: { error: error instanceof Error ? error.message : "unexpected error" },
         });
       }
-    })();
+    };
+    // Async work (including reading a POST body) inherits the view captured before its headers.
+    void (replicaStore === null ? respond() : replicaStore.withPinnedView(respond));
   };
 
   // A writer's lock means somebody is changing this directory right now - a restore, or another
@@ -3211,7 +3218,6 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     if (saved !== null) {
       const verified = await verifyInstalledCheckpoint(saved, pin);
       replicaStore.adopt(verified);
-      registryCard = verified.payload.state.registry_card;
     }
     const refresh = async (): Promise<void> => {
       try {
@@ -3244,7 +3250,6 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         if (comparison.verdict === "new" && !replicaStore.hasFork()) {
           installCheckpoint(options.dir, verdict.checkpoint.checkpoint);
           replicaStore.adopt(verdict.checkpoint);
-          registryCard = verdict.checkpoint.payload.state.registry_card;
         }
         replicaStore.markContact();
       } catch (error) {
