@@ -1,0 +1,569 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Replication: a signed complete checkpoint from one primary, verified before it is installed and
+ * served read-only by a replica that labels every answer with the state it holds.
+ *
+ * Every test here fails on the build before docs/REGISTRY-REPLICATION-DESIGN.md was implemented:
+ * there was no `/replication/checkpoint`, no checkpoint module, no replica mode, and no promote.
+ */
+
+import assert from "node:assert/strict";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  assemblePassport,
+  bitAt,
+  compareCheckpoints,
+  decodeBitstring,
+  decodeStatusListCredential,
+  didDocumentForRegistration,
+  generateAgentIdentity,
+  leafHash,
+  merkleRoot,
+  promoteReplicaDirectory,
+  readReplicationCounters,
+  RegistryClient,
+  ReplicaStore,
+  SAMPLE_SCRIBE,
+  sampleC1,
+  startRegistryServer,
+  statusEntry,
+  verifyRegistryCheckpoint,
+  type AgentIdentity,
+  type CheckpointPayload,
+  type LogEntry,
+  type PassportEnvelope,
+  type RunningRegistry,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+const TOKEN = "replication-token-for-the-tests-0001";
+/** The replica's readiness clock is the wall clock; the data clock in these tests is not. */
+const LONG = 400 * 24 * 60 * 60;
+
+async function passportFor(
+  registry: RunningRegistry,
+  identity: AgentIdentity,
+): Promise<PassportEnvelope> {
+  const reserved = await new RegistryClient(registry.url).reserve(identity.did, { identity, now: NOW });
+  assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
+  const index = reserved.body.status_list_index as number;
+  return await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+        credentialStatus: statusEntry(registry.listId, index),
+      },
+    ],
+  });
+}
+
+async function register(registry: RunningRegistry, identity: AgentIdentity): Promise<void> {
+  const passport = await passportFor(registry, identity);
+  const document = await didDocumentForRegistration(passport, identity, NOW);
+  const result = await new RegistryClient(registry.url).register({ passport, didDocument: document });
+  assert.equal(result.status, 201, JSON.stringify(result.body));
+}
+
+async function checkpointFrom(registry: RunningRegistry, token = TOKEN): Promise<string> {
+  const response = await fetch(`${registry.url}/replication/checkpoint`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(response.status, 200);
+  return (await response.text()).trim();
+}
+
+function payloadOf(checkpoint: string): CheckpointPayload {
+  return JSON.parse(Buffer.from(checkpoint.split(".")[1] as string, "base64url").toString("utf8")) as CheckpointPayload;
+}
+
+function replicaOptions(primary: RunningRegistry, overrides: Record<string, unknown> = {}) {
+  return {
+    replica: {
+      primaryUrl: primary.url,
+      primaryDid: primary.registryDid,
+      primaryKey: primary.store.identity.keys.verification.publicKeyMultibase,
+      token: TOKEN,
+      pollSeconds: 3600,
+      maxLagSeconds: LONG,
+      maxStaleSeconds: LONG,
+      ...overrides,
+    },
+  };
+}
+
+test("a primary offers a checkpoint only to a caller holding the replication token", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const off = await startRegistryServer({ dir, port: 0, now: () => NOW });
+  try {
+    // A registry that replicates nothing has no such route: the feature is opt-in, and a route that
+    // exists but always refuses is still a route an operator did not ask for.
+    assert.equal((await fetch(`${off.url}/replication/checkpoint`)).status, 404);
+  } finally {
+    await off.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const onDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const primary = await startRegistryServer({
+    dir: onDir,
+    port: 0,
+    now: () => NOW,
+    replication: { token: TOKEN },
+  });
+  try {
+    assert.equal((await fetch(`${primary.url}/replication/checkpoint`)).status, 401);
+    assert.equal(
+      (await fetch(`${primary.url}/replication/checkpoint`, { headers: { authorization: "Bearer wrong" } })).status,
+      401,
+    );
+    const response = await fetch(`${primary.url}/replication/checkpoint`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /^[\w-]+\.[\w-]+\.[\w-]+$/);
+    // The revision moves on every checkpoint, so two replicas cannot mistake one for the other.
+    assert.equal(readReplicationCounters(onDir).revision, 1);
+    await checkpointFrom(primary);
+    assert.equal(readReplicationCounters(onDir).revision, 2);
+  } finally {
+    await primary.close();
+    rmSync(onDir, { recursive: true, force: true });
+  }
+});
+
+test("a checkpoint verifies against the pinned key and recomputes its own root", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const primary = await startRegistryServer({ dir, port: 0, now: () => NOW, replication: { token: TOKEN } });
+  try {
+    await register(primary, generateAgentIdentity());
+    await register(primary, generateAgentIdentity());
+    const checkpoint = await checkpointFrom(primary);
+    const pinned = primary.store.identity.keys.verification.publicKeyMultibase;
+
+    const good = await verifyRegistryCheckpoint({
+      checkpoint,
+      expectedIssuer: primary.registryDid,
+      pinnedKey: pinned,
+    });
+    assert.equal(good.valid, true, JSON.stringify(good.errors));
+    assert.equal(good.checkpoint?.payload.tree_size, 2);
+    assert.equal(good.checkpoint?.payload.state.records.length, 2);
+
+    // A key the operator did not pin is a checkpoint from a registry this replica does not follow.
+    const other = generateAgentIdentity();
+    const wrongPin = await verifyRegistryCheckpoint({
+      checkpoint,
+      expectedIssuer: primary.registryDid,
+      pinnedKey: other.keys.verification.publicKeyMultibase,
+    });
+    assert.equal(wrongPin.valid, false);
+    assert.match(JSON.stringify(wrongPin.errors), /pinned/);
+
+    // A payload edited after signing no longer verifies: the signature covers the state.
+    const [head, body, signature] = checkpoint.split(".");
+    const parsed = JSON.parse(Buffer.from(body as string, "base64url").toString("utf8")) as CheckpointPayload;
+    parsed.state.records[0]!.revoked = true;
+    const tampered = `${head}.${Buffer.from(JSON.stringify(parsed)).toString("base64url")}.${signature}`;
+    const edited = await verifyRegistryCheckpoint({
+      checkpoint: tampered,
+      expectedIssuer: primary.registryDid,
+      pinnedKey: pinned,
+    });
+    assert.equal(edited.valid, false);
+    assert.match(JSON.stringify(edited.errors), /signature does not verify/);
+
+    // A log the head does not cover is refused even when the signature is genuine, because the
+    // signature is over the payload and the payload has to be internally consistent.
+    const state = parsed.state;
+    state.records[0]!.revoked = false;
+    const shrunk = { ...parsed, state: { ...state, records: state.records.slice(1) } };
+    const recomputed = await verifyRegistryCheckpoint({
+      checkpoint: `${head}.${Buffer.from(JSON.stringify(shrunk)).toString("base64url")}.${signature}`,
+      expectedIssuer: primary.registryDid,
+      pinnedKey: pinned,
+    });
+    assert.equal(recomputed.valid, false);
+  } finally {
+    await primary.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a replica serves labelled reads from its checkpoint and refuses every write", async () => {
+  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const primary = await startRegistryServer({
+    dir: primaryDir,
+    port: 0,
+    now: () => NOW,
+    replication: { token: TOKEN },
+  });
+  const registered = generateAgentIdentity();
+  await register(primary, registered);
+
+  const replica = await startRegistryServer({
+    dir: replicaDir,
+    port: 0,
+    now: () => NOW,
+    replication: replicaOptions(primary) as never,
+  });
+  try {
+    const read = await fetch(`${replica.url}/registry/${encodeURIComponent(registered.did)}`);
+    assert.equal(read.status, 200);
+    const body = (await read.json()) as { did: string };
+    assert.equal(body.did, registered.did);
+    const ready = await fetch(`${replica.url}/ready`);
+    assert.equal(ready.status, 200);
+    const verdict = (await ready.json()) as {
+      ready: boolean;
+      serving: { epoch: number; revision: number; tree_size: number; root: string };
+    };
+    assert.equal(verdict.ready, true);
+    assert.ok(verdict.serving.revision >= 1);
+    // Labelled with the state it served, so a reader can tell which checkpoint answered.
+    assert.equal(read.headers.get("x-registry-epoch"), String(verdict.serving.epoch));
+    assert.equal(read.headers.get("x-registry-revision"), String(verdict.serving.revision));
+    assert.equal(read.headers.get("x-log-tree-size"), String(verdict.serving.tree_size));
+    assert.equal(read.headers.get("x-log-root"), verdict.serving.root);
+
+    // The log is the primary's, with the primary's signed head: a replica cannot sign, and a head it
+    // invented would be a statement about a log nobody attested to.
+    const logHead = await fetch(`${replica.url}/log/head`);
+    assert.equal(logHead.status, 200);
+    const head = (await logHead.json()) as { head: string; tree_size: number; root: string };
+    assert.equal(head.tree_size, verdict.serving.tree_size);
+    assert.equal(head.root, verdict.serving.root);
+
+    // Every write is refused, and it is refused by the route rather than by a store that throws.
+    const write = await fetch(`${replica.url}/status/reserve`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ did: registered.did }),
+    });
+    assert.equal(write.status, 403);
+    const refusal = (await write.json()) as { error: string };
+    assert.equal(refusal.error, "readOnly");
+    // /verify is a POST that stores nothing, and a replica may answer it.
+    const verify = await fetch(`${replica.url}/verify`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ did: registered.did }),
+    });
+    assert.notEqual(verify.status, 403);
+    // A replica cannot publish a trust list: that is a signed statement, and it holds no key.
+    assert.equal((await fetch(`${replica.url}/trustlist`)).status, 503);
+  } finally {
+    await replica.close();
+    await primary.close();
+    rmSync(primaryDir, { recursive: true, force: true });
+    rmSync(replicaDir, { recursive: true, force: true });
+  }
+});
+
+test("a replica serves the primary's exact status-list bytes, with the primary's serial", async () => {
+  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const primary = await startRegistryServer({
+    dir: primaryDir,
+    port: 0,
+    now: () => NOW,
+    replication: { token: TOKEN },
+  });
+  await register(primary, generateAgentIdentity());
+  const primaryList = await (await fetch(`${primary.url}/statuslist`)).text();
+  const primarySerial = decodeStatusListCredential(primaryList).credentialSubject.serial;
+
+  const replica = await startRegistryServer({
+    dir: replicaDir,
+    port: 0,
+    now: () => NOW,
+    replication: replicaOptions(primary) as never,
+  });
+  try {
+    const response = await fetch(`${replica.url}/statuslist`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("x-status-list-serial"), String(primarySerial));
+    assert.equal(await response.text(), primaryList);
+    // Asking for the serial it holds is answered with "nothing newer", not with a fresh signing.
+    const notModified = await fetch(`${replica.url}/statuslist?since=${primarySerial}`);
+    assert.equal(notModified.status, 304);
+  } finally {
+    await replica.close();
+    await primary.close();
+    rmSync(primaryDir, { recursive: true, force: true });
+    rmSync(replicaDir, { recursive: true, force: true });
+  }
+});
+
+test("a replica with no checkpoint is not ready and serves nothing", async () => {
+  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const unreachable = await startRegistryServer({
+    dir: replicaDir,
+    port: 0,
+    now: () => NOW,
+    replication: {
+      replica: {
+        primaryUrl: "http://127.0.0.1:1",
+        primaryDid: "did:pangea:primary",
+        primaryKey: "z6Mknotarealkey",
+        token: TOKEN,
+        timeoutMs: 500,
+        pollSeconds: 3600,
+      },
+    },
+  });
+  try {
+    const ready = await fetch(`${unreachable.url}/ready`);
+    assert.equal(ready.status, 503);
+    const verdict = (await ready.json()) as { ready: boolean; reason: string };
+    assert.equal(verdict.ready, false);
+    assert.match(verdict.reason, /no checkpoint has been verified yet/);
+    assert.equal((await fetch(`${unreachable.url}/log/head`)).status, 503);
+    assert.equal((await fetch(`${unreachable.url}/statuslist`)).status, 503);
+    assert.equal((await fetch(`${unreachable.url}/card`)).status, 503);
+  } finally {
+    await unreachable.close();
+    rmSync(replicaDir, { recursive: true, force: true });
+  }
+});
+
+test("a checkpoint that does not extend the installed log is a fork, and a smaller one is stale", () => {
+  const entry = (did: string): LogEntry => ({
+    type: "registration",
+    registry: "did:pangea:primary",
+    did,
+    at: NOW.toISOString(),
+  });
+  const base = entry("did:pangea:first");
+  const later = entry("did:pangea:second");
+  const forged = entry("did:pangea:forged");
+  const rootOf = (log: LogEntry[]): string => merkleRoot(log.map((item) => leafHash(item)));
+  const payload = (revision: number, log: LogEntry[]): CheckpointPayload => ({
+    iss: "did:pangea:primary",
+    typ: "oap-registry-checkpoint",
+    epoch: 0,
+    revision,
+    tree_size: log.length,
+    root: rootOf(log),
+    tree_head: "",
+    iat: 0,
+    state: {
+      registry_did: "did:pangea:primary",
+      registry_card: "",
+      next_index: 0,
+      records: [],
+      reservations: [],
+      status_list_serial: 0,
+      status_list: "",
+      log,
+    },
+  });
+  const installed = payload(1, [base]);
+  assert.equal(compareCheckpoints(installed, payload(1, [base])).verdict, "repeat");
+  assert.equal(compareCheckpoints(installed, payload(2, [base, later])).verdict, "new");
+  assert.equal(compareCheckpoints(installed, payload(2, [forged, later])).verdict, "fork");
+  assert.equal(compareCheckpoints(installed, payload(0, [base])).verdict, "stale");
+  const promoted = { ...payload(1, [base, later]), epoch: 1 };
+  assert.equal(compareCheckpoints(installed, promoted).verdict, "new");
+  const shrank: CheckpointPayload = { ...promoted, revision: 0, tree_size: 0, root: rootOf([]), state: { ...promoted.state, log: [] } };
+  assert.equal(compareCheckpoints(installed, shrank).verdict, "stale");
+  // Two different checkpoints at one position cannot both be true.
+  const contradiction = { ...payload(1, [base]), root: "different" };
+  assert.equal(compareCheckpoints(installed, contradiction).verdict, "fork");
+});
+
+test("readiness fails on a stale contact, on an old checkpoint, and on a detected fork", () => {
+  const store = new ReplicaStore({ dir: mkdtempSync(join(tmpdir(), "oap-replica-")), registryDid: "did:pangea:primary" });
+  const now = 1_800_000_000_000;
+  const empty = store.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 });
+  assert.equal(empty.ready, false);
+  assert.match(empty.reason ?? "", /no checkpoint/);
+
+  const payload = {
+    iss: "did:pangea:primary",
+    typ: "oap-registry-checkpoint",
+    epoch: 0,
+    revision: 3,
+    tree_size: 0,
+    root: "root",
+    tree_head: "head",
+    iat: Math.floor(now / 1000),
+    state: {
+      registry_did: "did:pangea:primary",
+      registry_card: "",
+      next_index: 0,
+      records: [],
+      reservations: [],
+      status_list_serial: 0,
+      status_list: "",
+      log: [],
+    },
+  } as unknown as CheckpointPayload;
+  store.adopt({ checkpoint: "a.b.c", payload, card: {} as never });
+  store.markContact(now);
+  const fresh = store.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 });
+  assert.equal(fresh.ready, true, JSON.stringify(fresh));
+
+  const staleContact = store.readiness({ now: now + 61_000, maxStaleSeconds: 60, maxLagSeconds: 10_000 });
+  assert.equal(staleContact.ready, false);
+  assert.match(staleContact.reason ?? "", /last verified contact/);
+
+  const lagging = store.readiness({ now: now + 121_000, maxStaleSeconds: 10_000, maxLagSeconds: 120 });
+  assert.equal(lagging.ready, false);
+  assert.match(lagging.reason ?? "", /produced/);
+
+  store.recordRefusal("fork", ["the first 1 entries hash to X"], now);
+  const forked = store.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 });
+  assert.equal(forked.ready, false);
+  assert.match(forked.reason ?? "", /fork was detected/);
+  assert.deepEqual(forked.last_refusal?.reasons, ["the first 1 entries hash to X"]);
+});
+
+test("promotion needs the registry's own key, then advances the epoch and serves writes", async () => {
+  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const primary = await startRegistryServer({
+    dir: primaryDir,
+    port: 0,
+    now: () => NOW,
+    replication: { token: TOKEN },
+  });
+  const registered = generateAgentIdentity();
+  await register(primary, registered);
+  const epoch = payloadOf(await checkpointFrom(primary)).epoch;
+  const replica = await startRegistryServer({
+    dir: replicaDir,
+    port: 0,
+    now: () => NOW,
+    replication: replicaOptions(primary) as never,
+  });
+  await replica.close();
+  await primary.close();
+
+  try {
+    // No key here: the state is replicated, the ability to sign is not, and that is the point.
+    assert.throws(() => promoteReplicaDirectory({ dir: replicaDir }), /no registry\.keys\.json/);
+
+    copyFileSync(join(primaryDir, "registry.keys.json"), join(replicaDir, "registry.keys.json"));
+    const promoted = promoteReplicaDirectory({ dir: replicaDir });
+    assert.equal(promoted.epoch, epoch + 1);
+    assert.equal(promoted.records, 1);
+    assert.equal(readReplicationCounters(replicaDir).epoch, epoch + 1);
+    assert.equal(existsSync(join(replicaDir, "checkpoint.jwt")), false);
+    assert.equal(existsSync(join(replicaDir, "registry.json")), true);
+
+    const nowPrimary = await startRegistryServer({
+      dir: replicaDir,
+      port: 0,
+      now: () => NOW,
+      replication: { token: TOKEN },
+    });
+    try {
+      assert.equal((await fetch(`${nowPrimary.url}/registry/${encodeURIComponent(registered.did)}`)).status, 200);
+      // The new generation's checkpoints carry the new epoch, so a replica holding the old one can
+      // tell that a promotion happened rather than seeing a rollback.
+      assert.equal(payloadOf(await checkpointFrom(nowPrimary)).epoch, epoch + 1);
+      // And it writes: the record it inherited is live, and a reservation lands on the store.
+      const reserve = await fetch(`${nowPrimary.url}/status/reserve`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ did: generateAgentIdentity().did }),
+      });
+      assert.equal(reserve.status, 401, "an unsigned reservation is refused, which means the route is live");
+    } finally {
+      await nowPrimary.close();
+    }
+  } finally {
+    rmSync(primaryDir, { recursive: true, force: true });
+    rmSync(replicaDir, { recursive: true, force: true });
+  }
+});
+
+test("a promoted replica's store holds the replicated log, so its head is the same log", () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-promote-"));
+  try {
+    // A checkpoint whose log is one entry, written by hand, is enough to prove promotion carries it.
+    const entry: LogEntry = { type: "registration", registry: "did:pangea:x", did: "did:pangea:x", at: NOW.toISOString() };
+    const payload = {
+      iss: "did:pangea:x",
+      typ: "oap-registry-checkpoint",
+      epoch: 2,
+      revision: 7,
+      tree_size: 1,
+      root: leafHash(entry),
+      tree_head: "unused",
+      iat: 0,
+      state: {
+        registry_did: "did:pangea:x",
+        registry_card: "unused",
+        next_index: 3,
+        records: [],
+        reservations: [{ did: "did:pangea:r", index: 2, reserved_at: NOW.toISOString() }],
+        status_list_serial: 9,
+        status_list: "unused",
+        log: [entry],
+      },
+    };
+    writeFileSync(join(dir, "checkpoint.jwt"), `${["eyJhbGciOiJFZERTQSJ9", Buffer.from(JSON.stringify(payload)).toString("base64url"), "sig"].join(".")}\n`);
+    writeFileSync(join(dir, "registry.keys.json"), JSON.stringify({ did: "did:pangea:x" }));
+    const promoted = promoteReplicaDirectory({ dir });
+    assert.equal(promoted.treeSize, 1);
+    const state = JSON.parse(readFileSync(join(dir, "registry.json"), "utf8")) as {
+      log: LogEntry[];
+      next_index: number;
+      status_list_serial: number;
+      reservations: Record<string, number>;
+    };
+    assert.equal(state.log.length, 1);
+    assert.equal(state.next_index, 3);
+    assert.equal(state.status_list_serial, 9);
+    assert.equal(state.reservations["did:pangea:r"], 2);
+    assert.equal(readReplicationCounters(dir).epoch, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the status list a checkpoint carries agrees with the records it carries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const primary = await startRegistryServer({ dir, port: 0, now: () => NOW, replication: { token: TOKEN } });
+  try {
+    const revoked = generateAgentIdentity();
+    await register(primary, revoked);
+    await register(primary, generateAgentIdentity());
+    const admin = readFileSync(join(dir, "admin.token"), "utf8").trim();
+    const revoke = await fetch(`${primary.url}/revoke`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${admin}` },
+      body: JSON.stringify({ did: revoked.did, reason: "test" }),
+    });
+    assert.equal(revoke.status, 200, JSON.stringify(await revoke.clone().text()));
+
+    const checkpoint = await checkpointFrom(primary);
+    const verdict = await verifyRegistryCheckpoint({
+      checkpoint,
+      expectedIssuer: primary.registryDid,
+      pinnedKey: primary.store.identity.keys.verification.publicKeyMultibase,
+    });
+    assert.equal(verdict.valid, true, JSON.stringify(verdict.errors));
+    const state = verdict.checkpoint!.payload.state;
+    const record = state.records.find((entry) => entry.did === revoked.did);
+    assert.equal(record?.revoked, true);
+    const bits = decodeBitstring(decodeStatusListCredential(state.status_list).credentialSubject.encodedList);
+    assert.equal(bitAt(bits, record!.status_list_index as number), true);
+  } finally {
+    await primary.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

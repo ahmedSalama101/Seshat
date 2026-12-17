@@ -57,3 +57,27 @@ replace the external fence. Do not auto-promote on loss of contact.
 Forks are detectable evidence, not prevented. Keep conflicting signed heads/checkpoints for
 review if a prefix fails; do not replace one branch with the other automatically. This is not
 consensus and does not change the rules for equivocation evidence between different operators.
+
+## As built
+
+- `src/replication.ts` holds the checkpoint, its verification, the comparison, the atomic install, the
+  fetch, the replica's read side and promotion. `src/registry.ts` wires it: the primary route, the
+  replica's read-only guard, labelled headers, `/ready` rules and the poll loop.
+- The primary serves `GET /replication/checkpoint` only when `--replication-token` is set, and only to
+  a caller presenting it. It is a separate token from the admin token, so a replica cannot revoke.
+- A replica is configured with the primary's URL, its DID and the multibase key it pins. The pin is
+  required: a checkpoint carries the registry's own self-signed card, and without a pin the replica
+  would believe whatever key the checkpoint it fetched named.
+- The checkpoint also carries the registry's signed tree head over the same log, so a replica's
+  `/log/head` is a real signed statement rather than a new one the replica cannot make.
+- A replica serves the primary's exact status-list bytes. It does not re-sign, and it refuses
+  `/trustlist`: both would be a claim by a key it does not hold.
+- Readiness: no checkpoint, a stale contact, a checkpoint older than the lag bound, an unverifiable
+  candidate, or a fork. A primary that serves something merely older leaves the replica ready, with
+  the refusal reported as `last_refusal`, because the replica's state is the newer one.
+- `oap registry promote --dir <dir>` writes the replicated state into a store, advances the epoch from
+  the checkpoint's epoch, and removes the checkpoint. It refuses a directory without the registry's
+  `registry.keys.json`, because the signing key is not replicated on purpose.
+- A write landing between the status-list signing and the record read makes one checkpoint a replica
+  refuses; the next poll produces a consistent one. Holding the write lock across a signing and a JSON
+  encode would stop the registry to make a copy of itself.
