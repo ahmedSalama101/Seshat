@@ -103,7 +103,10 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
     }
   }
 
-  const layerHash = hashOf(options.payload);
+  const selective = [...new Set(options.selective ?? [])];
+  // Removing disclosed members must never edit the caller's reusable input, even when issuance fails.
+  const layer = selective.length > 0 ? structuredClone(options.payload) : options.payload;
+  const layerHash = hashOf(layer);
   const iatMs = Math.floor(now.getTime() / 1000) * 1000;
   const expMs = iatMs + validity * 1000;
 
@@ -124,14 +127,13 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
       derived_from: options.derivedFrom ?? null,
       ...(options.homeRegistry ? { home_registry: options.homeRegistry } : {}),
     },
-    layer: options.payload,
+    layer,
   };
 
   // Selective disclosure is decided here, at signing: the digests go inside the payload, so a holder
   // cannot convert a credential that was issued whole. The claims move out of `layer` into
   // disclosures, and the credential travels as an SD-JWT carrying all of them - a passport carries
   // every disclosure; a presentation is what drops some.
-  const selective = [...new Set(options.selective ?? [])];
   const disclosures: string[] = [];
   if (selective.length > 0) {
     const layerRecord = payload.layer as unknown as Record<string, unknown>;
