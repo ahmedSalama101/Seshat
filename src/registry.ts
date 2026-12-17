@@ -60,7 +60,8 @@ import {
 } from "./log.js";
 import { credentialsHash, decodeLayerCredential, issueLayerCredential, PassportError } from "./issue.js";
 import { compactVerify } from "jose";
-import { isDidPangea, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidPangea, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didpangea.js";
+import { findKey } from "./identity.js";
 import { SAMPLE_SCRIBE, sampleC1 } from "./sample.js";
 import {
   ChainStatusListFetcher,
@@ -1605,14 +1606,16 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     withRegistryDirectoryLock(store.dir, () => consumePersistedNonce(store.dir, key, deadline, now));
   let warnedAboutAdminToken = false;
 
-  /** The verification key a DID's registered card names, for checking a signed request. */
-  const keyForDid = (did: string): string | null => {
+  /** A registered caller can use only the verification key its card names for this instant. */
+  const keyForDid = (did: string, signedAt: Date, fragment: string): string | null => {
     const record = store.get(did);
     if (!record) return null;
+    if (record.deactivated) throw new PassportError(`${did} is deactivated and cannot authorize requests`);
     try {
       const payload = decodeLayerCredential(record.c1_credential);
-      const key = (payload.layer as C1CoreIdentity)?.cryptographic_keys?.verification_key?.public_key_multibase;
-      return typeof key === "string" ? key : null;
+      if (payload.sub !== did || payload.iss !== did || payload.oap?.layer !== "C1_core_identity") return null;
+      const key = findKey(payload.layer as C1CoreIdentity, fragment, { at: signedAt });
+      return key?.role === "verification" && Date.parse(key.active_from) <= signedAt.getTime() ? key.public_key_multibase : null;
     } catch {
       return null;
     }
@@ -1638,6 +1641,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       return { ok: false, problems: ["c1 is required: a reservation must carry the C1 that binds it to a key"] };
     }
     let key: string | null = null;
+    let cardFragment: string | null = null;
     try {
       const payload = decodeLayerCredential(c1);
       if (payload.sub !== did) return { ok: false, problems: [`the C1 is about ${payload.sub}, not ${did}`] };
@@ -1645,8 +1649,13 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       if (payload.oap?.layer !== "C1_core_identity") return { ok: false, problems: ["the credential is not a C1"] };
       const multibase = (payload.layer as C1CoreIdentity)?.cryptographic_keys?.verification_key?.public_key_multibase;
       if (typeof multibase !== "string") return { ok: false, problems: ["the C1 names no verification key"] };
-      await compactVerify(c1, publicJwkFromMultibase(multibase));
+      const verified = await compactVerify(c1, publicJwkFromMultibase(multibase), { algorithms: ["EdDSA"] });
+      const cardKid = parseKeyId(verified.protectedHeader.kid ?? "");
+      if (cardKid.did !== did || roleOfFragment(cardKid.fragment) !== "verification") {
+        return { ok: false, problems: ["the reservation C1 must name this DID's verification key"] };
+      }
       key = multibase;
+      cardFragment = cardKid.fragment;
     } catch (error) {
       return { ok: false, problems: [`the C1 does not verify: ${error instanceof Error ? error.message : "?"}`] };
     }
@@ -1657,7 +1666,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       query: url.search.replace(/^\?/, ""),
       body,
       registry: store.registryDid,
-      resolveKey: (signerDid) => (signerDid === did ? key : null),
+      resolveKey: (signerDid, _at, fragment) => (signerDid === did && fragment === cardFragment ? key : null),
       consumeNonce,
       now: clock(),
     });
@@ -1681,11 +1690,14 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         query: url.search.replace(/^\?/, ""),
         body,
         registry: store.registryDid,
-        resolveKey: (did) => keyForDid(did),
+        resolveKey: keyForDid,
         consumeNonce,
         now: clock(),
       });
       if (!verdict.ok) return { ok: false, did: verdict.did, via: "signed", problems: verdict.problems };
+      if (verdict.did !== null && store.get(verdict.did)?.deactivated) {
+        return { ok: false, did: verdict.did, via: "signed", problems: [`${verdict.did} is deactivated and cannot authorize requests`] };
+      }
       const authority = authorizeRequest({ route, callerDid: verdict.did, targetDid, operatorDids, guardDids });
       if (!authority.ok) return { ok: false, did: verdict.did, via: "signed", problems: authority.problems };
       return { ok: true, did: verdict.did, via: "signed", problems: [] };

@@ -17,6 +17,10 @@ import test from "node:test";
 import {
   authorizeRequest,
   generateAgentIdentity,
+  issueLayerCredential,
+  rotateKey,
+  SAMPLE_SCRIBE as profile,
+  sampleC1 as draftC1,
   signRequest,
   startRegistryServer,
   verifyRequestSignature,
@@ -376,4 +380,54 @@ test("a registry restart does not forget an unexpired signed request nonce", asy
   } finally {
     await restarted.close();
   }
+});
+
+test("registered signed requests resolve the exact verification key at the signed instant", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-registry-exact-key-"));
+  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
+  t.after(async () => { await registry.close(); rmSync(dir, { recursive: true, force: true }); });
+  const agent = generateAgentIdentity();
+  const rotated = rotateKey({ c1: draftC1(agent, profile, new Date(NOW.getTime() - 60000)), role: "verification",
+    assertionKey: agent.keys.assertion, now: new Date(NOW.getTime() - 15000) });
+  const c1 = await issueLayerCredential({ layer: "C1_core_identity", payload: rotated.c1, issuerDid: agent.did,
+    subjectDid: agent.did, issuerRole: "agent", issuerKey: rotated.newKey, now: NOW });
+  registry.store.register({ did: agent.did, kind: "agent", passportHash: "a".repeat(64), credentialsHash: "b".repeat(64),
+    c1Credential: c1, didDocument: { id: agent.did } as never, now: NOW });
+  const body = { did: agent.did, reason: "key fixture" };
+  const submit = async (key: AgentIdentity["keys"]["verification"], nonce: string, at: number) => {
+    const authorization = await signRequest({ ...fields({ registry: registry.registryDid, path: "/revoke/self", body, iat: at, nonce }), signerDid: agent.did, key });
+    return fetch(`${registry.url}/revoke/self`, { method: "POST", headers: { "content-type": "application/json", authorization }, body: JSON.stringify(body) });
+  };
+  await t.test("an absent key fragment does not fall back to the current key", async () => {
+    assert.equal((await submit({ ...rotated.newKey, keyId: "verification-999" }, "wrong-fragment", iat)).status, 401);
+  });
+  await t.test("an assertion fragment is not a verification key", async () => {
+    assert.equal((await submit({ ...rotated.newKey, keyId: "assertion-1" }, "wrong-role", iat)).status, 401);
+  });
+  await t.test("a newly rotated key does not authorize a request dated before its activation", async () => {
+    assert.equal((await submit(rotated.newKey, "new-before-active", iat - 30)).status, 401);
+  });
+  await t.test("a retired key resolves for an in-window signature from before retirement", async () => {
+    assert.equal((await submit(agent.keys.verification, "before-rotation", iat - 30)).status, 200);
+    assert.equal((await submit(agent.keys.verification, "after-rotation", iat)).status, 401);
+  });
+});
+
+test("a deactivated guard cannot exercise a configured signed grant", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-registry-deactivated-guard-"));
+  const guard = generateAgentIdentity();
+  const subject = generateAgentIdentity();
+  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, guardDids: [guard.did] });
+  t.after(async () => { await registry.close(); rmSync(dir, { recursive: true, force: true }); });
+  for (const identity of [guard, subject]) {
+    registry.store.register({ did: identity.did, kind: "agent", passportHash: "a".repeat(64), credentialsHash: "b".repeat(64),
+      c1Credential: await c1For(identity), didDocument: { id: identity.did } as never, now: NOW });
+  }
+  registry.store.deactivate(guard.did, "terminal test fixture", NOW);
+  const body = { did: subject.did, reason: "guard grant fixture" };
+  const authorization = await signRequest({ ...fields({ registry: registry.registryDid, body, nonce: "deactivated-guard" }),
+    signerDid: guard.did, key: guard.keys.verification });
+  const refusal = await fetch(`${registry.url}/revoke`, { method: "POST", headers: { "content-type": "application/json", authorization }, body: JSON.stringify(body) });
+  assert.equal(refusal.status, 401);
+  assert.equal(registry.store.get(subject.did)?.revoked, false);
 });

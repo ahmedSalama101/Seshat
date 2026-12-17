@@ -154,3 +154,15 @@ write. Restarting with the same directory retains unexpired claims. If restoring
 without its current nonce file, keep signed routes stopped for a full acceptance window plus the
 maximum permitted future skew after stopping the old writer. A restored older copy of the nonce file
 cannot account for requests it never saw. The bearer compatibility path does not use signed nonces.
+
+## Signed key identity and deactivation
+
+The protected `kid` must name the exact Ed25519 verification key used to sign the request. For a
+registered caller, the registry resolves that key in the registered C1 archive at the signed `iat`,
+including activation, retirement and revocation. It does not substitute the current key for an
+unknown or inactive key ID. A pre-registration reservation must use the version and DID of the
+verification key named by its self-signed C1.
+
+Deactivation is terminal: a deactivated principal cannot authenticate a signed request, including
+one dated before deactivation. This ends its configured operator and guard grants. It does not change
+who holds the registry's separate legacy admin bearer token.
