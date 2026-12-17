@@ -50,7 +50,7 @@ function endpointOf(registry: RunningRegistry): RegistryEndpoint {
 
 async function registerHere(registry: RunningRegistry, identity: AgentIdentity): Promise<PassportEnvelope> {
   const client = new RegistryClient(registry.url);
-  const reserved = await client.reserve(identity.did);
+  const reserved = await client.reserve(identity.did, { identity: identity, now: NOW });
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
     subjectDid: identity.did,
@@ -199,7 +199,7 @@ test("a captured possession proof cannot re-register a DID with another document
   await withRegistry(async (registry) => {
     const victim = generateAgentIdentity();
     const client = new RegistryClient(registry.url);
-    const reserved = await client.reserve(victim.did);
+    const reserved = await client.reserve(victim.did, { identity: victim, now: NOW });
     const index = reserved.body.status_list_index as number;
     const passport = await assemblePassport({
       subjectDid: victim.did,
@@ -351,7 +351,7 @@ test("a passport refused at its home for an unknown issuer is refused through a 
     const guild = generateAgentIdentity();
     const worker = generateAgentIdentity();
     const client = new RegistryClient(home.url);
-    const reserved = await client.reserve(worker.did);
+    const reserved = await client.reserve(worker.did, { identity: worker, now: NOW });
     const index = reserved.body.status_list_index as number;
     const passport = await assemblePassport({
       subjectDid: worker.did,
@@ -434,7 +434,7 @@ test("a squatted DID is recorded as contested, and the record still verifies", a
     const passport = await registerHere(registry, victim);
 
     const squatter = generateAgentIdentity();
-    const reserved = await new RegistryClient(registry.url).reserve(victim.did);
+    const reserved = await new RegistryClient(registry.url).reserve(victim.did, { identity: victim, now: NOW });
     const index = reserved.body.status_list_index as number;
     const forged = await assemblePassport({
       subjectDid: victim.did,

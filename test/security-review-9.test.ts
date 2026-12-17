@@ -121,7 +121,7 @@ test("five hundred unauthorised registrations against one DID do not fill the lo
   await withRegistry(async (registry) => {
     const victim = generateAgentIdentity();
     const attacker = generateAgentIdentity();
-    const reserved = await new RegistryClient(registry.url).reserve(victim.did);
+    const reserved = await new RegistryClient(registry.url).reserve(victim.did, { identity: victim, now: NOW });
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const victimPassport = await assemblePassport({
       subjectDid: victim.did,

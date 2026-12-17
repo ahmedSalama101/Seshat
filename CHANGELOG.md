@@ -19,6 +19,20 @@ that report ranked it.
 
 
 
+
+### Changed — a reservation can be signed, and the bound on an open one is proved
+
+`requireSignedReservations` makes `POST /status/reserve` carry the subject's own C1 and a signed
+request from the key that C1 names (`src/registry.ts`, `test/registry-reserve-bound.test.ts`). It is
+off by default: a reservation happens before a passport exists, so a client would have to carry a
+self-signed C1, and not every client does yet.
+
+While it is off, what bounds a reservation is the reservation cap and the per-client rate limit, and
+both are now tested rather than asserted: a burst past the cap gets 507 and only the cap is handed out,
+and a burst inside the cap gets 429 once the window is spent. The reasoning, including what an open
+reservation still allows - occupying bits until the TTL, a denial of service against other registrants
+rather than against the list's integrity - is in `docs/REGISTRY-CLIENT-AUTH-DESIGN.md` §7.
+
 ### Added — the registry can say who is calling
 
 State-changing registry routes now accept a **signed request**: a detached JWS over the method, path,

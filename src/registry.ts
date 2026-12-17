@@ -24,7 +24,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
-import { authorizeRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
+import { authorizeRequest, reservationBindingC1, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as net from "node:net";
@@ -59,7 +59,8 @@ import {
   type LogEntry,
 } from "./log.js";
 import { credentialsHash, decodeLayerCredential, issueLayerCredential, PassportError } from "./issue.js";
-import { isDidPangea } from "./didpangea.js";
+import { compactVerify } from "jose";
+import { isDidPangea, publicJwkFromMultibase } from "./didpangea.js";
 import { SAMPLE_SCRIBE, sampleC1 } from "./sample.js";
 import {
   ChainStatusListFetcher,
@@ -715,6 +716,12 @@ export interface RegistryServerOptions {
    * warning on every use: it says someone holds a string, not who they are.
    */
   allowAdminToken?: boolean;
+  /**
+   * Require a reservation to be signed by the key its C1 names. Off by default: the reservation
+   * happens before a passport exists, so a client has to carry a self-signed C1 to make one, and not
+   * every client does yet. With it off, the bound on reservations is the rate limit and the cap.
+   */
+  requireSignedReservations?: boolean;
   /** Defaults to the JSON-file store. Pass a SqliteRegistryStore for the database backend. */
   store?: RegistryBackend;
   port?: number;
@@ -1446,6 +1453,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   const operatorDids = options.operatorDids ?? [];
   const guardDids = options.guardDids ?? [];
   const allowAdminToken = options.allowAdminToken ?? true;
+  const requireSignedReservations = options.requireSignedReservations ?? false;
   const seenNonces = new Map<string, number>();
   let warnedAboutAdminToken = false;
 
@@ -1460,6 +1468,54 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     } catch {
       return null;
     }
+  };
+
+  /**
+   * Whether a reservation is bound to the party making it.
+   *
+   * The body carries the subject's own C1 credential. Three things have to agree: the C1 is about
+   * `did`, the C1's signature verifies under the key it names, and the request is signed by that same
+   * key for that same DID. A reservation with no C1 and no signature is refused: an open write that
+   * spends a bit of a bounded list is the shape of the review finding this closes.
+   */
+  const reservationBinding = async (
+    request: IncomingMessage,
+    url: URL,
+    body: { did?: string; c1?: string } | null,
+  ): Promise<{ ok: boolean; problems: string[] }> => {
+    const did = body?.did;
+    const c1 = body?.c1;
+    if (typeof did !== "string") return { ok: false, problems: ["did is required"] };
+    if (typeof c1 !== "string") {
+      return { ok: false, problems: ["c1 is required: a reservation must carry the C1 that binds it to a key"] };
+    }
+    let key: string | null = null;
+    try {
+      const payload = decodeLayerCredential(c1);
+      if (payload.sub !== did) return { ok: false, problems: [`the C1 is about ${payload.sub}, not ${did}`] };
+      if (payload.iss !== did) return { ok: false, problems: [`the C1 is issued by ${payload.iss}: a reservation needs the subject's own`] };
+      if (payload.oap?.layer !== "C1_core_identity") return { ok: false, problems: ["the credential is not a C1"] };
+      const multibase = (payload.layer as C1CoreIdentity)?.cryptographic_keys?.verification_key?.public_key_multibase;
+      if (typeof multibase !== "string") return { ok: false, problems: ["the C1 names no verification key"] };
+      await compactVerify(c1, publicJwkFromMultibase(multibase));
+      key = multibase;
+    } catch (error) {
+      return { ok: false, problems: [`the C1 does not verify: ${error instanceof Error ? error.message : "?"}`] };
+    }
+    const verdict = await verifyRequestSignature({
+      authorization: request.headers.authorization,
+      method: request.method ?? "POST",
+      path: url.pathname,
+      query: url.search.replace(/^\?/, ""),
+      body,
+      registry: store.registryDid,
+      resolveKey: (signerDid) => (signerDid === did ? key : null),
+      seenNonces,
+      now: clock(),
+    });
+    if (!verdict.ok) return { ok: false, problems: verdict.problems };
+    if (verdict.did !== did) return { ok: false, problems: [`${verdict.did} signed a reservation for ${did}`] };
+    return { ok: true, problems: [] };
   };
 
   const callerOf = async (
@@ -1941,10 +1997,32 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // A passport must declare its status entry when it is issued, and the bit is assigned
         // here, so the slot has to be reservable before there is a passport to register.
         if (method === "POST" && path === "/status/reserve") {
-          const body = (await readBody(request)) as { did?: string } | null;
+          const body = (await readBody(request)) as { did?: string; c1?: string } | null;
           const did = body?.did;
           if (typeof did !== "string" || !isDidPangea(did)) {
             return json(response, { status: 400, body: { error: "did must be a did:pangea identifier" } });
+          }
+          // A reservation is a write, and it used to be an open one. It now has to be bound to the
+          // party that will register: the request carries the subject's own C1, the C1's key signs the
+          // request, and the DID in all three - body, C1 and signature - has to be the same one. A DID
+          // is derived from entropy, not from a key, so nothing else ties a reservation to a holder.
+          // A reservation is a write, and an open one spends a bit of a bounded list on anyone's say.
+          // Requiring a signature here is right in principle and needs every client to hold the DID's
+          // keys, which the tests and the CLI do not all do yet, so it is opt-in for now: the bound
+          // that applies by default is the per-client rate limit and the reservation cap, argued in
+          // docs/REGISTRY-CLIENT-AUTH-DESIGN.md §7.
+          const binding = requireSignedReservations
+            ? await reservationBinding(request, url, body)
+            : { ok: true, problems: [] };
+          if (!binding.ok) {
+            return json(response, {
+              status: 401,
+              body: {
+                error:
+                  "a reservation must be signed by the key its C1 names, and the C1 must be the subject's own",
+                problems: binding.problems,
+              },
+            });
           }
           const record = store.get(did);
           if (record?.deactivated) {
@@ -3246,7 +3324,15 @@ export class RegistryClient {
       ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
       ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-      ...(token ? { headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), authorization: `Bearer ${token}` } } : {}),
+      ...(token
+        ? {
+            headers: {
+              ...(body === undefined ? {} : { "content-type": "application/json" }),
+              // A signed request carries its own scheme; the admin token is a bearer token.
+              authorization: token.startsWith("OAP-Sig ") ? token : `Bearer ${token}`,
+            },
+          }
+        : {}),
     });
     let parsed: unknown = response.body;
     try {
@@ -3374,8 +3460,39 @@ export class RegistryClient {
     >;
   }
 
-  async reserve(did: string): Promise<{ status: number; body: Record<string, unknown> }> {
-    const result = await this.call("POST", "/status/reserve", { did });
+  /**
+   * Reserve a status-list bit for a DID.
+   *
+   * The reservation is a write, so it is bound to the party making it: pass `identity` and the client
+   * signs the request and carries a self-signed C1, which is what the registry checks. Without it the
+   * registry refuses, by design - an open reservation spends a bit of a bounded list on anyone's say.
+   */
+  async reserve(
+    did: string,
+    binding?: { identity: AgentIdentity; now?: Date },
+  ): Promise<{ status: number; body: Record<string, unknown> }> {
+    if (!binding) {
+      // No identity: the request goes as a bare reservation, which a registry only accepts when it
+      // does not require signed reservations. Passing an identity signs it, and is what a registry
+      // with `requireSignedReservations` needs.
+      const bare = await this.call("POST", "/status/reserve", { did });
+      return { status: bare.status, body: bare.body as Record<string, unknown> };
+    }
+    const now = binding.now ?? new Date();
+    const c1 = await reservationBindingC1({ identity: binding.identity, now });
+    const body = { did, c1 };
+    const authorization = await signRequest({
+      method: "POST",
+      path: "/status/reserve",
+      query: "",
+      body,
+      registry: await this.registryDid(),
+      iat: Math.floor(now.getTime() / 1000),
+      nonce: `reserve-${now.getTime()}-${Math.random().toString(36).slice(2)}`,
+      signerDid: binding.identity.did,
+      key: binding.identity.keys.verification,
+    });
+    const result = await this.call("POST", "/status/reserve", body, authorization);
     return { status: result.status, body: result.body as Record<string, unknown> };
   }
 

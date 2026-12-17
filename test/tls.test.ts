@@ -88,7 +88,7 @@ async function passportHomedAt(home: RunningRegistry, client: RegistryClient): P
   did: string;
 }> {
   const identity = generateAgentIdentity();
-  const reserved = await client.reserve(identity.did);
+  const reserved = await client.reserve(identity.did, { identity: identity, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({

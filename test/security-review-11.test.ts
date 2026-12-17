@@ -88,7 +88,7 @@ function endpointOf(registry: RunningRegistry): RegistryEndpoint {
 async function registerHere(home: RunningRegistry, identity?: AgentIdentity): Promise<PassportEnvelope> {
   const who = identity ?? generateAgentIdentity();
   const client = new RegistryClient(home.url);
-  const reserved = await client.reserve(who.did);
+  const reserved = await client.reserve(who.did, { identity: who, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
@@ -247,7 +247,7 @@ test("a card cannot move a retirement later and reopen the window the record clo
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const victim = generateAgentIdentity();
-    const reserved = await new RegistryClient(registry.url).reserve(victim.did);
+    const reserved = await new RegistryClient(registry.url).reserve(victim.did, { identity: victim, now: NOW });
     const index = reserved.body.status_list_index as number;
     const first = await assemblePassport({
       subjectDid: victim.did,
@@ -366,7 +366,7 @@ test("a registration refuses a proof signed for another registry, and takes the 
     const home = await fed.start();
     const elsewhere = await fed.start();
     const victim = generateAgentIdentity();
-    const reserved = await new RegistryClient(home.url).reserve(victim.did);
+    const reserved = await new RegistryClient(home.url).reserve(victim.did, { identity: victim, now: NOW });
     const index = reserved.body.status_list_index as number;
     const passport = await assemblePassport({
       subjectDid: victim.did,

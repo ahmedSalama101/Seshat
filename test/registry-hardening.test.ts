@@ -55,7 +55,7 @@ async function boundPassport(
 ): Promise<PassportEnvelope> {
   let index = options.index;
   if (index === undefined) {
-    const reserved = await new RegistryClient(registry.url).reserve(identity.did);
+    const reserved = await new RegistryClient(registry.url).reserve(identity.did, { identity: identity, now: NOW });
     index = reserved.body.status_list_index as number;
   }
   return await assemblePassport({

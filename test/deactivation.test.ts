@@ -61,7 +61,7 @@ interface Registered {
 /** Reserve this DID's bit, then build a passport whose own C1 declares it. */
 async function passportAt(registry: RunningRegistry): Promise<Registered> {
   const identity = generateAgentIdentity();
-  const reserved = await new RegistryClient(registry.url).reserve(identity.did);
+  const reserved = await new RegistryClient(registry.url).reserve(identity.did, { identity, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
