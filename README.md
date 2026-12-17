@@ -243,12 +243,16 @@ Node 20 or newer, and npm. One runtime dependency (`jose`), no services, no acco
 
 ```bash
 git clone https://github.com/ahmedSalama101/Seshat.git
-cd seshat
+cd Seshat
 npm ci
 npm run build
 ```
 
 Every command below is `node dist/src/cli.js`, which is what the `seshat` command runs.
+
+The quick start serves on port 8080 and names it in six commands. If something else on your
+machine holds 8080, the registry exits with `EADDRINUSE`; pick another port and change it in
+all six.
 
 **1. A registry, in its own terminal.** It is first because a passport has to say where its status
 lives, and only a registry can hand out that bit.
@@ -308,12 +312,22 @@ node dist/src/cli.js verify agents/quickstart/passport.json \
 
 ```
 VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+SUBJECT  did:seshat:e572248e9…252b4e
 AGENT    Quickstart Agent 1.0.0
+CREATOR  did:seshat:000000000…000000
+ISSUED   2026-12-17T23:43:36.000Z
+VALID    2027-03-17T23:43:36.000Z
+HASH     7411a3948c074f6a98da5554ce9b4b36ed46318056bae558d41a2a5a5af3aecd
 
 LAYER             ISSUER                      TRUST
-C1_core_identity  did:seshat:5216ba5e5…d908e0  self-asserted (agent)
-ABSENT   C2_technical_qualifications, C3_security_record, C4_economic_reputation, C5_affiliations,
-         C6_scientific_record, C7_live_operational
+C1_core_identity  did:seshat:e572248e9…252b4e  self-asserted (agent)
+ABSENT   C2_technical_qualifications, C3_security_record, C4_economic_reputation, C5_affiliations, C6_scientific_record, C7_live_operational
+
+ANCHOR      none
+ATTESTERS   none (source none)
+POLICY      chain depth none, freshness none, oldest list 0 s, rollback memory none
+STATUS      local revocation list no, status lists checked, lists skipped no
+CARDS       caller-asserted: none
 
 WHY WEAK
   · C2_technical_qualifications is not present
@@ -321,11 +335,21 @@ WHY WEAK
   · C4_economic_reputation is not present
   · Treat every self-asserted claim as the agent's own account of itself.
 
-PASS  envelope-format    Seshat 0.3 passport file
+PASS  passport-meta      passport_meta is structurally valid
+PASS  envelope-format    Seshat 1.0 passport file
 PASS  layer-credentials  1 layer credential(s) verified
-PASS  passport-hash      passport_hash e53151b1007d9461… matches the layer credentials
-PASS  status-lists       1 credential(s) checked against 1 status list(s)
+PASS  passport-hash      passport_hash 7411a3948c074f6a… matches the layer credentials
+PASS  meta-consistency   valid until 2027-03-17T23:43:36.000Z
+PASS  cross-layer        1 layer(s) agree with C1 on when this identity existed, and name each other by DID
+SKIP  threshold-quorum   no quorum signature: this passport is attested per layer only
+PASS  registry-binding   home registry did:seshat:bf32596a0e92e7f1dc91f6858440a1b2679ef676dcb26e920eeba2ee44cd26a4, as C1 signs it
+PASS  passport-expiry    passport valid until 2027-03-17T23:43:36.000Z
+PASS  creator-binding    creator DID did:seshat:0000000000000000000000000000000000000000000000000000000000000000 recorded, no attestation supplied
+SKIP  update-proof       first issue: nothing to chain from
 SKIP  revocation         no revocation list supplied; revocation was not checked
+PASS  status-lists       1 credential(s) checked against 1 status list(s)
+SKIP  live-freshness     C7 freshness not required by this verifier
+SKIP  work-record        no completion attestations on record
 ```
 
 Exit `0` is valid with revocation checked, `1` invalid, `2` valid but revocation was not checked.
@@ -347,6 +371,7 @@ VERDICT   VALID online
 offline   VALID — weak identity: nothing outside the agent vouches for it (valid)
 subject   registered=true revoked=false deactivated=false
 binding   the passport presented is the one registered
+issuer    did:seshat:5216ba5e5…d908e0 registered=true revoked=false role=-
 home      did:seshat:cdc6031263e4…
 ```
 
