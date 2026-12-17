@@ -23,7 +23,7 @@
 
 import { backupRegistryDirectory, restoreRegistryBackup, type RegistryBackup } from "./backup.js";
 import { isoText } from "./time.js";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -142,6 +142,8 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
               [--policy <file>]                    the relying party's own requirements, as
                                                    JSON; a policy that refuses a passport the
                                                    verifier accepted exits 3
+              [--trusted-cards <file|dir>]         the issuer cards this verifier holds itself,
+                                                   so an offline run can reach role-attested
               [--registry <did@url>[,<did@url>...]] [--max-chain-depth <n>]
               [--seen-serials <file>]              verify against the DID's home registry,
                                                    reached through the registries you trust
@@ -281,6 +283,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "outcome",
   "policy",
   "port",
+  "trusted-cards",
   "public-url",
   "quality",
   "rate-limit",
@@ -436,6 +439,56 @@ function readPassport(path: string): PassportEnvelope {
   const value = readJson(path);
   if (value === null || typeof value !== "object") throw new Error(`${path} is not a passport object`);
   return value as PassportEnvelope;
+}
+
+/**
+ * Cards the verifier got from a source it chose, read from disk.
+ *
+ * `--trusted-cards` takes a file or a directory. Two shapes are read: a registry card file
+ * (`{ did, c1_credential }`, what `GET /card/<did>` returns) and a passport, from which only the
+ * subject's own C1 is taken.
+ *
+ * The second half is the rule, not a convenience. A passport also carries an `issuers` map, and
+ * those are the presenter's copies of other parties' cards: taking them from a file the verifier
+ * was pointed at would launder exactly the cards this flag exists to replace. So pointing this flag
+ * at the passport being verified adds one card, for that passport's own subject, and nothing else.
+ */
+function loadTrustedCards(path: string): { cards: Record<string, string>; files: number } {
+  const target = resolve(path);
+  if (!existsSync(target)) throw new Error(`--trusted-cards ${path}: no such file or directory`);
+  const files: string[] = [];
+  if (statSync(target).isDirectory()) {
+    for (const entry of readdirSync(target).sort()) {
+      if (entry.endsWith(".json")) files.push(join(target, entry));
+    }
+  } else {
+    files.push(target);
+  }
+  const cards: Record<string, string> = {};
+  for (const file of files) {
+    const raw = readJson(file);
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const record = raw as Record<string, unknown>;
+    if (typeof record.did === "string" && typeof record.c1_credential === "string") {
+      cards[record.did] = record.c1_credential;
+      continue;
+    }
+    const c1 = (record.credentials as Record<string, unknown> | undefined)?.C1_core_identity;
+    if (typeof c1 !== "string") continue;
+    try {
+      const payload = decodeLayerCredential(c1);
+      const did = (payload.layer as { did?: unknown }).did;
+      if (typeof did === "string") cards[did] = c1;
+    } catch {
+      // An unreadable card is refused by the verifier when it is used, not here.
+    }
+  }
+  if (Object.keys(cards).length === 0) {
+    throw new Error(
+      `--trusted-cards ${path}: no card found. A card file is { "did": ..., "c1_credential": ... }; a passport contributes only its own subject's C1`,
+    );
+  }
+  return { cards, files: files.length };
 }
 
 function writeOut(path: string, content: string): void {
@@ -694,7 +747,14 @@ async function cmdVerify(args: Args): Promise<number> {
       "--equivocation-proof needs --registry: a proof is checked against the registries' own cards, which means reaching them",
     );
   }
-  if (registryFlag) return await verifyFederated(args, passport, registryFlag, maxAgeFlag);
+  if (registryFlag) {
+    if (flagString(args, "trusted-cards") !== null) {
+      throw new Error(
+        "--trusted-cards is for offline verification: with --registry the cards come from the registries the walk reached, and a file would be a second, unstated source",
+      );
+    }
+    return await verifyFederated(args, passport, registryFlag, maxAgeFlag);
+  }
   if (statusUrl) {
     // A list is signed by whoever maintains it, so a verifier that fetches one over HTTP
     // also needs that issuer's card to check the signature. The registry publishes its own
@@ -716,12 +776,15 @@ async function cmdVerify(args: Args): Promise<number> {
   // it belongs, by the verifier, rather than noticed afterwards in a decision. A policy that asks
   // for a list no older than an hour should fail the check that reads the list.
   const policy = loadAcceptancePolicy(args);
+  const trustedCardsFlag = flagString(args, "trusted-cards");
+  const trusted = trustedCardsFlag === null ? null : loadTrustedCards(trustedCardsFlag);
   const at = new Date();
   const policyMaxAge = policy?.maxStatusListAgeSeconds;
   const maxAgeSeconds = maxAgeFlag ? parseSeconds(maxAgeFlag, "max-status-list-age") : policyMaxAge;
   const result = await verifyPassport(passport, {
     now: at,
     revocations: revocationsPath ? loadRevocationList(revocationsPath) : null,
+    ...(trusted !== null ? { trustedCards: trusted.cards, trustedCardSource: "own-list" as const } : {}),
     ...(knownRegistries.length > 0 ? { knownRegistries } : {}),
     ...(statusUrl
       ? { statusLists: new HttpStatusListFetcher() }
