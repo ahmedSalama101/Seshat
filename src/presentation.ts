@@ -66,6 +66,7 @@ export interface PresentOptions {
   /** The verifier this presentation is for. */
   aud: string;
   nonce?: string;
+  allowNoChallenge?: boolean;
   now?: Date;
 }
 
@@ -108,6 +109,7 @@ export async function presentPassport(options: PresentOptions): Promise<Presenta
       holderKey: options.holderKey.privateKeyJwk,
       aud: options.aud,
       ...(options.nonce !== undefined ? { nonce: options.nonce } : {}),
+      ...(options.allowNoChallenge === true ? { allowNoChallenge: true } : {}),
       now,
     });
     layers[key] = serializeSdJwt({ issuerJwt, disclosures: selected, keyBindingJwt });
@@ -139,7 +141,7 @@ export interface PresentationResult extends VerifyResult {
  */
 export async function verifyPresentation(
   document: PresentationDocument,
-  options: VerifyOptions & { nonce?: string; aud?: string } = {},
+  options: VerifyOptions & { nonce?: string; aud?: string; allowNoChallenge?: boolean } = {},
 ): Promise<PresentationResult> {
   const now = options.now ?? new Date();
   const presentationChecks: CheckResult[] = [];
@@ -167,6 +169,10 @@ export async function verifyPresentation(
       `the presentation was made for ${JSON.stringify(document.aud)}, not for this verifier`);
   }
 
+  if (options.nonce === undefined && options.allowNoChallenge === true) {
+    presentationChecks.push({ id: "verifier-nonce", status: "skipped", detail: "no-challenge mode: verifier nonce was not checked" });
+  }
+
   // Materialise every layer, keeping the disclosures for the key binding check and dropping the
   // binding itself from what the passport path sees: the binding is not part of the credential.
   const credentials: Partial<Record<LayerKey, string>> = {};
@@ -192,6 +198,7 @@ export async function verifyPresentation(
       holderKey: document.holder_key,
       aud: options.aud ?? document.aud,
       ...(options.nonce !== undefined ? { nonce: options.nonce } : {}),
+      ...(options.allowNoChallenge === true ? { allowNoChallenge: true } : {}),
       now,
     });
     add(`kb-jwt:${key}`, binding.ok, binding.ok ? "signed by the holder key, for this verifier, over these disclosures" : binding.problems.join("; "));
