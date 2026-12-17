@@ -15,6 +15,18 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — SD-JWT primitives, the first stage of selective disclosure
+
+`src/sdjwt.ts` implements the RFC 9901 pieces the rest of selective disclosure is built from:
+disclosures and their SHA-256 digests, the compact `issuer-jwt~disclosure~…~` form with its required
+trailing tilde, `sd_hash`, and the key binding JWT (`typ: kb+jwt`, `aud`, `iat`, `sd_hash`) with its
+verification (`test/sdjwt.test.ts`, 16 tests). Nothing issues or verifies a credential yet, and no
+existing path changed.
+
+Disclosure digests use SHA-256, RFC 9901's default, while layer and passport hashes stay SHA3-256: a
+presentation has to be readable by an off-the-shelf SD-JWT verifier, and a non-default `_sd_alg` is
+what makes it unreadable. `docs/SD-JWT-DESIGN.md` is the design this follows.
+
 ### Added — a history for a passport, and a check that its layers agree with each other
 
 `oap chain verify <file|dir>...` orders a set of passport versions into one DID's history, refuses a

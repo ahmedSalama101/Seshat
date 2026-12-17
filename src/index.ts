@@ -13,6 +13,24 @@
  */
 
 export * from "./types.js";
+export {
+  disclosureDigest,
+  makeDisclosure,
+  makeKeyBindingJwt,
+  parseDisclosure,
+  parseSdJwt,
+  randomSalt,
+  resolveDisclosures,
+  sdHash,
+  serializeSdJwt,
+  verifyKeyBindingJwt,
+  SD_ALG,
+  type KeyBindingVerdict,
+  type ParsedSdJwt,
+  type ResolvedDisclosures,
+  type SdAlg,
+  type SdDisclosure,
+} from "./sdjwt.js";
 export { crossLayerProblems } from "./crosslayer.js";
 export {
   chainAuditPath,
