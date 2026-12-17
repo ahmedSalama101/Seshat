@@ -86,6 +86,11 @@ path exists that an outside implementation can reach.
 | `agreement` | X25519 | key agreement; carried, not used by v0.3 |
 
 Keys are addressed as `did:pangea:<hash>#<role>-<n>`, for example `#verification-1`.
+The wire roles are exactly `verification`, `assertion`, and `agreement`. The agreement slot is
+named `cryptographic_keys.key_agreement_key`, but its key fragment is `agreement-1`, not
+`key-agreement-1`. A fragment ends with one or more ASCII decimal digits; readers compare the
+full fragment literally and never normalize the digits. Issuers start at generation `1` and emit
+decimal generations without leading zeroes. Section 6 defines the key object and byte encoding.
 
 **Archive.** C1 MUST carry `key_archive`: every key the DID has ever had, current ones
 included, each with `key_id`, `role`, `public_key_multibase`, `active_from`,
@@ -182,8 +187,8 @@ any hash is computed. `conformance/vectors/canonicalisation.json` pins all of it
 **A member with no value is absent, not `null`.** Canonical JSON preserves the difference, so
 `{"a":null}` and `{}` are different bytes and hash differently: they are two different claims, and
 an issuer MUST omit a member it has no value for rather than writing `null`. `null` is a value
-only where this document names it as one (`oap.derived_from`, `home_registry`, `issuer_role`,
-`creator_attestation`, `update_proof`), and a verifier MUST NOT read an absent member and a `null`
+only for known members where this document or the schemas in §6 name it as one (for example
+`oap.derived_from`, `home_registry`, registration `issuer_role`, `creator_attestation`, `update_proof`, and nullable layer fields), and a verifier MUST NOT read an absent member and a `null`
 member as the same claim: where a rule says "C1 signs a home and the metadata does not carry it",
 a `null` the metadata carries is not an absent home.
 
@@ -204,7 +209,7 @@ Payload:
 | `oap.layer` | which layer this credential carries; MUST match where it is stored |
 | `oap.issuer_role` | the role the issuer claims: `agent`, `guild`, `platform`, `guard`, `registry`, `authorised-entity`, `science-guild`, `network-monitor` |
 | `oap.layer_hash` | SHA3-256 of the canonical layer payload |
-| `oap.type`, `oap.context` | `VerifiableCredential` + `OpenAgentPassportLayerCredential`; the VC context |
+| `oap.type`, `oap.context` | Emit exactly `["VerifiableCredential","OpenAgentPassportLayerCredential"]` and `["https://www.w3.org/2018/credentials/v1"]`, respectively. A layer verifier requires these entries; additional entries do not change the credential's type for OAP. Do not dereference the context. |
 | `oap.derived_from` | null, or `{issuer, vc_id, layer_hash}` when re-issuing content first attested by someone else |
 | `layer` | the layer payload (§6) |
 
@@ -213,22 +218,61 @@ another of the same shape. `iss` is what the trust level is derived from.
 
 ## 6. Layer payloads
 
-Field names and value domains follow KRS-006 §4.1. `src/schema.ts` is the executable form.
+The following [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) documents are
+normative for the **complete `layer` object**, not the JWS header, credential claims or passport
+envelope. Each schema is self-contained. These same payload shapes apply to v0.3 and to a v0.4
+layer reconstructed from all its disclosures. A presentation with claims kept back follows the
+partial-presentation rules in §19.5 instead of being verified as a complete layer.
 
-`C1_core_identity` is required: `did`, `agent_name`, `agent_version`, `created_at`,
-`creator_did`, `cryptographic_keys` (three keys), `key_archive`, `key_rotation_history`,
-`last_key_rotation`. `C2`..`C7` are optional and each validated against its own shape:
-C2 credentials, declared capabilities, declared limitations and base-model disclosure;
-C3 GRATIS/GUARD scores, AgentHarm record, incident counts and FVB rollback rates;
-C4 MIZAN score, lifetime statistics, BNE compliance, ported reputation; C5 memberships,
-certifications, endorsements, partnerships; C6 contributions, publications, hypotheses;
-C7 timestamp, availability, load, SLA, restrictions, maintenance windows, routing hints.
+| Layer | Schema | Presence in a passport |
+| --- | --- | --- |
+| `C1_core_identity` | [Core identity](schemas/layer-payload/v0.3/C1_core_identity.schema.json) | Required |
+| `C2_technical_qualifications` | [Technical qualifications](schemas/layer-payload/v0.3/C2_technical_qualifications.schema.json) | Optional |
+| `C3_security_record` | [Security record](schemas/layer-payload/v0.3/C3_security_record.schema.json) | Optional |
+| `C4_economic_reputation` | [Economic reputation](schemas/layer-payload/v0.3/C4_economic_reputation.schema.json) | Optional |
+| `C5_affiliations` | [Affiliations](schemas/layer-payload/v0.3/C5_affiliations.schema.json) | Optional |
+| `C6_scientific_record` | [Scientific record](schemas/layer-payload/v0.3/C6_scientific_record.schema.json) | Optional |
+| `C7_live_operational` | [Live operational data](schemas/layer-payload/v0.3/C7_live_operational.schema.json) | Optional |
 
-Value domains: any `*_score`, `*_rate`, `availability`, `load`, `capacity`,
-`proficiency_score`, `endorsement_strength`, `reproducibility*`, `collaboration_openness`,
-`quality_floor`, `availability_target` MUST be in `[0,1]`; counters MUST be integers
-`>= 0`; every timestamp MUST be RFC 3339 with an offset; enumerated fields MUST take one
-of their listed values.
+**Presence and extensions.** Each object lists its required names in `required`. A required
+nullable member must be present and may hold the JSON literal `null`. A known optional member may
+be omitted; `null` is not accepted in its place unless its schema names it. Arrays may be empty
+unless the schema says otherwise. Unknown members are permitted at all levels (`additionalProperties`
+is true). They do not meet a known requirement or acquire OAP semantics, but they remain in the
+signed payload and canonical layer hash. Do not drop them or insert defaults before hashing.
+Duplicate JSON names are invalid before schema validation (§4.1).
+
+**C1 key material.** Each `public_key_multibase` starts with `z`. Decode the remaining text as
+base58btc using `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`. The decoded bytes
+are exactly the two-byte unsigned-varint tag followed by 32 public-key bytes:
+
+| Key role | Multicodec bytes (hex) | Key `type` |
+| --- | --- | --- |
+| Verification and assertion | `ed 01` (`ed25519-pub`, code `0xed`) | `Ed25519VerificationKey2020` |
+| Agreement | `ec 01` (`x25519-pub`, code `0xec`) | `X25519KeyAgreementKey2020` |
+
+The three C1 slots must hold distinct key material. Archive `key_id` values must be unique within
+the DID even when other fields differ. An archive entry with `active_until` and `revoked_at` both
+`null` is current; the archive can have at most one current entry per role. The role, fragment
+prefix and key codec must agree. A rotation history row's `key_id` is the retired key's fragment;
+`signed_by` is the authorizing assertion-key fragment. Neither includes the DID or `#`. This
+structure alone does not authorize rotation; §§3 and 11 govern its checks.
+
+**Checks beyond schema structure.** Implementations must check JSON/Unicode canonicalizability,
+RFC 3339 date validity, and the C1 uniqueness and distinctness constraints above, even if their
+schema validator does not implement `format` as an assertion. After checking a complete layer's
+shape, still apply the signature and binding rules (§§5 and 8) and the cross-layer comparisons
+(§18.2). The exhaustive date paths compared against C1 `created_at` are
+`C2.credentials[].assessment_date`, `C3.agentHarm_certification.last_assessed`,
+`C5.guild_memberships[].membership_since`, `C5.external_certifications[].issued_at`,
+`C5.peer_endorsements[].date`, and `C5.strategic_partnerships[].since`. An equal instant is allowed.
+
+**Standalone C1 cards.** A C1 card is a self-issued, self-signed credential whose `oap.layer` is
+`C1_core_identity` and whose complete C1 layer conforms to the same C1 schema. A standalone card
+check does not confer layer validity: its key-binding profile does not depend on `oap.type` or
+`oap.context`. They may be omitted in a card used only by that check. A C1 credential presented as
+part of a passport must meet the regular credential rules in §§5 and 8. An unsigned payload or a
+primitive vector that pins only bytes, a hash, or a signature is not a complete C1 example.
 
 ## 7. Trust levels
 
