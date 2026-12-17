@@ -16,6 +16,7 @@ import {
   assemblePassport,
   crossLayerProblems,
   generateAgentIdentity,
+  issueLayerCredential,
   SAMPLE_SCRIBE,
   sampleC1,
   sampleC2,
@@ -234,4 +235,29 @@ test("a pre-dating field inside a selective layer fails by path, not silently", 
   });
   const check = result.checks.find((entry) => entry.id === "cross-layer");
   assert.equal(check?.status, "fail", check?.detail);
+});
+
+test("a DID prefix without the method and identifier does not pass the cross-layer check", async () => {
+  const identity = generateAgentIdentity();
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  c2.credentials[0]!.issuer_did = "did:only-a-method";
+  const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), c2);
+  assert.match(crossLayerProblems(passport).join("; "), /C2\.credentials\[0\]\.issuer_did.*rather than a DID/);
+});
+
+test("a malformed nested layer member keeps its schema verdict without aborting cross-layer verification", async () => {
+  const identity = generateAgentIdentity();
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  c2.credentials.push(null as never);
+  const passport = await passportWith(identity);
+  passport.credentials.C2_technical_qualifications = await issueLayerCredential({
+    layer: "C2_technical_qualifications", payload: c2, issuerDid: identity.did, subjectDid: identity.did,
+    issuerRole: "guild", issuerKey: identity.keys.verification, now: NOW,
+  });
+  assert.doesNotThrow(() => crossLayerProblems(passport));
+  const verdict = await verifyPassport(passport, { now: NOW });
+  assert.equal(verdict.status, "invalid");
+  const layer = verdict.layers.find((item) => item.layer === "C2_technical_qualifications");
+  assert.equal(layer?.checks.find((check) => check.id === "schema")?.status, "fail");
+  assert.ok(verdict.checks.find((check) => check.id === "cross-layer"));
 });
