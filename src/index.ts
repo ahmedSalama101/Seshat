@@ -436,3 +436,4 @@ export {
   type GossipHeadVerdict,
   type GossipPeerKey,
 } from "./gossip.js";
+export { GossipStore, type GossipHeadPage, type GossipIngest, type GossipSplitView } from "./gossip-store.js";
