@@ -30,16 +30,15 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import * as net from "node:net";
 import {
   chmodSync,
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
+import { acquireRegistryServeLock, type RegistryServeLock, withRegistryDirectoryLock } from "./registry-lock.js";
+export { readServeLock, REGISTRY_SERVE_LOCK, STALE_LOCK_MS, withRegistryDirectoryLock } from "./registry-lock.js";
 import { join } from "node:path";
 import {
   didDocumentFromC1,
@@ -119,59 +118,6 @@ export function assertExpectedPrevious(
 }
 
 export class RegistrationConflict extends PassportError {}
-
-/** How old a lock file has to be before this store treats it as abandoned. */
-export const STALE_LOCK_MS = 30_000;
-
-/**
- * Take the directory's write lock for the length of `body`, or refuse.
- *
- * One rule, used by every writer and by the backup. It waits up to five seconds for a holder to
- * finish, takes over a lock older than `STALE_LOCK_MS` (a process that died holding it would
- * otherwise freeze the directory for ever), and refuses by name when neither works.
- *
- * The backup uses it because a copy taken while a write is landing is not a snapshot of any moment:
- * the JSON store is one file replaced by rename, but a SQLite store is three (`registry.sqlite` and
- * its WAL and shared-memory files) and copying those at three instants can describe a database that
- * never existed (eleventh pass).
- */
-export function withRegistryDirectoryLock<T>(dir: string, body: () => T): T {
-  const lock = join(dir, "registry.lock");
-  const deadline = Date.now() + 5000;
-  let handle: number | null = null;
-  while (handle === null) {
-    try {
-      handle = openSync(lock, "wx");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      // A process that died holding the lock leaves the file behind, and every write to this
-      // directory then fails for ever. A lock older than the stale threshold is removed: a write
-      // that takes longer than that is not one this store supports, and the alternative is a
-      // registry that can never be written to again.
-      let stale = false;
-      try {
-        stale = Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS;
-      } catch {
-        stale = false;
-      }
-      if (stale) {
-        rmSync(lock, { force: true });
-        continue;
-      }
-      if (Date.now() > deadline) {
-        throw new PassportError(
-          `${lock} has been held for 5s: another process is writing to this registry directory`,
-        );
-      }
-    }
-  }
-  try {
-    return body();
-  } finally {
-    closeSync(handle);
-    rmSync(lock, { force: true });
-  }
-}
 
 export const REGISTRY_FILE = "registry.json";
 export const REGISTRY_KEYS_FILE = "registry.keys.json";
@@ -1330,53 +1276,20 @@ function enrichWithKnownCards(
  * a store. That is deliberate — the point of this phase is that the service runs, not that a
  * framework was chosen.
  */
-/**
- * A file a running registry holds for its whole life.
- *
- * The store's own lock is only held during a write, so an idle registry looks exactly like a stopped
- * one on disk. A restore under a running registry leaves it answering from a mix of the old state in
- * memory and the new state on the filesystem, and this file is what lets the restore refuse instead
- * of hoping (SECURITY-REVIEW-OPS 6).
- */
-export const REGISTRY_SERVE_LOCK = "registry.serve.lock";
-
-/**
- * Who holds this directory's serve lock, and whether that process is still running.
- *
- * One rule, two callers: a registry starting and a restore about to overwrite. The same file used to
- * be authoritative to one and advisory to the other - restore refused any lock at all and read the
- * file only to quote the pid, while a registry tested liveness and took a stale lock over - so a lock
- * naming a process that cannot exist refused the documented way back from a crash while a registry
- * started on the same directory without complaint (tenth pass).
- */
-export function readServeLock(dir: string): { pid: number; alive: boolean } | null {
-  const file = join(dir, REGISTRY_SERVE_LOCK);
-  if (!existsSync(file)) return null;
-  let pid = 0;
-  try {
-    pid = Number(readFileSync(file, "utf8").trim().split(":")[0]);
-  } catch {
-    pid = 0;
-  }
-  const alive =
-    pid > 0 &&
-    (() => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        // EPERM is "the process exists and belongs to somebody else", not "there is no process":
-        // reading it as dead lets a registry take over a lock a live process of another user holds,
-        // which is two writers on one store (SECURITY-REVIEW-2 F6).
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-      }
-    })();
-  return { pid, alive };
-}
-
 const ADMIN_PATHS = new Set(["/revoke", "/deactivate", "/status/release", "/vouch/anchor"]);
 
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
+  mkdirSync(options.dir, { recursive: true });
+  const serveLock = acquireRegistryServeLock(options.dir);
+  try {
+    return await startLockedRegistryServer(options, serveLock);
+  } catch (error) {
+    serveLock.release();
+    throw error;
+  }
+}
+
+async function startLockedRegistryServer(options: RegistryServerOptions, serveLock: RegistryServeLock): Promise<RunningRegistry> {
   const { adminPort } = options;
   if (adminPort !== undefined && (!Number.isInteger(adminPort) || adminPort < 0 || adminPort > 65_535)) {
     throw new PassportError("adminPort must be an integer between 0 and 65535");
@@ -1391,7 +1304,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   const store: RegistryBackend =
     options.store ??
     (replicaConfig !== undefined
-      ? new ReplicaStore({ dir: options.dir, registryDid: replicaConfig.primaryDid })
+      ? new ReplicaStore({ dir: options.dir, registryDid: replicaConfig.primaryDid, serveLock })
       : new RegistryStore({ dir: options.dir }));
   const replicaStore: ReplicaStore | null = replicaConfig !== undefined ? (store as ReplicaStore) : null;
 
@@ -3174,54 +3087,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     void (replicaStore === null ? respond() : replicaStore.withPinnedView(respond));
   };
 
-  // A writer's lock means somebody is changing this directory right now - a restore, or another
-  // process mid-write. Starting a registry on top of that serves a directory with some of the old
-  // files and some of the new, and its first write would fail anyway. A lock older than the stale
-  // threshold is abandoned and cleared, the same rule the store applies (SECURITY-REVIEW-2 F7).
-  const writerLock = join(options.dir, "registry.lock");
-  if (existsSync(writerLock)) {
-    let age = Number.POSITIVE_INFINITY;
-    try {
-      age = Date.now() - statSync(writerLock).mtimeMs;
-    } catch {
-      age = 0;
-    }
-    if (age < STALE_LOCK_MS) {
-      throw new PassportError(
-        `${options.dir} holds a registry lock ${Math.round(age / 1000)}s old: a process is writing this directory (a restore, or another registry), and starting on top of it would serve a mix of the old state and the new`,
-      );
-    }
-    rmSync(writerLock, { force: true });
-  }
-
-  const serveLock = join(options.dir, REGISTRY_SERVE_LOCK);
-  // One registry per directory, and the lock says whose. A lock whose process is gone is stale and
-  // taken over; a lock whose process is alive is another registry serving this directory, which is
-  // refused rather than silently made to share (INTEROP review 3, F6).
-  const serveToken = randomUUID();
-  const held = readServeLock(options.dir);
-  if (held !== null && held.alive) {
-    throw new PassportError(
-      `${options.dir} is already being served by process ${held.pid}: two registries on one directory would overwrite each other's records`,
-    );
-  }
-  try {
-    writeFileSync(serveLock, `${process.pid}:${serveToken}\n`, { mode: 0o600 });
-  } catch {
-    // A read-only directory is the store's problem to report, not this file's.
-  }
-
-  const releaseServeLock = (): void => {
-    try {
-      if (readFileSync(serveLock, "utf8").trim() === `${process.pid}:${serveToken}`) rmSync(serveLock, { force: true });
-    } catch {
-      // A missing lock or a filesystem error must not prevent shutdown.
-    }
-  };
   // A replica fetches, verifies and installs, in that order, and serves nothing it has not verified.
   // The first attempt runs before the listener opens, so a replica that can reach its primary is
   // ready when it starts answering and one that cannot says so through /ready instead of guessing.
   let replicaTimer: NodeJS.Timeout | null = null;
+  let replicaRefresh: Promise<void> | null = null;
   const startReplicaRefresh = async (): Promise<void> => {
     if (replicaStore === null || replicaConfig === undefined) return;
     const config = replicaConfig;
@@ -3260,6 +3130,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           return;
         }
         if (comparison.verdict === "new" && !replicaStore.hasFork()) {
+          serveLock.assertHeld(options.dir);
           installCheckpoint(options.dir, verdict.checkpoint.checkpoint);
           replicaStore.adopt(verdict.checkpoint);
         }
@@ -3270,7 +3141,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     };
     await refresh();
     const pollMs = Math.max(1000, (config.pollSeconds ?? 15) * 1000);
-    replicaTimer = setInterval(() => void refresh(), pollMs);
+    replicaTimer = setInterval(() => {
+      if (replicaRefresh !== null) return;
+      replicaRefresh = refresh().finally(() => { replicaRefresh = null; });
+    }, pollMs);
     replicaTimer.unref();
   };
 
@@ -3307,7 +3181,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   } catch (error) {
     if (replicaTimer !== null) clearInterval(replicaTimer);
     if (adminServer?.listening) await stopListening(adminServer);
-    releaseServeLock();
+    if (replicaRefresh !== null) await replicaRefresh;
     throw error;
   }
   const adminAddress = adminServer?.address();
@@ -3345,8 +3219,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       }
       const delayMs = closeOptions?.delayMs ?? 0;
       if (delayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs).unref());
-      const closed = Promise.all([stopListening(server), ...(adminServer ? [stopListening(adminServer)] : [])])
-        .then(() => releaseServeLock());
+      // Finish a refresh already in flight while the lock is held, so a fork detected during
+      // shutdown is persisted before a local promotion can start.
+      const closed = Promise.all([stopListening(server), ...(adminServer ? [stopListening(adminServer)] : []), replicaRefresh])
+        .then(() => serveLock.release());
       const timeoutMs = closeOptions?.timeoutMs;
       if (timeoutMs === undefined) {
         await closed;
