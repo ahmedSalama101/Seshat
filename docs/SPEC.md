@@ -100,7 +100,14 @@ from this archive, so a credential signed before a rotation still verifies after
 **Rotation.** `key_rotation_history` records each rotation: which key retired, which
 replaced it, when, and which assertion key authorised it. A rotation MUST NOT alter the
 DID, MUST close the retired key with `active_until`, and MUST leave the retired key in the
-archive.
+archive. Two different keys are involved and they are not interchangeable. The **authorising
+key** is the assertion key that is current *before* the rotation: it signs the update proof that
+carries the new passport version, and its fragment is the rotation row's `signed_by`. The
+**document proof key** is the assertion key that is current *after* the rotation: it signs the
+reissued DID document. The two are the same key unless the assertion key itself is rotating, and
+in that case the authorising key is the one being retired. Calling the new key the authorising key
+is wrong, and it inverts which key a verifier has to hold to check which signature. §8.1 gives the
+exact payloads and the instant each is judged at.
 
 **Identifier references.** Fields that name a DID, such as `creator_did`, qualification
 `issuer_did`, and affiliation DIDs, require a bare DID, not a DID URL with a path, query,
@@ -368,6 +375,125 @@ the archive), the layer fails rather than being skipped. A check that cannot run
 
 Verdict: `invalid` if any check fails; `valid-unchecked` if all pass but revocation was
 skipped; otherwise `valid`. The CLI maps these to exit codes `1`, `2`, `0`.
+
+### 8.1 The eligibility clock
+
+Several checks ask whether a key or a list was usable at some instant, and the answer depends on
+which instant is used. Two clocks appear below, and a check that mixes them is wrong even when it
+passes every test written against one moment in time.
+
+* **The artifact's own clock** is the instant the artifact claims for itself, read from its `iat`.
+  It answers "was this key usable when this was signed". A signature made before a key was retired
+  still resolves, because it was made while the key was current.
+* **The verifier's clock** is `now`, the instant the verifier runs. It answers "is this still
+  allowed". It is what makes a validity window, a list expiry and an authorization for something
+  new expire.
+
+Seconds are compared as integer epoch seconds for `iat`, `nbf` and `exp`, and as milliseconds for
+ISO-8601 members such as `active_until` and `revoked_at`. A boundary is **inclusive** unless the
+table says otherwise, and the direction is stated per row because "inclusive" alone does not say
+which side wins.
+
+| Artifact | Clock | Boundary | Retroactive |
+| --- | --- | --- | --- |
+| Layer credential signature, and the issuer key that checks it | The credential's `iat` | The key is usable while `iat < active_until` and `iat < revoked_at`. At equality the key is already retired or revoked and the layer fails `issuer-key`. A credential with no readable `iat` fails `validity-window`, and key resolution then falls back to `now` | No: a signature dated before the retirement or revocation instant still resolves |
+| Credential validity window (`nbf`, `exp`) | `now` | Expired when `now > exp + skew`; not yet valid when `nbf > now + skew`. At equality it is still valid. `skew` is the verifier's clock skew, 60 s by default | Not applicable |
+| Credential revocation through a status list | `now`, at the moment the list is read | A set bit revokes the credential for every verification that reads that list, whatever the credential's `iat`. A clear bit is not a promise about a future list | Yes in effect: a credential that verified before the bit was set does not verify after. No verdict already issued is rewritten |
+| Status list credential (`nbf`, `exp`, and a freshness maximum) | `now` | Expired when `now > exp + skew`; not yet valid when `nbf > now + skew`; too old when `now - iat` exceeds the freshness maximum | Not applicable |
+| Trust list credential (`nbf`, `exp`, serial) | `now` | Same window rule, plus a serial lower than the last one seen from that registry is refused, and an equal serial is accepted only with the same signed payload (§16.3) | Not applicable |
+| Registration proof of possession (`iat`) | The registration instant reported by the registry | Refused when the proof is more than 60 s in the future or more than 300 s old, measured at registration | Not applicable: it authorises a registration now |
+| Successor key named by a registration | `now` at the registry | The key must be current at registration, and the presented card may not un-retire or un-revoke a key the record holds closed | Not applicable |
+| Passport update proof | `now` | The assertion key that signed it must be current now, and the proof must not be past `exp + skew`. An expired or retired-key proof fails `update-proof` | Not applicable: it authorises a supersession now |
+| DID document proof | `now` at the verifier | The proof key must be in `assertionMethod` and must not be retired as of `now` according to the archive the verifier trusts. With no trusted archive the retirement check is `skipped`, with its reason | Yes: a document signed by a key that has since been retired fails once the verifier holds that archive |
+| DID document ordering (`proof.created`) | The resolver's memory | A document whose `proof.created` is earlier than the newest one this resolver accepted for that DID is refused. Equal instants are indistinguishable, and a fresh resolver has no memory | Not applicable |
+
+**Revocation is not retrospective for signatures, and it is for credentials.** Those two sentences
+are not in tension: a signature is judged at the instant it was made, so revoking a key does not
+retract what it signed; a credential's current standing is judged at the instant it is read, so
+setting its bit takes effect for every later reading. A relying party that needs the first property
+to be visible in a verdict reads the `issuer-key` check; one that needs the second reads
+`status-list`.
+
+**What the verifier's clock cannot see.** `proof.created` is not covered by the document's proof,
+because the signing input is the document with `proof` removed (§4 of the DID method). It orders
+the answers a resolver accepts; it does not authenticate the claim that a document was created at
+that time. Likewise an artifact judged at `now` cannot be judged "as of" a past instant: there is
+no way to ask this version whether a passport was valid last week.
+
+**Consequence for assertion-key rotation.** Because the update proof is judged at `now`, rotating
+the assertion key makes the previous passport's update proof stale: the key that signed it is no
+longer current. The holder MUST reissue the passport with the new assertion key. The check is written that way because a
+proof is a standing authorization to supersede, and a retired key must not hold one. The cost is
+visible: a superseded passport whose proof key has since been retired does not verify, so a holder
+who rotates the assertion key reissues the current version. It is also why the rotation payloads
+below carry an authorizing signature by the old key and a document proof by the new one.
+
+#### Exact rotation payloads
+
+Rotating the assertion key from `assertion-1` to `assertion-2` at `2026-12-17T12:00:00.000Z`
+produces the following, in this order. The DID never changes.
+
+1. **The C1 payload** gains one archive entry and closes the retired one. Both entries stay:
+
+```json
+"key_archive": [
+  { "key_id": "assertion-1", "role": "assertion", "type": "Ed25519VerificationKey2020",
+    "public_key_multibase": "<assertion-1>", "active_from": "2026-03-10T00:00:00.000Z",
+    "active_until": "2026-12-17T12:00:00.000Z", "revoked_at": null },
+  { "key_id": "assertion-2", "role": "assertion", "type": "Ed25519VerificationKey2020",
+    "public_key_multibase": "<assertion-2>", "active_from": "2026-12-17T12:00:00.000Z",
+    "active_until": null, "revoked_at": null }
+]
+```
+
+2. **The rotation row**, appended to `key_rotation_history`. `key_id` is the retired fragment,
+`signed_by` is the authorising key, and neither carries the DID or a `#`:
+
+```json
+{ "key_id": "assertion-1", "role": "assertion",
+  "rotated_at": "2026-12-17T12:00:00.000Z",
+  "previous_key_multibase": "<assertion-1>", "new_key_multibase": "<assertion-2>",
+  "signed_by": "assertion-1", "reason": "the assertion key leaked" }
+```
+
+3. **The update proof**, signed by the *old* key `assertion-1`, which authorises the new passport
+version. The payload is canonical JSON of exactly these members, and the `kid` names the
+authorising key. Canonical JSON sorts the members, so the bytes start with `exp`:
+
+```json
+{ "exp": 1805284800, "iat": 1797508800, "iss": "did:pangea:<subject>",
+  "next": "<passport_hash of the new version>",
+  "prev": "<passport_hash of the version being superseded>",
+  "typ": "oap-update-proof" }
+```
+
+`iat` is the rotation instant and `exp` is the issuer's chosen expiry, 90 days after `iat` by
+default. The verifier reads `exp` and the key's eligibility at `now`; it does not read `iat`.
+
+```json
+{ "alg": "EdDSA", "typ": "JWT", "kid": "did:pangea:<subject>#assertion-1" }
+```
+
+4. **The DID document**, reissued with `assertion-2` in `assertionMethod` and `assertion-1` kept in
+`verificationMethod` and listed in `oap.retired_keys`, whose `proof` is made by the *new* key:
+
+```json
+{ "type": "JsonWebSignature2020", "created": "2026-12-17T12:00:00.000Z",
+  "proofPurpose": "assertionMethod",
+  "verificationMethod": "did:pangea:<subject>#assertion-2", "jws": "<...>" }
+```
+
+5. **The registration**, if the DID is homed, presented again with a fresh proof of possession
+signed by the subject's verification key, covering the new passport hash, credentials hash,
+document hash, kind, role and home (§14.3). The record keeps the DID and replaces the stored
+passport and document.
+
+A verifier that holds the new passport and the old one accepts the chain: the old passport's update
+proof was signed by `assertion-1` while that key was current, and the new passport's proof is signed
+by `assertion-2`. A verifier that holds only the old passport after the rotation sees `update-proof`
+fail if the old passport's own proof was made by `assertion-1` and its archive closes that key
+before `now`; reissuing is what clears it.
+
 
 ## 9. Revocation
 
