@@ -14,6 +14,7 @@
  * throwaway directory.
  */
 
+import { startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,7 +39,6 @@ import {
   rotateKey,
   SAMPLE_SCRIBE,
   sampleC1,
-  startRegistryServer,
   statusEntry,
   verifyDidDocument,
   verifyPassport,

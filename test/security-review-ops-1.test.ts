@@ -10,12 +10,13 @@
  * at all, and a deactivation is final.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, listenForTest, spawnSyncForTest as spawnSync, spawnForTest as spawn, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { startRegistryServer, REGISTRY_ADMIN_FILE, RegistryClient } from "../src/index.js";
+import { REGISTRY_ADMIN_FILE, RegistryClient } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T09:00:00.000Z");
 
@@ -29,7 +30,7 @@ const NOW = new Date("2026-12-14T09:00:00.000Z");
  * ten seconds", which is a failure someone can read.
  */
 function request(url: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+  return fetch(url, init);
 }
 const DID = `did:pangea:${"a".repeat(64)}`;
 
@@ -108,7 +109,7 @@ test("--require-https refuses plain HTTP for everything but the probes", async (
 });
 
 test("an unknown flag is refused and named, instead of being ignored", async () => {
-  const { spawnSync } = await import("node:child_process");
+
   const cli = join(process.cwd(), "dist", "src", "cli.js");
   const dir = mkdtempSync(join(tmpdir(), "oap-unknown-flag-"));
   // A typo in a security flag used to start the process with the flag silently ignored.
@@ -144,7 +145,7 @@ test("the flag table cannot drift from the flags the code reads", async () => {
 });
 
 test("the startup banner lists every route the server answers", async () => {
-  const { spawn } = await import("node:child_process");
+
   const cli = join(process.cwd(), "dist", "src", "cli.js");
   const dir = mkdtempSync(join(tmpdir(), "oap-banner-"));
   const child = spawn(process.execPath, [cli, "registry", "serve", "--dir", dir, "--port", "0"], {
@@ -195,7 +196,7 @@ test("a request to a socket that never answers gives up instead of holding the f
   const server = createServer(() => {
     // Accept the connection and never write: exactly what a wedged server looks like to a client.
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenForTest(server);
   const address = server.address();
   const port = typeof address === "object" && address !== null ? address.port : 0;
   try {
@@ -203,6 +204,6 @@ test("a request to a socket that never answers gives up instead of holding the f
     await assert.rejects(request(`http://127.0.0.1:${port}/anything`), /aborted|timeout/i);
     assert.ok(Date.now() - started < 15_000, "the deadline is what ended it, not the server");
   } finally {
-    server.close();
+    await closeServerForTest(server);
   }
 });

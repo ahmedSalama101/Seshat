@@ -6,6 +6,7 @@
  * status list, DID resolution over HTTPS, and online verification.
  */
 
+import { startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +24,6 @@ import {
   sampleC2,
   sampleC3,
   sampleC4,
-  startRegistryServer,
   statusEntry,
   verifyPassport,
   type AgentIdentity,

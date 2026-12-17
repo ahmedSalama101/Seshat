@@ -18,6 +18,7 @@
  * and does not need one. It reuses the DID's own signature for a claim the DID never made.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,7 +37,6 @@ import {
   registryEndpoint,
   sampleC1,
   SAMPLE_SCRIBE,
-  startRegistryServer,
   statusEntry,
   verifyFederatedPassport,
   type AgentIdentity,

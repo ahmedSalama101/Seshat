@@ -9,6 +9,7 @@
  * flipped, and they are the acceptance test for the fixes.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -30,7 +31,6 @@ import {
   sampleC1,
   sampleC2,
   SAMPLE_SCRIBE,
-  startRegistryServer,
   statusEntry,
   verifyEquivocationProof,
   verifyFederatedPassport,
@@ -143,7 +143,7 @@ test("a stranger's log entry cannot manufacture an equivocation proof", async ()
     // It has no record for the victim, which is the point: a log entry alone is not a registration.
     return response.end(JSON.stringify({ error: "notFound" }));
   });
-  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", () => resolve()));
+  await listenForTest(listener);
   const address = listener.address();
   const port = typeof address === "object" && address ? address.port : 0;
   try {
@@ -188,7 +188,7 @@ test("a stranger's log entry cannot manufacture an equivocation proof", async ()
     assert.equal(verdict.evidence.refused, false);
     assert.notEqual(verdict.evidence.checks.find((check) => check.id === "equivocation")?.status, "fail");
   } finally {
-    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    await closeServerForTest(listener);
     await honourRegistry.close();
     rmSync(dir, { recursive: true, force: true });
   }

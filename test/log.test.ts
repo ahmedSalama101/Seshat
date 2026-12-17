@@ -23,6 +23,7 @@
  *   6. a forged proof does not verify: changing one field of an entry breaks the audit path.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,7 +42,6 @@ import {
   registryEndpoint,
   sampleC1,
   SAMPLE_SCRIBE,
-  startRegistryServer,
   statusEntry,
   verifyEquivocationProof,
   verifyFederatedPassport,
@@ -368,7 +368,7 @@ test("a log that does not hash to its own signed head is an error, not a finding
       response.writeHead(200, { "content-type": "application/json" });
       response.end(request.url?.endsWith("/card") ? JSON.stringify(card) : JSON.stringify(tampered));
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    await listenForTest(server);
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
     try {
@@ -379,12 +379,7 @@ test("a log that does not hash to its own signed head is an error, not a finding
       assert.equal(broken.checked.length, 0);
       assert.match(broken.errors.join(" "), /does not hash to its own signed head/);
     } finally {
-      await new Promise<void>((resolve) => {
-      // Idle keep-alive sockets keep `close` from calling back, and on Node 20 that hung the whole
-      // file's cleanup: the tests passed and the process never exited.
-      server.closeAllConnections();
-      server.close(() => resolve());
-    });
+      await closeServerForTest(server);
     }
   } finally {
     await fed.close();

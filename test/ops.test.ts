@@ -9,6 +9,7 @@
  * request id, and counters that mean something.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -23,7 +24,6 @@ import {
   RegistryStore,
   restoreRegistryBackup,
   SqliteRegistryStore,
-  startRegistryServer,
   type RegistryBackup,
   type RunningRegistry,
 } from "../src/index.js";

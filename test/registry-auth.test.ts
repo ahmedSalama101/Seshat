@@ -9,6 +9,7 @@
  * a given caller may do, which is the part a shared token could never express.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, closeServerForTest, listenForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +23,6 @@ import {
   SAMPLE_SCRIBE as profile,
   sampleC1 as draftC1,
   signRequest,
-  startRegistryServer,
   verifyRequestSignature,
   type AgentIdentity,
   type SignedRequestFields,
@@ -322,17 +322,14 @@ test("a failed public bind closes the admin listener and releases the serve lock
   const { createServer } = await import("node:net");
   const occupied = createServer();
   try {
-    await new Promise<void>((resolve, reject) => {
-      occupied.once("error", reject);
-      occupied.listen(0, "127.0.0.1", resolve);
-    });
+    await listenForTest(occupied);
     const address = occupied.address();
     assert.ok(address && typeof address === "object");
     await assert.rejects(startRegistryServer({ dir, port: address.port, adminPort: 0 }), { code: "EADDRINUSE" });
     const restarted = await startRegistryServer({ dir, port: 0, adminPort: 0 });
     await restarted.close();
   } finally {
-    await new Promise<void>((resolve) => occupied.close(() => resolve()));
+    await closeServerForTest(occupied);
     rmSync(dir, { recursive: true, force: true });
   }
 });

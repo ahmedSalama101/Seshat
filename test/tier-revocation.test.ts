@@ -15,6 +15,7 @@
  *     passing a tier it never checked.
  */
 
+import { spawnSyncForTest as spawnSync } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -228,7 +229,7 @@ test("a credential that declares no status list passes, and the verdict says nob
 });
 
 test("the command line checks the entry too, and refuses when it cannot reach the list", async () => {
-  const { spawnSync } = await import("node:child_process");
+
   const { mkdirSync, mkdtempSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");

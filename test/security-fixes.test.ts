@@ -10,6 +10,7 @@
  * them passes, the attack works again.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
@@ -39,7 +40,6 @@ import {
   sampleC4,
   SAMPLE_SCRIBE,
   signWorkAgreement,
-  startRegistryServer,
   statusEntry,
   verifyPassport,
   verifyTierCredential,
@@ -510,7 +510,7 @@ test("POST /verify does not fetch a status list from an origin the passport chos
     response.end("no");
   });
   await within(
-    new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", () => resolve())),
+    listenForTest(listener),
     10_000,
     "the listener did not start within 10s",
   );
@@ -544,7 +544,7 @@ test("POST /verify does not fetch a status list from an origin the passport chos
     // callback for ever. Close them, then bound the wait anyway.
     (listener as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
     await within(
-      new Promise<void>((resolve) => listener.close(() => resolve())),
+      closeServerForTest(listener),
       10_000,
       "the listener did not close within 10s",
     );

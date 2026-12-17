@@ -13,6 +13,7 @@
  * server is started on loopback by the test, and nothing outside the repository is contacted.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -50,7 +51,6 @@ import {
   SAMPLE_SCRIBE,
   signTreeHead,
   signWorkAgreement,
-  startRegistryServer,
   statusEntry,
   verifyCommitment,
   verifyFederatedPassport,
@@ -78,12 +78,7 @@ const registries: RunningRegistry[] = [];
 
 test.after(async () => {
   for (const registry of registries) await registry.close();
-  for (const server of servers) await new Promise<void>((resolve) => {
-      // Idle keep-alive sockets keep `close` from calling back, and on Node 20 that hung the whole
-      // file's cleanup: the tests passed and the process never exited.
-      server.closeAllConnections();
-      server.close(() => resolve());
-    });
+  for (const server of servers) await closeServerForTest(server);
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -114,7 +109,7 @@ async function registry(
 async function listen(handler: (request: IncomingMessage, response: ServerResponse) => void): Promise<{ url: string; server: Server }> {
   const server = createServer(handler);
   servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  await listenForTest(server);
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
   return { url: `http://127.0.0.1:${port}`, server };
@@ -329,9 +324,11 @@ test("`oap verify --registry` does not fetch the passport's status list from an 
 
   const cli = join(process.cwd(), "dist", "src", "cli.js");
   const anchor = `did:pangea:${"2".repeat(64)}@${served.url}`;
-  const exit = await new Promise<number>((resolve) => {
-    execFile(process.execPath, [cli, "verify", file, "--registry", anchor], { timeout: 60_000 }, (error) => {
-      resolve(error === null ? 0 : typeof error.code === "number" ? error.code : 1);
+  const exit = await new Promise<number>((resolve, reject) => {
+    execFile(process.execPath, [cli, "verify", file, "--registry", anchor], { timeout: 30_000, killSignal: "SIGKILL" }, (error) => {
+      if (error === null) resolve(0);
+      else if (typeof error.code === "number") resolve(error.code);
+      else reject(error);
     });
   });
 

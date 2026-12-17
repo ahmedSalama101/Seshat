@@ -15,8 +15,8 @@
  * repository's own `startRegistryServer`.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, spawnSyncForTest as spawnSync } from "./fixtures/io.js";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,7 +36,6 @@ import {
   SAMPLE_SCRIBE,
   sampleC1,
   sampleC2,
-  startRegistryServer,
   verifyDidDocument,
   verifyPassport,
   verifyStatusListCredential,

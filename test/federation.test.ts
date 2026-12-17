@@ -25,6 +25,7 @@
  *  11. does the registry itself, as a verifier, reach the same answers?
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, listenForTest, closeServerForTest, spawnSyncForTest as spawnSync, spawnForTest as spawn, NETWORK_TIMEOUT_MS } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,7 +45,6 @@ import {
   sampleC3,
   sampleC4,
   SAMPLE_SCRIBE,
-  startRegistryServer,
   statusEntry,
   verifyFederatedPassport,
   verifyTrustListCredential,
@@ -839,7 +839,7 @@ test("the online verdict and the federated verdict agree about strength", async 
 });
 
 test("a refused federated run does not open with a valid headline", async () => {
-  const { spawnSync } = await import("node:child_process");
+
   const { writeFileSync: write } = await import("node:fs");
   // The reader here is the CLI, which verifies at the real clock, so this test's registries run on
   // the instant it started. On the frozen NOW the run was still refused, but for an expired trust
@@ -925,15 +925,17 @@ test("a lying /vouches front cannot make a passport strong", async () => {
         return;
       }
       const proxied = http.request(
-        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
+        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) },
         (answer) => {
           response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.on("error", () => response.destroy());
           answer.pipe(response);
         },
       );
+      proxied.on("error", () => response.destroy());
       request.pipe(proxied);
     });
-    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    await listenForTest(front);
     const address = front.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
     // The front answers for the home registry's DID, which is the shape the reviewer used: same
@@ -958,7 +960,7 @@ test("a lying /vouches front cannot make a passport strong", async () => {
     const vouchCheck = result.checks.find((check) => check.id === "vouches");
     assert.equal(vouchCheck?.status, "skipped", "and the verdict says no vouch could be checked");
   } finally {
-    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    if (front !== null) await closeServerForTest(front);
     await fed.close();
   }
 });
@@ -1146,15 +1148,17 @@ test("a registry on the chain cannot mint a card and a vouch for the anchor's DI
         return;
       }
       const proxied = http.request(
-        { host: upstream.hostname, port: upstream.port, path: url, method: request.method, headers: request.headers },
+        { host: upstream.hostname, port: upstream.port, path: url, method: request.method, headers: request.headers, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) },
         (answer) => {
           response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.on("error", () => response.destroy());
           answer.pipe(response);
         },
       );
+      proxied.on("error", () => response.destroy());
       request.pipe(proxied);
     });
-    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    await listenForTest(front);
     const address = front.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
     // The anchor trusts the front as the home registry: same DID, same keys, real cards and records,
@@ -1185,7 +1189,7 @@ test("a registry on the chain cannot mint a card and a vouch for the anchor's DI
     assert.notEqual(result.offline.strength, "strong", "a minted card and a minted vouch are not a vouch from the anchor");
     assert.deepEqual(result.vouched, [], "nothing counted: the card the vouch names is not the card the verifier holds");
   } finally {
-    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    if (front !== null) await closeServerForTest(front);
     await fed.close();
   }
 });
@@ -1265,15 +1269,17 @@ test("a vouch counts only from a party whose card the verifier holds, and not fr
         return;
       }
       const proxied = http.request(
-        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
+        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) },
         (answer) => {
           response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.on("error", () => response.destroy());
           answer.pipe(response);
         },
       );
+      proxied.on("error", () => response.destroy());
       request.pipe(proxied);
     });
-    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    await listenForTest(front);
     const address = front.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
     const fronted = await fed.start([registryEndpoint(b.registryDid, `http://127.0.0.1:${port}`)]);
@@ -1285,7 +1291,7 @@ test("a vouch counts only from a party whose card the verifier holds, and not fr
     assert.deepEqual(struck.vouched, [], "a struck voucher vouches for nobody");
     assert.notEqual(struck.offline.strength, "strong");
   } finally {
-    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    if (front !== null) await closeServerForTest(front);
     await fed.close();
   }
 });
@@ -1375,15 +1381,17 @@ test("a registry cannot answer for a card of a DID it holds no record for", asyn
         return;
       }
       const proxied = http.request(
-        { host: upstream.hostname, port: upstream.port, path: url, method: request.method, headers: request.headers },
+        { host: upstream.hostname, port: upstream.port, path: url, method: request.method, headers: request.headers, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) },
         (answer) => {
           response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.on("error", () => response.destroy());
           answer.pipe(response);
         },
       );
+      proxied.on("error", () => response.destroy());
       request.pipe(proxied);
     });
-    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    await listenForTest(front);
     const address = front.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
     // The home, as the chain reaches it, is the front: it answers for everything honestly except a
@@ -1410,7 +1418,7 @@ test("a registry cannot answer for a card of a DID it holds no record for", asyn
       "a registry that holds no record for a DID cannot be the source of that DID's card",
     );
   } finally {
-    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    if (front !== null) await closeServerForTest(front);
     await fed.close();
   }
 });
@@ -1643,7 +1651,7 @@ test("a registry's own card without a DID is refused, and so is a card for someb
     }
     response.end(JSON.stringify({ c1_credential: otherCard }));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenForTest(server);
   try {
     const address = server.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
@@ -1661,7 +1669,7 @@ test("a registry's own card without a DID is refused, and so is a card for someb
       "a registry answering for one DID with a card that verifies for another is refused",
     );
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeServerForTest(server);
   }
 });
 
@@ -1715,15 +1723,17 @@ test("a card the verifier already holds is not replaced by a registry below it",
         return;
       }
       const proxied = http.request(
-        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
+        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) },
         (answer) => {
           response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.on("error", () => response.destroy());
           answer.pipe(response);
         },
       );
+      proxied.on("error", () => response.destroy());
       request.pipe(proxied);
     });
-    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    await listenForTest(front);
     const address = front.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
     // The walk reaches the home through the front, so the front is what the issuer loop would ask.
@@ -1772,7 +1782,7 @@ test("a card the verifier already holds is not replaced by a registry below it",
       "the guild's own key verified the layer, which only the real card can do",
     );
   } finally {
-    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    if (front !== null) await closeServerForTest(front);
     await fed.close();
   }
 });
@@ -1783,7 +1793,7 @@ test("the federated report a person reads says where each card came from", async
   // the distinction the README leans on when it explains what makes a layer role-attested.
   // `spawn`, not `spawnSync`: the registries this run talks to live in this process, and a
   // synchronous spawn would block the event loop that has to answer the CLI's requests.
-  const { spawn } = await import("node:child_process");
+
   const { writeFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const CLI = fileURLToPath(new URL("../src/cli.js", import.meta.url));
@@ -1898,15 +1908,17 @@ test("a redirect from a registry is counted as the second request it is", async 
         return;
       }
       const proxied = http.request(
-        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers },
+        { host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) },
         (answer) => {
           response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.on("error", () => response.destroy());
           answer.pipe(response);
         },
       );
+      proxied.on("error", () => response.destroy());
       request.pipe(proxied);
     });
-    await new Promise<void>((resolve) => front?.listen(0, "127.0.0.1", resolve));
+    await listenForTest(front);
     const address = front.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
     const redirected = await verifyFederatedPassport(homed.passport, {
@@ -1923,7 +1935,7 @@ test("a redirect from a registry is counted as the second request it is", async 
       `the walk reported ${redirected.requests.walk} against ${control.requests.walk}: one call to /health, two requests`,
     );
   } finally {
-    if (front !== null) await new Promise<void>((resolve) => front?.close(() => resolve()));
+    if (front !== null) await closeServerForTest(front);
     await fed.close();
   }
 });

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { fetchForTest as fetch, listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -19,8 +20,8 @@ async function headOrigin(head: string, t: TestContext): Promise<string> {
     assert.equal(req.url, "/log/head");
     res.end(JSON.stringify({ head }));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeIdleConnections(); }));
+  await listenForTest(server);
+  t.after(() => closeServerForTest(server));
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 }
 

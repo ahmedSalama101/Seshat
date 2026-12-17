@@ -9,6 +9,7 @@
  * this is the test that says so.
  */
 
+import { listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { httpRequest } from "../src/index.js";
@@ -26,7 +27,7 @@ test("a redirect is counted as the second request it is", async () => {
     response.writeHead(200, { "content-type": "application/json" });
     response.end("{}");
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenForTest(server);
   try {
     const address = server.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
@@ -40,21 +41,21 @@ test("a redirect is counted as the second request it is", async () => {
     assert.deepEqual(seen, ["/first", "/second"], "the server was asked twice");
     assert.equal(hops, 2, "and the caller was told twice: one call, two requests");
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeServerForTest(server);
   }
 });
 
 test("credentialed requests refuse a changed origin before dispatching the redirected request", async (t) => {
   const { createServer } = await import("node:http");
   const destination = createServer((_request, response) => response.end());
-  await new Promise<void>((resolve) => destination.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => destination.close(() => resolve())));
+  await listenForTest(destination);
+  t.after(() => closeServerForTest(destination));
   const target = destination.address() as { port: number };
   const source = createServer((_request, response) => {
     response.writeHead(302, { location: `http://127.0.0.1:${target.port}/second` }).end();
   });
-  await new Promise<void>((resolve) => source.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => source.close(() => resolve())));
+  await listenForTest(source);
+  t.after(() => closeServerForTest(source));
   const origin = source.address() as { port: number };
   let hops = 0;
   await assert.rejects(httpRequest(`http://127.0.0.1:${origin.port}/first`, {
@@ -87,8 +88,8 @@ test("credentialed same-origin redirects and unauthenticated cross-origin redire
     received.push(request.url ?? "");
     response.end("public");
   });
-  await new Promise<void>((resolve) => destination.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => destination.close(() => resolve())));
+  await listenForTest(destination);
+  t.after(() => closeServerForTest(destination));
   const target = destination.address() as { port: number };
   const source = createServer((request, response) => {
     if (request.url === "/external") {
@@ -99,8 +100,8 @@ test("credentialed same-origin redirects and unauthenticated cross-origin redire
       response.end(request.headers.authorization === "Bearer fixture-not-a-credential" ? "authenticated" : "missing");
     }
   });
-  await new Promise<void>((resolve) => source.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => source.close(() => resolve())));
+  await listenForTest(source);
+  t.after(() => closeServerForTest(source));
   const origin = source.address() as { port: number };
   const base = `http://127.0.0.1:${origin.port}`;
   assert.equal((await httpRequest(`${base}/internal`, {
