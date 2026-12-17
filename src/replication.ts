@@ -57,6 +57,8 @@ export interface ReplicationState {
   log: LogEntry[];
 }
 
+export type CheckpointSnapshot = Pick<ReplicationState, "registry_did" | "next_index" | "records" | "reservations" | "log">;
+
 export interface CheckpointPayload {
   iss: string;
   typ: typeof CHECKPOINT_TYPE;
@@ -683,6 +685,10 @@ export class ReplicaStore implements RegistryBackend {
     for (const record of this.records.values()) indexes.add(record.status_list_index);
     for (const entry of this.reservationList) indexes.add(entry.index);
     return [...indexes];
+  }
+
+  captureCheckpointState(): CheckpointSnapshot {
+    throw new PassportError("only a primary can capture a checkpoint");
   }
 
   reservations(): { did: string; index: number; reserved_at: string | null }[] {

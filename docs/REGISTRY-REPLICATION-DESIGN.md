@@ -78,6 +78,6 @@ consensus and does not change the rules for equivocation evidence between differ
 - `oap registry promote --dir <dir>` writes the replicated state into a store, advances the epoch from
   the checkpoint's epoch, and removes the checkpoint. It refuses a directory without the registry's
   `registry.keys.json`, because the signing key is not replicated on purpose.
-- A write landing between the status-list signing and the record read makes one checkpoint a replica
-  refuses; the next poll produces a consistent one. Holding the write lock across a signing and a JSON
-  encode would stop the registry to make a copy of itself.
+- The primary copies the records, reservations, allocation high-water mark and log under one store
+  lock or transaction. It then signs that detached view after releasing the lock. A concurrent
+  write belongs in a later checkpoint; it cannot change the view being signed.

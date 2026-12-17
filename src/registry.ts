@@ -88,7 +88,7 @@ import {
   ReplicaStore,
   verifyInstalledCheckpoint,
   verifyRegistryCheckpoint,
-  type ReplicationState,
+  type CheckpointSnapshot,
 } from "./replication.js";
 import { STRONG_LAYERS } from "./layers.js";
 import { validateEnvelopeShell } from "./schema.js";
@@ -305,6 +305,8 @@ export interface RegistryBackend {
   reservations(): { did: string; index: number; reserved_at: string | null }[];
   /** The next index this registry would hand out: the allocation high-water mark. */
   nextIndex(): number;
+  /** Read detached checkpoint state from one store snapshot, without holding a lock across signing. */
+  captureCheckpointState(): CheckpointSnapshot;
   /**
    * Drop reservations older than `cutoff` that never became a record, and say how many. A
    * reservation has to be open (the bit must exist before the passport that names it) and it must
@@ -573,6 +575,16 @@ export class RegistryStore implements RegistryBackend {
 
   nextIndex(): number {
     return this.state.next_index;
+  }
+
+  captureCheckpointState(): CheckpointSnapshot {
+    return this.withLock(() => structuredClone({
+      registry_did: this.registryDid,
+      next_index: this.nextIndex(),
+      records: this.all(),
+      reservations: this.reservations(),
+      log: this.logEntries(),
+    }));
   }
 
   reserve(did: string, now?: Date): number {
@@ -1416,12 +1428,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
    * it has ever handed out. It only grows, so a verifier that read the list once is never shown a
    * shorter one, and an index is never out of range.
    */
-  const listBits = (): number => {
-    let highest = -1;
-    for (const index of store.reservedIndexes()) highest = Math.max(highest, index);
-    const needed = Math.ceil((highest + 1) / listBlock) * listBlock;
-    return Math.max(listBlock, needed);
-  };
+  const listBits = (nextIndex: number): number => Math.max(listBlock, Math.ceil(nextIndex / listBlock) * listBlock);
   const trustListId = (): string => `${publicBaseUrl.replace(/\/+$/, "")}/trustlist`;
 
   // The registries this one accepts. Validated at start-up rather than at request time: a
@@ -1515,24 +1522,46 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   };
 
   const refreshMs = (options.statusListRefreshSeconds ?? 60) * 1000;
-  let cachedList: { credential: string; issuedAt: number; fingerprint: string; serial: number } | null = null;
-  // One signing at a time, and a serial that never goes backwards. Two concurrent requests used to
-  // take two serials and the cache kept whichever signing finished last, so a list with a lower
-  // serial could be served after one with a higher serial, and a verifier holding the higher one
-  // refused the registry's own list as a replay for the whole refresh window (ninth pass, finding 3).
+  type SignedStatusList = { credential: string; issuedAt: number; fingerprint: string; serial: number };
+  let cachedList: SignedStatusList | null = null;
+  // Serialize publication so an earlier snapshot cannot overwrite the cache after a later one.
   let listSigning: Promise<unknown> = Promise.resolve();
   let highestListSerial = 0;
+  const withListSigning = <T>(body: () => Promise<T>): Promise<T> => {
+    const signed = listSigning.then(body);
+    listSigning = signed.catch(() => undefined);
+    return signed;
+  };
 
-  /** The bits that are set: a revoked or a deactivated record, both "do not rely on this". */
-  const revokedIndexes = (): number[] =>
-    store
-      .all()
-      .filter((record) => record.revoked || record.deactivated)
-      .map((record) => record.status_list_index)
-      .sort((a, b) => a - b);
-  // The size is part of the fingerprint: a list that grew has to be re-signed even when no bit
-  // changed, or the cache would serve a list too short to carry the newest index.
-  const listFingerprint = (): string => `${listBits()}:${revokedIndexes().join(",")}`;
+  const revokedIndexes = (records: readonly RegistryRecord[]): number[] => records
+    .filter((record) => record.revoked || record.deactivated)
+    .map((record) => record.status_list_index)
+    .sort((a, b) => a - b);
+
+  /** Sign only from the caller's already captured values. Call under withListSigning. */
+  const statusListFor = async (size: number, revoked: number[], now: Date): Promise<SignedStatusList> => {
+    const fingerprint = `${size}:${revoked.join(",")}`;
+    if (cachedList && cachedList.fingerprint === fingerprint && now.getTime() - cachedList.issuedAt < refreshMs) {
+      return cachedList;
+    }
+    let serial = store.bumpStatusListSerial();
+    while (serial <= highestListSerial) serial = store.bumpStatusListSerial();
+    const identity = signingIdentity();
+    const credential = await issueStatusListCredential({
+      issuerDid: identity.did,
+      issuerKey: identity.keys.verification,
+      id: listId(),
+      size,
+      revoked,
+      serial,
+      now,
+    });
+    highestListSerial = serial;
+    const list = { credential, issuedAt: now.getTime(), fingerprint, serial };
+    cachedList = list;
+    wakeListWaiters();
+    return list;
+  };
 
   const statusListCredential = async (): Promise<string> => {
     if (replicaStore !== null) {
@@ -1540,42 +1569,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       if (installed === null) {
         throw new PassportError("this replica has no checkpoint yet, so it has no status list to serve");
       }
-      // The exact bytes the primary signed. A replica that re-signed would publish a list under a
-      // key it does not hold, with a serial no verifier has seen.
       return installed.payload.state.status_list;
     }
-    // One bit per DID, set for a revoked or a deactivated record: both mean "do not rely on
-    // this credential", and the list is the only way a verifier that holds no registry
-    // connection learns it.
-    //
-    // Everything below runs under `listSigning`, one caller at a time, so a second reader that
-    // arrives while a list is being signed waits and then finds the cache warm instead of signing a
-    // second list. The serial is taken past the highest one already served, so even a restart that
-    // lost the cache cannot serve a serial a verifier has already seen.
-    const signed = listSigning.then(async () => {
-      const fingerprint = listFingerprint();
+    return withListSigning(async () => {
       const now = clock();
-      if (cachedList && cachedList.fingerprint === fingerprint && now.getTime() - cachedList.issuedAt < refreshMs) {
-        return cachedList.credential;
-      }
-      let serial = store.bumpStatusListSerial();
-      while (serial <= highestListSerial) serial = store.bumpStatusListSerial();
-      const credential = await issueStatusListCredential({
-        issuerDid: signingIdentity().did,
-        issuerKey: signingIdentity().keys.verification,
-        id: listId(),
-        size: listBits(),
-        revoked: revokedIndexes(),
-        serial,
-        now,
-      });
-      highestListSerial = serial;
-      cachedList = { credential, issuedAt: clock().getTime(), fingerprint, serial };
-      wakeListWaiters();
-      return credential;
+      return (await statusListFor(listBits(store.nextIndex()), revokedIndexes(store.all()), now)).credential;
     });
-    listSigning = signed.catch(() => undefined);
-    return await signed;
   };
 
   // The trust list is re-signed when it ages past the refresh window, and every signature
@@ -1798,47 +1797,34 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
 
   const replicationToken = options.replication?.token ?? null;
 
-  /**
-   * Build the checkpoint a replica installs.
-   *
-   * The tree head is signed here rather than reused from the cache so that the head, the root and
-   * the entries it covers are one reading of the log: a write landing between two reads would
-   * otherwise produce a checkpoint whose head covers a log it does not carry, which a replica
-   * refuses. The status list is signed before the records are read, so a revocation that lands
-   * between the two makes one checkpoint a replica refuses and the next one consistent - the
-   * alternative, holding the write lock across an Ed25519 signing and a JSON encode, stops the
-   * registry to make a copy of itself.
-   */
+  /** Capture one detached store snapshot, then sign it without holding a database lock. */
   const checkpointForReplication = async (): Promise<{ checkpoint: string; epoch: number; revision: number }> => {
-    const entries = store.logEntries();
-    const root = merkleRoot(entries.map((entry) => leafHash(entry)));
-    const head = await signTreeHead({
-      registryDid: signingIdentity().did,
-      key: signingIdentity().keys.verification,
-      treeSize: entries.length,
-      root,
-      now: clock(),
+    const { snapshot, now, counters, list } = await withListSigning(async () => {
+      const snapshot = store.captureCheckpointState();
+      const now = clock();
+      const counters = bumpReplicationRevision(options.dir);
+      const list = await statusListFor(listBits(snapshot.next_index), revokedIndexes(snapshot.records), now);
+      return { snapshot, now, counters, list };
     });
-    const credential = await statusListCredential();
-    const serial = cachedList?.serial ?? null;
-    if (serial === null) throw new PassportError("the status list was signed without a serial");
-    const counters = bumpReplicationRevision(options.dir);
-    const state: ReplicationState = {
-      registry_did: store.registryDid,
-      registry_card: registryCardFor(),
-      next_index: store.nextIndex(),
-      records: store.all(),
-      reservations: store.reservations(),
-      status_list_serial: serial,
-      status_list: credential,
-      log: entries,
-    };
+    const identity = signingIdentity();
+    const head = await signTreeHead({
+      registryDid: identity.did,
+      key: identity.keys.verification,
+      treeSize: snapshot.log.length,
+      root: merkleRoot(snapshot.log.map((entry) => leafHash(entry))),
+      now,
+    });
     const checkpoint = await createRegistryCheckpoint({
-      identity: signingIdentity(),
+      identity,
       counters,
-      state,
+      state: {
+        ...snapshot,
+        registry_card: registryCardFor(),
+        status_list_serial: list.serial,
+        status_list: list.credential,
+      },
       treeHead: head,
-      now: clock(),
+      now,
     });
     return { checkpoint, epoch: counters.epoch, revision: counters.revision };
   };
