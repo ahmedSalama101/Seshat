@@ -46,16 +46,6 @@ export function fixedIdentity(impl, label) {
   });
 }
 
-/**
- * A UUID-shaped credential id derived from what the credential says, so regenerating the vectors
- * produces the same bytes. `issueLayerCredential` otherwise mints a fresh UUID for every credential,
- * which made "regenerate and diff" useless as a check.
- */
-export function stableCredentialId(...parts) {
-  const hex = createHash("sha256").update(parts.join("\u0000")).digest("hex");
-  return `urn:uuid:${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
 /** An identity's own card: the C1 credential it signs about itself. */
 export async function cardOf(impl, identity, now) {
   return await impl.issueLayerCredential({
@@ -66,7 +56,6 @@ export async function cardOf(impl, identity, now) {
     issuerRole: "agent",
     issuerKey: identity.keys.verification,
     now,
-    credentialId: stableCredentialId("card", identity.did, now.toISOString()),
   });
 }
 
@@ -88,7 +77,6 @@ export async function fullPassport(impl, { now, issuerCards = true, selective = 
     issuerDid: subject.did,
     issuerRole: "agent",
     issuerKey: subject.keys.verification,
-    credentialId: stableCredentialId("layer", "C1_core_identity", subject.did, now.toISOString()),
   }];
   const cards = {};
   for (const [layer, role, sample] of ROLES) {
@@ -100,7 +88,6 @@ export async function fullPassport(impl, { now, issuerCards = true, selective = 
       issuerDid: issuer.did,
       issuerRole: role,
       issuerKey: issuer.keys.verification,
-      credentialId: stableCredentialId("layer", layer, issuer.did, now.toISOString()),
       ...(selective && selective.layer === layer ? { selective: selective.claims } : {}),
     });
   }

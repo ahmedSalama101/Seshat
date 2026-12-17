@@ -176,8 +176,6 @@ export interface LayerInput {
   homeRegistry?: string | null;
   selective?: string[];
   required?: string[];
-  /** The credential's `jti`. Omitted means a fresh UUID; a generator that must be reproducible passes one. */
-  credentialId?: string;
 }
 
 export interface AssembleOptions {
@@ -291,7 +289,6 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
       validForSeconds: input.validForSeconds ?? validity,
       ...(input.derivedFrom ? { derivedFrom: input.derivedFrom } : {}),
       ...(input.credentialStatus ? { credentialStatus: input.credentialStatus } : {}),
-      ...(input.credentialId ? { credentialId: input.credentialId } : {}),
       ...(input.selective ? { selective: input.selective } : {}),
       ...(input.required ? { required: input.required } : {}),
       ...(input.layer === "C1_core_identity" && options.homeRegistry
