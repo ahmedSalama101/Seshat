@@ -806,86 +806,92 @@ export class RegistryDirectory {
       throw new PassportError("the discovery registry limit must be a positive integer");
     }
     type Node = { endpoint: RegistryEndpoint; path: RegistryEndpoint[]; allowance: number };
-    type Registry = { url: string; offered: number; card?: RegistryCard; cardFailed?: boolean; list?: TrustListVerdict | null };
+    type Registry = { url: string; card?: RegistryCard; cardFailed?: boolean; list?: TrustListVerdict | null };
     const directories = new Map<string, Registry>();
     const conflicts = new Set<string>();
-    const queue: Node[] = [];
-    const paths = new Map<string, RegistryEndpoint[]>();
-    const errors: string[] = [];
+    const errors = new Set<string>();
     let attempted = 0;
     let limitHit = false;
 
-    const offer = (named: RegistryEndpoint, path: RegistryEndpoint[], allowance: number): void => {
-      let url: string;
-      try {
-        const parsed = new URL(named.url);
-        if (parsed.username || parsed.password || parsed.search || parsed.hash || /[?#]/.test(named.url)) {
-          throw new PassportError("a discovery registry base URL cannot contain credentials, a query or a fragment");
+    // A conflict may invalidate a path after it admitted a node or while the node is queued.
+    // Rewalk the remaining graph with the same cached reads and budget. Tracking the best
+    // allowance per DID *within a pass* keeps alternate paths without enumerating every route.
+    for (;;) {
+      const before = conflicts.size;
+      const queue: Node[] = [];
+      const offered = new Map<string, number>();
+      const paths = new Map<string, RegistryEndpoint[]>();
+      const offer = (named: RegistryEndpoint, path: RegistryEndpoint[], allowance: number): void => {
+        let url: string;
+        try {
+          const parsed = new URL(named.url);
+          if (parsed.username || parsed.password || parsed.search || parsed.hash || /[?#]/.test(named.url)) {
+            throw new PassportError("a discovery registry base URL cannot contain credentials, a query or a fragment");
+          }
+          url = parsed.href.replace(/\/+$/, "");
+          this.checkTransport({ ...named, url });
+        } catch (error) {
+          errors.add(`${named.did}: ${error instanceof Error ? error.message : "invalid registry URL"}`);
+          return;
         }
-        url = parsed.href.replace(/\/+$/, "");
-        this.checkTransport({ ...named, url });
-      } catch (error) {
-        errors.push(`${named.did}: ${error instanceof Error ? error.message : "invalid registry URL"}`);
-        return;
-      }
-      let registry = directories.get(named.did);
-      if (registry?.url !== undefined && registry.url !== url) {
-        if (!conflicts.has(named.did)) errors.push(`${named.did}: conflicting registry endpoints in the configured scope`);
-        conflicts.add(named.did);
-        return;
-      }
-      if (path.some((parent) => parent.did === named.did) || conflicts.has(named.did)) return;
-      if (registry === undefined) {
-        registry = { url, offered: -1 };
-        directories.set(named.did, registry);
-      }
-      if (allowance <= registry.offered) return;
-      registry.offered = allowance;
-      const endpoint = { ...named, url };
-      queue.push({ endpoint, path: [...path, endpoint], allowance });
-    };
+        const previous = directories.get(named.did);
+        if (previous !== undefined && previous.url !== url) {
+          errors.add(`${named.did}: conflicting registry endpoints in the configured scope`);
+          conflicts.add(named.did);
+          return;
+        }
+        if (path.some((parent) => parent.did === named.did) || conflicts.has(named.did)) return;
+        if (previous === undefined) directories.set(named.did, { url });
+        if (allowance <= (offered.get(named.did) ?? -1)) return;
+        offered.set(named.did, allowance);
+        const endpoint = { ...named, url };
+        queue.push({ endpoint, path: [...path, endpoint], allowance });
+      };
 
-    for (const anchor of this.anchors) offer(anchor, [], this.maxChainDepth);
-    for (let i = 0; i < queue.length; i++) {
-      const node = queue[i] as Node;
-      if (node.path.some((endpoint) => conflicts.has(endpoint.did))) continue;
-      const registry = directories.get(node.endpoint.did) as Registry;
-      if (registry.cardFailed) continue;
-      if (registry.card === undefined) {
-        if (attempted >= maxRegistries) {
-          if (!limitHit) errors.push("the discovery registry limit left reachable registries unchecked");
-          limitHit = true;
-          continue;
+      for (const anchor of this.anchors) offer(anchor, [], this.maxChainDepth);
+      for (let i = 0; i < queue.length; i++) {
+        const node = queue[i] as Node;
+        if (node.path.some((endpoint) => conflicts.has(endpoint.did))) continue;
+        const registry = directories.get(node.endpoint.did) as Registry;
+        if (registry.cardFailed) continue;
+        if (registry.card === undefined) {
+          if (attempted >= maxRegistries) {
+            limitHit = true;
+            continue;
+          }
+          attempted++;
+          try {
+            const response = await read({ ...node.endpoint }, "/card");
+            if (response.status !== 200) throw new PassportError(`/card answered ${response.status}`);
+            registry.card = await readRegistryCard(node.endpoint, response.text, true);
+          } catch (error) {
+            registry.cardFailed = true;
+            errors.add(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not read the registry card"}`);
+            continue;
+          }
         }
-        attempted++;
-        try {
-          const response = await read({ ...node.endpoint }, "/card");
-          if (response.status !== 200) throw new PassportError(`/card answered ${response.status}`);
-          registry.card = await readRegistryCard(node.endpoint, response.text, true);
-        } catch (error) {
-          registry.cardFailed = true;
-          errors.push(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not read the registry card"}`);
-          continue;
+        if (!paths.has(node.endpoint.did)) paths.set(node.endpoint.did, node.path);
+        if (node.allowance === 0) continue;
+        if (registry.list === undefined) {
+          try {
+            const response = await read({ ...node.endpoint }, "/trustlist");
+            if (response.status !== 200) throw new PassportError(`/trustlist answered ${response.status}`);
+            registry.list = await this.verifyList(node.endpoint, response.text.trim(), registry.card);
+            if (!registry.list.valid) throw new PassportError(registry.list.errors.join("; "));
+          } catch (error) {
+            registry.list = null;
+            errors.add(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not verify the trust list"}`);
+          }
+        }
+        for (const entry of registry.list?.entries ?? []) {
+          offer(entry, node.path, Math.min(node.allowance - 1, pathLengthAllowance(entry)));
         }
       }
-      if (!paths.has(node.endpoint.did)) paths.set(node.endpoint.did, node.path);
-      if (node.allowance === 0) continue;
-      if (registry.list === undefined) {
-        try {
-          const response = await read({ ...node.endpoint }, "/trustlist");
-          if (response.status !== 200) throw new PassportError(`/trustlist answered ${response.status}`);
-          registry.list = await this.verifyList(node.endpoint, response.text.trim(), registry.card);
-          if (!registry.list.valid) throw new PassportError(registry.list.errors.join("; "));
-        } catch (error) {
-          registry.list = null;
-          errors.push(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not verify the trust list"}`);
-        }
-      }
-      for (const entry of registry.list?.entries ?? []) {
-        offer(entry, node.path, Math.min(node.allowance - 1, pathLengthAllowance(entry)));
+      if (conflicts.size === before) {
+        if (limitHit) errors.add("the discovery registry limit left reachable registries unchecked");
+        return { paths: [...paths.values()], attempted, errors: [...errors] };
       }
     }
-    return { paths: [...paths.values()].filter((path) => path.every((endpoint) => !conflicts.has(endpoint.did))), attempted, errors };
   }
 
   /**
