@@ -1464,8 +1464,8 @@ everyone else. What catches those is a monitor that sees both, and a monitor see
 shown. So the property this section delivers is exact, and it is worth stating in the negative
 too: a DID holder's equivocation is **provable** by anyone who compares the logs, but it is not
 **prevented**, and it is not **noticed by default** — somebody has to run a monitor, against both
-registries, and nothing in this version makes that automatic, pays for it, or gossips its
-findings to other monitors.
+registries. The cross-registry proof in this section is not gossiped automatically. Configured peer
+monitors can exchange signed head observations for the same-registry split-view check in §16.6.
 
 There is also no compact consistency proof. The monitor compares the leaf hashes it saw last time
 with the ones it sees now, which means it fetches the whole log; a log too large to fetch cannot
@@ -1498,9 +1498,9 @@ case are not implemented.
   passports naming two homes and register each at its home; a registry can still run two logs.
   A monitor that sees both claims can produce cross-registry proof (§16.4). A replica can detect a
   fork in a checkpoint it receives (§21); that is not proof of two homes for a DID. Neither is prevented: a registry that accepts the second
-  registration is not stopped, a verifier that is handed no proof does not look, and there is no
-  gossip between monitors, so two monitors can be shown two different logs. This is the largest
-  gap left, and it is now a gap in *detection coverage* rather than in *evidence*.
+  registration is not stopped and a verifier that is handed no proof does not look. Configured
+  peers can detect a split view only when they receive both signed heads and their own anchor
+  verifies them (§16.6).
 * **Only the registries on the walk are consulted.** A verifier asks the registries its anchors and
   the trust lists reach, and no others. An issuer whose card is held by a registry that is not on
   that walk is never asked about itself, so a party homed beside an anchor is as unknown to this
@@ -1517,6 +1517,20 @@ case are not implemented.
   since verified contact (§21); relying parties still apply their own status-list freshness policy.
 * **TRQP is not implemented.** §16.2 says why the statements here would be the natural thing to
   serve over it, and nothing in this version does.
+
+### 16.6 Monitor exchange of signed heads
+
+`oap gossip serve` pulls signed head reports from configured, authenticated peers. The report labels
+whether the sender used an anchor, but only the receiver's independently configured registry card
+can establish evidence for that receiver. Two signed heads for the same registry and tree size with
+different roots are stored side by side. Different sizes alone are not a contradiction.
+
+A monitor neither relays peer reports nor serves known conflicting reports in its pull feed. The
+operator may send one held conflict to one configured peer using `oap gossip publish --publish-conflict`.
+The receiver verifies both heads independently before storing either. No sharing is triggered by the
+mere detection of a conflict. This is separate from `OAPEquivocationProof` about two registrations
+(§16.4). See `REGISTRY-REPLICATION-DESIGN.md` for replicas and `MONITOR-GOSSIP-DESIGN.md` for the
+head report and operator commands.
 
 ## 17. Policy: what a relying party requires
 
