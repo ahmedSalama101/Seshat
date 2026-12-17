@@ -4,7 +4,7 @@ Reviewed commit: `7d9bbe3` (head of `feat/federation`, on top of PR #1's `feat/d
 Reviewed by: an independent agent whose only job was to break the protocol, not to improve it.
 Date: 2026-12-14.
 
-**Scope.** The README, `docs/SPEC.md`, `docs/DID-METHOD-PANGEA.md`, all of `src/`, all of `test/`,
+**Scope.** The README, `docs/SPEC.md`, `docs/DID-METHOD-SESHAT.md`, all of `src/`, all of `test/`,
 and PR #1 / PR #2 as they change the registry, revocation, the passport binding and federation.
 
 **Method.** Read the code first, then attack it. Every finding below has a proof-of-concept test in
@@ -13,7 +13,7 @@ each claim can be re-run with `npm test`; the doc comment above each test states
 behaviour would be, i.e. what the test would assert after a fix. Nothing in this review changes
 `src/`. `npm test` on this branch: 153 tests, 153 pass (144 existing + 9 proofs of concept).
 
-**The one sentence that explains most of what follows.** A `did:pangea` identifier is a hash of
+**The one sentence that explains most of what follows.** A `did:seshat` identifier is a hash of
 entropy, so it commits to nothing: nothing in this system can prove that a key belongs to a DID
 except a C1 credential that DID signed about itself. Every trust decision therefore reduces to
 "which C1 card did I choose to believe". Two of the findings below are that choice being made for
@@ -49,7 +49,7 @@ That is the "issuer card". Then I signed C2, C3 and C4 with my own key, claiming
 `poc: a forged issuer card makes a self-made passport 'strong identity'`.
 
 **Why it works.** `src/verify.ts` `resolveSignerKey()` decodes the card and checks only that
-`oap.layer === "C1_core_identity"` and `iss === sub === <the DID the layer names>`. It never calls
+`seshat.layer === "C1_core_identity"` and `iss === sub === <the DID the layer names>`. It never calls
 `compactVerify` on the card. So the card's contents are attacker-chosen: the DID in it, the key
 archive in it, and therefore the key the layer signature is checked against. Every layer credential
 signed by "another party" is verified against a key the presenter supplied for that party.
@@ -99,7 +99,7 @@ document I signed with my own assertion key. `POST /register` answered `201`.
 
 **What happened.**
 
-* `GET /did/pangea/<victim>` now serves *my* document: the `verificationMethod` list is my key and
+* `GET /did/seshat/<victim>` now serves *my* document: the `verificationMethod` list is my key and
   the victim's key is gone.
 * `POST /verify` with the victim's own registered passport now answers `valid: false`,
   `credentials_match: false`. The legitimate holder has been locked out of its own identity at its
@@ -304,7 +304,7 @@ link-local targets, and cap redirects.
    those ids, but it is a DID-document shape a consumer will believe.
 6. **`statusListIndex` is parsed with `Number(...)`.** `"0x10"`, `" 5 "` and `"1e3"` are all accepted
    as integers; a status entry should be a decimal string of digits.
-7. **`/did/pangea/<anything>` returns 404 with the echoed identifier**, and `/registry/<did>` uses
+7. **`/did/seshat/<anything>` returns 404 with the echoed identifier**, and `/registry/<did>` uses
    `decodeURIComponent` outside a try (a malformed `%` sequence becomes a 500 rather than a 400).
 
 ---
@@ -320,7 +320,7 @@ and why:
   the signature fails. Signature verification uses the bytes of the compact JWS itself, and
   `layer_hash` is recomputed from the payload, so the classic "sign a hash of something else" bug is
   not here.
-* **Re-signing somebody else's attestation** (`oap.derived_from`). Refused unless the re-signer is the
+* **Re-signing somebody else's attestation** (`seshat.derived_from`). Refused unless the re-signer is the
   original issuer, and then the layer hash must still match. Correct.
 * **Self-attestation.** `iss === sub` is refused for completion attestations, and `signWorkAgreement`
   refuses a party that is not in the terms, so a worker cannot be its own client.

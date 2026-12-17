@@ -28,7 +28,7 @@ import {
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
-const VERIFIER = "did:pangea:verifier";
+const VERIFIER = "did:seshat:verifier";
 const NONCE = "verifier-challenge-for-tests";
 
 async function selectivePassport(homeRegistry?: string): Promise<{ identity: AgentIdentity; passport: PassportEnvelope }> {
@@ -116,7 +116,7 @@ test("a presentation made for another verifier does not verify for this one", as
     passport,
     disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] },
     holderKey: identity.keys.verification,
-    aud: "did:pangea:someone-else", nonce: NONCE,
+    aud: "did:seshat:someone-else", nonce: NONCE,
     now: NOW,
   });
   const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
@@ -195,7 +195,7 @@ test("the outer audience must match the verifier even when all layer bindings do
     aud: VERIFIER, nonce: NONCE,
     now: NOW,
   });
-  const result = await verifyPresentation({ ...document, aud: "did:pangea:someone-else" }, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation({ ...document, aud: "did:seshat:someone-else" }, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.presentationChecks.find((check) => check.id === "kb-jwt:C1_core_identity")?.status, "pass");
   assert.equal(result.valid, false);
   assert.equal(result.status, "invalid");

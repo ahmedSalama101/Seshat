@@ -2,11 +2,11 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * The work loop (OAP v0.3): two parties sign a work agreement, one of them attests that
+ * The work loop (Seshat v0.3): two parties sign a work agreement, one of them attests that
  * the work was done, and that attestation lands in the other party's passport as evidence
  * a verifier can check offline.
  *
- * Why this is a new OAP object rather than something lifted from the papers: KRS-006
+ * Why this is a new Seshat object rather than something lifted from the papers: KRS-006
  * describes the passport, not the transaction around it. The registry (C4) is meant to be
  * the party that records completed work, and it does not exist yet. So the smallest honest
  * object that makes the passport useful today is a two-party agreement plus a two-party
@@ -30,7 +30,7 @@
 import { isDateSeconds, isoText } from "./time.js";
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize, duplicateMemberName, hashOf } from "./canonical.js";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { findKey, instantOf } from "./identity.js";
@@ -50,11 +50,11 @@ import type { CheckResult } from "./verify.js";
 /** Version of the work objects. Separate from the passport version: they evolve apart. */
 export const WORK_VERSION = "0.1";
 
-export const WORK_AGREEMENT_TYPE = "OAPWorkAgreement";
-export const COMPLETION_ATTESTATION_TYPE = "OAPCompletionAttestation";
+export const WORK_AGREEMENT_TYPE = "SeshatWorkAgreement";
+export const COMPLETION_ATTESTATION_TYPE = "SeshatCompletionAttestation";
 
 /** Agreement ids are derived from the terms, so an id can never point at other terms. */
-export const AGREEMENT_ID_PREFIX = "urn:oap:agreement:";
+export const AGREEMENT_ID_PREFIX = "urn:seshat:agreement:";
 
 export type CompletionOutcome = "completed" | "completed-late" | "partial";
 
@@ -90,7 +90,7 @@ export interface AgreementSignature {
 
 /** The signed agreement itself. This is what both parties keep and what the attestation cites. */
 export interface WorkAgreement {
-  oap_work_version: string;
+  seshat_work_version: string;
   type: typeof WORK_AGREEMENT_TYPE;
   agreement_id: string;
   terms_hash: Sha3Hash;
@@ -118,9 +118,9 @@ export function validateWorkTerms(terms: unknown): string[] {
     return ["terms must be an object"];
   }
   const t = terms as Record<string, unknown>;
-  if (!isDidPangea(t.client_did)) issues.push("client_did must be a did:pangea identifier");
-  if (!isDidPangea(t.worker_did)) issues.push("worker_did must be a did:pangea identifier");
-  if (isDidPangea(t.client_did) && isDidPangea(t.worker_did) && t.client_did === t.worker_did) {
+  if (!isDidSeshat(t.client_did)) issues.push("client_did must be a did:seshat identifier");
+  if (!isDidSeshat(t.worker_did)) issues.push("worker_did must be a did:seshat identifier");
+  if (isDidSeshat(t.client_did) && isDidSeshat(t.worker_did) && t.client_did === t.worker_did) {
     issues.push("client_did and worker_did must be different DIDs: one party cannot be both sides");
   }
   const task = t.task as Record<string, unknown> | undefined;
@@ -176,7 +176,7 @@ export function createWorkAgreement(terms: WorkTerms): WorkAgreement {
   }
   const termsHash = hashOf(terms);
   return {
-    oap_work_version: WORK_VERSION,
+    seshat_work_version: WORK_VERSION,
     type: WORK_AGREEMENT_TYPE,
     agreement_id: agreementIdFor(termsHash),
     terms_hash: termsHash,
@@ -223,7 +223,7 @@ export async function signWorkAgreement(options: SignAgreementOptions): Promise<
   const jws = await new CompactSign(new TextEncoder().encode(canonicalize(agreement.terms)))
     .setProtectedHeader({
       alg: "EdDSA",
-      typ: "oap-work-agreement",
+      typ: "seshat-work-agreement",
       kid: keyIdFor(options.did, options.key.keyId),
     })
     .sign(key);
@@ -439,7 +439,7 @@ export interface CompletionAttestationPayload {
   nbf: number;
   iat: number;
   exp: number;
-  oap: {
+  seshat: {
     type: string[];
     context: string[];
     agreement_id: string;
@@ -530,7 +530,7 @@ export async function issueCompletionAttestation(
     nbf: Math.floor(iatMs / 1000),
     iat: Math.floor(iatMs / 1000),
     exp: Math.floor(iatMs / 1000) + validity,
-    oap: {
+    seshat: {
       type: ["VerifiableCredential", COMPLETION_ATTESTATION_TYPE],
       context: [VC_CONTEXT],
       agreement_id: agreement.agreement_id,
@@ -669,24 +669,24 @@ export async function verifyCompletionAttestation(
   verdict.credentialId = typeof payload.jti === "string" ? payload.jti : null;
   verdict.issuer = typeof payload.iss === "string" ? payload.iss : null;
   verdict.subject = typeof payload.sub === "string" ? payload.sub : null;
-  verdict.agreementId = typeof payload.oap?.agreement_id === "string" ? payload.oap.agreement_id : null;
-  verdict.taskId = typeof payload.oap?.task_id === "string" ? payload.oap.task_id : null;
-  verdict.outcome = typeof payload.oap?.outcome === "string" ? payload.oap.outcome : null;
-  verdict.attestedAt = typeof payload.oap?.attested_at === "string" ? payload.oap.attested_at : null;
+  verdict.agreementId = typeof payload.seshat?.agreement_id === "string" ? payload.seshat.agreement_id : null;
+  verdict.taskId = typeof payload.seshat?.task_id === "string" ? payload.seshat.task_id : null;
+  verdict.outcome = typeof payload.seshat?.outcome === "string" ? payload.seshat.outcome : null;
+  verdict.attestedAt = typeof payload.seshat?.attested_at === "string" ? payload.seshat.attested_at : null;
 
   if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
     fail("format", "attestation must be a compact JWS with alg=EdDSA and a kid");
     return verdict;
   }
-  const types = Array.isArray(payload.oap?.type) ? payload.oap.type : [];
-  const context = Array.isArray(payload.oap?.context) ? payload.oap.context : [];
+  const types = Array.isArray(payload.seshat?.type) ? payload.seshat.type : [];
+  const context = Array.isArray(payload.seshat?.context) ? payload.seshat.context : [];
   if (!types.includes("VerifiableCredential") || !types.includes(COMPLETION_ATTESTATION_TYPE) || !context.includes(VC_CONTEXT)) {
-    fail("credential-type", `oap.type must include VerifiableCredential and ${COMPLETION_ATTESTATION_TYPE}`);
+    fail("credential-type", `seshat.type must include VerifiableCredential and ${COMPLETION_ATTESTATION_TYPE}`);
   } else {
     pass("credential-type", types.join(", "));
   }
-  if (!isDidPangea(payload.iss) || !isDidPangea(payload.sub)) {
-    fail("identities", "iss and sub must both be did:pangea identifiers");
+  if (!isDidSeshat(payload.iss) || !isDidSeshat(payload.sub)) {
+    fail("identities", "iss and sub must both be did:seshat identifiers");
     return verdict;
   }
   pass("identities", `issuer ${payload.iss}, subject ${payload.sub}`);
@@ -726,7 +726,7 @@ export async function verifyCompletionAttestation(
     return verdict;
   }
 
-  const agreement = payload.oap?.agreement;
+  const agreement = payload.seshat?.agreement;
   if (!agreement || typeof agreement !== "object") {
     fail("agreement", "the attestation does not carry the agreement it refers to");
     verdict.trust = attestationTrust(verdict.issuer, verdict.subject);
@@ -741,19 +741,19 @@ export async function verifyCompletionAttestation(
   }
 
   const termsHash = hashOf(agreement.terms);
-  if (payload.oap.agreement_hash !== termsHash || agreement.terms_hash !== termsHash) {
+  if (payload.seshat.agreement_hash !== termsHash || agreement.terms_hash !== termsHash) {
     fail(
       "agreement-hash",
-      `agreement_hash ${String(payload.oap.agreement_hash)} does not match the terms in the agreement (${termsHash})`,
+      `agreement_hash ${String(payload.seshat.agreement_hash)} does not match the terms in the agreement (${termsHash})`,
     );
-  } else if (payload.oap.agreement_id !== agreementIdFor(termsHash)) {
-    fail("agreement-id", `agreement_id ${String(payload.oap.agreement_id)} is not derived from those terms`);
+  } else if (payload.seshat.agreement_id !== agreementIdFor(termsHash)) {
+    fail("agreement-id", `agreement_id ${String(payload.seshat.agreement_id)} is not derived from those terms`);
   } else {
     pass("agreement-hash", `agreement ${agreementIdFor(termsHash)}`);
   }
 
-  if (payload.oap.task_id !== agreement.terms.task?.task_id) {
-    fail("task-id", `task_id ${String(payload.oap.task_id)} does not match the agreement's task`);
+  if (payload.seshat.task_id !== agreement.terms.task?.task_id) {
+    fail("task-id", `task_id ${String(payload.seshat.task_id)} does not match the agreement's task`);
   }
 
   // The issuer must be the client on that agreement, and the subject its worker.
@@ -788,8 +788,8 @@ export async function verifyCompletionAttestation(
     pass("validity-window", `valid until ${isoText(payload.exp)}`);
   }
 
-  if (payload.oap.quality_score !== null && payload.oap.quality_score !== undefined) {
-    const score = payload.oap.quality_score;
+  if (payload.seshat.quality_score !== null && payload.seshat.quality_score !== undefined) {
+    const score = payload.seshat.quality_score;
     if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 1) {
       fail("quality-score", "quality_score must be a number in [0,1] or null");
     }
@@ -854,8 +854,8 @@ export function attachAttestation(
   options: AttachAttestationOptions = {},
 ): PassportEnvelope {
   const payload = decodeCompletionAttestation(attestation);
-  if (!isDidPangea(payload.sub)) {
-    throw new PassportError("attestation has no did:pangea subject");
+  if (!isDidSeshat(payload.sub)) {
+    throw new PassportError("attestation has no did:seshat subject");
   }
   const c1 = passport.credentials.C1_core_identity;
   if (typeof c1 !== "string") {
@@ -1051,7 +1051,7 @@ export function summarizeWorkRecord(
     }
     if (context.length === 0) {
       explanation.push(
-        "independence not examined: this passport carries only the attestations that point at its subject, and a mutual pair is invisible without the counterparties' own attestations (`oap verify --counterparty-attestations`)",
+        "independence not examined: this passport carries only the attestations that point at its subject, and a mutual pair is invisible without the counterparties' own attestations (`seshat verify --counterparty-attestations`)",
       );
     } else if (circular.length === 0) {
       explanation.push(`independence examined against ${context.length} counterparty attestation(s): no loop found`);

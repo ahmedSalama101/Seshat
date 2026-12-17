@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
-import { isDid, isDidPangea, roleOfFragment } from "./didpangea.js";
+import { isDid, isDidSeshat, roleOfFragment } from "./didseshat.js";
 import {
   KEY_ROLES,
   LAYER_KEYS,
-  OAP_SCHEMA_ID,
-  OAP_VERSION,
-  OAP_VERSION_SELECTIVE,
+  SESHAT_SCHEMA_ID,
+  SESHAT_VERSION,
+  SESHAT_VERSION_SELECTIVE,
   PASSPORT_FILE_VERSION,
   type IssuerRole,
   type LayerKey,
@@ -164,8 +164,8 @@ function checkC1(c: Checker, value: unknown, path: string): void {
   const layer = c.obj(value, path);
   if (!layer) return;
 
-  if (typeof layer.did === "string" && !isDidPangea(layer.did)) {
-    c.fail(`${path}.did`, "must be did:pangea:<sha3-256(agent_entropy)>, 64 lowercase hex characters");
+  if (typeof layer.did === "string" && !isDidSeshat(layer.did)) {
+    c.fail(`${path}.did`, "must be did:seshat:<sha3-256(agent_entropy)>, 64 lowercase hex characters");
   } else {
     c.str(layer.did, `${path}.did`);
   }
@@ -568,14 +568,14 @@ export function validatePassportMeta(value: unknown): ValidationResult {
   const meta = c.obj(value, "passport_meta");
   if (!meta) return { ok: false, issues: c.issues };
 
-  if (meta.oap_version !== OAP_VERSION && meta.oap_version !== OAP_VERSION_SELECTIVE) {
+  if (meta.seshat_version !== SESHAT_VERSION && meta.seshat_version !== SESHAT_VERSION_SELECTIVE) {
     c.fail(
-      "passport_meta.oap_version",
-      `unsupported version ${JSON.stringify(meta.oap_version)}; this build implements ${OAP_VERSION} and ${OAP_VERSION_SELECTIVE}`,
+      "passport_meta.seshat_version",
+      `unsupported version ${JSON.stringify(meta.seshat_version)}; this build implements ${SESHAT_VERSION} and ${SESHAT_VERSION_SELECTIVE}`,
     );
   }
-  if (meta.schema_did !== OAP_SCHEMA_ID) {
-    c.fail("passport_meta.schema_did", `must be ${JSON.stringify(OAP_SCHEMA_ID)}`);
+  if (meta.schema_did !== SESHAT_SCHEMA_ID) {
+    c.fail("passport_meta.schema_did", `must be ${JSON.stringify(SESHAT_SCHEMA_ID)}`);
   }
   c.str(meta.issued_at, "passport_meta.issued_at", { iso: true });
   c.str(meta.last_updated, "passport_meta.last_updated", { iso: true });
@@ -600,8 +600,8 @@ export function validateEnvelopeShell(value: unknown): ValidationResult {
   const envelope = c.obj(value, "passport");
   if (!envelope) return { ok: false, issues: c.issues };
 
-  if (envelope.oap_passport_version !== PASSPORT_FILE_VERSION) {
-    c.fail("oap_passport_version", `must be ${JSON.stringify(PASSPORT_FILE_VERSION)}`);
+  if (envelope.seshat_passport_version !== PASSPORT_FILE_VERSION) {
+    c.fail("seshat_passport_version", `must be ${JSON.stringify(PASSPORT_FILE_VERSION)}`);
   }
   validatePassportMeta(envelope.passport_meta);
 

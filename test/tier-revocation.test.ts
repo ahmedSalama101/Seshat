@@ -253,7 +253,7 @@ test("the command line checks the entry too, and refuses when it cannot reach th
     ],
     now: AT,
   });
-  const dir = mkdtempSync(join(tmpdir(), "oap-tier-status-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-tier-status-"));
   const passportPath = join(dir, "authority.json");
   const credentialPath = join(dir, "tier.jws");
   const listsDir = join(dir, "lists");

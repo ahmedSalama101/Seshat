@@ -34,7 +34,7 @@ import {
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
 async function withRegistry<T>(body: (registry: RunningRegistry, dir: string) => Promise<T>): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-notify-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-notify-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     return await body(registry, dir);
@@ -230,7 +230,7 @@ test("the CLI's --require-revocation-checked refuses a passport it would otherwi
       },
     ],
   });
-  const dir = mkdtempSync(join(tmpdir(), "oap-notify-cli-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-notify-cli-"));
   try {
     const path = join(dir, "passport.json");
     writeFileSync(path, JSON.stringify(passport));

@@ -23,7 +23,7 @@ check, without asking a central authority whether a party is acceptable.
 * A **passport**: a JSON file of up to seven credentials, one per claim layer, each signed by the
   party the paper assigns to that layer. The agent's own identity layer is required; the rest are
   optional, and their absence is visible.
-* A **verifier**: `oap verify` checks every credential, every signature, the passport's derived
+* A **verifier**: `seshat verify` checks every credential, every signature, the passport's derived
   metadata, the revocation status of each credential, and reports a trust level per layer and a
   strength for the passport. It needs no network unless it is asked to reach a registry.
 * A **registry**: an HTTP service that records DIDs, publishes their cards and a signed status
@@ -41,18 +41,18 @@ it rests on trust rather than cryptography.
 
 Seshat, after the Egyptian goddess of writing and records. The project was published as Open Agent
 Passport, and two things keep that name because they sit on the wire rather than on the cover: the
-schema namespace `urn:oap:schema:passport:v0.3` and the `oap` command. A passport signed before the
+schema namespace `urn:seshat:schema:passport:v1.0` and the `seshat` command. A passport signed before the
 rename has to keep verifying, so the format did not change its name with the project. In this
-repository `OAP` means the wire format; `Seshat` means the implementation.
+repository `Seshat` means the wire format; `Seshat` means the implementation.
 
 The repository is [`ahmedSalama101/Seshat`](https://github.com/ahmedSalama101/Seshat). GitHub
 redirects the previous URL to it, so an older clone URL still resolves.
 
 ## How it works
 
-### Identity: `did:pangea`
+### Identity: `did:seshat`
 
-An identifier is 32 bytes of entropy written as `did:pangea:<hex>`. It is derived from entropy, not
+An identifier is 32 bytes of entropy written as `did:seshat:<hex>`. It is derived from entropy, not
 from a key, so it stays fixed for the life of the agent while its keys rotate. Each agent holds
 three Ed25519 keys with separate jobs: `verification` signs credentials about the agent,
 `assertion` signs statements the agent makes, `agreement` signs work agreements. Their key ids are
@@ -68,7 +68,7 @@ where a verifier got that card matters as much as whether its signature checks o
 ### The passport: seven layers, seven signers
 
 Every layer is its own compact JWS, and the key it is stored under names the role its signer must
-hold. A credential whose `oap.issuer_role` is not the mandated role for its layer is still valid
+hold. A credential whose `seshat.issuer_role` is not the mandated role for its layer is still valid
 cryptographically, but it cannot reach the `role-attested` level.
 
 | Key | Claim layer | Role the signer must hold |
@@ -131,7 +131,7 @@ identity layers only.
 
 ### Verification
 
-`oap verify` runs passport-level and per-layer checks. The per-layer checks cover format, layer
+`seshat verify` runs passport-level and per-layer checks. The per-layer checks cover format, layer
 match, issuer, role, key resolution, signature, subject binding, layer hash, derived-from, schema,
 validity window, credential type, status list and card provenance. Every check is reported `pass`,
 `fail` or `skipped`, and a check that cannot run is `skipped`, never `pass`. A layer fails closed
@@ -165,7 +165,7 @@ The old static, unsigned revocation list remains as an offline fallback and is d
 One mechanism, scoped to one question: *was this worker vouched for by a client of at least this
 tier?* A tier authority issues a credential naming the worker, the tier (`bronze`, `silver`, `gold`,
 `platinum`) and a commitment to the client, computed as
-`sha3-256("oap:tier:v2:" + authority + ":" + tier + ":" + client + ":" + worker + ":" + nonce)`.
+`sha3-256("seshat:tier:v2:" + authority + ":" + tier + ":" + client + ":" + worker + ":" + nonce)`.
 
 The client's DID is an input to the commitment and never appears in the credential. A verifier sees
 the tier, the worker, the authority and the commitment, and learns nothing about which client. The
@@ -183,7 +183,7 @@ presentations disclose selected layer claims and keep the subject and issuer vis
 
 Three rules, and the first is what makes the other two safe.
 
-**One home per DID.** A passport names the registry that speaks for its DID in the `oap.home_registry`
+**One home per DID.** A passport names the registry that speaks for its DID in the `seshat.home_registry`
 claim of its own C1, signed by the subject, because where an identity lives is a claim about the
 identity. A registry refuses a passport that names another registry as home. Verification refuses a
 DID document, served at the home, that names a different one.
@@ -200,7 +200,7 @@ hostile passport would choose who the verifier contacts. Walking down, the only 
 are the ones a trusted registry named.
 
 Disagreement is provable rather than prevented. Each registry keeps an append-only log of its
-registrations with signed tree heads, and `oap monitor` compares two registries' logs; if both claim
+registrations with signed tree heads, and `seshat monitor` compares two registries' logs; if both claim
 one DID, it writes a proof, and a verifier given that proof refuses the passport. A claim counts as
 evidence only when the registration was authorised by a key the DID holds, so a registry cannot
 refuse an honest DID by registering it once. `docs/SPEC.md` §16.4 is the mechanism and §16.5 is what
@@ -248,7 +248,7 @@ npm ci
 npm run build
 ```
 
-Every command below is `node dist/src/cli.js`, which is what the `oap` command runs.
+Every command below is `node dist/src/cli.js`, which is what the `seshat` command runs.
 
 **1. A registry, in its own terminal.** It is first because a passport has to say where its status
 lives, and only a registry can hand out that bit.
@@ -259,12 +259,12 @@ node dist/src/cli.js registry serve --dir registry-data --port 8080
 
 ```
 registry listening on http://127.0.0.1:8080
-registry did     did:pangea:cdc6031263e4…
+registry did     did:seshat:cdc6031263e4…
 status list      http://127.0.0.1:8080/statuslist
 store            registry-data (json file)
 rate limit       120 requests/minute per client, sliding window
 trust list       http://127.0.0.1:8080/trustlist (0 registries accepted)
-routes: GET /health /ready /metrics /did/pangea/<id> /statuslist /trustlist /card /card/<did>
+routes: GET /health /ready /metrics /did/seshat/<id> /statuslist /trustlist /card /card/<did>
              /registry /registry/<did> /log /log/head /log/entry/<i> /vouches/<did> /ui /ui/agent/<did>
              /replication/checkpoint (off: set --replication-token to serve checkpoints)
         POST /register /verify /status/reserve /vouch /revoke/self
@@ -285,18 +285,18 @@ node dist/src/cli.js issue --keys agents/quickstart/agent.keys.json \
 ```
 
 ```
-did      did:pangea:5216ba5e52e0…
+did      did:seshat:5216ba5e52e0…
 index    0
 list     http://127.0.0.1:8080/statuslist
-home     did:pangea:cdc6031263e4… (the registry that speaks for this DID)
+home     did:seshat:cdc6031263e4… (the registry that speaks for this DID)
 wrote agents/quickstart/status.json
 
 wrote agents/quickstart/passport.json
-subject  did:pangea:5216ba5e52e0…
+subject  did:seshat:5216ba5e52e0…
 layers   1 credential(s)
 hash     e53151b1007d9461…
 status   http://127.0.0.1:8080/statuslist#0
-home     did:pangea:cdc6031263e4… (the registry that speaks for this DID)
+home     did:seshat:cdc6031263e4… (the registry that speaks for this DID)
 ```
 
 **3. Verify it, against the list it points at.**
@@ -311,7 +311,7 @@ VERDICT  VALID — weak identity: nothing outside the agent vouches for it
 AGENT    Quickstart Agent 1.0.0
 
 LAYER             ISSUER                      TRUST
-C1_core_identity  did:pangea:5216ba5e5…d908e0  self-asserted (agent)
+C1_core_identity  did:seshat:5216ba5e5…d908e0  self-asserted (agent)
 ABSENT   C2_technical_qualifications, C3_security_record, C4_economic_reputation, C5_affiliations,
          C6_scientific_record, C7_live_operational
 
@@ -321,7 +321,7 @@ WHY WEAK
   · C4_economic_reputation is not present
   · Treat every self-asserted claim as the agent's own account of itself.
 
-PASS  envelope-format    OAP 0.3 passport file
+PASS  envelope-format    Seshat 0.3 passport file
 PASS  layer-credentials  1 layer credential(s) verified
 PASS  passport-hash      passport_hash e53151b1007d9461… matches the layer credentials
 PASS  status-lists       1 credential(s) checked against 1 status list(s)
@@ -347,7 +347,7 @@ VERDICT   VALID online
 offline   VALID — weak identity: nothing outside the agent vouches for it (valid)
 subject   registered=true revoked=false deactivated=false
 binding   the passport presented is the one registered
-home      did:pangea:cdc6031263e4…
+home      did:seshat:cdc6031263e4…
 ```
 
 **5. The two-party work loop, offline, no registry.**
@@ -368,7 +368,7 @@ nothing in it should be reused.
 ```
 src/            the implementation; src/index.ts is the library surface
   types.ts         the seven-layer data model, field names as in KRS-006 §4.1
-  didpangea.ts     did:pangea, key ids, base58btc multibase
+  didseshat.ts     did:seshat, key ids, base58btc multibase
   keys.ts          three keypairs per agent, key files
   identity.ts      key rotation, archive lookup, revocation of keys
   layers.ts        mandated issuer roles, trust levels
@@ -393,7 +393,7 @@ src/            the implementation; src/index.ts is the library surface
   cli.ts           the command line
 src/fuzz/       the stateful fuzzer: operations, invariants, seeds
 conformance/    vectors/ (fifteen files) and the runner that checks them
-docs/           SPEC.md, DID-METHOD-PANGEA.md, DEPLOYMENT.md, RUNBOOK.md, PERFORMANCE.md,
+docs/           SPEC.md, DID-METHOD-SESHAT.md, DEPLOYMENT.md, RUNBOOK.md, PERFORMANCE.md,
                 the security reviews, adr/ (six decisions and why), POC-INDEX.md, REMAINING.md
 test/           38 files, 368 tests, including the review's attacks re-run as attacks
 demo/           two agents, and the work loop, end to end
@@ -502,7 +502,7 @@ it would take.
   it. There is no escrow and no payment rail.
 * **A completion attestation is one party's word**, and an unattested worker is not marked down:
   nothing distinguishes a worker nobody hired from one whose client withheld the attestation.
-* **No global resolvability.** A `did:pangea` identifier cannot be resolved from the identifier
+* **No global resolvability.** A `did:seshat` identifier cannot be resolved from the identifier
   alone; a resolver needs a document source, and the only source that exists is the registry you
   run. There is no version chain, so a replayed older document looks current.
 * **`ported_reputation` is carried as data**, with no calibration or transfer.
@@ -516,7 +516,7 @@ it would take.
 
 `docs/DEPLOYMENT.md` is the deployment guide and `docs/RUNBOOK.md` is the day-two guide.
 
-* **Serving.** `oap registry serve` with `--tls-cert`/`--tls-key` serves HTTPS; `--require-https`
+* **Serving.** `seshat registry serve` with `--tls-cert`/`--tls-key` serves HTTPS; `--require-https`
   refuses plain-HTTP registry endpoints; `--trusted-proxy` is the only way `X-Forwarded-For` is
   believed; `--rate-limit` sets a sliding-window budget per client.
 * **Store.** A JSON file by default, or SQLite with `--db sqlite`, behind one interface. Backup and
@@ -551,7 +551,7 @@ are for a person.
 
 ## Provenance
 
-Derived from **KRS-006 — Open Agent Passport** (Kemet Research Series, v1.0, March 2026), sections 3,
+Derived from **KRS-006 — Seshat** (Kemet Research Series, v1.0, March 2026), sections 3,
 4.1, 8.2 and 8.3. The paper predates the rename and keeps its own title. Where this implementation
 departs from it, `docs/SPEC.md` §10 says how and why.
 

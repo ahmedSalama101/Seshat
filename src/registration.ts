@@ -12,7 +12,7 @@
  * The fix is a signature over the registration, by a key that has a reason to authorise it:
  *
  *   - the **first** registration is signed by the key in the C1 it registers. That is all a
- *     `did:pangea` identifier can prove about itself — it commits to entropy, not to a key — so
+ *     `did:seshat` identifier can prove about itself — it commits to entropy, not to a key — so
  *     this proves possession of the key the record will name, and nothing more.
  *   - a **re-registration** must be signed by a key in the card the *existing* record holds. The
  *     holder can therefore replace its own registration (a key rotation is the normal case), and
@@ -24,7 +24,7 @@
 
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize, duplicateMemberName, hashOf } from "./canonical.js";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { findKey } from "./identity.js";
 import { credentialsHash, decodeLayerCredential, PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
@@ -32,7 +32,7 @@ import { isDateSeconds } from "./time.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import type { AgentIdentity, C1CoreIdentity, KeyRecord, PassportEnvelope } from "./types.js";
 
-export const REGISTRATION_POSSESSION_TYPE = "oap-registration-possession";
+export const REGISTRATION_POSSESSION_TYPE = "seshat-registration-possession";
 
 /** How stale a possession proof may be, in seconds. */
 export const POSSESSION_WINDOW_SECONDS = 300;
@@ -78,7 +78,7 @@ export function didDocumentHash(document: unknown): string {
 /**
  * Sign the registration of this passport, with the DID's verification key.
  *
- * This is what `oap registry register` and `RegistryClient.register` send as `possession`.
+ * This is what `seshat registry register` and `RegistryClient.register` send as `possession`.
  */
 export async function registrationPossession(options: RegistrationPossessionOptions): Promise<string> {
   const now = options.now ?? new Date();
@@ -230,8 +230,8 @@ export async function verifyRegistrationPossession(
     errors.push(`the proof of possession's kid is malformed: ${error instanceof Error ? error.message : "?"}`);
     return verdict;
   }
-  if (!isDidPangea(did)) {
-    errors.push(`the proof of possession names ${did}, which is not a did:pangea identifier`);
+  if (!isDidSeshat(did)) {
+    errors.push(`the proof of possession names ${did}, which is not a did:seshat identifier`);
   }
   if (did !== options.did) {
     errors.push(`the proof of possession is signed by a key of ${did}, not ${options.did}`);

@@ -91,10 +91,10 @@ test("the image healthcheck follows the port the server is told to use", () => {
   // The first run of the image served on 8443 over TLS while the probe fetched 8080, so the
   // container reported unhealthy for ever while it was answering. A hard-coded port in the probe
   // is that defect; the target has to come from the environment, with a default for the bare image.
-  assert.match(dockerfile, /^ENV OAP_HEALTHCHECK_URL=\S+/m, "the probe target is a variable with a default");
+  assert.match(dockerfile, /^ENV SESHAT_HEALTHCHECK_URL=\S+/m, "the probe target is a variable with a default");
   const probe = /^HEALTHCHECK[^\n]*\n\s*CMD node -e "([^"]+)"/m.exec(dockerfile)?.[1];
   assert.ok(probe, "the healthcheck runs a node probe");
-  assert.match(probe as string, /process\.env\.OAP_HEALTHCHECK_URL/, "the probe reads the variable rather than a literal URL");
+  assert.match(probe as string, /process\.env\.SESHAT_HEALTHCHECK_URL/, "the probe reads the variable rather than a literal URL");
   assert.doesNotMatch(probe as string, /127\.0\.0\.1:\d+/, "and carries no port of its own");
 });
 
@@ -102,7 +102,7 @@ test("the CI image job points the probe at the port it serves on", () => {
   const workflow = read(join(".github", "workflows", "ci.yml"));
   const port = /--port\s+(\d+)/.exec(workflow)?.[1];
   assert.ok(port, "the job serves on a port");
-  const probe = /OAP_HEALTHCHECK_URL=(\S+)/.exec(workflow)?.[1];
+  const probe = /SESHAT_HEALTHCHECK_URL=(\S+)/.exec(workflow)?.[1];
   assert.ok(probe, "the job sets the probe target");
   assert.ok(
     (probe as string).includes(`:${port}/ready`),
@@ -163,21 +163,21 @@ test("the compose healthcheck can trust the certificate it is mounted", () => {
 });
 
 test("the image's own CMD and probe agree, and CI runs the image without overriding them", () => {
-  // SECURITY-REVIEW-2 N7: every container job overrode the image's CMD and OAP_HEALTHCHECK_URL, so
+  // SECURITY-REVIEW-2 N7: every container job overrode the image's CMD and SESHAT_HEALTHCHECK_URL, so
   // the defaults the Dockerfile ships were never executed. A tree whose CMD said 8081 and whose ENV
   // said 8080 still passed every deployment test.
   const dockerfile = read("Dockerfile");
   const cmd = /^CMD \[(.*)\]$/m.exec(dockerfile)?.[1] ?? "";
   const served = /"--port",\s*"(\d+)"/.exec(cmd)?.[1];
   assert.ok(served, "the image's CMD names a port");
-  const probe = /^ENV OAP_HEALTHCHECK_URL=(\S+)$/m.exec(dockerfile)?.[1];
+  const probe = /^ENV SESHAT_HEALTHCHECK_URL=(\S+)$/m.exec(dockerfile)?.[1];
   assert.ok(probe, "the image's probe target has a default");
   const probed = new URL(probe as string);
   assert.equal(probed.port, served, `the image serves on ${served} and its own probe fetches ${probed.port}`);
   assert.equal(probed.protocol, "http:", "and the default CMD serves plain HTTP, so the default probe does too");
 
   const workflow = read(join(".github", "workflows", "ci.yml"));
-  const bare = /docker run -d --name \S+ -p (\d+):\d+ oap-registry:ci\s*\n/.exec(workflow);
+  const bare = /docker run -d --name \S+ -p (\d+):\d+ seshat-registry:ci\s*\n/.exec(workflow);
   assert.ok(bare, "a CI step runs the image with no command override, so the defaults are executed");
   assert.equal(bare?.[1], served, "and on the port the image's own CMD serves on");
 });
@@ -191,7 +191,7 @@ test("a registry that requires TLS does not publish a cleartext URL, and says wh
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const cli = join(process.cwd(), "dist", "src", "cli.js");
-  const dir = mkdtempSync(join(tmpdir(), "oap-public-url-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-public-url-"));
   const refused = spawnSync(
     process.execPath,
     [cli, "registry", "serve", "--dir", dir, "--port", "0", "--public-url", "http://registry.example.org", "--require-https"],
@@ -231,9 +231,9 @@ test("restore says whether it could check the store's DID, and can answer in JSO
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const cli = join(process.cwd(), "dist", "src", "cli.js");
-  const source = mkdtempSync(join(tmpdir(), "oap-restore-cli-"));
-  const target = mkdtempSync(join(tmpdir(), "oap-restore-cli-out-"));
-  const did = `did:pangea:${"c".repeat(64)}`;
+  const source = mkdtempSync(join(tmpdir(), "seshat-restore-cli-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-restore-cli-out-"));
+  const did = `did:seshat:${"c".repeat(64)}`;
   writeFileSync(join(source, "registry.json"), JSON.stringify({ registry_did: did, records: {} }));
   writeFileSync(join(source, "registry.keys.json"), JSON.stringify({ did }));
   const backup = spawnSync(process.execPath, [cli, "registry", "backup", "--dir", source, "--out", join(source, "backup.json")], {

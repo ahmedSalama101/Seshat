@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * A SQLite backend for the registry (OAP v0.4, Phase 6).
+ * A SQLite backend for the registry (Seshat v0.4, Phase 6).
  *
  * Same interface as the JSON-file store, so the server does not know which one it has. It
  * uses `node:sqlite`, which ships with Node 22 and is flagged experimental there: no

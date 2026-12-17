@@ -10,9 +10,9 @@ same thing to everyone. A registry can run two logs and show one to each visitor
 log that omits an entry is a perfectly valid head. SPEC §16.4 states the consequence plainly:
 detection requires a monitor, and a monitor sees only what it is shown.
 
-Today detection is manual and single-viewed. `oap monitor` fetches each registry's log, compares leaf
+Today detection is manual and single-viewed. `seshat monitor` fetches each registry's log, compares leaf
 hashes with the ones it saw last time, and records a plain observation when two registries claim one
-DID. It emits an `OAPEquivocationProof` only if both registrations verify against an independently
+DID. It emits an `SeshatEquivocationProof` only if both registrations verify against an independently
 supplied subject card (§16.4). Every one of those checks is one monitor looking at one registry, or at a list of
 registries one operator chose. If a registry shows monitor A one log and monitor B another, neither
 of them finds out, because neither can see the other's view.
@@ -34,7 +34,7 @@ One **head report**, about one registry:
 | `anchored` | boolean: whether this observer used its own configured anchor to verify the registry key |
 | `signature` | the monitor's signature over all the fields above, including `anchored` |
 
-The signature is a compact JWS with `typ: oap-gossip-head+jws`, `alg: EdDSA`, and the observer's
+The signature is a compact JWS with `typ: seshat-gossip-head+jws`, `alg: EdDSA`, and the observer's
 verification key ID in `kid`. The payload is RFC 8785 canonical JSON of the other seven fields.
 The receiver pins the peer DID, exact key ID and public key; it never fetches a peer key based on a
 report. The carried head must match the outer registry, tree size and root, and only a registry on
@@ -59,7 +59,7 @@ different sizes do not prove a fork on their own. A later design may add authent
 evidence to compare different sizes; a missing proof is not itself a cryptographic contradiction.
 
 A same-registry split view has no necessary connection to an individual DID or registration. Keep
-both signed heads as a separate evidence type; do not emit an `OAPEquivocationProof`, which describes
+both signed heads as a separate evidence type; do not emit an `SeshatEquivocationProof`, which describes
 a DID claimed by more than one registry.
 
 Gossip does **not** establish:
@@ -91,7 +91,7 @@ what an operator monitors is the set of peers that operator configured.
 the destination DID, path and query. Peer connections require HTTPS except on literal loopback.
 Request credentials authorize the exchange; they do not verify the registry's head for the receiver.
 
-Run `oap gossip serve --dir <monitor-dir> --keys <observer-key-file> --gossip-config <file>`. The JSON
+Run `seshat gossip serve --dir <monitor-dir> --keys <observer-key-file> --gossip-config <file>`. The JSON
 config has `peers` (`did`, `url`, `keyId`, `publicKeyMultibase`) and `watch` (`did`, `url`, optional
 `registryCard`, which must come from an independent source). `pollSeconds` defaults to 30. Use a
 separate state directory for each monitor identity. Peer cursors persist across ordinary restarts.
@@ -152,19 +152,19 @@ belongs to `AcceptancePolicy` and to the operator.
 A trust-listed registry may contribute an equivocation claim about a DID homed elsewhere only if
 that registration was authorized by a key the DID itself holds. Trust in the registry's signing
 key authenticates its log, not the DID's consent to register there. The claim still needs the
-separate `OAPEquivocationProof` checks in SPEC §16.4, including the registration authorization.
+separate `SeshatEquivocationProof` checks in SPEC §16.4, including the registration authorization.
 Being observed through gossip or being on a trust list does not supply that authorization.
 
 Same-registry split-view evidence has no subject DID and cannot stand in for cross-registry evidence.
 
 ## Inspect or publish a conflict
 
-Use `oap gossip status` with the same `--dir`, `--keys` and `--gossip-config` as the running monitor.
+Use `seshat gossip status` with the same `--dir`, `--keys` and `--gossip-config` as the running monitor.
 It lists each held conflict by registry DID and tree size. Add `--json` to inspect the signed heads.
 To send a specific conflict to one explicitly selected configured peer, run:
 
 ```sh
-oap gossip publish --dir "$MONITOR_DIR" --keys "$OBSERVER_KEYS" --gossip-config "$GOSSIP_CONFIG" \
+seshat gossip publish --dir "$MONITOR_DIR" --keys "$OBSERVER_KEYS" --gossip-config "$GOSSIP_CONFIG" \
   --publish-conflict --peer "$PEER_DID" --registry "$REGISTRY_DID" --tree-size "$TREE_SIZE"
 ```
 

@@ -22,7 +22,7 @@ Three words, and a fourth that belongs to the verifier:
 - `accepted`: an attester of this issuer is on the verifier's own list. The verifier produces this
   word; the registry does not.
 
-A vouch is a signed record (`oap-issuer-vouch`) and it does not expire, because it is a record of
+A vouch is a signed record (`seshat-issuer-vouch`) and it does not expire, because it is a record of
 something that happened. A vouch for an issuer that is later revoked or deactivated is a
 **permanent strike** against the voucher, it is never cleared, and a struck voucher attests nobody,
 including the issuers it vouched for before. A voucher may vouch for `vouchBudget` issuers

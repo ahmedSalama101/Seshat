@@ -3,7 +3,7 @@
 
 import { collectDiscoveryReads, type DiscoveryReads } from "./discovery-command.js";
 import { checkDiscoveryDeadline, DISCOVERY_DEADLINE_MESSAGE, DiscoveryDeadlineExceeded } from "./discovery-deadline.js";
-import { isDidPangea } from "./didpangea.js";
+import { isDidSeshat } from "./didseshat.js";
 import { discoveryHttpReader } from "./discovery-transport.js";
 import { RegistryDirectory, type RegistryEndpoint } from "./federation.js";
 import { type TrustListObservation } from "./trust-list-memory.js";
@@ -51,7 +51,7 @@ export async function discoverDid(options: DiscoverDidOptions): Promise<Discover
 /** The CLI passes the instant before it starts normalizing its own flags. */
 export async function discoverDidFrom(startedAt: number, options: DiscoverDidOptions): Promise<DiscoveryResult> {
   const did = options.did;
-  if (!isDidPangea(did)) throw new PassportError("discovery needs one exact did:pangea identifier");
+  if (!isDidSeshat(did)) throw new PassportError("discovery needs one exact did:seshat identifier");
   const budget = { ...DEFAULT_DISCOVERY_BUDGET, ...options.budget };
   for (const [field, maximum] of [["registries", 128], ["requests", 512], ["timeoutMs", 60_000]] as const) {
     if (!Number.isSafeInteger(budget[field]) || budget[field] < 1 || budget[field] > maximum) {

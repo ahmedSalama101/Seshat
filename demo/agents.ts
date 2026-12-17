@@ -5,7 +5,7 @@
  * Two-agent demo (v0.3).
  *
  * Agent A ("Scribe") is built through the library API in this process and issues every
- * layer itself. Agent B ("Cartographer") is built by shelling out to the `oap` CLI, and
+ * layer itself. Agent B ("Cartographer") is built by shelling out to the `seshat` CLI, and
  * has its C2, C3 and C4 signed by three other parties. Same protocol, different code
  * paths, different trust.
  *
@@ -73,7 +73,7 @@ function bullet(items: string[]): void {
 function runCli(args: string[]): string {
   const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
   if (result.status !== 0) {
-    throw new Error(`oap ${args.join(" ")} failed (${String(result.status)}):\n${result.stderr}`);
+    throw new Error(`seshat ${args.join(" ")} failed (${String(result.status)}):\n${result.stderr}`);
   }
   return result.stdout.trimEnd();
 }
@@ -143,11 +143,11 @@ export async function runDemo(): Promise<number> {
   rmSync(EXAMPLES, { recursive: true, force: true });
   mkdirSync(EXAMPLES, { recursive: true });
 
-  rule("OAP v0.3 — seven layers, seven issuers, one offline verdict");
+  rule("Seshat v0.3 — seven layers, seven issuers, one offline verdict");
 
   // ---- Identities -----------------------------------------------------------
   out();
-  out("1. Each agent gets a did:pangea identifier from entropy, plus three keys that rotate");
+  out("1. Each agent gets a did:seshat identifier from entropy, plus three keys that rotate");
   out("   independently. The identifier never moves.");
 
   const scribe = generateAgentIdentity();
@@ -374,7 +374,7 @@ export async function runDemo(): Promise<number> {
     derivedFrom: {
       issuer: guildC2.iss,
       vc_id: guildC2.jti,
-      layer_hash: guildC2.oap.layer_hash,
+      layer_hash: guildC2.seshat.layer_hash,
     },
   });
   const laundered: PassportEnvelope = {

@@ -28,20 +28,20 @@ list, the lifetime revenue, the training data or the key archive.
 Selective disclosure has to be decided at signing time: the digests go inside the signed payload, so
 a holder cannot convert an existing credential. That means:
 
-* It is a per-layer, issuance-time choice: `oap issue --sd <layer>:<claim>,<claim>`, or a
+* It is a per-layer, issuance-time choice: `seshat issue --sd <layer>:<claim>,<claim>`, or a
   `selective: { disclosable: [...] }` option on `assemblePassport`.
 * A layer credential that is an SD-JWT is stored in the passport's existing slot as its compact form:
   `<issuer-jwt>~<disclosure>~<disclosure>~` (trailing tilde, no KB-JWT - the KB-JWT is made per
   presentation).
-* The payload carries `oap.sd_version: "1"` and `oap.required: [...]`, so a verifier that does not
+* The payload carries `seshat.sd_version: "1"` and `seshat.required: [...]`, so a verifier that does not
   implement SD-JWT **refuses the layer by name** instead of verifying it with the disclosable claims
   silently missing. This is a fail-closed rule and it gets a test: a v0.3 verifier reading an SD-JWT
   layer must report a failure, never a pass with fewer fields.
 
-`passport_meta.oap_version` stays `v0.3` only if that fail-closed rule holds for every v0.3 verifier,
+`passport_meta.seshat_version` stays `v0.3` only if that fail-closed rule holds for every v0.3 verifier,
 including ones already shipped. It will not: an old verifier sees a payload with `_sd` and no
 `credentials`, and nothing in its schema rejects unknown members. So this is a wire change and the
-passport schema goes to `urn:oap:schema:passport:v0.4`, with `oap.sd_version` present only when a
+passport schema goes to `urn:seshat:schema:passport:v0.4`, with `seshat.sd_version` present only when a
 layer is selective. A v0.3 passport is still read; a passport containing an SD-JWT layer is refused by
 a verifier that does not know the schema.
 
@@ -54,15 +54,15 @@ them would dodge a check rather than protect the agent:
 | --- | --- |
 | `iss`, `sub`, `jti` | the signature is the issuer's, and the credential is about this subject |
 | `iat`, `nbf`, `exp` | RFC 9901 requires `exp` in the clear; a hidden expiry is an unbounded credential |
-| `oap.layer`, `oap.issuer_role` | the layer and the role are what the trust level is computed from |
-| `oap.sd_version`, `oap.required` | the verifier has to know it is reading a selective credential, and what it must see |
+| `seshat.layer`, `seshat.issuer_role` | the layer and the role are what the trust level is computed from |
+| `seshat.sd_version`, `seshat.required` | the verifier has to know it is reading a selective credential, and what it must see |
 | `credentialStatus` | **a holder must not be able to hide that it is revocable.** A hidden status entry would be an unreported revocation, so it is disclosed or the credential is refused |
 
-Disclosable: every member of `layer`, plus `oap.home_registry` and any other `oap` member that is a
+Disclosable: every member of `layer`, plus `seshat.home_registry` and any other `seshat` member that is a
 fact about the agent rather than structure. Nesting is one level deep (a member of `layer`, not a path
 inside it) in the first stage; deeper paths are a later stage and are additive.
 
-`oap.layer_hash` is the SHA3-256 of the whole layer payload. In a partial presentation it cannot be
+`seshat.layer_hash` is the SHA3-256 of the whole layer payload. In a partial presentation it cannot be
 recomputed - the verifier does not have the hidden members - so it is reported, not checked, and the
 presentation verdict says `passport-hash: skipped` with that reason. A presentation is a weaker
 artifact than a passport, and it must not borrow the passport's integrity claim.
@@ -71,7 +71,7 @@ artifact than a passport, and it must not borrow the passport's integrity claim.
 
 Two lists, and the verifier applies the union:
 
-* `oap.required` - what the issuer says a verifier must see for this credential to mean anything. An
+* `seshat.required` - what the issuer says a verifier must see for this credential to mean anything. An
   issuer that marks nothing required has issued a credential that hides its own point.
 * the verifier's per-layer minimum, in code. For C1: `did`, `agent_name`, `cryptographic_keys`. For
   C4: `mizan_reputation_score`, `reputation_tier`. For C2, C3, C5: the layer's own summary fields.
@@ -89,7 +89,7 @@ still apply.
 | --- | --- |
 | `sd-format` | compact form parses; exactly one issuer JWT; trailing tilde present; disclosures are base64url JSON arrays of 2 or 3 elements |
 | `sd-digests` | every disclosure hashes to a digest present in `_sd` (or to the array-element digest); no digest is left unmatched; no two disclosures name the same claim; `_sd_alg` is one the verifier accepts |
-| `sd-required` | every claim in `oap.required` and in the verifier's minimum is disclosed |
+| `sd-required` | every claim in `seshat.required` and in the verifier's minimum is disclosed |
 | `issuer-signature` | unchanged: the issuer's key resolves through its card, and the card's source sets the trust level |
 | `subject-binding` | unchanged: `sub` is the subject the caller expects |
 | `sd-status` | `credentialStatus` is present when the credential had one at issuance and is checked as §9.1 describes; a credential that hides it fails |
@@ -147,11 +147,11 @@ Four PRs, each merging on green, each with its own tests:
    serialize, `sd_hash`, KB-JWT make and verify. No change to issuance or verification. Tests against
    the RFC 9901 examples, plus a test that a disclosure is bound to its digest and a test that a
    tampered disclosure fails.
-2. **Issuance**: `selective` option on layer issuance and `oap issue --sd`, `oap.sd_version` and
-   `oap.required`, schema `v0.4` and the fail-closed refusal of an SD-JWT layer by a v0.3 reader.
+2. **Issuance**: `selective` option on layer issuance and `seshat issue --sd`, `seshat.sd_version` and
+   `seshat.required`, schema `v0.4` and the fail-closed refusal of an SD-JWT layer by a v0.3 reader.
    Tests: a passport with a selective layer verifies with all disclosures; a v0.3-shaped verifier
    refuses it by name.
-3. **Presentation and verification**: `oap present --disclose`, `verifyPresentation`, the check table
+3. **Presentation and verification**: `seshat present --disclose`, `verifyPresentation`, the check table
    in §5, composition with status list and strength, `--aud` and `--no-key-binding`. Tests per check,
    including the hidden-status failure and the hidden-required-claim failure.
 4. **Docs and conformance**: SPEC §19, the departures-table row, CHANGELOG, and conformance vectors
@@ -164,7 +164,7 @@ Four PRs, each merging on green, each with its own tests:
    SHA3-256. My recommendation is `sha-256` for disclosures only, because a presentation is meant to
    be readable by an off-the-shelf SD-JWT verifier and a non-default algorithm is what makes it
    unreadable. The layer and passport hashes stay SHA3-256.
-2. **Who decides what is required.** My recommendation is both: the issuer declares `oap.required`,
+2. **Who decides what is required.** My recommendation is both: the issuer declares `seshat.required`,
    and the verifier applies its own per-layer minimum on top, so an issuer cannot hide its way to a
    pass and a holder cannot either.
 3. **Whether a presentation may hide `credentialStatus`.** My recommendation is no, and that it is a

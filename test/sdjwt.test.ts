@@ -121,8 +121,8 @@ test("disclosures resolve against _sd, and a hidden claim is not a problem", () 
   const shown = makeDisclosure("reputation_tier", "Trusted");
   const hidden = makeDisclosure("lifetime_stats", { tasks_completed: 412 });
   const payload = {
-    iss: "did:pangea:2",
-    sub: "did:pangea:1",
+    iss: "did:seshat:2",
+    sub: "did:seshat:1",
     _sd_alg: "sha-256",
     _sd: [disclosureDigest(shown.disclosure), disclosureDigest(hidden.disclosure)],
   };
@@ -145,8 +145,8 @@ test("a disclosure that matches no digest is refused, not ignored", () => {
 });
 
 test("a disclosure cannot replace a claim the credential carries in the clear", () => {
-  const shadow = makeDisclosure("sub", "did:pangea:9");
-  const payload = { sub: "did:pangea:1", _sd_alg: "sha-256", _sd: [disclosureDigest(shadow.disclosure)] };
+  const shadow = makeDisclosure("sub", "did:seshat:9");
+  const payload = { sub: "did:seshat:1", _sd_alg: "sha-256", _sd: [disclosureDigest(shadow.disclosure)] };
   const resolved = resolveDisclosures(payload, [shadow.disclosure]);
   assert.equal(resolved.problems.length, 1);
   assert.match(resolved.problems[0]!, /carries in the clear/);
@@ -168,7 +168,7 @@ test("a key binding verifies for the audience it was made for, and fails for any
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: identity.keys.verification.privateKeyJwk,
-    aud: "did:pangea:verifier", nonce: "test-nonce",
+    aud: "did:seshat:verifier", nonce: "test-nonce",
     now: NOW,
   });
 
@@ -177,7 +177,7 @@ test("a key binding verifies for the audience it was made for, and fails for any
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: identity.keys.verification.publicKeyJwk,
-    aud: "did:pangea:verifier", nonce: "test-nonce",
+    aud: "did:seshat:verifier", nonce: "test-nonce",
     now: NOW,
   });
   assert.deepEqual(good.problems, []);
@@ -188,7 +188,7 @@ test("a key binding verifies for the audience it was made for, and fails for any
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: identity.keys.verification.publicKeyJwk,
-    aud: "did:pangea:someone-else", nonce: "test-nonce",
+    aud: "did:seshat:someone-else", nonce: "test-nonce",
     now: NOW,
   });
   assert.equal(wrongAudience.ok, false);
@@ -204,7 +204,7 @@ test("a key binding does not cover a different set of disclosures, and does not 
     issuerJwt,
     disclosures: [shown.disclosure],
     holderKey: identity.keys.verification.privateKeyJwk,
-    aud: "did:pangea:verifier", nonce: "test-nonce",
+    aud: "did:seshat:verifier", nonce: "test-nonce",
     now: NOW,
   });
 
@@ -213,7 +213,7 @@ test("a key binding does not cover a different set of disclosures, and does not 
     issuerJwt,
     disclosures: [shown.disclosure, added.disclosure],
     holderKey: identity.keys.verification.publicKeyJwk,
-    aud: "did:pangea:verifier", nonce: "test-nonce",
+    aud: "did:seshat:verifier", nonce: "test-nonce",
     now: NOW,
   });
   assert.equal(replayed.ok, false);
@@ -224,7 +224,7 @@ test("a key binding does not cover a different set of disclosures, and does not 
     issuerJwt,
     disclosures: [shown.disclosure],
     holderKey: identity.keys.verification.publicKeyJwk,
-    aud: "did:pangea:verifier", nonce: "test-nonce",
+    aud: "did:seshat:verifier", nonce: "test-nonce",
     now: new Date(NOW.getTime() + 10 * 60 * 1000),
   });
   assert.equal(later.ok, false);
@@ -240,7 +240,7 @@ test("a key binding signed by another key does not verify", async () => {
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: impostor.keys.verification.privateKeyJwk,
-    aud: "did:pangea:verifier", nonce: "test-nonce",
+    aud: "did:seshat:verifier", nonce: "test-nonce",
     now: NOW,
   });
   const verdict = await verifyKeyBindingJwt({
@@ -248,7 +248,7 @@ test("a key binding signed by another key does not verify", async () => {
     issuerJwt,
     disclosures: [disclosure.disclosure],
     holderKey: holder.keys.verification.publicKeyJwk,
-    aud: "did:pangea:verifier", nonce: "test-nonce",
+    aud: "did:seshat:verifier", nonce: "test-nonce",
     now: NOW,
   });
   assert.equal(verdict.ok, false);
@@ -281,7 +281,7 @@ test("duplicate digest values are rejected rather than silently deduplicated", (
 
 test("key binding requires a challenge provided by the verifier, not the holder", async () => {
   const identity = generateAgentIdentity();
-  const material = { issuerJwt: "a.b.c", disclosures: [], aud: "did:pangea:verifier", now: NOW };
+  const material = { issuerJwt: "a.b.c", disclosures: [], aud: "did:seshat:verifier", now: NOW };
   const binding = await makeKeyBindingJwt({ ...material, nonce: "challenge", holderKey: identity.keys.verification.privateKeyJwk });
   const options = { ...material, keyBindingJwt: binding, holderKey: identity.keys.verification.publicKeyJwk };
   const missing = await verifyKeyBindingJwt(options);

@@ -4,7 +4,7 @@
 /**
  * A chain of passport versions (KRS-006 R-035): one DID's history, in order, and the root over it.
  *
- * `oap verify` checks one passport, including the update proof that authorises it to supersede
+ * `seshat verify` checks one passport, including the update proof that authorises it to supersede
  * another. Nothing checked the set: that the versions are one subject's, that each links to the one
  * before it, that none is missing, and that the metadata each carries matches its own bytes. That is
  * what these tests hold, plus the property that makes the root useful - a version can be proved to
@@ -186,7 +186,7 @@ test("the same version supplied twice is counted once, and the chain is still a 
 
 test("the CLI reads a directory of versions and prints the root", async () => {
   const { identity, versions } = await chainOfThree();
-  const dir = mkdtempSync(join(tmpdir(), "oap-chain-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-chain-"));
   try {
     versions.forEach((version, index) => writeFileSync(join(dir, `v${index}.json`), JSON.stringify(version)));
     const run = runCli(["chain", "verify", dir]);
@@ -202,7 +202,7 @@ test("the CLI reads a directory of versions and prints the root", async () => {
 
 test("the CLI refuses a set that is not a chain, and names the reason", async () => {
   const { versions } = await chainOfThree();
-  const dir = mkdtempSync(join(tmpdir(), "oap-chain-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-chain-"));
   try {
     writeFileSync(join(dir, "v0.json"), JSON.stringify(versions[0]));
     writeFileSync(join(dir, "v2.json"), JSON.stringify(versions[2]));

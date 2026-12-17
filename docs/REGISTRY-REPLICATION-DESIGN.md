@@ -76,7 +76,7 @@ consensus and does not change the rules for equivocation evidence between differ
 - Readiness: no checkpoint, a stale contact, a checkpoint older than the lag bound, an unverifiable
   candidate, or a fork. A primary that serves something merely older leaves the replica ready, with
   the refusal reported as `last_refusal`, because the replica's state is the newer one.
-- `oap registry promote --dir <dir>` writes the replicated state into a store, advances the epoch from
+- `seshat registry promote --dir <dir>` writes the replicated state into a store, advances the epoch from
   the checkpoint's epoch, and removes the checkpoint. It refuses a directory without the registry's
   `registry.keys.json`, because the signing key is not replicated on purpose.
 - The primary copies the records, reservations, allocation high-water mark and log under one store

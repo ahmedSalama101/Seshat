@@ -6,7 +6,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import { join } from "node:path";
-import { isDidPangea, publicJwkFromMultibase, roleOfFragment } from "./didpangea.js";
+import { isDidSeshat, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
 import { GossipStore } from "./gossip-store.js";
 import { signGossipHeadReport, type GossipPeerKey } from "./gossip.js";
 import { httpRequest, isLoopbackAddress } from "./http.js";
@@ -132,12 +132,12 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
   if (!options.tls && !isLoopbackAddress(host)) throw new PassportError("a monitor listener without TLS must bind literal loopback");
   const did = options.identity.did;
   const key = options.identity.keys.verification;
-  if (!isDidPangea(did) || key.role !== "verification" || roleOfFragment(key.keyId) !== "verification") {
+  if (!isDidSeshat(did) || key.role !== "verification" || roleOfFragment(key.keyId) !== "verification") {
     throw new PassportError("a monitor needs its own DID verification key");
   }
   const peers = new Map<string, GossipEndpoint>();
   for (const peer of options.peers) {
-    if (!isDidPangea(peer.did) || peer.did === did || peers.has(peer.did) || roleOfFragment(peer.keyId) !== "verification") {
+    if (!isDidSeshat(peer.did) || peer.did === did || peers.has(peer.did) || roleOfFragment(peer.keyId) !== "verification") {
       throw new PassportError("peers must have distinct configured DIDs and verification keys");
     }
     publicJwkFromMultibase(peer.publicKeyMultibase);
@@ -145,7 +145,7 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
   }
   const watches = new Map<string, GossipWatch>();
   for (const watch of options.watch) {
-    if (!isDidPangea(watch.did) || watches.has(watch.did) || (watch.registryCard !== undefined && typeof watch.registryCard !== "string")) {
+    if (!isDidSeshat(watch.did) || watches.has(watch.did) || (watch.registryCard !== undefined && typeof watch.registryCard !== "string")) {
       throw new PassportError("the watch list needs distinct registry DIDs and optional trusted cards");
     }
     watches.set(watch.did, { ...watch, url: configuredOrigin(watch.url, false) });
@@ -158,7 +158,7 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
   const cursors = (): Map<string, number> => {
     try {
       const saved = JSON.parse(readFileSync(cursorPath, "utf8")) as [string, number][];
-      if (!Array.isArray(saved) || saved.some((value) => !Array.isArray(value) || !isDidPangea(value[0]) ||
+      if (!Array.isArray(saved) || saved.some((value) => !Array.isArray(value) || !isDidSeshat(value[0]) ||
           !Number.isSafeInteger(value[1]) || value[1] < 0)) throw new PassportError("invalid local peer cursor store");
       return new Map(saved);
     } catch (error) {

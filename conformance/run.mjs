@@ -97,7 +97,7 @@ const checks = {
     return problems;
   },
   "tier-commitment": (vector) => {
-    const input = `oap:tier:${vector.client}:${vector.worker}:${vector.nonce}`;
+    const input = `seshat:tier:${vector.client}:${vector.worker}:${vector.nonce}`;
     const problems = [];
     if (input !== vector.input) problems.push("the input string differs");
     const hash = sha3(Buffer.from(input, "utf8"));
@@ -105,7 +105,7 @@ const checks = {
     return problems;
   },
   "tier-commitment-v2": (vector) => {
-    const input = `oap:tier:v2:${vector.authority}:${vector.tier}:${vector.client}:${vector.worker}:${vector.nonce}`;
+    const input = `seshat:tier:v2:${vector.authority}:${vector.tier}:${vector.client}:${vector.worker}:${vector.nonce}`;
     const problems = [];
     if (input !== vector.input) problems.push("the input string differs");
     const hash = sha3(Buffer.from(input, "utf8"));
@@ -155,7 +155,7 @@ const checks = {
     const problems = [];
     const passport = vector.passport;
     const object = {
-      binding: "oap-passport-envelope-v1",
+      binding: "seshat-passport-envelope-v1",
       credentials: passport.credentials,
       attestations: (passport.attestations ?? []).map(String),
       creator_attestation: passport.creator_attestation ?? null,

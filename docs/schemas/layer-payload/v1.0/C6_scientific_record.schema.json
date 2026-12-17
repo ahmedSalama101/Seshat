@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:oap:schema:layer-payload:v0.3:C6_scientific_record",
-  "title": "Open Agent Passport C6_scientific_record payload",
-  "description": "Normative complete layer object, not the enclosing credential. Used by wire v0.3 and for reconstructed v0.4 layers. See SPEC section 6 for additional checks.",
+  "$id": "urn:seshat:schema:layer-payload:v1.0:C6_scientific_record",
+  "title": "Seshat C6_scientific_record payload",
+  "description": "Normative complete layer object, not the enclosing credential. Used by wire 1.0 and for reconstructed 1.1 layers. See SPEC section 6 for additional checks.",
   "type": "object",
   "properties": {
     "kemet_science_certified": {

@@ -25,7 +25,7 @@ Concurrency 32, 100 registered passports, 15 seconds per route:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `GET /health` | 118 743 | 7 919 | 2.3 ms | 12.4 ms | 20.5 ms | 145.9 ms | 0 |
 | `GET /statuslist` | 131 264 | 8 749 | 2.0 ms | 11.0 ms | 19.8 ms | 29.8 ms | 0 |
-| `GET /did/pangea/<id>` | 124 016 | 8 267 | 2.2 ms | 12.1 ms | 18.9 ms | 30.5 ms | 0 |
+| `GET /did/seshat/<id>` | 124 016 | 8 267 | 2.2 ms | 12.1 ms | 18.9 ms | 30.5 ms | 0 |
 | `POST /verify` | 15 992 | 1 066 | 25.3 ms | 52.9 ms | 68.8 ms | 103.9 ms | 0 |
 
 Concurrency 16, 20 passports, 8 seconds per route, for the shape of the same work with less
@@ -35,7 +35,7 @@ contention:
 | --- | --- | --- | --- | --- |
 | `GET /health` | 8 576 | 0.8 ms | 6.6 ms | 11.6 ms |
 | `GET /statuslist` | 9 532 | 0.8 ms | 5.8 ms | 11.1 ms |
-| `GET /did/pangea/<id>` | 8 522 | 0.9 ms | 6.2 ms | 11.9 ms |
+| `GET /did/seshat/<id>` | 8 522 | 0.9 ms | 6.2 ms | 11.9 ms |
 | `POST /verify` | 976 | 13.5 ms | 32.4 ms | 42.0 ms |
 
 390 216 requests in the first run, 0 errors, 0 non-2xx.

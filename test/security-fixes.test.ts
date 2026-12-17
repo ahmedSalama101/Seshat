@@ -57,7 +57,7 @@ async function withRegistry<T>(
   body: (registry: RunningRegistry) => Promise<T>,
   options: { maxRegistrations?: number } = {},
 ): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-fixes-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-fixes-"));
   const registry = await startRegistryServer({
     dir,
     port: 0,
@@ -416,10 +416,10 @@ test("a credential with no iat gets INVALID rather than a thrown RangeError", as
   delete decoded.exp;
   const stripped = `${header}.${Buffer.from(JSON.stringify(decoded)).toString("base64url")}.${signature}`;
   const passport = {
-    oap_passport_version: "0.3",
+    seshat_passport_version: "0.3",
     passport_meta: {
-      oap_version: "0.3",
-      schema_did: "urn:oap:schema:passport:v0.3",
+      seshat_version: "0.3",
+      schema_did: "urn:seshat:schema:passport:v0.3",
       issued_at: NOW.toISOString(),
       last_updated: NOW.toISOString(),
       valid_until: NOW.toISOString(),
@@ -498,7 +498,7 @@ test("a tier credential signed by a key the authority does not hold is refused",
   // The residual, stated rather than hidden: `ctx.cards` is trusted input. A caller that passes
   // a card it did not get from the authority is trusting the party that handed it over, and no
   // amount of signature checking inside this function can tell that card from a real one,
-  // because a did:pangea identifier commits to entropy and not to a key.
+  // because a did:seshat identifier commits to entropy and not to a key.
 });
 
 // 9. A passport cannot make a registry fetch a URL of its choosing.

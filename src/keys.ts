@@ -3,14 +3,14 @@
 
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { importJWK, type CryptoKey as JoseKey } from "jose";
-import { didFromEntropy, keyFragment, publicKeyToMultibase } from "./didpangea.js";
+import { didFromEntropy, keyFragment, publicKeyToMultibase } from "./didseshat.js";
 import { KEY_ROLES, type AgentIdentity, type AgentKeyPair, type Jwk, type KeyRole } from "./types.js";
 
 /** Version of the on-disk identity file. */
 export const KEY_FILE_VERSION = 2;
 
 export interface AgentKeyFile {
-  oap_key_version: number;
+  seshat_key_version: number;
   did: string;
   /** Base64url of the entropy the DID was derived from. Private. */
   entropy: string;
@@ -80,7 +80,7 @@ export function keyFileFromIdentity(identity: AgentIdentity, now: Date = new Dat
     };
   }
   return {
-    oap_key_version: KEY_FILE_VERSION,
+    seshat_key_version: KEY_FILE_VERSION,
     did: identity.did,
     entropy: identity.entropy,
     keys,
@@ -90,8 +90,8 @@ export function keyFileFromIdentity(identity: AgentIdentity, now: Date = new Dat
 
 /** Rebuild an identity from a key file, re-deriving the DID so a swapped entropy fails. */
 export function identityFromFile(file: AgentKeyFile): AgentIdentity {
-  if (file.oap_key_version !== KEY_FILE_VERSION) {
-    throw new Error(`key: unsupported key file version ${String(file.oap_key_version)}`);
+  if (file.seshat_key_version !== KEY_FILE_VERSION) {
+    throw new Error(`key: unsupported key file version ${String(file.seshat_key_version)}`);
   }
   const entropy = Buffer.from(file.entropy, "base64url");
   const did = didFromEntropy(new Uint8Array(entropy));

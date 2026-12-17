@@ -15,7 +15,7 @@
  */
 
 import { CompactSign, compactVerify } from "jose";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { findKey } from "./identity.js";
 import { decodeCredentialHeader } from "./issue.js";
 import { signingKey } from "./keys.js";
@@ -24,7 +24,7 @@ import { isDateSeconds } from "./time.js";
 import type { AgentIdentity } from "./types.js";
 import { canonicalize, sha3_256Hex } from "./canonical.js";
 
-export const ISSUER_VOUCH_TYPE = "oap-issuer-vouch";
+export const ISSUER_VOUCH_TYPE = "seshat-issuer-vouch";
 
 export interface VouchStatement {
   typ: typeof ISSUER_VOUCH_TYPE;
@@ -108,7 +108,7 @@ export async function verifyIssuerVouch(options: {
     verdict.subject = typeof statement.sub === "string" ? statement.sub : null;
     verdict.role = typeof statement.role === "string" ? statement.role : null;
     if (statement.typ !== ISSUER_VOUCH_TYPE) errors.push(`this is not an ${ISSUER_VOUCH_TYPE}`);
-    if (!isDidPangea(statement.iss) || !isDidPangea(statement.sub)) errors.push("voucher and subject must be did:pangea identifiers");
+    if (!isDidSeshat(statement.iss) || !isDidSeshat(statement.sub)) errors.push("voucher and subject must be did:seshat identifiers");
     if (statement.iss === statement.sub) errors.push("a DID cannot vouch for itself: that is a claim, not a vouch");
     if (!isDateSeconds(statement.iat)) errors.push("the vouch has no usable iat");
     if (typeof statement.card_hash !== "string" || statement.card_hash.length !== 64) {

@@ -4,7 +4,7 @@
 import { duplicateMemberName } from "./canonical.js";
 import { discoveryViewProblem, verifyDiscoveryClaim, type DiscoveryClaimStatus } from "./did-discovery.js";
 import { checkDiscoveryDeadline, DiscoveryDeadlineExceeded } from "./discovery-deadline.js";
-import { isDidPangea } from "./didpangea.js";
+import { isDidSeshat } from "./didseshat.js";
 import { methodSpecificId } from "./didresolver.js";
 import { parseRegistryEndpoint, RegistryDirectory, type RegistryEndpoint } from "./federation.js";
 import type { HttpResponse } from "./http.js";
@@ -34,8 +34,8 @@ function registryBase(value: string): URL {
 }
 
 export function parseDiscoveryCommand(args: DiscoveryArguments, shouldStop?: () => boolean): DiscoveryCommandOptions {
-  if (args.positional.length !== 1 || !isDidPangea(args.positional[0])) {
-    throw new PassportError("did discover needs one exact did:pangea identifier (64 lowercase hex characters)");
+  if (args.positional.length !== 1 || !isDidSeshat(args.positional[0])) {
+    throw new PassportError("did discover needs one exact did:seshat identifier (64 lowercase hex characters)");
   }
   const checkpoint = () => checkDiscoveryDeadline(shouldStop);
   checkpoint();
@@ -104,7 +104,7 @@ export function parseDiscoveryCommand(args: DiscoveryArguments, shouldStop?: () 
   };
 }
 
-type ReadPath = "/card" | "/trustlist" | "/ready" | `/registry/${string}` | `/card/${string}` | `/did/pangea/${string}`;
+type ReadPath = "/card" | "/trustlist" | "/ready" | `/registry/${string}` | `/card/${string}` | `/did/seshat/${string}`;
 /** Only called at a reached endpoint, with a path determined by the lookup, never by a response. */
 export type DiscoveryReader = (endpoint: RegistryEndpoint, path: ReadPath, accept: string) => Promise<HttpResponse>;
 
@@ -156,7 +156,7 @@ export async function collectDiscoveryReads(input: {
     checkpoint();
     return response;
   };
-  if (!isDidPangea(did)) throw new PassportError("discovery needs one exact did:pangea identifier");
+  if (!isDidSeshat(did)) throw new PassportError("discovery needs one exact did:seshat identifier");
   const scope = await input.directory.walkScope(async (endpoint, path) => {
     const response = await read(endpoint, path, path === "/card" ? "application/json" : "application/vc+jwt, text/plain");
     return { status: response.status, text: response.body };
@@ -200,8 +200,8 @@ export async function collectDiscoveryReads(input: {
       checkView([recordRead]);
       const card = await read(endpoint, `/card/${encoded}`, "application/json");
       if (card.status !== 200) throw new PassportError(`/card/<did> answered ${card.status}`);
-      const resolution = await read(endpoint, `/did/pangea/${methodSpecificId(did)}`, "application/did-resolution+json");
-      if (resolution.status !== 200) throw new PassportError(`/did/pangea/<id> answered ${resolution.status}`);
+      const resolution = await read(endpoint, `/did/seshat/${methodSpecificId(did)}`, "application/did-resolution+json");
+      if (resolution.status !== 200) throw new PassportError(`/did/seshat/<id> answered ${resolution.status}`);
       checkView([recordRead, card, resolution]);
       if (readiness.replica_of !== undefined) {
         // checkView verified every field and its exact header representation above.
@@ -211,7 +211,7 @@ export async function collectDiscoveryReads(input: {
       }
       const cardJson = jsonRecord(card, "/card/<did>");
       checkpoint();
-      const resolvedJson = jsonRecord(resolution, "/did/pangea/<id>");
+      const resolvedJson = jsonRecord(resolution, "/did/seshat/<id>");
       checkpoint();
       const verdict = await verifyDiscoveryClaim({ did, registry: endpoint.did, record,
         card: cardJson, resolution: resolvedJson, shouldStop: input.shouldStop,

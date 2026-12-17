@@ -78,7 +78,7 @@ function federation(now: () => Date = () => NOW): Federation {
   const registries: RunningRegistry[] = [];
   return {
     async start(trust: RegistryEndpoint[] = []): Promise<RunningRegistry> {
-      const dir = mkdtempSync(join(tmpdir(), "oap-federation-"));
+      const dir = mkdtempSync(join(tmpdir(), "seshat-federation-"));
       dirs.push(dir);
       const registry = await startRegistryServer({
         dir,
@@ -227,15 +227,15 @@ test("a DID resolves at its home and nowhere else", async () => {
     const a = await fed.start([endpointOf(b)]);
     const homed = await passportHomedAt(b);
     assert.equal((await registerAt(b, homed)).status, 201);
-    const id = homed.identity.did.slice("did:pangea:".length);
+    const id = homed.identity.did.slice("did:seshat:".length);
 
-    const atHome = await fetch(`${b.url}/did/pangea/${id}`, { headers: { accept: "application/did+json" } });
+    const atHome = await fetch(`${b.url}/did/seshat/${id}`, { headers: { accept: "application/did+json" } });
     assert.equal(atHome.status, 200);
-    const document = (await atHome.json()) as { id: string; oap?: { home_registry?: string } };
+    const document = (await atHome.json()) as { id: string; seshat?: { home_registry?: string } };
     assert.equal(document.id, homed.identity.did);
-    assert.equal(document.oap?.home_registry, b.registryDid);
+    assert.equal(document.seshat?.home_registry, b.registryDid);
 
-    const elsewhere = await fetch(`${a.url}/did/pangea/${id}`, { headers: { accept: "application/did+json" } });
+    const elsewhere = await fetch(`${a.url}/did/seshat/${id}`, { headers: { accept: "application/did+json" } });
     assert.equal(elsewhere.status, 404);
 
     // And a verifier that asks the wrong registry is told the DID is not there.
@@ -301,9 +301,9 @@ test("a DID document that names another registry as its home is refused at regis
     // says B too — then flip the document's home to prove the two are compared.
     const forged: DidDocument = {
       ...homed.document,
-      oap: {
-        creator_did: homed.document.oap?.creator_did ?? null,
-        key_archive: homed.document.oap?.key_archive ?? [],
+      seshat: {
+        creator_did: homed.document.seshat?.creator_did ?? null,
+        key_archive: homed.document.seshat?.key_archive ?? [],
         home_registry: homed.identity.did,
       },
     };
@@ -446,7 +446,7 @@ test("a rolled-back trust list is refused, and reading the same list twice is no
 test("the trust list serial survives a restart, so a restart cannot look like a rollback", async () => {
   const fed = federation();
   try {
-    const dir = mkdtempSync(join(tmpdir(), "oap-federation-restart-"));
+    const dir = mkdtempSync(join(tmpdir(), "seshat-federation-restart-"));
     try {
       const first = await startRegistryServer({ dir, port: 0, now: () => NOW });
       const firstList = await new RegistryClient(first.url).trustList();
@@ -852,7 +852,7 @@ test("a refused federated run does not open with a valid headline", async () => 
     const homed = await passportHomedAt(b, { now: AT });
     const registered = await registerAt(b, homed);
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
-    const file = join(mkdtempSync(join(tmpdir(), "oap-cli-federated-")), "passport.json");
+    const file = join(mkdtempSync(join(tmpdir(), "seshat-cli-federated-")), "passport.json");
     write(file, JSON.stringify(homed.passport));
     // The anchor is a registry the passport does not name, so the walk fails and the run is refused.
     const run = spawnSync(
@@ -1097,7 +1097,7 @@ test("a registry on the chain cannot mint a card and a vouch for the anchor's DI
   // against the forger's own card and the passport came back strong with zero vouches in existence.
   const fed = federation();
   const http = await import("node:http");
-  const ANCHOR_DID = `did:pangea:${"a".repeat(64)}`;
+  const ANCHOR_DID = `did:seshat:${"a".repeat(64)}`;
   let front: import("node:http").Server | null = null;
   try {
     const b = await fed.start();
@@ -1122,7 +1122,7 @@ test("a registry on the chain cannot mint a card and a vouch for the anchor's DI
     );
     // A vouch claiming to be the anchor, signed by the forger, committing to the forged card.
     const statement = {
-      typ: "oap-issuer-vouch",
+      typ: "seshat-issuer-vouch",
       iss: ANCHOR_DID,
       sub: issuer.identity.did,
       role: "guild",
@@ -1842,7 +1842,7 @@ test("the federated report a person reads says where each card came from", async
     });
     assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, AT) })).status, 201);
 
-    const dir = mkdtempSync(join(tmpdir(), "oap-cli-cards-"));
+    const dir = mkdtempSync(join(tmpdir(), "seshat-cli-cards-"));
     try {
       const path = join(dir, "passport.json");
       writeFileSync(path, JSON.stringify(passport));
@@ -1959,7 +1959,7 @@ test("a thin federated verification prints what it rested on, and none of it rea
     });
     const lines = formatPolicy(result.policy);
     const printed = lines.join("\n");
-    assert.match(printed, /^ANCHOR {6}1: did:pangea:[0-9a-f]{64}$/m, printed);
+    assert.match(printed, /^ANCHOR {6}1: did:seshat:[0-9a-f]{64}$/m, printed);
     // The walk supplied the attestation set, so the source says caller and the set is empty: this
     // passport's issuers were not attested by anybody the walk vouched for.
     assert.match(printed, /^ATTESTERS {3}none \(source caller\)$/m, printed);

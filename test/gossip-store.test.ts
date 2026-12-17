@@ -4,34 +4,34 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import * as oap from "../src/index.js";
+import * as seshat from "../src/index.js";
 
 test("a monitor has an independent report and evidence store", () => {
-  assert.equal(typeof Reflect.get(oap, "GossipStore"), "function");
+  assert.equal(typeof Reflect.get(seshat, "GossipStore"), "function");
 });
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
 async function fixture(t: TestContext, anchored = true, maxEvidenceHeads = 8, maxReportsPerRegistry = 8) {
-  const dir = mkdtempSync(join(tmpdir(), "oap-gossip-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-gossip-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const observer = oap.generateAgentIdentity();
-  const remote = oap.generateAgentIdentity();
-  const registry = oap.generateAgentIdentity();
-  const card = await oap.issueLayerCredential({
-    layer: "C1_core_identity", payload: oap.sampleC1(registry, oap.SAMPLE_SCRIBE, NOW), issuerDid: registry.did,
+  const observer = seshat.generateAgentIdentity();
+  const remote = seshat.generateAgentIdentity();
+  const registry = seshat.generateAgentIdentity();
+  const card = await seshat.issueLayerCredential({
+    layer: "C1_core_identity", payload: seshat.sampleC1(registry, seshat.SAMPLE_SCRIBE, NOW), issuerDid: registry.did,
     subjectDid: registry.did, issuerRole: "agent", issuerKey: registry.keys.verification, now: NOW,
   });
-  const pin = (identity: oap.AgentIdentity) => ({ did: identity.did, keyId: identity.keys.verification.keyId,
+  const pin = (identity: seshat.AgentIdentity) => ({ did: identity.did, keyId: identity.keys.verification.keyId,
     publicKeyMultibase: identity.keys.verification.publicKeyMultibase });
   const options = { dir, observer: pin(observer), peers: new Map([[remote.did, pin(remote)]]), now: () => NOW,
     watch: new Map([[registry.did, anchored ? card : null]]), maxEvidenceHeads, maxReportsPerRegistry };
   const make = async (size: number, root: string, source: "local" | "peer" = "local") => {
-    const head = await oap.signTreeHead({ registryDid: registry.did, key: registry.keys.verification, treeSize: size,
+    const head = await seshat.signTreeHead({ registryDid: registry.did, key: registry.keys.verification, treeSize: size,
       root: root.repeat(64), now: NOW });
-    return oap.signGossipHeadReport({ observer: source === "local" ? observer : remote, head, observedAt: NOW });
+    return seshat.signGossipHeadReport({ observer: source === "local" ? observer : remote, head, observedAt: NOW });
   };
-  return { open: () => new oap.GossipStore(options), make, remote: remote.did, registry: registry.did };
+  return { open: () => new seshat.GossipStore(options), make, remote: remote.did, registry: registry.did };
 }
 
 test("a same-size anchored conflict keeps both signed views across restart and holds them out of the feed", async (t) => {

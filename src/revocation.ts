@@ -9,7 +9,7 @@
  * the authority, never the credential's own `revocation_status` field.
  */
 
-export const REVOCATION_LIST_TYPE = "OAPRevocationList2026";
+export const REVOCATION_LIST_TYPE = "SeshatRevocationList2026";
 
 export interface RevocationEntry {
   /** Credential id (`jti`) that is revoked. Use "" when only a DID is revoked. */
@@ -36,7 +36,7 @@ export class RevocationListError extends Error {
   }
 }
 
-export function emptyRevocationList(now: Date = new Date(), id = "urn:oap:revocation:list"): RevocationList {
+export function emptyRevocationList(now: Date = new Date(), id = "urn:seshat:revocation:list"): RevocationList {
   return { type: REVOCATION_LIST_TYPE, id, updated: now.toISOString(), entries: [] };
 }
 

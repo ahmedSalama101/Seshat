@@ -3,7 +3,7 @@
 
 import { CompactSign, compactVerify, decodeJwt, decodeProtectedHeader } from "jose";
 import { canonicalize } from "./canonical.js";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didpangea.js";
+import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
 import { PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
 import { TREE_HEAD_TYPE, verifyTreeHead } from "./log.js";
@@ -11,7 +11,7 @@ import { verifyRegistryCard } from "./registry-card.js";
 import { isDateSeconds } from "./time.js";
 import type { AgentIdentity } from "./types.js";
 
-export const GOSSIP_HEAD_REPORT_TYPE = "oap-gossip-head+jws";
+export const GOSSIP_HEAD_REPORT_TYPE = "seshat-gossip-head+jws";
 const MAX_HEAD_CHARS = 8192;
 const MAX_SIGNATURE_CHARS = 16_384;
 const fields = ["registry", "tree_size", "root", "head", "observed_at", "observer", "anchored", "signature"] as const;
@@ -69,7 +69,7 @@ export async function signGossipHeadReport(options: {
 }): Promise<GossipHeadReport> {
   const head = readHead(options.head);
   const observed = options.observedAt ?? new Date();
-  if (!isDidPangea(options.observer.did)) throw new PassportError("the observer must name a did:pangea DID");
+  if (!isDidSeshat(options.observer.did)) throw new PassportError("the observer must name a did:seshat DID");
   if (options.registryCard !== undefined) await checkAnchor(head.head, head.registry, options.registryCard, observed);
   const body: Omit<GossipHeadReport, "signature"> = {
     ...head, observed_at: observed.toISOString(), observer: options.observer.did, anchored: options.registryCard !== undefined,
@@ -95,8 +95,8 @@ export async function verifyGossipHeadReport(report: unknown, options: {
     if (Object.keys(body).length !== fields.length || fields.some((field) => !Object.hasOwn(body, field))) {
       throw new PassportError("a head report must contain only its declared fields");
     }
-    if (!isDidPangea(body.registry) || !options.watch.has(body.registry)) throw new PassportError("this monitor does not watch the reported registry");
-    if (body.observer !== options.peer.did || !isDidPangea(body.observer) || roleOfFragment(options.peer.keyId) !== "verification") {
+    if (!isDidSeshat(body.registry) || !options.watch.has(body.registry)) throw new PassportError("this monitor does not watch the reported registry");
+    if (body.observer !== options.peer.did || !isDidSeshat(body.observer) || roleOfFragment(options.peer.keyId) !== "verification") {
       throw new PassportError("the observer is not the configured peer");
     }
     if (typeof body.anchored !== "boolean" || typeof body.observed_at !== "string" || body.observed_at.length > 30 ||

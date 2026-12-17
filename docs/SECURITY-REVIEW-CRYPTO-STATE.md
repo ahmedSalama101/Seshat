@@ -10,7 +10,7 @@ Date: 2026-12-14.
 GZIP) are assumed sound and were not attacked.
 
 **Scope.** All of `src/`, all of `test/`, `conformance/`, `docs/SPEC.md`,
-`docs/DID-METHOD-PANGEA.md` and the README, at the commit above.
+`docs/DID-METHOD-SESHAT.md` and the README, at the commit above.
 
 **Prior art.** `docs/SECURITY-REVIEW.md` (branch `security-review`) and
 `docs/SECURITY-REVIEW-2.md` (branch `security-review-2`) were read first, and every finding
@@ -110,7 +110,7 @@ it to *choose* a key, never to *refuse* one.
 
 The specification says the opposite, twice, in the strongest terms it has:
 
-* `docs/DID-METHOD-PANGEA.md` §3, requirement 3: "`authentication`, `assertionMethod` and
+* `docs/DID-METHOD-SESHAT.md` §3, requirement 3: "`authentication`, `assertionMethod` and
   `keyAgreement` MUST reference only the **current** key of each role — the key record with no
   `active_until`. **A retired key verifies what it signed and authorises nothing new.**"
 * `docs/SPEC.md` §3: "A verifier resolves a signing key from this archive, so a credential signed
@@ -133,7 +133,7 @@ and the archive does not say which may still sign.
 `findKey`: a key may sign only if `active_until === null` or `active_until >= iat` (with a
 skew allowance), and a credential with no `iat` may not be signed by a retired key. Then
 `verifyDidDocument` must refuse a document that names a retired key in `assertionMethod` — which
-needs the document to carry the archive it claims to be current against (`oap.key_archive` is
+needs the document to carry the archive it claims to be current against (`seshat.key_archive` is
 already there, as ids only; the ids and `verificationMethod` should be cross-checked against the
 C1 the verifier holds, or against nothing and the rule dropped from the method).
 
@@ -149,8 +149,8 @@ enforce it at all, and the docs should say so instead of promising rotation.
 ## 2. High — the home registry cannot be told about a rotation, and the retired key keeps the record
 
 **What I did.** (a) Registered a DID at a registry, rotated its verification key, renewed the
-passport, and tried to register the renewal the documented way (`oap renew --rotate
-verification`, then `oap registry register`, which signs the possession with the identity's
+passport, and tried to register the renewal the documented way (`seshat renew --rotate
+verification`, then `seshat registry register`, which signs the possession with the identity's
 *current* verification key). Then tried again with a possession signed by the **retired** key.
 Test: `poc: after a rotation the rotated key cannot re-register the DID, and the retired key can`.
 
@@ -166,7 +166,7 @@ locks the holder out`.
   registered under". The retired key is accepted: `201`. The documented rotation flow cannot
   update the registry; the undocumented one can, and it is the one that uses the key the holder
   was trying to stop using.
-* (b) `201`. `GET /did/pangea/<id>` then serves my document: `verification-1` maps to *my*
+* (b) `201`. `GET /did/seshat/<id>` then serves my document: `verification-1` maps to *my*
   public key and `assertionMethod` names my assertion key. The holder's own passport answers
   `valid: false`, `credentials_match: false` at its own home registry, and its attempt to
   re-register is refused with `409` — `verification-2` is not in the card I registered. There is
@@ -238,7 +238,7 @@ needed, and no clock is moved.
 
 **Why it works.** `verifyStatusListCredential` checks the signature, `nbf`, `exp`, and an
 optional `maxAgeSeconds`. It does not check a serial, because a status list has none:
-`issueStatusListCredential` writes `{iss, jti, nbf, iat, exp, oap, credentialSubject}` and no
+`issueStatusListCredential` writes `{iss, jti, nbf, iat, exp, seshat, credentialSubject}` and no
 monotonic counter. Nothing in `checkStatusEntry`, `verifyPassport` or the CLI remembers the last
 list it saw, so "older than what I already have" is not a question any of them can ask.
 
@@ -254,7 +254,7 @@ The default validity window is 24 hours (`DEFAULT_STATUS_LIST_VALIDITY_SECONDS`)
 window is up to a day. The mitigations that exist are opt-in and off by default: `--max-status-
 list-age` (unset means "trust `exp`"), and TLS (`--tls-cert`; a registry is plain HTTP
 otherwise). The library also ships `FileStatusListFetcher` and `MemoryStatusListFetcher`, and
-`oap verify --status-lists <dir>` reads whatever file is in that directory, so a verifier can
+`seshat verify --status-lists <dir>` reads whatever file is in that directory, so a verifier can
 arrive with an old list without any attacker at all.
 
 **What it lets an attacker do.** Keep a revoked or deactivated credential verifiable. The
@@ -469,7 +469,7 @@ key, so the check is at least "somebody signed this card", not "the presenter sa
 
 ## 9. Low — an old DID document replays a deactivation away
 
-**What I did.** Built a document for a DID, then a later one with `oap.deactivated: true`, and
+**What I did.** Built a document for a DID, then a later one with `seshat.deactivated: true`, and
 resolved the DID from a source serving the older copy. Test: `poc: an old DID document replays a
 deactivation away`.
 
@@ -480,7 +480,7 @@ The older document resolves with no error and **no** `deactivated` member at all
 **Why it works.** A DID document carries `proof.created` and nothing else that could date it: no
 `exp`, no version, no serial. `verifyDidDocument` checks internal consistency (the proof covers
 the document in front of it, the proof key is the document's own current assertion key), which an
-old document satisfies for ever. `PangeaResolver` keeps no memory of what it resolved before —
+old document satisfies for ever. `SeshatResolver` keeps no memory of what it resolved before —
 unlike `RegistryDirectory`'s `seenSerials` for trust lists, or the process-wide map the registry
 uses for the same purpose. So a source that serves a stale copy (a file source, a mirror, a cache
 in front of the registry, or an attacker in profile A/B) makes a deactivated DID resolve as live.
@@ -498,7 +498,7 @@ this implementation the resolved document's keys are not used to check anything 
 consumer will believe — which is why it is a Low and not higher.
 
 **Where to fix it.** Give the document (or the resolution result) something monotonic: a
-`serial`/`version` in `oap`, signed, that a resolver refuses to go backwards on, the same rule
+`serial`/`version` in `seshat`, signed, that a resolver refuses to go backwards on, the same rule
 as the trust list. At minimum, state in §5 that a document has no freshness of its own and that a
 resolver must fetch it live.
 
@@ -514,7 +514,7 @@ by brute force`.
 **What happened.** The client is recovered from the credential. `verifyCommitment` returns true
 for the right candidate and false for the others.
 
-**Why it works.** `clientCommitment` is `sha3-256("oap:tier:" || client || ":" || worker || ":" ||
+**Why it works.** `clientCommitment` is `sha3-256("seshat:tier:" || client || ":" || worker || ":" ||
 nonce)` — a plain hash over two public DIDs and the nonce. Its comment says what the nonce is for:
 "The nonce keeps the commitment from being a lookup table over a small set of known client DIDs,
 which is what an unsalted hash would be." `newCommitmentNonce()` is 32 random bytes and is right.

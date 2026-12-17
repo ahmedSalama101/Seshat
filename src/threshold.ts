@@ -24,7 +24,7 @@
 
 import { CompactSign, compactVerify, importJWK } from "jose";
 import { canonicalize } from "./canonical.js";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { decodeLayerCredential } from "./issue.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import type { AgentKeyPair, PassportEnvelope } from "./types.js";
@@ -58,7 +58,7 @@ export function thresholdStatement(passport: PassportEnvelope): string {
   const meta = passport.passport_meta;
   return Buffer.from(
     canonicalize({
-      oap_version: meta.oap_version,
+      seshat_version: meta.seshat_version,
       passport_hash: meta.passport_hash,
       valid_until: meta.valid_until,
     }),
@@ -80,7 +80,7 @@ export async function signThresholdShare(options: {
   const jws = await new CompactSign(new TextEncoder().encode(options.statement))
     .setProtectedHeader({
       alg: "EdDSA",
-      typ: "oap-threshold+jws",
+      typ: "seshat-threshold+jws",
       kid: `${options.signerDid}#${options.key.keyId}`,
     })
     .sign(key);
@@ -146,7 +146,7 @@ export async function verifyThresholdQuorum(
   let subjectDid: string | null = null;
   try {
     const subject = decodeLayerCredential(passport.credentials.C1_core_identity ?? "").sub;
-    if (isDidPangea(subject)) subjectDid = subject;
+    if (isDidSeshat(subject)) subjectDid = subject;
   } catch {
     // A caller of the standalone verifier may not have validated the envelope yet.
   }
@@ -208,8 +208,8 @@ export async function verifyThresholdQuorum(
         verdict.rejected.push(`${did}: the protected key ID differs from the share's key ID`);
         continue;
       }
-      if (verified.protectedHeader.typ !== "oap-threshold+jws") {
-        verdict.rejected.push(`${did}: the share is typed ${JSON.stringify(verified.protectedHeader.typ)} rather than "oap-threshold+jws"`);
+      if (verified.protectedHeader.typ !== "seshat-threshold+jws") {
+        verdict.rejected.push(`${did}: the share is typed ${JSON.stringify(verified.protectedHeader.typ)} rather than "seshat-threshold+jws"`);
         continue;
       }
       const covered = new TextDecoder().decode(verified.payload);

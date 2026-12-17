@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { duplicateMemberName } from "./canonical.js";
-import { isDidPangea } from "./didpangea.js";
+import { isDidSeshat } from "./didseshat.js";
 import { PassportError } from "./issue.js";
 import { withRegistryDirectoryLock } from "./registry-lock.js";
 
@@ -49,7 +49,7 @@ export function readTrustListMemory(path: string): Map<string, TrustListObservat
   const seen = new Map<string, TrustListObservation>();
   for (const [did, value] of Object.entries(raw as Record<string, unknown>)) {
     const data = typeof value === "number" ? { serial: value, digest: null } : value as Partial<TrustListObservation> | null;
-    if (!isDidPangea(did) || !data || typeof data.serial !== "number" || !Number.isSafeInteger(data.serial) || data.serial < 1 ||
+    if (!isDidSeshat(did) || !data || typeof data.serial !== "number" || !Number.isSafeInteger(data.serial) || data.serial < 1 ||
       (data.digest !== null && (typeof data.digest !== "string" || !/^[0-9a-f]{64}$/.test(data.digest)))) {
       throw new PassportError("trust list memory contains an unreadable observation");
     }
