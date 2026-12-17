@@ -481,13 +481,13 @@ stole it, with the same authority and no way to tell them apart. A holder who ha
 key can never report a rotation at all. The practical response to a suspected compromise is
 therefore not rotation but deactivation: take the DID out of circulation at its home, which is final
 and needs no cooperation from the compromised key's holder to be believed, and re-register the agent
-under a new DID, carrying its history across as claims the new DID makes. Any future recovery route
-has to be one the DID's own keys exercise, not one a registry can exercise on its behalf.
+under a new DID, carrying any history across as claims the new DID makes, not as continuity of the
+old identity.
 
 **Losing the last key a record holds loses the ability to rotate.** There is no recovery route: a
 DID names a party, and a registry that could hand a DID to someone who holds none of its keys would
-be the takeover this section exists to prevent. Whether a recovery route should exist at all is an
-open design question, recorded as such rather than left to read as an oversight.
+be the takeover this section exists to prevent. Ask the home registry's operator to deactivate the
+old DID and register a new DID. Deactivation does not recover or transfer the old identity.
 
 **A retired key is not a key.** `rotateKey` writes `active_until` into the key's archive entry,
 and key resolution refuses an entry whose `active_until` has passed: a retired verification key
@@ -618,10 +618,9 @@ challenge-response, no proof of possession, no nonce. Anyone holding the bytes c
 them.
 
 **Key compromise.** A stolen verification key forges layers until the passport is renewed
-with a rotated key; a stolen assertion key forges updates. Recovery works because the DID
-does not move, but nothing announces the compromise: the archive records rotations, not
-why, and a verifier that never saw the earlier passport cannot tell a rotation from a
-first issue.
+with a rotated key; a stolen assertion key forges updates. Rotation requires the applicable keys and
+keeps the DID; it is not recovery for a lost key. For suspected compromise, deactivate and
+re-register a new DID as above. The archive records rotations, not why they happened.
 
 **The method is not yet a standard.** `did:pangea` is a naming and derivation rule in this
 repository, not a published DID method. Two independent implementations cannot resolve each
