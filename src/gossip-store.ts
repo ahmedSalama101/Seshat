@@ -93,6 +93,44 @@ export class GossipStore {
     return await this.accept(report, peer, "peer");
   }
 
+  /** Import a deliberate publication. Validate the entire pair before changing disk state. */
+  async acceptPublishedConflict(peerDid: string, raw: unknown): Promise<{ evidence: GossipSplitView; stored: boolean }> {
+    const peer = this.peers.get(peerDid);
+    if (!peer || peerDid !== peer.did || !Array.isArray(raw) || raw.length !== 2) {
+      throw new PassportError("a publication needs one submitted pair from a configured peer");
+    }
+    const now = this.clock();
+    const verdicts = await Promise.all(raw.map((item) => verifyGossipHeadReport(item, { peer, watch: this.watch, now })));
+    const [left, right] = verdicts;
+    if (!left?.valid || !right?.valid || !left.anchoredByReceiver || !right.anchoredByReceiver ||
+        !sameSlot(left.report, right.report) || left.report.root === right.report.root) {
+      throw new PassportError("the published pair is not an independently anchored split view");
+    }
+    const { registry, tree_size } = left.report;
+    const card = this.watch.get(registry);
+    if (typeof card !== "string") throw new PassportError("the published pair needs a receiver anchor");
+    const anchor_digest = createHash("sha256").update(card).digest("hex");
+    return withRegistryDirectoryLock(this.dir, () => {
+      const state = this.read();
+      const existing = state.conflicts.find((conflict) => sameSlot(conflict, left.report));
+      if (existing && existing.anchor_digest !== anchor_digest) throw new PassportError("the saved split view used a different anchor");
+      const previous = existing?.reports ?? [];
+      const observed = state.observations.filter((entry) => entry.anchorDigest === anchor_digest && sameSlot(entry.report, left.report));
+      const reports = new Map<string, Readonly<GossipHeadReport>>();
+      for (const report of [...previous, ...observed.map((entry) => entry.report), left.report, right.report]) {
+        if (!reports.has(report.root)) reports.set(report.root, report);
+      }
+      if (existing && reports.size === previous.length) return { evidence: existing, stored: false };
+      this.reserveEvidence(state, reports.size - previous.length);
+      const conflict = { registry, tree_size, anchor_digest, detected_at: existing?.detected_at ?? now.toISOString(),
+        reports: [...reports.values()] };
+      state.conflicts = [...state.conflicts.filter((entry) => entry !== existing), conflict];
+      state.observations = state.observations.filter((entry) => !sameSlot(entry.report, conflict));
+      this.write(state);
+      return { evidence: conflict, stored: true };
+    });
+  }
+
   /** Feed only local observations. Neither peer reports nor any known conflict are relayed. */
   feed(since: number, limit = MAX_PAGE): GossipHeadPage {
     if (!Number.isSafeInteger(since) || since < 0) throw new PassportError("the gossip cursor must be a non-negative integer");

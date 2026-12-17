@@ -461,8 +461,8 @@ What is not covered, stated plainly:
 * **Equivocation is provable and not prevented.** A DID holder can still register two passports at
   two homes, and a registry can still run two logs. A monitor can produce proof of a DID claimed by
   two registries when it sees both claims. A replica can detect a conflicting log prefix in a
-  checkpoint it receives. Neither sees a view that was never shared with it, and there is no gossip
-  between operators' monitors.
+  checkpoint it receives. Configured peer monitors can compare signed heads, but neither sees a view
+  it was never shown, and a verified conflict is shared only by explicit operator action.
 * **A malicious home registry can lie about its own registrations.** The chain says who vouches for
   a registry; it does not make the registry honest. It can only lie about DIDs homed there, only to
   verifiers whose anchors name it, and only until it is removed from one trust list.
