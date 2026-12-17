@@ -13,6 +13,7 @@
  */
 
 export * from "./types.js";
+export { layerPayloadForHash, materializeSdLayer, type MaterializedLayer } from "./sdjwt-layer.js";
 export {
   disclosureDigest,
   makeDisclosure,

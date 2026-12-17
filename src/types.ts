@@ -21,6 +21,14 @@
 
 /** Version of the passport envelope and layer credential shapes. */
 export const OAP_VERSION = "0.3";
+/**
+ * The version a passport is written as when one of its layers is an SD-JWT.
+ *
+ * A v0.3 verifier refuses this version by name (`validatePassportMeta` accepts one version), which
+ * is the fail-closed property selective disclosure needs: an old verifier must not read a layer whose
+ * disclosable claims it cannot see and call it verified.
+ */
+export const OAP_VERSION_SELECTIVE = "0.4";
 
 /** Opaque schema label. Verifiers MUST NOT dereference it. */
 export const OAP_SCHEMA_ID = "urn:oap:schema:passport:v0.3";
@@ -429,6 +437,14 @@ export interface LayerCredentialPayload {
      * same member. Absent on a passport issued before federation, and on every layer but C1.
      */
     home_registry?: string | null;
+    /**
+     * Present when the credential is an SD-JWT: the version of the selective-disclosure encoding its
+     * `_sd` array follows. A verifier that does not implement it must refuse the layer rather than
+     * read the payload with the disclosable claims missing.
+     */
+    sd_version?: string;
+    /** The claims a verifier must be shown for this credential to count, when it is selective. */
+    required?: string[];
     type: string[];
     context: string[];
     /**
