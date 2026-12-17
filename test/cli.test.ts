@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
-import { spawnSyncForTest as spawnSync } from "./fixtures/io.js";
+import { spawnForTest as spawn, spawnSyncForTest as spawnSync, waitForChildForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -600,6 +601,58 @@ test("a thin verification prints what it rested on, in counts an operator can re
     // And nothing in it reads as strong.
     assert.equal(/WHY STRONG|strong identity/.test(run.stdout), false, run.stdout);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+/** A port the OS just told us is free, so the registry child can bind it. */
+async function freePort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.on("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+test("registry status-entry reports success without a line that reads as a refusal", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "seshat-status-entry-"));
+  // The registry runs as a child process, not in this one: `seshat` below is spawned synchronously,
+  // which would block an in-process registry from ever answering it.
+  const port = await freePort();
+  const registry = spawn(process.execPath, [CLI, "registry", "serve", "--dir", join(dir, "registry"), "--port", String(port)], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let registryOut = "";
+  registry.stdout?.setEncoding("utf8").on("data", (chunk: string) => (registryOut += chunk));
+  try {
+    const url = `http://127.0.0.1:${port}`;
+    const deadline = Date.now() + 15_000;
+    while (!/registry listening on /.test(registryOut)) {
+      if (Date.now() > deadline) assert.fail(`the registry child did not start:\n${registryOut}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+
+    assert.equal(seshat(["keygen", "--out", join(dir, "agent")]).status, 0);
+    const out = join(dir, "status.json");
+    const run = seshat(["registry", "status-entry", "--url", url, "--keys", join(dir, "agent", "agent.keys.json"), "--out", out]);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, /^wrote /m);
+    // The command succeeded, so nothing it prints may read as a refusal, and it must not name the
+    // file it just wrote as the problem. A reader piping this into a log has no other clue.
+    assert.equal(/^issue with/m.test(run.stdout), false, run.stdout);
+    assert.equal(/must declare where its status lives/.test(run.stdout + run.stderr), false, run.stdout + run.stderr);
+
+    const written = JSON.parse(readFileSync(out, "utf8")) as { registry_did?: string | null; status_entry?: unknown };
+    assert.ok(written.status_entry, "the entry is written");
+    assert.match(String(written.registry_did), /^did:seshat:[0-9a-f]{64}$/);
+  } finally {
+    registry.kill("SIGTERM");
+    await waitForChildForTest(registry, "close");
     rmSync(dir, { recursive: true, force: true });
   }
 });
