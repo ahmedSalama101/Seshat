@@ -10,11 +10,12 @@
  */
 
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, request as nodeRequest } from "node:http";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import {
   assemblePassport,
@@ -811,4 +812,64 @@ test("verified contact with a behind primary keeps the installed healthy replica
   assert.equal(ready.headers.get("x-registry-revision"), "2");
   assert.equal((await ready.json() as { last_refusal?: { kind: string } }).last_refusal?.kind, "stale");
   assert.equal(readFileSync(join(dir, "checkpoint.jwt"), "utf8").trim(), current);
+});
+
+test("a replica verification request keeps its labelled checkpoint through a concurrent refresh", async (t) => {
+  const primaryDir = mkdtempSync(join(tmpdir(), "oap-view-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "oap-view-replica-"));
+  const primary = await startRegistryServer({ dir: primaryDir, port: 0, now: () => NOW, replication: { token: TOKEN } });
+  t.after(async () => { await primary.close(); rmSync(primaryDir, { recursive: true, force: true }); });
+  const identity = generateAgentIdentity();
+  const passport = await passportFor(primary, identity);
+  const registered = await new RegistryClient(primary.url).register({ passport, didDocument: await didDocumentForRegistration(passport, identity, NOW) });
+  assert.equal(registered.status, 201);
+  const initial = await checkpointFrom(primary);
+  primary.store.revoke(identity.did, "administrative test fixture", NOW);
+  const next = await checkpointFrom(primary);
+  let response = initial;
+  const upstream = createServer((_request, out) => out.end(response));
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+  const { port } = upstream.address() as { port: number };
+  const replica = await startRegistryServer({ dir: replicaDir, port: 0, now: () => NOW,
+    replication: replicaOptions(primary, { primaryUrl: `http://127.0.0.1:${port}`, pollSeconds: 1 }) as never });
+  t.after(async () => { await replica.close(); rmSync(replicaDir, { recursive: true, force: true }); });
+  const body = JSON.stringify({ passport });
+  let send: ReturnType<typeof nodeRequest> | undefined;
+  const answer = new Promise<{ revision: string | undefined; revoked: boolean }>((resolve, reject) => {
+    send = nodeRequest(`${replica.url}/verify`, { method: "POST",
+      headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } }, (incoming) => {
+      let text = "";
+      incoming.setEncoding("utf8");
+      incoming.on("data", (chunk) => { text += chunk; });
+      incoming.on("end", () => {
+        try {
+          assert.equal(incoming.statusCode, 200, text);
+          const value = JSON.parse(text) as { registry: { subject_revoked: boolean } };
+          resolve({ revision: incoming.headers["x-registry-revision"] as string | undefined, revoked: value.registry.subject_revoked });
+        } catch (error) { reject(error); }
+      });
+    });
+    send.on("error", reject);
+    send.flushHeaders();
+  });
+  async function waitFor(condition: () => Promise<boolean>): Promise<void> {
+    const until = Date.now() + 4500;
+    while (Date.now() < until) {
+      if (await condition()) return;
+      await delay(25);
+    }
+    assert.fail("the replica did not reach the expected test state");
+  }
+  try {
+    await waitFor(async () => (await (await fetch(`${replica.url}/metrics`)).json() as { in_flight: number }).in_flight >= 2);
+    response = next;
+    await waitFor(async () => {
+      const record = await (await fetch(`${replica.url}/registry/${identity.did}`)).json() as { revoked?: boolean };
+      return record.revoked === true;
+    });
+  } finally {
+    send?.end(body);
+  }
+  assert.deepEqual(await answer, { revision: String(payloadOf(initial).revision), revoked: false });
 });

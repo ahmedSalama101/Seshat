@@ -21,6 +21,7 @@
  *     fences or shuts it down before promotion.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -524,13 +525,30 @@ const READ_ONLY = "this registry is a read-only replica: it does not write, sign
  * a route that reached one of them would be a bug in the replica's read-only guard, and a clear
  * refusal is better than a record written into a store nobody replicates.
  */
+type ReplicaView = {
+  checkpoint: VerifiedCheckpoint;
+  records: ReadonlyMap<string, RegistryRecord>;
+};
+
+function freezeCheckpoint(value: unknown): void {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const item of Object.values(value)) freezeCheckpoint(item);
+}
+
 export class ReplicaStore implements RegistryBackend {
   readonly dir: string;
-  private installed: VerifiedCheckpoint | null = null;
-  private records = new Map<string, RegistryRecord>();
-  private log: LogEntry[] = [];
-  private reservationList: { did: string; index: number; reserved_at: string | null }[] = [];
-  private nextIndexValue = 0;
+  private current: ReplicaView | null = null;
+  private readonly requests = new AsyncLocalStorage<{ view: ReplicaView | null }>();
+  private view(): ReplicaView | null {
+    const pinned = this.requests.getStore();
+    return pinned === undefined ? this.current : pinned.view;
+  }
+
+  withPinnedView<T>(body: () => T): T {
+    return this.requests.run({ view: this.current }, body);
+  }
+
   private readonly configuredDid: string;
   /** Wall clock of the last authentic checkpoint response, even when it was stale. */
   lastContactAt: number | null = null;
@@ -555,7 +573,7 @@ export class ReplicaStore implements RegistryBackend {
   }
 
   get registryDid(): string {
-    return this.installed?.payload.iss ?? this.configuredDid;
+    return this.installedCheckpoint()?.payload.iss ?? this.configuredDid;
   }
 
   get identity(): AgentIdentity {
@@ -568,18 +586,13 @@ export class ReplicaStore implements RegistryBackend {
 
   /** The checkpoint this replica serves, once one has been verified and installed. */
   installedCheckpoint(): VerifiedCheckpoint | null {
-    return this.installed;
+    return this.view()?.checkpoint ?? null;
   }
 
   adopt(verified: VerifiedCheckpoint): void {
-    const state = verified.payload.state;
-    const records = new Map<string, RegistryRecord>();
-    for (const record of state.records) records.set(record.did, record);
-    this.installed = verified;
-    this.records = records;
-    this.log = state.log;
-    this.reservationList = state.reservations;
-    this.nextIndexValue = state.next_index;
+    const records = new Map(verified.payload.state.records.map((record) => [record.did, record]));
+    freezeCheckpoint(verified);
+    this.current = { checkpoint: verified, records };
   }
 
   markContact(at: number = Date.now()): void {
@@ -623,7 +636,7 @@ export class ReplicaStore implements RegistryBackend {
     last_contact_seconds_ago: number | null;
     last_refusal: { kind: string; reasons: string[] } | null;
   } {
-    const installed = this.installed;
+    const installed = this.installedCheckpoint();
     const lastContactSecondsAgo =
       this.lastContactAt === null ? null : Math.max(0, Math.round((options.now - this.lastContactAt) / 1000));
     const refusal = this.refusal === null ? null : { kind: this.refusal.kind, reasons: this.refusal.reasons };
@@ -693,28 +706,26 @@ export class ReplicaStore implements RegistryBackend {
   }
 
   get(did: string): RegistryRecord | null {
-    return this.records.get(did) ?? null;
+    return this.view()?.records.get(did) ?? null;
   }
 
   all(): RegistryRecord[] {
-    return [...this.records.values()].sort((left, right) => left.status_list_index - right.status_list_index);
+    return [...(this.view()?.records.values() ?? [])].sort((left, right) => left.status_list_index - right.status_list_index);
   }
 
   reservedIndex(did: string): number | null {
-    const record = this.records.get(did);
-    if (record) return record.status_list_index;
-    return this.reservationList.find((entry) => entry.did === did)?.index ?? null;
+    return this.get(did)?.status_list_index ?? this.reservations().find((entry) => entry.did === did)?.index ?? null;
   }
 
   reservedCount(): number {
-    const reserved = this.reservationList.filter((entry) => !this.records.has(entry.did)).length;
-    return this.records.size + reserved;
+    const records = this.view()?.records;
+    return (records?.size ?? 0) + this.reservations().filter((entry) => !records?.has(entry.did)).length;
   }
 
   reservedIndexes(): number[] {
     const indexes = new Set<number>();
-    for (const record of this.records.values()) indexes.add(record.status_list_index);
-    for (const entry of this.reservationList) indexes.add(entry.index);
+    for (const record of this.view()?.records.values() ?? []) indexes.add(record.status_list_index);
+    for (const entry of this.reservations()) indexes.add(entry.index);
     return [...indexes];
   }
 
@@ -723,15 +734,15 @@ export class ReplicaStore implements RegistryBackend {
   }
 
   reservations(): { did: string; index: number; reserved_at: string | null }[] {
-    return this.reservationList;
+    return this.installedCheckpoint()?.payload.state.reservations ?? [];
   }
 
   nextIndex(): number {
-    return this.nextIndexValue;
+    return this.installedCheckpoint()?.payload.state.next_index ?? 0;
   }
 
   logEntries(): LogEntry[] {
-    return this.log;
+    return this.installedCheckpoint()?.payload.state.log ?? [];
   }
 
   transaction<T>(body: () => T): T {
