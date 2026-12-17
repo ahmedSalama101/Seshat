@@ -2081,6 +2081,13 @@ async function cmdChain(args: Args): Promise<number> {
     process.stdout.write(`SUBJECT   ${verdict.subject ?? "not one DID"}\n`);
     process.stdout.write(`VERSIONS  ${verdict.versions.length} of ${files.length} supplied\n`);
     process.stdout.write(`ROOT      ${verdict.root ?? "none"}\n`);
+    if (verdict.duplicates.length > 0) {
+      process.stdout.write(
+        `SAME      ${verdict.duplicates.length} hash(es) supplied more than once, counted once: ${verdict.duplicates
+          .map((hash) => hash.slice(0, 16) + "…")
+          .join(", ")}\n`,
+      );
+    }
     verdict.versions.forEach((version, index) => {
       process.stdout.write(
         `  ${String(index).padStart(2)}  ${version.passportHash.slice(0, 16)}…  issued ${version.issuedAt ?? "?"}\n`,

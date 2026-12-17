@@ -19,6 +19,7 @@ import {
   SAMPLE_SCRIBE,
   sampleC1,
   sampleC2,
+  sampleC3,
   sampleC5,
   verifyPassport,
   type AgentIdentity,
@@ -115,6 +116,60 @@ test("C2's issuer is held to the same rule", async () => {
   const problems = crossLayerProblems(passport);
   assert.equal(problems.length, 1);
   assert.match(problems[0]!, /C2\.credentials\[0\]\.issuer_did/);
+});
+
+test("a qualification dated before the identity was created is refused, by path", async () => {
+  const identity = generateAgentIdentity();
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  c2.credentials[0]!.assessment_date = "2025-01-01T00:00:00.000Z";
+  const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), c2);
+
+  const problems = crossLayerProblems(passport);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0]!, /C2\.credentials\[0\]\.assessment_date/);
+  assert.match(problems[0]!, /before this identity was created/);
+});
+
+test("a security certification dated before the identity was created is refused, by path", async () => {
+  const identity = generateAgentIdentity();
+  const c3 = sampleC3(NOW);
+  c3.agentHarm_certification.last_assessed = "2025-06-01T00:00:00.000Z";
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+      {
+        layer: "C3_security_record",
+        payload: c3,
+        issuerDid: identity.did,
+        issuerRole: "guard",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+
+  const problems = crossLayerProblems(passport);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0]!, /C3\.agentHarm_certification\.last_assessed/);
+});
+
+test("the samples' own dates satisfy the rule, which is why they moved", async () => {
+  const identity = generateAgentIdentity();
+  const passport = await passportWith(identity);
+  const c1 = passport.credentials.C1_core_identity as string;
+  const created = (JSON.parse(Buffer.from(c1.split(".")[1]!, "base64url").toString()).layer as {
+    created_at: string;
+  }).created_at;
+  for (const problem of crossLayerProblems(passport)) {
+    assert.ok(!/before this identity was created/.test(problem), `sample dates predate ${created}: ${problem}`);
+  }
 });
 
 test("a passport that carries only C1 has nothing to contradict", async () => {

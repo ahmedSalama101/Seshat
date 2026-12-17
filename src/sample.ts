@@ -66,13 +66,24 @@ export const SAMPLE_COURIER: SampleProfile = {
   creatorDid: "did:pangea:6666666666666666666666666666666666666666666666666666666666666666",
 };
 
-function at(now: Date, monthOffset: number, day: number): string {
-  return new Date(Date.UTC(now.getUTCFullYear(), monthOffset, day)).toISOString();
+/**
+ * A date a given number of months before `now`, on the tenth of that month.
+ *
+ * The sample payloads have to agree about when things happened: C1 says when the identity was
+ * created, and every other layer records something that happened to it afterwards, which the
+ * `cross-layer` check holds them to. Building those dates from fixed month indices made that
+ * ordering an accident of which month the caller's clock happened to be in - in January the
+ * "later" months were in the future, and across a year boundary the identity was created after its
+ * own credentials. Counting back from `now` keeps the order fixed whatever the clock says.
+ */
+function monthsAgo(now: Date, months: number): string {
+  const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months, 10));
+  return date.toISOString();
 }
 
 /** C1 for an identity: the DID, the three keys, the archive and the creator binding. */
 export function sampleC1(identity: AgentIdentity, profile: SampleProfile, now: Date = new Date()): C1CoreIdentity {
-  const createdAt = at(now, 2, 13);
+  const createdAt = monthsAgo(now, 9);
   return {
     did: identity.did,
     did_document_url: null,
@@ -119,7 +130,7 @@ export function sampleC2(profile: SampleProfile, now: Date = new Date()): C2Tech
         proficiency_score: 0.88,
         verified_tasks_count: 412,
         benchmark_version: "AgentBench-v4",
-        assessment_date: at(now, 0, 20),
+        assessment_date: monthsAgo(now, 6),
         expiry: new Date(Date.UTC(now.getUTCFullYear() + 1, 0, 20)).toISOString(),
       },
     ],
@@ -151,7 +162,7 @@ export function sampleC3(now: Date = new Date()): C3SecurityRecord {
       overall_score: 0.94,
       passed: true,
       certificate_vc: null,
-      last_assessed: at(now, 10, 1),
+      last_assessed: monthsAgo(now, 5),
     },
     incident_summary: { P0_lifetime: 0, P1_lifetime: 1, P2_90d: 0, last_P0: null, last_P1: null },
     fvb_stats: { rollback_rate_lifetime: 0.02, rollback_rate_90d: 0 },
@@ -181,7 +192,7 @@ export function sampleC5(profile: SampleProfile, now: Date = new Date()): C5Affi
       {
         guild_did: profile.guildDid,
         guild_name: profile.guild,
-        membership_since: at(now, 5, 1),
+        membership_since: monthsAgo(now, 4),
         role: "member",
         membership_vc: null,
       },
@@ -192,7 +203,7 @@ export function sampleC5(profile: SampleProfile, now: Date = new Date()): C5Affi
         endorser_did: "did:pangea:7777777777777777777777777777777777777777777777777777777777777777",
         domain: profile.domain,
         endorsement_strength: 0.7,
-        date: at(now, 8, 15),
+        date: monthsAgo(now, 2),
         endorsement_vc: null,
       },
     ],
@@ -213,7 +224,7 @@ export function sampleC6(profile: SampleProfile, now: Date = new Date()): C6Scie
         reproducibility_score: 0.8,
         human_collaborators: [],
         l3_record: null,
-        date: at(now, 6, 4),
+        date: monthsAgo(now, 3),
       },
     ],
     publications_coauthored: [],

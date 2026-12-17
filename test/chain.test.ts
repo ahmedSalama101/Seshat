@@ -166,11 +166,18 @@ test("a set with no start, or with two, is refused", async () => {
   assert.ok(twoStarts.problems.some((problem) => /each supersede nothing|different subjects/.test(problem)));
 });
 
-test("the same version supplied twice is refused", async () => {
+test("the same version supplied twice is counted once, and the chain is still a chain", async () => {
   const { versions } = await chainOfThree();
-  const verdict = verifyPassportChain([versions[0] as PassportEnvelope, versions[0] as PassportEnvelope, versions[1] as PassportEnvelope]);
-  assert.equal(verdict.valid, false);
-  assert.ok(verdict.problems.some((problem) => /supplied twice/.test(problem)), verdict.problems.join("; "));
+  const verdict = verifyPassportChain([
+    versions[0] as PassportEnvelope,
+    versions[0] as PassportEnvelope,
+    versions[1] as PassportEnvelope,
+  ]);
+  // Two files that hash the same are the same version: a renewal that changes no layer payload
+  // produces the hash of the version before it, and no leaf can tell those files apart.
+  assert.equal(verdict.valid, true, verdict.problems.join("; "));
+  assert.equal(verdict.versions.length, 2);
+  assert.deepEqual(verdict.duplicates, [verdict.versions[0]!.passportHash]);
 });
 
 test("the CLI reads a directory of versions and prints the root", async () => {
@@ -202,4 +209,16 @@ test("the CLI refuses a set that is not a chain, and names the reason", async ()
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("two files with the same passport_hash are one version, and the chain says how many it collapsed", async () => {
+  const { versions } = await chainOfThree();
+  const [first, second, third] = versions as [PassportEnvelope, PassportEnvelope, PassportEnvelope];
+  // The same version supplied twice: a renewal that changes no layer payload hashes the same as the
+  // version before it, and the chain cannot tell the two files apart. It counts them once.
+  const verdict = verifyPassportChain([first, first, second, third]);
+  assert.equal(verdict.valid, true, verdict.problems.join("; "));
+  assert.equal(verdict.versions.length, 3, "the duplicated version is counted once");
+  assert.deepEqual(verdict.duplicates, [verdict.versions[0]!.passportHash]);
+  assert.equal(verdict.root, chainMerkleRoot(verdict.versions.map((version) => version.passportHash)));
 });

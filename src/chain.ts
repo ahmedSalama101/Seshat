@@ -41,6 +41,14 @@ export interface ChainVerdict {
   subject: string | null;
   /** The Merkle root over the ordered passport hashes, or null when there is no chain to root. */
   root: string | null;
+  /**
+   * Hashes that more than one supplied file produced, each listed once.
+   *
+   * Two files with the same `passport_hash` are the same version: a renewal that rotates no key and
+   * changes no layer payload is the version before it as far as the passport is concerned. The chain
+   * collapses them and says so, rather than inventing a way to tell two identical versions apart.
+   */
+  duplicates: string[];
   problems: string[];
 }
 
@@ -102,7 +110,7 @@ export function versionHash(passport: PassportEnvelope): { hash: string; subject
 export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict {
   const problems: string[] = [];
   if (passports.length === 0) {
-    return { valid: false, versions: [], subject: null, root: null, problems: ["no passport versions were supplied"] };
+    return { valid: false, versions: [], subject: null, root: null, duplicates: [], problems: ["no passport versions were supplied"] };
   }
 
   const versions: ChainVersion[] = passports.map((passport, index) => {
@@ -131,21 +139,25 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
     };
   });
 
-  const roots = versions.filter((version) => version.previousHash === null);
+  // Two files that hash the same are one version, so the walk below runs over the distinct ones and
+  // the verdict says how many files it collapsed.
+  const distinct: ChainVersion[] = [];
+  const duplicates: string[] = [];
+  const seenHashes = new Set<string>();
+  for (const version of versions) {
+    if (seenHashes.has(version.passportHash)) {
+      if (!duplicates.includes(version.passportHash)) duplicates.push(version.passportHash);
+      continue;
+    }
+    seenHashes.add(version.passportHash);
+    distinct.push(version);
+  }
+
+  const roots = distinct.filter((version) => version.previousHash === null);
   if (roots.length === 0) {
     problems.push("no version in the set supersedes nothing, so there is no start of a chain");
   } else if (roots.length > 1) {
     problems.push(`${roots.length} versions each supersede nothing: a chain has one start`);
-  }
-
-  const byHash = new Map<string, ChainVersion>();
-  for (const version of versions) {
-    if (byHash.has(version.passportHash)) {
-      problems.push(
-        `two versions have the same passport_hash (${version.passportHash.slice(0, 16)}…): either the same file was supplied twice, or a renewal changed no layer payload, and a chain cannot tell those apart`,
-      );
-    }
-    byHash.set(version.passportHash, version);
   }
 
   const ordered: ChainVersion[] = [];
@@ -159,11 +171,11 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
       }
       seen.add(current.passportHash);
       ordered.push(current);
-      const next: ChainVersion | undefined = versions.find((version) => version.previousHash === current?.passportHash);
+      const next: ChainVersion | undefined = distinct.find((version) => version.previousHash === current?.passportHash);
       current = next;
     }
-    if (ordered.length !== versions.length) {
-      const orphans = versions.filter((version) => !seen.has(version.passportHash));
+    if (ordered.length !== distinct.length) {
+      const orphans = distinct.filter((version) => !seen.has(version.passportHash));
       problems.push(
         `${orphans.length} version(s) do not link into this chain: ${orphans
           .map((version) => version.passportHash.slice(0, 16) + "…")
@@ -172,14 +184,14 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
     }
   }
 
-  const subjects = new Set(versions.map((version) => version.subject).filter((subject): subject is string => subject !== null));
+  const subjects = new Set(distinct.map((version) => version.subject).filter((subject): subject is string => subject !== null));
   if (subjects.size > 1) {
     problems.push(`the versions name ${subjects.size} different subjects, and a chain is one DID's history`);
   }
   const subject = subjects.size === 1 ? [...subjects][0] as string : null;
 
   const root = ordered.length > 0 ? chainMerkleRoot(ordered.map((version) => version.passportHash)) : null;
-  return { valid: problems.length === 0, versions: ordered, subject, root, problems };
+  return { valid: problems.length === 0, versions: ordered, subject, root, duplicates, problems };
 }
 
 /** One step of an audit path: the sibling to fold in, and the side it sits on. */
