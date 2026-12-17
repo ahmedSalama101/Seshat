@@ -1920,6 +1920,11 @@ stronger statement asks for it with the policy rule `requireThresholdQuorum`, wh
 without an authenticated quorum. A policy can also specify `trustedQuorumSigners`, a non-empty list
 of signer DIDs it accepts. When set, at least `k` of the authenticated signers must be on that list.
 An allowlist constrains an independently verified quorum; it does not authenticate the cards.
+`minQuorumSigners` is the relying party's own positive integer floor. It requires an authenticated
+quorum, refuses a passport whose declared `k` is lower, and counts only independently authenticated
+shares on `trustedQuorumSigners` when that list is provided. For example, a floor of three and a list
+of five trusted signers refuses a 2-of-2 passport even if both of its signers are trusted. This is a
+local acceptance rule, not a field signed into the quorum statement.
 
 No version bump accompanies this section. The members are additive, and an older verifier ignoring
 them is safe in a way that an older verifier ignoring a hidden claim is not: it misses an extra
