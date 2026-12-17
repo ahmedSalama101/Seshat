@@ -13,6 +13,15 @@
  */
 
 export * from "./types.js";
+export {
+  presentPassport,
+  verifyPresentation,
+  PRESENTATION_VERSION,
+  REQUIRED_CLAIMS,
+  type PresentationDocument,
+  type PresentationResult,
+  type PresentOptions,
+} from "./presentation.js";
 export { layerPayloadForHash, materializeSdLayer, type MaterializedLayer } from "./sdjwt-layer.js";
 export {
   disclosureDigest,

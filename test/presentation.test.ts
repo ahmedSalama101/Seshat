@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Presentations: showing some of a passport.
+ *
+ * A presentation is one SD-JWT+KB per layer. These tests hold what a verifier can and cannot learn
+ * from one: the claims the holder opened, the claims it kept back, the key binding that makes the
+ * presentation the holder's, and the passport-level facts a presentation simply cannot carry.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  assemblePassport,
+  generateAgentIdentity,
+  parseSdJwt,
+  presentPassport,
+  sampleC1,
+  sampleC2,
+  SAMPLE_SCRIBE,
+  serializeSdJwt,
+  verifyPresentation,
+  type AgentIdentity,
+  type PassportEnvelope,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+const VERIFIER = "did:pangea:verifier";
+
+async function selectivePassport(): Promise<{ identity: AgentIdentity; passport: PassportEnvelope }> {
+  const identity = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "guild",
+        issuerKey: identity.keys.verification,
+        selective: ["declared_capabilities", "base_model_disclosure"],
+        required: ["declared_capabilities"],
+      },
+    ],
+  });
+  return { identity, passport };
+}
+
+const OPTIONS = { now: NOW, allowUncheckedStatusList: true, allowUncheckedRevocation: true } as const;
+
+test("a presentation shows the claims the holder opened and keeps the rest back", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({
+    passport,
+    disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] },
+    holderKey: identity.keys.verification,
+    aud: VERIFIER,
+    now: NOW,
+  });
+
+  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER });
+  assert.equal(result.valid, true, result.errors.join("; "));
+  const kb = result.presentationChecks.find((check) => check.id === "kb-jwt:C2_technical_qualifications");
+  assert.equal(kb?.status, "pass", kb?.detail);
+  const required = result.presentationChecks.find((check) => check.id === "sd-required:C2_technical_qualifications");
+  assert.equal(required?.status, "pass", required?.detail);
+});
+
+test("a presentation cannot reproduce the passport hash, and says so rather than guessing", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({
+    passport,
+    disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] },
+    holderKey: identity.keys.verification,
+    aud: VERIFIER,
+    now: NOW,
+  });
+  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER });
+  const hash = result.checks.find((check) => check.id === "passport-hash");
+  assert.equal(hash?.status, "skipped");
+  assert.match(hash?.detail ?? "", /cannot be reproduced/);
+});
+
+test("a required claim kept back fails the presentation", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({
+    passport,
+    disclose: { C1_core_identity: [], C2_technical_qualifications: [] },
+    holderKey: identity.keys.verification,
+    aud: VERIFIER,
+    now: NOW,
+  });
+  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER });
+  assert.equal(result.valid, false);
+  const required = result.presentationChecks.find((check) => check.id === "sd-required:C2_technical_qualifications");
+  assert.equal(required?.status, "fail");
+  assert.match(required?.detail ?? "", /declared_capabilities/);
+});
+
+test("a presentation made for another verifier does not verify for this one", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({
+    passport,
+    disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] },
+    holderKey: identity.keys.verification,
+    aud: "did:pangea:someone-else",
+    now: NOW,
+  });
+  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER });
+  assert.equal(result.valid, false);
+  const kb = result.presentationChecks.find((check) => check.id === "kb-jwt:C2_technical_qualifications");
+  assert.equal(kb?.status, "fail");
+  assert.match(kb?.detail ?? "", /rather than this verifier/);
+});
+
+test("a disclosure added after the binding was made breaks it", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({
+    passport,
+    disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] },
+    holderKey: identity.keys.verification,
+    aud: VERIFIER,
+    now: NOW,
+  });
+  const presented = document.layers.C2_technical_qualifications as string;
+  const parsed = parseSdJwt(presented);
+  const original = parseSdJwt(passport.credentials.C2_technical_qualifications as string);
+  const extra = original.disclosures.find((disclosure) => !parsed.disclosures.includes(disclosure));
+  assert.ok(extra, "the credential has a disclosure the presentation did not include");
+  const tampered = {
+    ...document,
+    layers: {
+      ...document.layers,
+      C2_technical_qualifications: serializeSdJwt({
+        issuerJwt: parsed.issuerJwt,
+        disclosures: [...parsed.disclosures, extra],
+        keyBindingJwt: parsed.keyBindingJwt,
+      }),
+    },
+  };
+  const result = await verifyPresentation(tampered, { ...OPTIONS, aud: VERIFIER });
+  assert.equal(result.valid, false);
+  const kb = result.presentationChecks.find((check) => check.id === "kb-jwt:C2_technical_qualifications");
+  assert.equal(kb?.status, "fail");
+  assert.match(kb?.detail ?? "", /sd_hash does not match/);
+});
+
+test("a presentation without C1 is refused: it would be credentials about nobody in particular", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({
+    passport,
+    disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] },
+    holderKey: identity.keys.verification,
+    aud: VERIFIER,
+    now: NOW,
+  });
+  const withoutC1 = { ...document, layers: { C2_technical_qualifications: document.layers.C2_technical_qualifications } };
+  await assert.rejects(verifyPresentation(withoutC1 as typeof document, { ...OPTIONS, aud: VERIFIER }), /must carry C1/);
+});

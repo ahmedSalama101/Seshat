@@ -207,6 +207,15 @@ export interface VerifyOptions {
   /** Downgrade a missing status list from a failure to a skipped check. Off by default. */
   allowUncheckedRevocation?: boolean;
   /**
+   * Read the envelope as a presentation: a subset of layers, each possibly with claims kept back.
+   * `passport-hash` and `meta-consistency` are recorded as skipped rather than checked, because a
+   * presentation does not carry every layer and cannot reproduce the passport's hash. Used by
+   * `verifyPresentation`, not by `oap verify`.
+   */
+  presentation?: boolean;
+  /** Allow a layer to arrive with claims kept back. Only a presentation may. */
+  allowPartialDisclosure?: boolean;
+  /**
    * Do not check a credential's status list when it names an authority this verifier did not
    * expect - a passport with no declared home, so the presenter chose the list. Off by default:
    * the subject would be choosing who may revoke it. When set, the check is recorded as `skipped`,
@@ -375,6 +384,8 @@ async function verifyLayerCredential(
      */
     seenListSerials?: Map<string, number>;
     allowUncheckedRevocation?: boolean;
+    /** A presentation may keep claims back; a passport may not. */
+    allowPartialDisclosure?: boolean;
     allowUncheckedStatusList?: boolean;
     knownRegistries?: { has(did: string): boolean };
     maxStatusListAgeSeconds?: number;
@@ -425,13 +436,21 @@ async function verifyLayerCredential(
     // cannot be checked, and a layer that cannot be checked is not verified. Presentations, where
     // keeping a claim back is the point, are verified by their own path.
     if (materialized.hidden.length > 0) {
-      fail(
-        "sd-digests",
-        `${materialized.hidden.length} claim(s) were kept back: a passport must carry every disclosure of a layer it presents`,
-      );
-      return verdict;
+      if (options.allowPartialDisclosure) {
+        // A presentation is where keeping a claim back is the point. The claims that were shown are
+        // still held to `sd-required` and to every check below; what is lost is `layer-hash`, which
+        // cannot be recomputed from a subset and is recorded as skipped for that reason.
+        skip("sd-digests", `${materialized.hidden.length} claim(s) kept back, as a presentation may`);
+      } else {
+        fail(
+          "sd-digests",
+          `${materialized.hidden.length} claim(s) were kept back: a passport must carry every disclosure of a layer it presents`,
+        );
+        return verdict;
+      }
+    } else {
+      pass("sd-digests", `every disclosure resolves into ${layer}, and none was kept back`);
     }
-    pass("sd-digests", `every disclosure resolves into ${layer}, and none was kept back`);
   }
 
   verdict.issuer = typeof payload.iss === "string" ? payload.iss : null;
@@ -505,7 +524,9 @@ async function verifyLayerCredential(
   }
 
   const recomputed = hashOf(payload.layer);
-  if (payload.oap.layer_hash !== recomputed) {
+  if (materialized.hidden.length > 0) {
+    skip("layer-hash", "claims were kept back, so the layer cannot be recomputed from what arrived");
+  } else if (payload.oap.layer_hash !== recomputed) {
     fail("layer-hash", `layer_hash ${String(payload.oap.layer_hash)} does not match the payload (${recomputed})`);
   } else {
     pass("layer-hash", `layer_hash ${recomputed.slice(0, 16)}… matches the payload`);
@@ -526,11 +547,19 @@ async function verifyLayerCredential(
     }
   }
 
-  const schema = validateLayerPayload(layer, payload.layer);
-  if (!schema.ok) {
-    fail("schema", `layer does not match the schema:\n${formatIssues(schema.issues)}`);
+  if (materialized.hidden.length > 0) {
+    // A partial layer cannot match the layer schema: the members the holder kept back are missing
+    // by construction. That is not a pass - nothing checked those members - and it is not a failure
+    // of the layer either. It is recorded as skipped, and `sd-required` is what stops a presentation
+    // from hiding a member the verifier needs.
+    skip("schema", `${materialized.hidden.length} claim(s) were kept back, so the layer cannot be checked against its schema`);
   } else {
-    pass("schema", "matches the layer schema");
+    const schema = validateLayerPayload(layer, payload.layer);
+    if (!schema.ok) {
+      fail("schema", `layer does not match the schema:\n${formatIssues(schema.issues)}`);
+    } else {
+      pass("schema", "matches the layer schema");
+    }
   }
 
   const nowSeconds = Math.floor(options.now.getTime() / 1000);
@@ -870,6 +899,7 @@ async function verifyPassportUnguarded(
       statusCache,
       ...(options.seenListSerials ? { seenListSerials: options.seenListSerials } : {}),
       ...(options.allowUncheckedRevocation ? { allowUncheckedRevocation: true } : {}),
+      ...(options.allowPartialDisclosure ? { allowPartialDisclosure: true } : {}),
       ...(options.maxStatusListAgeSeconds !== undefined
         ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
         : {}),
@@ -899,7 +929,12 @@ async function verifyPassportUnguarded(
 
   // --- passport-level ------------------------------------------------------
   const recomputedHash = passportHashFrom(layerHashes);
-  if (recomputedHash !== doc.passport_meta.passport_hash) {
+  if (options.presentation) {
+    skip(
+      "passport-hash",
+      "a presentation carries a subset of layers, so the passport hash cannot be reproduced: this verdict says nothing about it",
+    );
+  } else if (recomputedHash !== doc.passport_meta.passport_hash) {
     fail(
       "passport-hash",
       `passport_hash ${doc.passport_meta.passport_hash} does not match the layer hashes (${recomputedHash})`,
@@ -914,7 +949,9 @@ async function verifyPassportUnguarded(
   // anything, and `Math.min()` of nothing is `Infinity`, which `toISOString()` throws on: an
   // attacker could turn any verification into an exception with one credential (SECURITY-REVIEW
   // §5). No usable dates is a failed check, not a crash.
-  if (issued.length === 0 || expiries.length === 0) {
+  if (options.presentation) {
+    skip("meta-consistency", "a presentation's dates are the presented layers' dates, not the passport's");
+  } else if (issued.length === 0 || expiries.length === 0) {
     fail(
       "meta-consistency",
       "no layer credential carries a usable iat/exp, so passport_meta cannot be checked against them",
