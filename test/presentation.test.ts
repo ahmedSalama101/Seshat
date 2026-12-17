@@ -29,11 +29,12 @@ import {
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 const VERIFIER = "did:pangea:verifier";
 
-async function selectivePassport(): Promise<{ identity: AgentIdentity; passport: PassportEnvelope }> {
+async function selectivePassport(homeRegistry?: string): Promise<{ identity: AgentIdentity; passport: PassportEnvelope }> {
   const identity = generateAgentIdentity();
   const passport = await assemblePassport({
     subjectDid: identity.did,
     now: NOW,
+    ...(homeRegistry !== undefined ? { homeRegistry } : {}),
     layers: [
       {
         layer: "C1_core_identity",
@@ -208,4 +209,15 @@ test("the policy engine rejects a false validity flag even if the status string 
   const decision = evaluateAcceptancePolicy({ ...result, valid: false, status: "valid-unchecked" }, {});
   assert.equal(decision.decision, "reject");
   assert.equal(decision.violations[0]?.rule, "verdict");
+});
+
+test("a presentation preserves its subject's signed home registry", async () => {
+  const home = generateAgentIdentity().did;
+  const { identity, passport } = await selectivePassport(home);
+  const presentation = await presentPassport({ passport, holderKey: identity.keys.verification,
+    aud: VERIFIER, now: NOW, disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] } });
+  const result = await verifyPresentation(presentation, { ...OPTIONS, aud: VERIFIER });
+  assert.equal(result.checks.find((check) => check.id === "registry-binding")?.status, "pass");
+  assert.equal(result.homeRegistry, home);
+  assert.equal(result.valid, true, result.errors.join("; "));
 });
