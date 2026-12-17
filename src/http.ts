@@ -22,6 +22,7 @@
 
 import { request as nodeHttpRequest, type IncomingHttpHeaders } from "node:http";
 import { request as nodeHttpsRequest } from "node:https";
+import { isIP } from "node:net";
 import { rootCertificates } from "node:tls";
 import { URL } from "node:url";
 
@@ -58,6 +59,8 @@ export interface HttpRequestOptions {
   maxBytes?: number;
   method?: string;
   headers?: Record<string, string>;
+  /** Set for credentials outside standard auth headers, such as a service-specific token header. */
+  credentialed?: boolean;
   body?: string;
   /**
    * Called once per hop, before each request is sent - so a redirect counts as the second request
@@ -163,33 +166,66 @@ function single(url: string, options: HttpRequestOptions): Promise<HttpResponse>
   });
 }
 
+const CREDENTIAL_HEADERS = new Set(["authorization", "proxy-authorization", "cookie", "x-api-key"]);
+
+export function hasCredentialHeaders(headers: Readonly<Record<string, unknown>>): boolean {
+  return Object.keys(headers).some((key) => CREDENTIAL_HEADERS.has(key.toLowerCase()));
+}
+
+/** Literal loopback never requires DNS. Used for the client URL and the server socket. */
+export function isLoopbackAddress(address: string): boolean {
+  const host = address.toLowerCase().replace(/^::ffff:(?=127\.)/, "");
+  if (isIP(host) === 4) return host.startsWith("127.");
+  if (isIP(host) !== 6 || host.includes("%")) return false;
+  return new URL(`http://[${host}]/`).hostname === "[::1]";
+}
+
+function literalLoopbackUrl(url: string): boolean {
+  // WHATWG URLs also normalize short, decimal and hexadecimal IPv4 aliases to dotted notation.
+  // Test the spelling supplied by the caller before normalization, not the normalized hostname.
+  const rawHost = /^http:\/\/(?:\[([^\]]+)\]|([^:/?#]+))(?=[:/?#]|$)/i.exec(url);
+  return rawHost !== null && isLoopbackAddress(rawHost[1] ?? rawHost[2] ?? "");
+}
+
+function requestUrl(url: string, base?: URL): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(url, base);
+  } catch {
+    throw new HttpError("invalid HTTP request URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new HttpError("the request URL must use HTTP or HTTPS");
+  if (parsed.username !== "" || parsed.password !== "") throw new HttpError("credentials in an HTTP URL are not supported");
+  return parsed;
+}
+
 /**
- * One request, following redirects, with a timeout and an optional private CA.
- *
- * A redirect is followed only to the same kind of URL (http to http, https to https): silently
- * dropping from TLS to plaintext because a server said so would undo the reason the caller set
- * a CA in the first place.
+ * Follow same-scheme redirects. Credentialed requests also require HTTPS (except literal loopback)
+ * and cannot change origin, including a change of port. Refuse before dispatch, not after stripping
+ * a header: the method and body could contain credentials too.
  */
 export async function httpRequest(url: string, options: HttpRequestOptions = {}): Promise<HttpResponse> {
-  const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
-  let current = url;
-  for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    options.onRequest?.();
-    const response = await single(current, options);
-    const location = response.headers.location;
-    if (response.status < 300 || response.status >= 400 || typeof location !== "string") {
-      return response;
-    }
-    if (hop === maxRedirects) {
-      throw new HttpError(`${url} redirected more than ${maxRedirects} times`, response.status);
-    }
-    const next = new URL(location, current);
-    if (next.protocol !== new URL(current).protocol) {
-      throw new HttpError(`${current} redirected to ${next.toString()}, which is a different scheme`, response.status);
-    }
-    current = next.toString();
+  const requestOptions = { ...options, ...(options.headers ? { headers: { ...options.headers } } : {}) };
+  const credentialed = requestOptions.credentialed === true || hasCredentialHeaders(requestOptions.headers ?? {});
+  const maxRedirects = requestOptions.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+  let current = requestUrl(url);
+  if (credentialed && current.protocol !== "https:" && !literalLoopbackUrl(url)) {
+    throw new HttpError("credentialed requests require HTTPS except on literal loopback");
   }
-  throw new HttpError(`${url} redirected more than ${maxRedirects} times`);
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    requestOptions.onRequest?.();
+    const response = await single(current.href, requestOptions);
+    const location = response.headers.location;
+    if (response.status < 300 || response.status >= 400 || typeof location !== "string") return response;
+    if (hop === maxRedirects) throw new HttpError(`the request redirected more than ${maxRedirects} times`, response.status);
+    const next = requestUrl(location, current);
+    if (credentialed && next.origin !== current.origin) {
+      throw new HttpError("a credentialed request cannot redirect to a different origin", response.status);
+    }
+    if (next.protocol !== current.protocol) throw new HttpError("a redirect cannot change the request scheme", response.status);
+    current = next;
+  }
+  throw new HttpError(`the request redirected more than ${maxRedirects} times`);
 }
 
 /** A JSON body, parsed, or a thrown error naming the status. */
