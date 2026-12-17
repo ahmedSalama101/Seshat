@@ -1,8 +1,8 @@
 # Monitor gossip: two views of one log
 
-Status: signed reports, receiver-side verification, and local bounded retention are implemented.
-Peer transport and operator-controlled publication are separate stages; this stage opens no listener
-and sends nothing to peers.
+Status: signed reports, receiver-side verification, bounded retention and configured peer pull are
+implemented. Explicit operator publication is a separate stage; the running monitor does not send
+conflict evidence to peers.
 
 ## The gap it fills
 
@@ -88,9 +88,16 @@ what an operator monitors is the set of peers that operator configured.
 - `GET /gossip/heads?since=<cursor>` — shareable observations since a receiver-local cursor, so an
   offline peer can catch up. Conflict evidence and held reports cannot enter this feed automatically.
 
-**Authentication** is a proposed choice, not shipped monitor behavior. Use either mutual TLS bound to
-configured peer identities or signed requests checked against configured peer keys. Request
-credentials authorize exchange; neither method replaces independent verification of the registry head.
+**Authentication** uses signed requests checked against configured peer keys. The signature covers
+the destination DID, path and query. Peer connections require HTTPS except on literal loopback.
+Request credentials authorize the exchange; they do not verify the registry's head for the receiver.
+
+Run `oap gossip serve --dir <monitor-dir> --keys <observer-key-file> --gossip-config <file>`. The JSON
+config has `peers` (`did`, `url`, `keyId`, `publicKeyMultibase`) and `watch` (`did`, `url`, optional
+`registryCard`, which must come from an independent source). `pollSeconds` defaults to 30. Use a
+separate state directory for each monitor identity. Peer cursors persist across ordinary restarts.
+An offline peer can only catch up while the ordinary observations it missed are still retained.
+Use `--tls-cert` and `--tls-key` for a non-loopback listener and `--ca` where peers need a private CA.
 
 **Storage** is one bounded store of reports per registry DID, deduplicated by
 `(registry, tree_size, root)` and keyed by first-seen. A conflicting report is never merged or
