@@ -9,6 +9,14 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## 1.0.0
 
+### Fixed: a status list's serial memory kept the number and forgot the list
+
+A verifier remembered the highest serial it had read from an issuer and nothing else, so a different
+list carrying a serial it had already seen was accepted: an edited or forked list wearing the serial
+of the one it replaced. The digest of the signed payload is now kept beside the serial, per issuer, in
+the same shape the trust list's memory already used, and a list at a known serial with different
+content is refused. Reading the same list twice is still not a conflict.
+
 ### Fixed: the status list verifier was looser than the schema it publishes
 
 The published schema requires a non-empty `jti`, integer `iat` and `nbf`, a positive `serial`, a
