@@ -105,11 +105,16 @@ finding once, so "open" needs an argument rather than a shrug.
 carry the subject's own C1 credential and a signed request from the key that C1 names; the registry
 checks that the C1 is about the DID, that its signature verifies, and that the request was signed by
 that same key for that same DID. A DID is derived from entropy, not from a key, so that C1 is the only
-thing that can tie a reservation to a holder. It is off by default because a reservation happens
+thing that can tie a reservation to a holder. It is **on by default**. A reservation happens
 *before* a passport exists - the passport has to declare the status entry the reservation hands out -
-so every client would have to carry a self-signed C1, and not every client does yet.
+so a client carries a self-signed C1 (`reservationBindingC1`), which is the smallest credential that
+can bind a reservation to a key. `oap registry reserve` requires `--keys` for that reason. A registry
+that must accept bare reservations - a test suite driving the registry over plain HTTP, an old client
+not yet updated - turns it off explicitly with `requireSignedReservations: false` or
+`--allow-unsigned-reservations`, and that opt-out is visible in the code that made it.
 
-**What bounds it while it is off**, both enforced by the registry and neither negotiable by a caller:
+**What bounds it when a registry has opted out**, both enforced by the registry and neither
+negotiable by a caller:
 
 * **The reservation cap.** `maxRegistrations` bounds how many bits can be reserved at all; past it
   every reservation is refused with 507. A flood cannot reserve more than the list holds.
@@ -127,6 +132,6 @@ integrity.
 unsigned one refused when the registry requires signing; a burst past the cap gets 507 and only the cap
 is handed out; a burst inside the cap gets 429 once the window is spent.
 
-**The next step, and why it is a step and not a switch:** turn `requireSignedReservations` on by
-default once the CLI and the test fixtures all sign their reservations. That is a client change, not a
-registry one, which is why it is not in this PR.
+**The default flipped once the clients signed.** The CLI requires `--keys` and signs; the library
+client signs when given an identity; the fixtures that reserve with a bare DID say so out loud with
+`requireSignedReservations: false`. There is no window in which the shipped default is the weak one.

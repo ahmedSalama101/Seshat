@@ -717,9 +717,10 @@ export interface RegistryServerOptions {
    */
   allowAdminToken?: boolean;
   /**
-   * Require a reservation to be signed by the key its C1 names. Off by default: the reservation
-   * happens before a passport exists, so a client has to carry a self-signed C1 to make one, and not
-   * every client does yet. With it off, the bound on reservations is the rate limit and the cap.
+   * Require a reservation to be signed by the key its C1 names. **On by default**: a reservation
+   * spends a bit of a bounded list, and an open one lets an anonymous party occupy bits until the TTL.
+   * Turning it off is a deliberate downgrade, and the only thing that bounds reservations then is the
+   * rate limit and the cap (docs/REGISTRY-CLIENT-AUTH-DESIGN.md §7).
    */
   requireSignedReservations?: boolean;
   /** Defaults to the JSON-file store. Pass a SqliteRegistryStore for the database backend. */
@@ -1453,7 +1454,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   const operatorDids = options.operatorDids ?? [];
   const guardDids = options.guardDids ?? [];
   const allowAdminToken = options.allowAdminToken ?? true;
-  const requireSignedReservations = options.requireSignedReservations ?? false;
+  const requireSignedReservations = options.requireSignedReservations ?? true;
   const seenNonces = new Map<string, number>();
   let warnedAboutAdminToken = false;
 

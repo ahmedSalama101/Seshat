@@ -213,7 +213,8 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
   oap registry serve --dir <dir> [--port 8080] [--host <addr>] [--public-url <url>]
                      [--db sqlite] [--tls-cert <pem> --tls-key <pem>]
                      [--max-registrations <n>] [--status-list-capacity <bits>]
-                     [--log-json] [--require-https] [--drain-delay <s>] [--drain-timeout <s>]
+                     [--log-json] [--require-https] [--allow-unsigned-reservations]
+                     [--drain-delay <s>] [--drain-timeout <s>]
               [--rate-limit <requests-per-minute> | --no-rate-limit]
               [--trusted-proxy <ip[,ip|range]>]    whose X-Forwarded-For is believed; empty
                                                    means the header is ignored
@@ -302,6 +303,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "outcome",
   "policy",
   "port",
+  "allow-unsigned-reservations",
   "counterparty-attestations",
   "disclose",
   "aud",
@@ -1452,6 +1454,7 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     ...(hostFlag !== null ? { host: hostFlag } : {}),
     ...(publicUrlFlag !== null ? { publicBaseUrl: publicUrlFlag.replace(/\/+$/, "") } : {}),
     ...(rateLimit !== undefined ? { rateLimit } : {}),
+    ...(flagBool(args, "allow-unsigned-reservations") ? { requireSignedReservations: false } : {}),
     ...(trust.length > 0 ? { trust } : {}),
     ...(depthFlag !== null ? { maxTrustChainDepth: Number(depthFlag) } : {}),
     ...(trustValidityFlag ? { trustListValiditySeconds: parseSeconds(trustValidityFlag, "trust-list-validity") } : {}),

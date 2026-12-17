@@ -69,6 +69,9 @@ async function registryLab(options: { maxRegistrations?: number } = {}): Promise
   const dir = mkdtempSync(join(tmpdir(), "oap-crypto-state-"));
   let clock = NOW;
   const registry = await startRegistryServer({
+    // Counting DIDs at capacity, with bare reservations: the weaker path on purpose.
+    requireSignedReservations: false,
+
     dir,
     port: 0,
     now: () => clock,

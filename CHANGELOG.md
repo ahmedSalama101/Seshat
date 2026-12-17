@@ -20,6 +20,19 @@ that report ranked it.
 
 
 
+
+### Changed — signed reservations are the default
+
+`requireSignedReservations` now defaults to **on**: `POST /status/reserve` must carry the subject's own
+C1 and a signed request from the key that C1 names. The CLI's `registry reserve` requires `--keys` for
+that reason, the library client signs when given `{ identity, now }`, and a registry that must accept
+bare reservations turns the requirement off explicitly with `requireSignedReservations: false` or
+`--allow-unsigned-reservations`.
+
+The fixtures that reserve with a bare DID - backup and restore, the capacity and squatting tests, the
+production smoke test - opt out in the code that made them, with the reason next to it. There is no
+window in which the shipped default is the weaker one.
+
 ### Changed — a reservation can be signed, and the bound on an open one is proved
 
 `requireSignedReservations` makes `POST /status/reserve` carry the subject's own C1 and a signed
