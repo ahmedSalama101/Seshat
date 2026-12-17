@@ -259,13 +259,17 @@ Resolution as specified in §5. No network access is required for Profile A.
 
 An update is a key rotation. It MUST:
 
-1. be authorised by the current assertion key (the same rule the passport's update proof
-   follows);
+1. be authorised by the assertion key that is current **before** the update, which is the same
+   rule the passport's update proof follows. That key is the authorising key, and it is recorded
+   as the rotation's `signed_by`;
 2. add a new key record for the rotated role and set `active_until` on the old one;
 3. keep the retired key in `verificationMethod`;
 4. move `authentication`, `assertionMethod` or `keyAgreement` to the new key;
-5. re-sign the document with the assertion key that authorises the rotation — the new one
-   when the assertion key itself is being rotated.
+5. re-sign the document with the assertion key that is current **after** the update — the new one
+   when the assertion key itself is being rotated. This is the document proof key, and it is not
+   the authorising key in that case: the old key authorised the rotation, and the new key signs
+   the result. A document signed by the retired key fails, because key eligibility is judged at
+   the instant the verifier runs (SPEC §8.1).
 
 The identifier does not change. Implemented in `rotateKey` and `didDocumentFromC1`.
 
