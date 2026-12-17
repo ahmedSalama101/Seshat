@@ -161,9 +161,20 @@ export function isDidPangea(value: unknown): value is string {
   return typeof value === "string" && DID_PATTERN.test(value);
 }
 
-/** Any DID is accepted for foreign parties (creator, issuers); only the method is checked. */
+const BARE_DID = /^did:([a-z0-9]+):(.+)$/;
+const METHOD_ID_PART = /^(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})*$/;
+
+/**
+ * A bare DID, never a DID URL. Foreign methods are checked against DID Core's generic syntax;
+ * their method-specific semantics are not interpreted here. Pangea uses its exact method syntax.
+ */
 export function isDid(value: unknown): value is string {
-  return typeof value === "string" && /^did:[a-z0-9]+:.+$/.test(value);
+  if (typeof value !== "string") return false;
+  const match = BARE_DID.exec(value);
+  if (match === null) return false;
+  if (match[1] === "pangea") return isDidPangea(value);
+  const parts = (match[2] as string).split(":");
+  return parts.at(-1) !== "" && parts.every((part) => METHOD_ID_PART.test(part));
 }
 
 export function keyFragment(role: KeyRole, generation: number): string {
