@@ -142,7 +142,7 @@ export function evaluateAcceptancePolicy(
   // An invalid passport is not a candidate, whatever the policy asks for. Said as a rule so a
   // decision never reads "accept" next to a failed verdict.
   rules += 1;
-  if (verdict.status === "invalid") {
+  if (verdict.valid !== true || verdict.status === "invalid") {
     const why = verdict.errors.length > 0 ? verdict.errors[0] : "the verification failed";
     reject("verdict", `the passport did not verify: ${why}`);
   }
