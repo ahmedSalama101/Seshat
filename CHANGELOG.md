@@ -23,19 +23,19 @@ that report ranked it.
 
 ### Changed — signed reservations are the default
 
-`requireSignedReservations` now defaults to **on**: `POST /status/reserve` must carry the subject's own
-C1 and a signed request from the key that C1 names. The CLI's `registry reserve` requires `--keys` for
+`requireSignedReservations` now defaults to **on**: `POST /status/reserve` must carry a self-signed
+C1 and a signed request from the key it names. This proves possession of that key, not ownership of
+an unregistered DID. The CLI's `registry reserve` requires `--keys` for
 that reason, the library client signs when given `{ identity, now }`, and a registry that must accept
 bare reservations turns the requirement off explicitly with `requireSignedReservations: false` or
 `--allow-unsigned-reservations`.
 
 The fixtures that reserve with a bare DID - backup and restore, the capacity and squatting tests, the
-production smoke test - opt out in the code that made them, with the reason next to it. There is no
-window in which the shipped default is the weaker one.
+production smoke test - opt out in the code that made them, with the reason next to it. The unsigned path remains an explicit opt-out.
 
 ### Changed — a reservation can be signed, and the bound on an open one is proved
 
-`requireSignedReservations` makes `POST /status/reserve` carry the subject's own C1 and a signed
+`requireSignedReservations` makes `POST /status/reserve` carry a self-signed C1 and a signed
 request from the key that C1 names (`src/registry.ts`, `test/registry-reserve-bound.test.ts`). It is
 off by default: a reservation happens before a passport exists, so a client would have to carry a
 self-signed C1, and not every client does yet.
