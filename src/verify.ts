@@ -608,7 +608,7 @@ async function verifyLayerCredential(
     const result = await checkStatusEntry({
       entry: status,
       fetcher: options.statusFetcher,
-      ctx: { cards: ctx.cards },
+      ctx: { cards: ctx.cards, ...(ctx.presenterCards ? { presenterCards: ctx.presenterCards } : {}) },
       subjectDid,
       // Only the subject's own credential is bound to its home registry's list: a layer a guild
       // signed declares the guild's list, which is the guild's business.

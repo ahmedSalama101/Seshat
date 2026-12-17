@@ -366,7 +366,7 @@ export interface TierVerdict {
 export interface VerifyTierCredentialOptions {
   credential: string;
   /** DID -> C1 credential, so the authority's key resolves offline. Presenter-supplied: it proves the key, not the party. */
-  ctx: { cards: Record<string, string> };
+  ctx: { cards: Record<string, string>; presenterCards?: Set<string> };
   /**
    * DID -> C1 credential from a source the verifier chose (its own configuration, a registry
    * record). Only a card from here can make the authority `role-attested`, and only then does a
@@ -710,7 +710,10 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
     const result = await checkStatusEntry({
       entry: status,
       fetcher: options.statusFetcher,
-      ctx: { cards: options.ctx.cards },
+      ctx: { cards: options.ctx.cards, ...(options.ctx.presenterCards ? { presenterCards: options.ctx.presenterCards } : {}) },
+      // The publisher rule is the layer path's: a distinct publisher has to be named by the entry,
+      // and its card has to come from a source this verifier chose, not from the presenter.
+      issuerDid: payload.iss,
       // No `subjectDid`: the layer path refuses a list the subject signed about itself, because a
       // DID clearing its own bit is self-serving. Here the reverse holds. The authority withdrawing
       // its own statement is the mechanism itself, and the list it named is the list it chose when

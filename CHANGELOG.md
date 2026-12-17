@@ -9,6 +9,15 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## 1.0.0
 
+### Fixed: a presenter-supplied card could decide whether a credential was revoked
+
+When a layer's status entry named a list published by a party other than the credential's issuer,
+the verifier authenticated that list with whichever card it had for the publisher — including the
+one the passport shipped. `did:seshat` is not a key commitment, so a presenter could ship a
+publisher card it controlled and clear its own credential's bit. The publisher's card must now come
+from a source the verifier chose. The issuer's own binding is unchanged: when the publisher is the
+issuer, the layer signature's rules apply as before.
+
 ### Fixed: a third-party layer accepted a status list from a stranger
 
 A layer signed by one party could declare a status entry naming a list that another, unrelated
