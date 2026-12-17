@@ -1,4 +1,4 @@
-# Security review 3 of Open Agent Passport v0.4 — privacy and resource exhaustion
+# Security review 3 of Seshat v0.4 — privacy and resource exhaustion
 
 Reviewed commit: `b8160bf` (main, after reviews 1 and 2 and the conformance suite), on branch
 `security-review-privacy-dos`.
