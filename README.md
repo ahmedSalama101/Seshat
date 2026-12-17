@@ -121,7 +121,8 @@ says exactly one thing:
   attesting parties to check.
 * `strong`: the same, and every attesting party is on the verifier's own list of accepted
   attesters. For a verifier that takes that list from a registry, it means a registered party has
-  vouched for the issuer; being registered is not enough on its own.
+  vouched for the issuer; being registered is not enough on its own. `strong` describes the identity
+  layers, not total trust in the agent.
 
 One DID may not hold two of those three roles for the same passport, so one throwaway identity
 cannot be guild, guard and registry at once. A verified completion attestation can lift C4 to
@@ -130,7 +131,7 @@ identity layers only.
 
 ### Verification
 
-`oap verify` runs thirteen passport-level checks and, per layer, fourteen more: format, layer
+`oap verify` runs passport-level and per-layer checks. The per-layer checks cover format, layer
 match, issuer, role, key resolution, signature, subject binding, layer hash, derived-from, schema,
 validity window, credential type, status list and card provenance. Every check is reported `pass`,
 `fail` or `skipped`, and a check that cannot run is `skipped`, never `pass`. A layer fails closed
@@ -138,7 +139,7 @@ when its issuer's key cannot be resolved.
 
 The verdict is one of three, and the exit code matches it: `valid` (`0`), `valid-unchecked` (`2`,
 everything passed but revocation was not checked), `invalid` (`1`). `docs/SPEC.md` §8 lists every
-check and the rule behind it; the report prints them in the same order.
+check and the rule behind it.
 
 ### Revocation
 
@@ -175,7 +176,8 @@ What it does not hide, and this is the honest part: the authority is trusted abs
 about the tier. Who the authority is comes from where the verifier got its card, so a card that
 travelled with the credential gives `peer-attested` and satisfies no tier requirement. The worker,
 the authority, the issue time and the number of credentials are all visible. There are no
-zero-knowledge proofs, no BBS+ and no SD-JWT; this is one field, not arbitrary disclosure.
+zero-knowledge proofs and no BBS+. This tier credential hides one field; separate SD-JWT
+presentations disclose selected layer claims and keep the subject and issuer visible (SPEC §19).
 
 ### Federation
 
@@ -224,8 +226,14 @@ online, and publishes its trust list and its log. Registration is open by design
 "known here", not "vetted". Registration requires a passport that declares a status entry naming
 this registry's list at the bit the registry reserved, which is what makes the entry mean something.
 
-Administrative routes (`/revoke`, `/deactivate`, `/status/release`, `/vouch/anchor`) require the
-admin token written into the store directory. Deactivation is permanent: the record, the status bit,
+Reservations require a signed request and a self-signed C1 by default. That proves possession of the
+key in the card, not ownership of an unregistered DID. `/revoke/self` accepts only a signed request
+from the subject for its own DID. `/revoke`, `/deactivate` and `/status/release` support signed
+requests from authorized DIDs and accept the shared admin token by default; `/vouch/anchor` still
+uses the admin token. Set `--admin-port` to put those four administrative routes on a separate
+loopback listener. Without it they remain on the same listener as the public routes.
+
+Deactivation is permanent: the record, the status bit,
 the online verdict and the resolution metadata move together, and a deactivated DID cannot register
 again. `docs/SPEC.md` §14 lists every route and what it answers.
 
@@ -258,7 +266,8 @@ rate limit       120 requests/minute per client, sliding window
 trust list       http://127.0.0.1:8080/trustlist (0 registries accepted)
 routes: GET /health /ready /metrics /did/pangea/<id> /statuslist /trustlist /card /card/<did>
              /registry /registry/<did> /log /log/head /log/entry/<i> /vouches/<did> /ui /ui/agent/<did>
-        POST /register /verify /status/reserve /vouch
+             /replication/checkpoint (off: set --replication-token to serve checkpoints)
+        POST /register /verify /status/reserve /vouch /revoke/self
         POST /revoke /deactivate /status/release /vouch/anchor (admin token)
 ```
 
@@ -383,7 +392,7 @@ src/            the implementation; src/index.ts is the library surface
   backup.ts        backup and restore for both stores, under the serve lock
   cli.ts           the command line
 src/fuzz/       the stateful fuzzer: operations, invariants, seeds
-conformance/    vectors/ (fourteen files) and the runner that checks them
+conformance/    vectors/ (fifteen files) and the runner that checks them
 docs/           SPEC.md, DID-METHOD-PANGEA.md, DEPLOYMENT.md, RUNBOOK.md, PERFORMANCE.md,
                 the security reviews, adr/ (six decisions and why), POC-INDEX.md, REMAINING.md
 test/           38 files, 368 tests, including the review's attacks re-run as attacks
@@ -394,7 +403,7 @@ quickstart/     the draft passport the quick start uses
 ```
 
 `docs/SPEC.md` is the specification: identity substrate, credential model, trust levels and the
-verification rules, precise enough to reimplement from. `conformance/vectors` holds fourteen small
+verification rules, precise enough to reimplement from. `conformance/vectors` holds fifteen small
 files that state exactly what the protocol computes (hashes, a signature, the DID document signing
 input, the status-list bit encoding, the tier commitment under both versions, a trust list and its
 serial, a registration possession proof) with inputs and expected outputs side by side; three are
@@ -450,9 +459,10 @@ What is not covered, stated plainly:
   implementation agreeing with its own vectors proves consistency, not correctness.
 * **No external audit and no formal proof.** Twelve review passes are evidence, not a proof.
 * **Equivocation is provable and not prevented.** A DID holder can still register two passports at
-  two homes, and a registry can still run two logs. A monitor catches it and produces a proof a
-  verifier will refuse on; nothing runs that monitor for you, and there is no gossip between
-  monitors.
+  two homes, and a registry can still run two logs. A monitor can produce proof of a DID claimed by
+  two registries when it sees both claims. A replica can detect a conflicting log prefix in a
+  checkpoint it receives. Neither sees a view that was never shared with it, and there is no gossip
+  between operators' monitors.
 * **A malicious home registry can lie about its own registrations.** The chain says who vouches for
   a registry; it does not make the registry honest. It can only lie about DIDs homed there, only to
   verifiers whose anchors name it, and only until it is removed from one trust list.
@@ -471,13 +481,16 @@ What is not covered, stated plainly:
 Every item below is a deliberate omission, not an oversight. `docs/SPEC.md` §10 lists each with what
 it would take.
 
-* **The registry is single-node and open.** "Registered" means "known here", not "vetted", and there
-  are no client certificates, so the transport says nothing about who is calling.
+* **The registry has one writer and optional read-only replicas.** Replicas serve signed checkpoints;
+  there is no consensus or automatic failover. A disconnected old primary must be fenced or shut
+  down before promotion. Registration is open: "registered" means "known here", not "vetted". There
+  are no client certificates; the registry authenticates signed requests at the application layer.
 * **Federation is a chain of signed statements and nothing more.** One home per DID, a signed trust
   list per registry, and a verifier that walks from its own anchors. Nothing makes two operators
   agree, and only the registries on the walk are consulted.
-* **Revocation has no push and no minimum policy.** A verifier that sets no maximum age accepts a
-  list until it expires, and a credential that declares no status entry cannot be revoked by anyone.
+* **Revocation has no push or default maximum list age.** A verifier that sets no maximum age
+  accepts a list until it expires. A credential with no status entry cannot be revoked through a
+  status list.
 * **No zero-knowledge proofs, and no BBS+.** Disclosure is SD-JWT (RFC 9901) at claim level within a
   layer (SPEC §19), plus the tier credential, which hides one field: which client. SD-JWT hides claims
   from the verifier, not the issuer or the subject, and it is not zero knowledge.
