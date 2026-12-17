@@ -1,0 +1,152 @@
+# Monitor gossip: two views of one log
+
+Status: design, no code. This document is what a monitor-to-monitor gossip protocol would be, what
+it would establish, and what it would not. Nothing here is implemented, and SPEC §18.5 still says
+gossip between monitors is not implemented.
+
+## The gap it fills
+
+A registry's signed log makes what it said checkable and when. It does not make the registry say the
+same thing to everyone. A registry can run two logs and show one to each visitor, and a head over a
+log that omits an entry is a perfectly valid head. SPEC §18.5 states the consequence plainly:
+detection requires a monitor, and a monitor sees only what it is shown.
+
+Today detection is manual and single-viewed. `oap monitor` fetches each registry's log, compares leaf
+hashes with the ones it saw last time, and writes an `OAPEquivocationProof` when two registries both
+claim one DID. Every one of those checks is one monitor looking at one registry, or at a list of
+registries one operator chose. If a registry shows monitor A one log and monitor B another, neither
+of them finds out, because neither can see the other's view.
+
+Gossip is the smallest thing that closes that gap: monitors tell each other which signed heads they
+have seen.
+
+## What a gossip message is
+
+One **head report**, about one registry:
+
+| Field | Why |
+| --- | --- |
+| `registry` | the registry DID the head is about |
+| `tree_size`, `root` | what the head claims |
+| `head` | the registry's signed tree head, the JWS itself, unmodified |
+| `observed_at` | when this monitor fetched it, in its own words |
+| `observer` | the monitor's DID |
+| `anchored` | boolean: whether this observer used its own configured anchor to verify the registry key |
+| `signature` | the monitor's signature over all the fields above, including `anchored` |
+
+A monitor may report observations about a registry it has not anchored. It sets `anchored: false`
+when it did not verify the registry key against its own configured anchor. An unanchored report still
+carries the original head and is signed by the observer; neither the observer signature nor the
+sender's `anchored: true` claim establishes which key belongs to the registry for the receiver.
+The receiver applies its own anchor before treating a head as evidence attributable to a registry.
+An unanchored observation can be retained as a lead, without upgrading it to a finding.
+
+`observed_at` is a claim by the observer, not a fact: clocks differ and a monitor can lie about when
+it looked. It is carried because a human reading evidence wants a sequence, and it is never used to
+decide which head is newer.
+
+## What it establishes
+
+Two heads for the same registry and tree size, with different roots and signatures verified under
+the receiver's registry anchor, prove that the registry signed conflicting views. Two heads of
+different sizes do not prove a fork on their own. A later design may add authenticated prefix
+evidence to compare different sizes; a missing proof is not itself a cryptographic contradiction.
+
+A same-registry split view has no necessary connection to an individual DID or registration. Keep
+both signed heads as a separate evidence type; do not emit an `OAPEquivocationProof`, which describes
+a DID claimed by more than one registry.
+
+Gossip does **not** establish:
+
+- that a registry is honest. A registry that shows everyone the same log is not thereby proved to
+  have logged everything. Omission stays invisible: a head over a log with an entry left out is valid,
+  and nothing in this design says what should have been in it.
+- that a registry never forked. A registry that forks and shows each monitor a consistent,
+  self-extending history to that monitor alone is caught only when two monitors compare. Gossip makes
+  that comparison possible; it does not force it to happen, and it cannot catch a fork the registry
+  never signs.
+- freshness. A report says what one monitor saw at one time. A monitor that has been offline since
+  then is still carrying valid evidence, and an old report is not a claim about now.
+
+## Shape of the protocol
+
+**Pull, not flood.** Each monitor has a configured list of peers, each with a DID and a URL. It fetches shareable observations from each peer on a cadence. It does not push on conflict. There is no peer discovery
+and no relaying: a monitor does not forward a third party's reports, so the set of parties who learn
+what an operator monitors is the set of peers that operator configured.
+
+**Two routes**, on the monitor, not on the registry:
+
+- `POST /gossip/heads` — explicit operator publication to configured peers, behind a flag. Batches are
+  bounded; malformed reports and reports outside the receiver's configured watch list are refused.
+- `GET /gossip/heads?since=<cursor>` — shareable observations since a receiver-local cursor, so an
+  offline peer can catch up. Conflict evidence and held reports cannot enter this feed automatically.
+
+**Authentication** is a proposed choice, not shipped monitor behavior. Use either mutual TLS bound to
+configured peer identities or signed requests checked against configured peer keys. Request
+credentials authorize exchange; neither method replaces independent verification of the registry head.
+
+**Storage** is one bounded store of reports per registry DID, deduplicated by
+`(registry, tree_size, root)` and keyed by first-seen. A conflicting report is never merged or
+replaced: it is kept beside the one it contradicts, because deleting either half deletes the evidence.
+Ordinary observations use per-registry retention based on local receipt time. Conflict evidence is
+stored separately from the ordinary feed and is not silently evicted. Set a separate evidence quota;
+when it fills, stop accepting further evidence and notify the operator without deleting existing evidence.
+
+## What a conflict does
+
+On a verified contradiction, a monitor:
+
+1. keeps both signed heads in a local same-registry split-view record;
+2. stops reporting that registry as consistent, in the same way a failed prefix check already does,
+   and says why in its own output;
+3. reports it to its operator. Publishing the evidence to peers requires an explicit operator action
+   with a flag for that specific conflict. There is no automatic publication, including in the pull feed.
+
+It does not: revoke anything, refuse every passport from that registry, delete the registry's records,
+or replace one branch with the other. Those are policy decisions by a relying party, and an automatic
+one would turn a monitor into an authority nobody appointed. The proof is evidence; what to do about it
+belongs to `AcceptancePolicy` and to the operator.
+
+## Failure modes, named
+
+- **A peer that withholds.** It cannot make a conflict disappear from the peers that do report, and it
+  cannot forge one. A monitor that never hears anything from a configured peer should say so: silence
+  from a peer is a fact about the peer, not about the registries.
+- **A peer that lies about what it saw.** Its signature attributes the statement to the peer without
+  proving the observation time or how the peer obtained the head. The registry's signatures, verified
+  against the receiver's configured anchor, establish a conflict.
+- **A registry that forks per peer.** This is exactly the case gossip exists for, and it is caught only
+  when two of its monitors are peers of each other. A registry that shows a fork to one isolated
+  operator is not caught by any protocol that operator runs alone.
+- **A registry that forks and signs only one branch.** Nothing here detects it. The absence of a second
+  signed head is not evidence of anything.
+- **Amplification.** Every message is bounded in count and size, a peer is refused reports about
+  registries it does not watch, and nothing is relayed. The cost of gossip is proportional to the
+  number of peers an operator configures, and an operator who configures none pays nothing.
+- **What a report reveals.** A head report tells a peer which registry this monitor watches and roughly
+  when. That is a real disclosure about the operator's interests, and it is why peers are configured
+  rather than discovered and why reports are not relayed. Reports carry no passports, no records, no
+  status lists and no queries: a head is a public statement by the registry that the monitor merely
+  repeats.
+
+## Cross-registry claims remain separate
+
+A trust-listed registry may contribute an equivocation claim about a DID homed elsewhere only if
+that registration was authorized by a key the DID itself holds. Trust in the registry's signing
+key authenticates its log, not the DID's consent to register there. The claim still needs the
+separate `OAPEquivocationProof` checks in SPEC §16.4, including the registration authorization.
+Being observed through gossip or being on a trust list does not supply that authorization.
+
+Same-registry split-view evidence has no subject DID and cannot stand in for cross-registry evidence.
+
+## The first implementation, if this is approved
+
+One process, one configured peer list, one bounded store, the two routes, signed reports, and the
+conflict path ending in local split-view evidence and a changed status line. Pull shareable
+observations, deduplicate by content and hold conflict publication for an explicit operator command.
+Refuse reports about registries outside the configured watch list. No discovery, no relaying, no consensus, and no automatic consequence for the registry that
+equivocated.
+
+A test of whether it works is not "did the monitors agree" but "given a registry that signs two heads
+at one position, does a monitor holding one of them end up with both, a proof, and a status that says
+the registry equivocated". That test is writable without a network of more than two peers.
