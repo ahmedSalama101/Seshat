@@ -1754,19 +1754,25 @@ one: a credential that declares no entry is `skipped`, which a policy can refuse
 
 ```
 oap present --keys agent.json --passport p.json --aud did:pangea:verifier \
+            --nonce "$VERIFIER_NONCE" \
             --disclose C2_technical_qualifications:declared_capabilities --out pres.json
-oap present --presentation pres.json --aud did:pangea:verifier
+oap present --presentation pres.json --aud did:pangea:verifier --nonce "$VERIFIER_NONCE"
 ```
 
 A presentation is one SD-JWT+KB per presented layer, plus the subject, the audience, the creation time
 and the holder key. C1 is always presented: it names the subject, the holder key and the home
 registry.
 
-The key binding is a JWT with `typ: kb+jwt`, `iat`, `aud` and `sd_hash` - the hash of the issuer's JWT
+The key binding is a JWT with `typ: kb+jwt`, `iat`, `aud`, `nonce` and `sd_hash`, the hash of the issuer's JWT
 and the disclosures presented with it, in the exact serialized form. It is signed by the key C1 names
 in `cryptographic_keys.verification_key`, which the verifier reads out of C1 rather than from the
 presentation: a binding to a key the credential does not name proves possession of nothing. Without a
 binding a presentation is a bearer token anyone who receives it can replay.
+By default the verifier supplies its own nonce and requires the binding to echo it
+([RFC 9901 §4.3](https://www.rfc-editor.org/rfc/rfc9901.html#section-4.3)). Do not take the expected
+nonce from the presentation. The explicit `--allow-no-challenge` compatibility mode departs from
+RFC 9901; it retains the audience, signature and age checks, gives no freshness proof tied to a
+verifier challenge, and the verification report names `no-challenge mode` as a skipped nonce check.
 
 ### 19.5 What the verifier checks
 
@@ -1778,7 +1784,7 @@ put back. On top of them:
 | `holder-key` | the key the bindings verify under is the one C1 names |
 | `kb-jwt:<layer>` | `typ` is `kb+jwt`, the audience is this verifier, `sd_hash` covers exactly the disclosures that arrived, the signature verifies, and `iat` is inside the window |
 | `sd-required:<layer>` | the issuer's `oap.required` and the verifier's own per-layer minimum are both visible |
-| `sd-digests:<layer>` | every disclosure resolves into the layer; claims kept back are reported, not treated as absent |
+| `sd-digests:<layer>` | every disclosure resolves into the layer; claims kept back are reported, not treated as absent. Duplicate digest values are refused under [RFC 9901 §4.1](https://www.rfc-editor.org/rfc/rfc9901.html#section-4.1) |
 | `sd-format:<layer>` | a disclosure that matches no digest, shadows a claim in the clear, or is duplicated is refused |
 
 Two checks are recorded as `skipped` with their reason rather than made to pass:
