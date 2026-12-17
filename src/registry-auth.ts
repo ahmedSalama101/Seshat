@@ -319,6 +319,19 @@ export function authorizeRequest(options: AuthorizeOptions): { ok: boolean; prob
   }
 }
 
+/** The reservation labels must match the verified protected key, not establish DID ownership. */
+export function reservationCardLabelProblem(layer: unknown, did: string, fragment: string): string | null {
+  const identity = layer as {
+    did?: unknown;
+    cryptographic_keys?: { verification_key?: { key_id?: unknown } };
+  } | null;
+  if (identity?.did !== did) return "the signed C1 layer DID does not match the request DID";
+  if (identity.cryptographic_keys?.verification_key?.key_id !== fragment) {
+    return "the signed C1 verification key ID does not match the protected key fragment";
+  }
+  return null;
+}
+
 /**
  * The C1 a reservation carries, built from the subject's own keys.
  *
