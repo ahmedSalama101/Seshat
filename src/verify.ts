@@ -613,6 +613,7 @@ async function verifyLayerCredential(
       // Only the subject's own credential is bound to its home registry's list: a layer a guild
       // signed declares the guild's list, which is the guild's business.
       ...(payload.iss === subjectDid ? { homeRegistry: ctx.homeRegistry, subjectCredential: true } : {}),
+      issuerDid: payload.iss,
       now: options.now,
       clockSkewSeconds: options.skew,
       ...(options.maxStatusListAgeSeconds !== undefined
