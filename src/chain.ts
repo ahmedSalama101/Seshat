@@ -20,8 +20,11 @@
  */
 
 import { hashOf } from "./canonical.js";
-import { decodeLayerCredential } from "./issue.js";
+import { isDidPangea } from "./didpangea.js";
 import { passportHashFrom } from "./issue.js";
+import { validateEnvelopeShell } from "./schema.js";
+import { materializeSdLayer } from "./sdjwt-layer.js";
+import { isDateSeconds } from "./time.js";
 import type { LayerKey, PassportEnvelope } from "./types.js";
 
 export interface ChainVersion {
@@ -80,22 +83,35 @@ export function chainMerkleRoot(hashes: string[]): string | null {
 
 /** The hash a version's own bytes produce, independent of what its metadata claims. */
 export function versionHash(passport: PassportEnvelope): { hash: string; subject: string | null; issuedAt: string | null } {
+  const shape = validateEnvelopeShell(passport);
+  if (!shape.ok) throw new Error(shape.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; "));
   const hashes: Partial<Record<LayerKey, string>> = {};
-  for (const [key, credential] of Object.entries(passport.credentials ?? {})) {
-    if (typeof credential !== "string") continue;
-    const payload = decodeLayerCredential(credential);
-    const layerHash = payload.oap?.layer_hash;
-    if (typeof layerHash === "string") hashes[key as LayerKey] = layerHash;
-  }
-  const hash = passportHashFrom(hashes);
-  const c1 = passport.credentials?.C1_core_identity;
   let subject: string | null = null;
   let issuedAt: string | null = null;
-  if (typeof c1 === "string") {
-    const payload = decodeLayerCredential(c1);
-    subject = typeof payload.sub === "string" ? payload.sub : null;
-    issuedAt = typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null;
+  for (const [key, credential] of Object.entries(passport.credentials)) {
+    try {
+      const layer = materializeSdLayer(credential);
+      if (layer.problems.length > 0) throw new Error(layer.problems.join("; "));
+      if (layer.hidden.length > 0 || (!layer.selective && layer.payload.oap?.sd_version !== undefined)) {
+        throw new Error("the version does not carry all selective disclosures");
+      }
+      if (layer.payload.oap?.layer !== key || layer.payload.layer === null || typeof layer.payload.layer !== "object" ||
+          Array.isArray(layer.payload.layer)) throw new Error("the credential does not contain this layer's claims");
+      const computed = hashOf(layer.payload.layer);
+      if (computed !== layer.payload.oap.layer_hash) throw new Error("the layer hash does not match the materialized claims");
+      hashes[key as LayerKey] = computed;
+      if (key === "C1_core_identity") {
+        if (!isDidPangea(layer.payload.sub) || !isDateSeconds(layer.payload.iat)) {
+          throw new Error("C1 does not name a subject and valid issuance time");
+        }
+        subject = layer.payload.sub;
+        issuedAt = new Date(layer.payload.iat * 1000).toISOString();
+      }
+    } catch (error) {
+      throw new Error(`${key}: ${error instanceof Error ? error.message : "cannot read layer"}`);
+    }
   }
+  const hash = passportHashFrom(hashes);
   return { hash, subject, issuedAt };
 }
 
@@ -113,14 +129,13 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
     return { valid: false, versions: [], subject: null, root: null, duplicates: [], problems: ["no passport versions were supplied"] };
   }
 
-  const versions: ChainVersion[] = passports.map((passport, index) => {
+  const versions: ChainVersion[] = passports.flatMap((passport, index) => {
     let computed: { hash: string; subject: string | null; issuedAt: string | null };
     try {
       computed = versionHash(passport);
     } catch (error) {
-      throw new Error(
-        `version ${index} cannot be read: ${error instanceof Error ? error.message : "?"}`,
-      );
+      problems.push(`version ${index} cannot be read: ${error instanceof Error ? error.message : "?"}`);
+      return [];
     }
     const declared = passport.passport_meta?.passport_hash;
     const declaredHash = typeof declared === "string" ? declared : null;
@@ -138,6 +153,10 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
       issuedAt: computed.issuedAt,
     };
   });
+
+  if (versions.length !== passports.length) {
+    return { valid: false, versions: [], subject: null, root: null, duplicates: [], problems };
+  }
 
   // Two files that hash the same are one version, so the walk below runs over the distinct ones and
   // the verdict says how many files it collapsed.
