@@ -22,7 +22,7 @@
 
 import { request as nodeHttpRequest, type IncomingHttpHeaders } from "node:http";
 import { request as nodeHttpsRequest } from "node:https";
-import { isIP } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
 import { rootCertificates } from "node:tls";
 import { URL } from "node:url";
 
@@ -55,6 +55,12 @@ export interface HttpRequestOptions {
   timeoutMs?: number;
   /** How many redirects to follow. Default 5. `0` refuses to follow any. */
   maxRedirects?: number;
+  /** An absolute cancellation signal, including time spent opening a socket or reading a body. */
+  signal?: AbortSignal;
+  /** A constrained DNS lookup; using it requires a fresh, unpooled socket. */
+  lookup?: LookupFunction;
+  /** Do not reuse a socket from any other request. */
+  freshConnection?: boolean;
   /** The largest response this client will buffer. Default 8 MiB; anything bigger fails closed. */
   maxBytes?: number;
   method?: string;
@@ -125,6 +131,9 @@ function single(url: string, options: HttpRequestOptions): Promise<HttpResponse>
             : {}),
           ...(options.headers ?? {}),
         },
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
+        ...(options.freshConnection || options.lookup ? { agent: false } : {}),
         ...(isHttps && options.ca !== undefined ? { ca: withSystemRoots(options.ca) } : {}),
       },
       (response) => {

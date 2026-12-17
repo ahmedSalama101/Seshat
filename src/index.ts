@@ -148,6 +148,8 @@ export {
   type HttpDidSourceOptions,
   type ResolverOptions,
 } from "./didresolver.js";
+export { discoverDid, DEFAULT_DISCOVERY_BUDGET, type DiscoverDidOptions, type DiscoveryBudget,
+  type DiscoveryOutcome, type DiscoveryResult } from "./discover.js";
 export {
   describeTrust,
   MANDATED_ROLES,

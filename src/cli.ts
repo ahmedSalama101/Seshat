@@ -22,6 +22,8 @@
  */
 
 import { backupRegistryDirectory, restoreRegistryBackup, type RegistryBackup } from "./backup.js";
+import { discoverDid } from "./discover.js";
+import { parseDiscoveryCommand } from "./discovery-command.js";
 import { isoText } from "./time.js";
 import { publishGossipConflict, startGossipMonitor, type GossipEndpoint, type GossipWatch } from "./gossip-monitor.js";
 import { GossipStore } from "./gossip-store.js";
@@ -179,6 +181,9 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
   oap did document --passport <p> --keys <id> --out <doc.json>
                                                    build and sign the DID document
   oap did resolve <did> [--source <dir>] [--json]  resolve a DID to its document
+  oap did discover <did> --registry <did@url>[,...] [--json]
+                   [--max-chain-depth <n>] [--ca <pem>] [--allow-local <origin>[,...]]
+                                                   look for a home within a configured trust scope
   oap statuslist create --keys <issuer> --out <f> [--size N] [--revoke 1,2]
                                                    publish a revocation status list
   oap statuslist revoke --list <f> --index N --keys <issuer> --out <f>
@@ -286,6 +291,7 @@ Exit codes for verify: 0 valid, 2 valid but revocation not checked, 1 invalid or
  */
 export const KNOWN_FLAGS: readonly string[] = [
   "allow-unchecked-revocation",
+  "allow-local",
   "allow-no-challenge",
   "admin-port",
   "attestation",
@@ -2356,6 +2362,30 @@ async function cmdChain(args: Args): Promise<number> {
   return verdict.valid ? 0 : 1;
 }
 
+async function cmdDidDiscover(args: Args): Promise<number> {
+  const parsed = parseDiscoveryCommand(args);
+  const result = await discoverDid({
+    did: parsed.did, anchors: parsed.anchors, localOrigins: parsed.localOrigins,
+    ...(parsed.maxChainDepth === undefined ? {} : { maxChainDepth: parsed.maxChainDepth }),
+    ...(parsed.caPath === undefined ? {} : { ca: readFileSync(resolve(parsed.caPath), "utf8") }),
+  });
+  if (parsed.json) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else {
+    const clean = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ");
+    process.stdout.write(`DISCOVERY  ${result.outcome}\nSUBJECT    ${result.did}\n`);
+    process.stdout.write(`CHECKED    ${result.registriesAttempted} registries attempted, ${result.requestsAttempted} HTTP attempts\n`);
+    for (const candidate of result.candidates) {
+      process.stdout.write(`CLAIM      ${candidate.registry}: ${candidate.reportedStatus}, ${candidate.verified ? "checked" : "unconfirmed"}\n`);
+      process.stdout.write(`PATH       ${candidate.path.join(" -> ")}\n`);
+    }
+    for (const problem of result.problems) process.stdout.write(`UNCHECKED  ${clean(problem)}\n`);
+    process.stdout.write("Scope only: a registry-backed claim does not prove an unknown key belongs to the DID independently of the registry.\n");
+  }
+  // Exit zero means the lookup found a home, not that the subject is active or can be trusted.
+  return { foundWithinScope: 0, notFoundWithinScope: 1, incomplete: 2, ambiguous: 3 }[result.outcome];
+}
+
 async function cmdDid(args: Args): Promise<number> {
   const sub = args.positional[0];
   const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
@@ -2364,6 +2394,8 @@ async function cmdDid(args: Args): Promise<number> {
       return await cmdDidDocument(rest);
     case "resolve":
       return await cmdDidResolve(rest);
+    case "discover":
+      return await cmdDidDiscover(rest);
     default:
       process.stderr.write(`unknown did command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
       return 1;
