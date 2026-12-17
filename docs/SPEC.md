@@ -2045,6 +2045,16 @@ Two checks are recorded as `skipped` with their reason rather than made to pass:
 A passport must carry every disclosure of a layer it presents; a claim kept back there fails
 `sd-digests` and the layer, rather than verifying as an absent claim.
 
+**A complete worked example is a fixture, not prose.** `conformance/vectors/sdjwt-issuance-and-presentation.json`
+carries one selective C2 layer with two disclosable claims, a presentation that opens one and keeps
+the other back, the holder's key binding for a named verifier and nonce, and the checks a verifier
+must reach. `conformance/run.mjs` recomputes the parts that are arithmetic rather than opinion: the
+issuer payload's `_sd` holds one digest per disclosure, the disclosed claims are absent from the
+clear layer, the presentation opens exactly one of the two, the key binding names this audience and
+nonce, and its `sd_hash` covers the issuer JWT and the opened disclosures in the serialized form
+`issuerJwt~disclosure~`. It also checks that the presentation fails for another audience. A reader
+implementing this section should be able to produce that file's verdict from the bytes.
+
 ### 19.6 What it does not hide
 
 * **The subject and the issuer.** Named in the clear, by design.

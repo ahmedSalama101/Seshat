@@ -1,6 +1,6 @@
 # Conformance vectors
 
-Fourteen small files that say exactly what this protocol computes, with the inputs and the expected
+Files that say exactly what this protocol computes, with the inputs and the expected
 output side by side. An implementation of `did:seshat` in any language can be checked against them
 without reading this one.
 
@@ -41,6 +41,11 @@ node conformance/run.mjs # checks the vectors that are in the tree
 | `negative-tampered-layer.json` | a payload edited after signing must fail `layer-hash`. The reachable shape is an issuer that signed a credential whose `seshat.layer_hash` was computed over a different object (the `1.0`-versus-`1` failure `canonicalisation.json` pins): presenting the tampered payload with the original JWS fails `signature` first, and the vector carries both payloads and both hashes so a runner can check which failure it reaches |
 | `negative-card-wrong-key.json` | a card signed by a key that is not in its own archive must be refused: a card proves only what the key inside it signed |
 | `negative-status-list-self-signed.json` | a status list whose issuer is the DID it is about must be refused as a revocation check |
+| `passport-v1.0.json` | a complete seven-layer passport: every layer signature against the card that travels with it, the recomputed `passport_hash`, and the verdict field by field |
+| `passport-v1.1-selective.json` | the same passport with C2 issued as an SD-JWT: wire version `1.1`, the disclosure count, and the claim absent from the clear layer |
+| `did-document-post-rotation.json` | a DID document reissued after an assertion rotation: the proof is made by the new key, the retired key is listed, and the retired key must not verify the document |
+| `status-list-valid-and-negative.json` | a signed list whose bit 17 is set at the byte the specification names, and the same list with an expired lifetime, which must be refused |
+| `card-provenance.json` | one passport three ways: presenter-carried cards cap third-party layers at `peer-attested`, the verifier's own list lifts them to `role-attested`, and a card map with no declared source is ignored |
 
 ## The negative vectors, and why they come first
 
@@ -54,13 +59,11 @@ compare the reason and not only the verdict.
 
 These are the next vectors, in the order they matter:
 
-1. **A whole passport**: seven layer credentials assembled into an envelope, with the expected
-   verdict and every check id, so an implementation can compare its verdict field by field.
-2. **Revocation and deactivation**: a status list with a bit set, and the three answers a verifier
+1. **Revocation and deactivation**: a status list with a bit set, and the three answers a verifier
    must give (revoked, deactivated, unknown).
-3. **Federation**: a trust list chain of three registries with `max_path_length`, and the refusal
+2. **Federation**: a trust list chain of three registries with `max_path_length`, and the refusal
    for each way it can fail.
-4. **The registration log**: leaf hashes, an interior node, a tree head and an audit path, so an
+3. **The registration log**: leaf hashes, an interior node, a tree head and an audit path, so an
    implementation can prove an entry is in a tree another implementation built.
 Nothing here touches the W3C registry: the vectors are a way for somebody else to check this
 implementation, not a submission.
