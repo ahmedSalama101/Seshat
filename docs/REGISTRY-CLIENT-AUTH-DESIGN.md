@@ -140,3 +140,17 @@ is handed out; a burst inside the cap gets 429 once the window is spent.
 **The default flipped once the clients signed.** The CLI requires `--keys` and signs; the library
 client signs when given an identity; the fixtures that reserve with a bare DID say so out loud with
 `requireSignedReservations: false`. The unsigned path remains an explicit compatibility opt-out.
+
+## Replay protection on restart
+
+After verifying a request, the registry claims its nonce before performing the requested write. A
+claim is scoped to the signing DID and remains spent through the request's signed `iat` plus the
+acceptance window, inclusive, even if the request was first received early within the permitted clock
+skew. Expired entries are pruned on the next accepted claim; a full or unreadable store fails closed
+rather than evicting a live nonce. A clock rollback behind the last recorded claim also fails closed.
+
+The claim is written to `signed-request-nonces.json` in the registry directory before the handler can
+write. Restarting with the same directory retains unexpired claims. If restoring or moving a registry
+without its current nonce file, keep signed routes stopped for a full acceptance window plus the
+maximum permitted future skew after stopping the old writer. A restored older copy of the nonce file
+cannot account for requests it never saw. The bearer compatibility path does not use signed nonces.

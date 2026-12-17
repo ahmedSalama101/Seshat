@@ -24,7 +24,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
-import { authorizeRequest, reservationBindingC1, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
+import { authorizeRequest, consumePersistedNonce, reservationBindingC1, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import * as net from "node:net";
@@ -1599,7 +1599,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   const guardDids = options.guardDids ?? [];
   const allowAdminToken = options.allowAdminToken ?? true;
   const requireSignedReservations = options.requireSignedReservations ?? true;
-  const seenNonces = new Map<string, number>();
+  const consumeNonce = (key: string, deadline: number, now: number): boolean =>
+    withRegistryDirectoryLock(store.dir, () => consumePersistedNonce(store.dir, key, deadline, now));
   let warnedAboutAdminToken = false;
 
   /** The verification key a DID's registered card names, for checking a signed request. */
@@ -1655,7 +1656,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       body,
       registry: store.registryDid,
       resolveKey: (signerDid) => (signerDid === did ? key : null),
-      seenNonces,
+      consumeNonce,
       now: clock(),
     });
     if (!verdict.ok) return { ok: false, problems: verdict.problems };
@@ -1679,7 +1680,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         body,
         registry: store.registryDid,
         resolveKey: (did) => keyForDid(did),
-        seenNonces,
+        consumeNonce,
         now: clock(),
       });
       if (!verdict.ok) return { ok: false, did: verdict.did, via: "signed", problems: verdict.problems };

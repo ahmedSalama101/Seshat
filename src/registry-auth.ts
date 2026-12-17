@@ -18,6 +18,9 @@
  * smuggled past the signature.
  */
 
+import { randomUUID } from "node:crypto";
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { CompactSign, compactVerify, importJWK } from "jose";
 import { canonicalize, hashOf } from "./canonical.js";
 import { parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
@@ -95,10 +98,52 @@ export interface VerifyRequestOptions {
   registry: string;
   /** Resolve a DID's current verification key, as a multibase string. */
   resolveKey: (did: string, at?: Date) => string | null;
-  /** Nonces already seen, with the instant they were seen. The caller owns the cache. */
+  /** Optional in-memory replay cache for standalone callers, with inclusive acceptance deadlines. */
   seenNonces?: Map<string, number>;
+  /** Atomic nonce claim when the caller owns persistent replay protection. Takes priority over seenNonces. */
+  consumeNonce?: (key: string, deadline: number, now: number) => boolean;
   now?: Date;
   maxAgeSeconds?: number;
+}
+
+/** Called inside the registry's directory lock. A successful claim is durable before routing a write. */
+export function consumePersistedNonce(dir: string, key: string, deadline: number, now: number): boolean {
+  const file = join(dir, "signed-request-nonces.json");
+  let entries: [string, number][] = [];
+  let latest = now;
+  try {
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { entries?: unknown; latest?: unknown };
+    if (!Number.isSafeInteger(saved.latest) || !Array.isArray(saved.entries) ||
+        saved.entries.some((entry) => !Array.isArray(entry) || entry.length !== 2 ||
+          typeof entry[0] !== "string" || !Number.isSafeInteger(entry[1]))) {
+      throw new Error("the signed-request nonce store is unreadable");
+    }
+    latest = saved.latest as number;
+    entries = saved.entries as [string, number][];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (now < latest) throw new Error("the registry clock moved backwards; signed requests cannot be accepted yet");
+  const spent = new Map(entries.filter(([, expires]) => expires >= now));
+  if (spent.has(key)) return false;
+  if (spent.size >= 16_384) throw new Error("the signed-request nonce store is full; wait for entries to expire");
+  spent.set(key, deadline);
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    const fd = openSync(tmp, "wx", 0o600);
+    try {
+      writeFileSync(fd, JSON.stringify({ latest: now, entries: [...spent] }));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, file);
+    const parent = openSync(dir, "r");
+    try { fsyncSync(parent); } finally { closeSync(parent); }
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  return true;
 }
 
 /**
@@ -136,7 +181,8 @@ export async function verifyRequestSignature(options: VerifyRequestOptions): Pro
     const verified = await compactVerify(jws, publicJwkFromMultibase(multibase));
     const covered = new TextDecoder().decode(verified.payload);
     const claimed = JSON.parse(covered) as Partial<SignedRequestFields>;
-    if (typeof claimed.iat !== "number" || typeof claimed.nonce !== "string") {
+    if (typeof claimed.iat !== "number" || !Number.isSafeInteger(claimed.iat) ||
+        typeof claimed.nonce !== "string" || claimed.nonce.length === 0 || claimed.nonce.length > 256) {
       return { ok: false, did: null, problems: ["the signed request carries no usable iat or nonce"] };
     }
     const expected = canonicalRequest({
@@ -163,11 +209,20 @@ export async function verifyRequestSignature(options: VerifyRequestOptions): Pro
     if (!Number.isFinite(age)) return { ok: false, did: null, problems: ["the signed request carries no usable iat"] };
     if (age > maxAge) return { ok: false, did: null, problems: [`the signed request is ${age}s old, beyond the ${maxAge}s this registry accepts`] };
     if (age < -60) return { ok: false, did: null, problems: ["the signed request is dated in the future"] };
-    const seen = options.seenNonces?.get(claims.nonce);
-    if (seen !== undefined && Math.floor(now.getTime() / 1000) - seen <= maxAge) {
-      return { ok: false, did: null, problems: ["this nonce has already been used: a signed request is not replayable"] };
+    const nowSeconds = Math.floor(now.getTime() / 1000);
+    const deadline = claims.iat + maxAge;
+    const nonceKey = hashOf({ did, nonce: claims.nonce });
+    let accepted = true;
+    if (options.consumeNonce !== undefined) {
+      accepted = options.consumeNonce(nonceKey, deadline, nowSeconds);
+    } else if (options.seenNonces !== undefined) {
+      for (const [key, expires] of options.seenNonces) {
+        if (expires < nowSeconds) options.seenNonces.delete(key);
+      }
+      accepted = !options.seenNonces.has(nonceKey);
+      if (accepted) options.seenNonces.set(nonceKey, deadline);
     }
-    options.seenNonces?.set(claims.nonce, Math.floor(now.getTime() / 1000));
+    if (!accepted) return { ok: false, did: null, problems: ["this nonce has already been used: a signed request is not replayable"] };
     return { ok: true, did, problems: [] };
   } catch (error) {
     return {
