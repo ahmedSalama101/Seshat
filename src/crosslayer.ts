@@ -24,8 +24,17 @@
  * trusted issuers are for.
  */
 
+import { isDid } from "./didpangea.js";
 import { materializeSdLayer } from "./sdjwt-layer.js";
-import type { C1CoreIdentity, LayerKey, PassportEnvelope } from "./types.js";
+import type { LayerKey, PassportEnvelope } from "./types.js";
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function recordsIn(value: unknown): (Record<string, unknown> | null)[] {
+  return Array.isArray(value) ? value.map(recordOf) : [];
+}
 
 /** A dated entry a layer carries, and the path that names it, for the message that reports it. */
 interface DatedEntry {
@@ -36,20 +45,20 @@ interface DatedEntry {
 /** Every date a layer records as something that happened to the agent. */
 function datedEntries(layer: LayerKey, payload: unknown): DatedEntry[] {
   const entries: DatedEntry[] = [];
-  const record = payload as Record<string, unknown>;
+  const record = recordOf(payload);
+  if (record === null) return entries;
   const add = (path: string, value: unknown) => {
     if (typeof value === "string" && !Number.isNaN(Date.parse(value))) entries.push({ path, value });
   };
-  const listOf = (field: string): Record<string, unknown>[] =>
-    Array.isArray(record[field]) ? (record[field] as Record<string, unknown>[]) : [];
+  const listOf = (field: string) => recordsIn(record[field]);
   if (layer === "C2_technical_qualifications") {
     listOf("credentials").forEach((entry, index) => {
-      add(`C2.credentials[${index}].assessment_date`, entry.assessment_date);
+      add(`C2.credentials[${index}].assessment_date`, entry?.assessment_date);
     });
   }
   if (layer === "C3_security_record") {
-    const certification = (record.agentHarm_certification ?? {}) as Record<string, unknown>;
-    add("C3.agentHarm_certification.last_assessed", certification.last_assessed);
+    const certification = recordOf(record.agentHarm_certification);
+    add("C3.agentHarm_certification.last_assessed", certification?.last_assessed);
   }
   if (layer === "C5_affiliations") {
     const fields: [string, string][] = [
@@ -60,7 +69,7 @@ function datedEntries(layer: LayerKey, payload: unknown): DatedEntry[] {
     ];
     for (const [field, date] of fields) {
       listOf(field).forEach((entry, index) => {
-        add(`C5.${field}[${index}].${date}`, entry[date]);
+        add(`C5.${field}[${index}].${date}`, entry?.[date]);
       });
     }
   }
@@ -70,11 +79,12 @@ function datedEntries(layer: LayerKey, payload: unknown): DatedEntry[] {
 /** Every field a layer uses to name another party by DID, with the path that names it. */
 function didReferences(layer: LayerKey, payload: unknown): { path: string; value: unknown }[] {
   const references: { path: string; value: unknown }[] = [];
-  const record = payload as Record<string, unknown>;
-  const listOf = (field: string): Record<string, unknown>[] =>
-    Array.isArray(record[field]) ? (record[field] as Record<string, unknown>[]) : [];
+  const record = recordOf(payload);
+  if (record === null) return references;
+  const listOf = (field: string) => recordsIn(record[field]);
   if (layer === "C2_technical_qualifications") {
     listOf("credentials").forEach((entry, index) => {
+      if (entry === null) return;
       references.push({ path: `C2.credentials[${index}].issuer_did`, value: entry.issuer_did });
     });
   }
@@ -87,6 +97,7 @@ function didReferences(layer: LayerKey, payload: unknown): { path: string; value
     ];
     for (const [field, key] of fields) {
       listOf(field).forEach((entry, index) => {
+        if (entry === null) return;
         references.push({ path: `C5.${field}[${index}].${key}`, value: entry[key] });
       });
     }
@@ -107,13 +118,13 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
   // Read through the same materialisation the verifier uses: a selective layer's claims live in its
   // disclosures, and decoding the issuer's JWT alone would compare a layer with most of its fields
   // missing - which is how this check used to pass over every SD-JWT layer without saying so.
-  let c1: C1CoreIdentity;
+  let c1: Record<string, unknown> | null;
   try {
-    c1 = materializeSdLayer(c1Credential).payload.layer as unknown as C1CoreIdentity;
+    c1 = recordOf(materializeSdLayer(c1Credential).payload.layer);
   } catch {
     return problems;
   }
-  if (typeof c1.created_at !== "string" || Number.isNaN(Date.parse(c1.created_at))) return problems;
+  if (typeof c1?.created_at !== "string" || Number.isNaN(Date.parse(c1.created_at))) return problems;
   const createdAt = Date.parse(c1.created_at);
 
   for (const [key, credential] of Object.entries(passport.credentials ?? {})) {
@@ -134,7 +145,7 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
       }
     }
     for (const reference of didReferences(layer, payload)) {
-      if (typeof reference.value !== "string" || !reference.value.startsWith("did:")) {
+      if (!isDid(reference.value)) {
         problems.push(
           `${reference.path} is ${JSON.stringify(reference.value)} rather than a DID: the layers name each other by DID`,
         );
