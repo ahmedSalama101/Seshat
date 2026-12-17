@@ -14,6 +14,7 @@ import test from "node:test";
 import {
   assemblePassport,
   generateAgentIdentity,
+  issueLayerCredential,
   materializeSdLayer,
   OAP_VERSION,
   OAP_VERSION_SELECTIVE,
@@ -164,3 +165,23 @@ test("making a claim disclosable that the layer does not carry is refused at iss
     /has no claim "not_a_claim"/,
   );
 });
+
+for (const outcome of ["success", "failure"] as const) {
+  test(`selective issuance leaves the caller's input unchanged after ${outcome}`, async () => {
+    const identity = generateAgentIdentity();
+    const layer = sampleC2(SAMPLE_SCRIBE, NOW);
+    const initial = structuredClone(layer);
+    const options = { subjectDid: identity.did, issuerDid: identity.did, issuerRole: "guild" as const,
+      layer: "C2_technical_qualifications" as const, payload: layer, issuerKey: identity.keys.verification, now: NOW };
+    if (outcome === "failure") {
+      await assert.rejects(issueLayerCredential({ ...options, selective: ["declared_capabilities", "does_not_exist"] }), /does_not_exist/);
+      assert.deepEqual(layer, initial);
+      return;
+    }
+    for (let index = 0; index < 2; index += 1) {
+      const issued = await issueLayerCredential({ ...options, selective: ["declared_capabilities", "base_model_disclosure"] });
+      assert.deepEqual(materializeSdLayer(issued).payload.layer, initial);
+      assert.deepEqual(layer, initial);
+    }
+  });
+}
