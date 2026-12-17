@@ -23,6 +23,7 @@
 
 import { backupRegistryDirectory, restoreRegistryBackup, type RegistryBackup } from "./backup.js";
 import { isoText } from "./time.js";
+import { startGossipMonitor, type GossipEndpoint, type GossipWatch } from "./gossip-monitor.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -239,6 +240,8 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
                                                    load balancer can see the stop coming
                                                    run the registry, with the browser surface
                                                    at /ui
+  oap gossip serve --dir <dir> --keys <key-file> --gossip-config <file>
+                   [--host <loopback>] [--port 8082] [--tls-cert <pem> --tls-key <pem>] [--ca <pem>]
   oap monitor --registry <did@url>[,<did@url>]    compare the registries' signed logs and
               [--out <proofs.json>] [--state <f>]  output proofs only with independent subject cards
               [--trusted-cards <path>] [--ca <pem>] [--json]
@@ -371,6 +374,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "dir",
   "draft",
   "from",
+  "gossip-config",
   "index",
   "list",
   "passport",
@@ -1111,6 +1115,33 @@ async function cmdMonitor(args: Args): Promise<number> {
     if (out) process.stdout.write(`wrote ${out} (${verified.length} proof(s))\n`);
   }
   return result.errors.length > 0 || verified.length > 0 ? 1 : 0;
+}
+
+async function cmdGossip(args: Args): Promise<number> {
+  if (args.positional[0] !== "serve") throw new Error("gossip expects the serve subcommand");
+  const dir = requireFlag(args, "dir");
+  const identity = loadIdentity(requireFlag(args, "keys"));
+  const config = readJson(requireFlag(args, "gossip-config")) as { peers?: GossipEndpoint[]; watch?: GossipWatch[]; pollSeconds?: number };
+  if (!Array.isArray(config?.peers) || !Array.isArray(config?.watch)) throw new Error("gossip config needs peers and watch arrays");
+  const host = flagString(args, "host") ?? "127.0.0.1";
+  const port = Number(flagString(args, "port") ?? "8082");
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("--port must be an integer from 0 to 65535");
+  const cert = flagString(args, "tls-cert");
+  const key = flagString(args, "tls-key");
+  if ((cert === null) !== (key === null)) throw new Error("--tls-cert and --tls-key go together");
+  const monitor = await startGossipMonitor({ dir, identity, peers: config.peers, watch: config.watch,
+    pollSeconds: config.pollSeconds, host, port, ...caFromFlags(args),
+    ...(cert && key ? { tls: { cert: readFileSync(cert), key: readFileSync(key) } } : {}),
+    onNotice: (notice) => process.stderr.write(`${notice.kind.toUpperCase()} ${notice.source}: ${notice.detail}\n`),
+  });
+  process.stdout.write(`gossip monitor ${identity.did} listening on ${monitor.url}\n`);
+  await new Promise<void>((resolve) => {
+    process.once("SIGINT", resolve);
+    process.once("SIGTERM", resolve);
+    void monitor.sync();
+  });
+  await monitor.close();
+  return 0;
 }
 
 async function cmdInspect(args: Args): Promise<number> {
@@ -2375,6 +2406,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdVerify(args);
     case "inspect":
       return await cmdInspect(args);
+    case "gossip":
+      return await cmdGossip({ positional: args.positional.slice(1), flags: args.flags });
     case "monitor":
       return await cmdMonitor(args);
     case "revoke":
