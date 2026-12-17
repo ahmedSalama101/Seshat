@@ -4,6 +4,7 @@
 import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
+import { crossLayerProblems } from "./crosslayer.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
 import { describeKeyRefusal, findKey, instantOf, keyRefusal } from "./identity.js";
@@ -891,6 +892,19 @@ async function verifyPassportUnguarded(
     } else {
       pass("meta-consistency", `valid until ${expectedValidUntil}`);
     }
+  }
+
+  // --- cross-layer consistency (R-023) -------------------------------------
+  // Each layer is verified on its own above; this is the one place that compares them to each
+  // other, through C1, which the subject signs and every other layer is bound to.
+  const crossLayer = crossLayerProblems(doc);
+  if (crossLayer.length > 0) {
+    fail("cross-layer", crossLayer.join("; "));
+  } else {
+    pass(
+      "cross-layer",
+      `${result.layers.filter((l) => l.present).length} layer(s) agree with C1 on when this identity existed, and name each other by DID`,
+    );
   }
 
   // --- the home registry claim (federation) --------------------------------

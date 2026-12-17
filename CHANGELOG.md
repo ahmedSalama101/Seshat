@@ -15,6 +15,20 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — a history for a passport, and a check that its layers agree with each other
+
+`oap chain verify <file|dir>...` orders a set of passport versions into one DID's history, refuses a
+gap or a second start instead of sorting the set into a plausible order, and roots the ordered
+`passport_hash` values in a Merkle tree so one version can later be proved into the root from an
+audit path (`src/chain.ts`, `test/chain.test.ts`, SPEC §18.1). The leaf is `passport_hash`, so a
+renewal that changes no layer payload is indistinguishable from the version before it; the command
+says so rather than guessing.
+
+`verifyPassport` now records a `cross-layer` check: a field a layer uses to name another party by DID
+must carry a DID, in C2 and C5 (`src/crosslayer.ts`, `test/crosslayer.test.ts`, SPEC §18.2). The
+narrower second rule - nothing a layer records may predate the identity's creation - is written, run
+and left off, because the library's own samples violate it.
+
 ### Added — independence as a field, and a way to examine it from the command line
 
 The work record now carries `independence: { checked, loops, reason }` beside `circular`, and the

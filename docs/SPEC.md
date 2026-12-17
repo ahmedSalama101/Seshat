@@ -454,8 +454,8 @@ to look. Only its issuer can add the entry, by reissuing it.
 | Registry-anchored issuer identity | offline, issuer identity rests on its own card; online, a verifier can require the issuer to be registered at a registry on its own chain (§16) | Offline there is nothing to check a card against. Federated verification adds a registry's word about the issuer, and the chain says who vouches for that registry. |
 | On-chain revocation | status list credentials checked at verification time (§9.1) | A list is a signed credential a verifier fetches; nothing is on-chain, and there is no chain. |
 | Reputation calibration and transfer | `ported_reputation` carried as data | Out of scope. |
-| Cross-layer consistency (R-023) | not implemented | S3. |
-| Merkle version chain (R-035) | `previous_version_hash` chains passports, no Merkle root | S5. |
+| Cross-layer consistency (R-023) | the `cross-layer` check: a field a layer uses to name another party by DID must carry a DID (§18.2) | Narrower than the paper. It compares the layers' references to each other, not whether their claims agree, and it does not yet refuse a layer that records something dated before the identity existed: the library's own samples do that, so that rule waits on the samples. |
+| Merkle version chain (R-035) | `previous_version_hash` chains passports, and `oap chain verify` orders a set of versions and roots them in a Merkle tree (§18.1) | The root is over `passport_hash` values, so a renewal that changes no layer payload produces the same hash as the version before it, and a chain cannot tell those two apart. |
 | Completed work recorded by the registry in C4 | a two-party work agreement and a client-issued completion attestation (§12) | The paper puts completed work in C4 and names the registry as its issuer. A registry exists, but it records DIDs rather than completed work, and having it issue C4 would make one operator the authority over what work happened. So v0.3 records work as what it actually is: a claim by the client. |
 
 ## 11. Security considerations
@@ -1585,3 +1585,76 @@ verdict's own, in the report and in `--json`; a caller that needs it as a rule a
 * **It is not a trust framework.** A policy states one relying party's requirements; nothing makes
   two relying parties agree, and nothing publishes the policy a decision was made under beyond the
   decision itself.
+
+## 18. History and consistency
+
+Two things no single-passport verification could answer: whether a set of passports is one DID's
+history, and whether a passport's layers agree with each other. Both are additive; neither changes
+the verdict for a passport that was already valid.
+
+### 18.1 The version chain (R-035)
+
+`passport_meta.previous_version_hash` already names the version a passport supersedes, and `oap
+verify` checks the update proof that authorises it (§8, check 9). That covers one step. What it
+could not answer is whether a set of files is one history: in order, with nothing missing, and with
+nothing re-signed behind the last version.
+
+`oap chain verify <file|dir>...` answers it.
+
+```
+$ oap chain verify did-history/
+CHAIN  VALID  3 versions, root 6f1c0a52…
+  · 2026-01-04  did:pangea:7c1e…  passport_hash 4a0f…  supersedes nothing
+  · 2026-04-04  did:pangea:7c1e…  passport_hash 91b2…  supersedes 4a0f…
+  · 2026-07-03  did:pangea:7c1e…  passport_hash 0d77…  supersedes 91b2…
+```
+
+The order is read from the versions themselves, not from the order they were given in: the start is
+the version whose `previous_version_hash` is absent, each next version is the one whose
+`previous_version_hash` is the hash just placed, and a set that does not form one walk from one
+start is refused with the reason rather than sorted into a plausible order. A gap, two starts, a
+loop, two subjects, or a `passport_hash` that its own credentials do not reproduce each fail the
+chain.
+
+The root is a Merkle root over the ordered `passport_hash` values, each level hashing a pair with
+the domain `oap:version-chain:v1`. A lone node at a level is promoted unchanged, so the root of a
+single-version chain is that version's hash rather than a hash of itself. Any version can be proved
+into the root from its leaf and an audit path (`chainAuditPath`, `rootFromAuditPath`), which is what
+lets a party commit to a history once and later prove one version is in it without handing over the
+rest. Each step of a path carries its side explicitly, because a level with an odd number of nodes
+leaves the leaf's index parity out of step with the tree's shape.
+
+The chain does not re-check signatures. Each version is verified by `oap verify` on its own, and a
+chain verdict that also re-verified would be able to disagree with the passport verdicts it was
+built from. A chain verdict says: these files are an ordered, gap-free history of one subject, and
+this is the root over them.
+
+One limit is worth stating plainly: the leaf is `passport_hash`, which covers the layer payloads. A
+renewal that rotates no key and changes no payload produces the same `passport_hash` as the version
+before it, and a chain cannot tell the two apart. `oap chain verify` reports that case as what it is
+rather than guessing which file is which.
+
+### 18.2 Cross-layer consistency (R-023)
+
+Each layer credential is verified on its own: signature, issuer authority, status, dates. Nothing
+compared the layers to each other. The `cross-layer` check does, through C1, which the subject signs
+and every other layer is bound to.
+
+Today the rule is one: a field a layer uses to name another party by DID must carry a DID. That
+covers C2's `credentials[].issuer_did` and C5's `guild_did`, `issuer_did`, `endorser_did` and
+`partner_did`. A name that merely looks like an identifier is refused, by path:
+
+```
+cross-layer: C5.guild_memberships[0].guild_did is "guild-acme" rather than a DID: the layers name each other by DID
+```
+
+A second rule is written and not enabled: nothing a layer records as having happened to this agent
+may predate the identity's creation. The library's own samples break it - `sampleC5`'s
+`membership_since` is five days before `sampleC1`'s `created_at` - so enabling it would turn every
+sample passport in the suite into a failure. That is a finding about the samples, not a check worth
+shipping against them.
+
+What the check does not do is judge whether a layer's claims are true, or whether two layers agree
+about a fact. Whether the guild really assessed the agent is the issuer's signature and the
+verifier's trusted issuers; whether C2's claimed capability matches C7's live behaviour is not a
+consistency question at all.
