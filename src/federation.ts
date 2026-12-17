@@ -68,7 +68,8 @@ import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase, roleOfFragme
 import { HttpDidSource, PangeaResolver, type DidResolutionResult } from "./didresolver.js";
 import { findKey, instantOf } from "./identity.js";
 import { httpRequest } from "./http.js";
-import { duplicateMemberName } from "./canonical.js";
+import { duplicateMemberName, hashOf } from "./canonical.js";
+import { observationsForLegacySerials, trustListObservationProblem, type TrustListObservation } from "./trust-list-memory.js";
 import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
 import { checkEquivocationEvidence, type EquivocationProof } from "./log.js";
 import { credentialsHash, decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
@@ -209,8 +210,8 @@ export async function issueTrustListCredential(options: IssueTrustListOptions): 
   if (!isDidPangea(options.issuerDid)) {
     throw new PassportError("a trust list issuer must be a did:pangea identifier");
   }
-  if (!Number.isInteger(options.serial) || options.serial < 1) {
-    throw new PassportError(`a trust list serial must be a positive integer, got ${String(options.serial)}`);
+  if (!Number.isSafeInteger(options.serial) || options.serial < 1) {
+    throw new PassportError(`a trust list serial must be a positive safe integer, got ${String(options.serial)}`);
   }
   const registries: RegistryEndpoint[] = [];
   const seen = new Set<string>();
@@ -273,6 +274,8 @@ export interface TrustListVerdict {
   issuer: string | null;
   id: string | null;
   serial: number | null;
+  /** Canonical signed payload digest, present only for verified lists. */
+  digest?: string;
   entries: RegistryEndpoint[];
   errors: string[];
   issuedAt: string | null;
@@ -292,10 +295,11 @@ export async function verifyTrustListCredential(options: {
   /** The registry this list is supposed to come from. */
   expectedIssuer?: string;
   /**
-   * The highest serial this verifier has already seen from this registry. A list at or below
-   * it is a rollback: the registry is showing an older policy than the one it published.
+   * The highest serial seen from this registry. Lower means rollback; an equal serial
+   * accepts only the same signed payload when the caller also holds its digest.
    */
   lastSeenSerial?: number;
+  lastSeenDigest?: string;
   now?: Date;
   clockSkewSeconds?: number;
 }): Promise<TrustListVerdict> {
@@ -322,6 +326,7 @@ async function verifyTrustListCredentialUnguarded(options: {
   issuerCard: string;
   expectedIssuer?: string;
   lastSeenSerial?: number;
+  lastSeenDigest?: string;
   now?: Date;
   clockSkewSeconds?: number;
 }): Promise<TrustListVerdict> {
@@ -368,11 +373,10 @@ async function verifyTrustListCredentialUnguarded(options: {
   if (payload.credentialSubject?.type !== TRUST_LIST_SUBJECT_TYPE) {
     errors.push(`credentialSubject.type must be ${TRUST_LIST_SUBJECT_TYPE}`);
   }
-  if (serial === null || !Number.isInteger(serial) || serial < 1) {
+  if (serial === null || !Number.isSafeInteger(serial) || serial < 1) {
     errors.push("the trust list has no serial, so a rollback could not be detected");
   } else if (options.lastSeenSerial !== undefined && serial < options.lastSeenSerial) {
-    // Same serial is the same policy, and a verifier may read the same list twice. A *lower*
-    // serial is the registry showing an older state than the one it already published.
+    // A lower serial is older state. Equal serials are compared by digest after verification.
     errors.push(
       `the trust list serial ${serial} is older than the ${options.lastSeenSerial} this verifier already saw from ${String(issuer)}: a rolled-back trust list is refused`,
     );
@@ -439,7 +443,12 @@ async function verifyTrustListCredentialUnguarded(options: {
   const issuedAt = isoOrNull(payload.iat);
   const expiresAt = isoOrNull(payload.exp);
   if (errors.length > 0) return { ...empty, issuer, id, serial, errors, issuedAt, expiresAt };
-  return { valid: true, issuer, id, serial, entries, errors: [], issuedAt, expiresAt };
+  const digest = hashOf(payload);
+  if (serial !== null && serial === options.lastSeenSerial && options.lastSeenDigest !== undefined) {
+    const problem = trustListObservationProblem({ serial, digest }, { serial, digest: options.lastSeenDigest });
+    if (problem !== null) return { ...empty, issuer, id, serial, errors: [problem], issuedAt, expiresAt };
+  }
+  return { valid: true, issuer, id, serial, digest, entries, errors: [], issuedAt, expiresAt };
 }
 
 // ---------------------------------------------------------------------------
@@ -552,6 +561,7 @@ export class RegistryDirectory {
   private readonly now: () => Date;
   /** Highest trust-list serial seen per registry DID, when the caller wants rollback checks. */
   private readonly seenSerials: Map<string, number> | null;
+  private readonly seenTrustLists: Map<string, TrustListObservation>;
 
   constructor(options: {
     /** The registries this verifier trusts directly, and where it reaches each one. */
@@ -568,6 +578,8 @@ export class RegistryDirectory {
      * verifications (a long-running verifier); leave it out and every verification starts fresh.
      */
     seenSerials?: Map<string, number>;
+    /** Share or persist both the serial and digest of each verified trust list. */
+    seenTrustLists?: Map<string, TrustListObservation>;
     /**
      * Called once for every request this directory makes, before it is sent, with what it was for.
      * A request that fails or times out still counts: it reached for a registry, and the count is
@@ -590,6 +602,7 @@ export class RegistryDirectory {
     };
     this.now = options.now ?? (() => new Date());
     this.seenSerials = options.seenSerials ?? null;
+    this.seenTrustLists = options.seenTrustLists ?? (this.seenSerials ? observationsForLegacySerials(this.seenSerials) : new Map());
     this.onRequest = options.onRequest ?? null;
   }
 
@@ -738,17 +751,30 @@ export class RegistryDirectory {
   }
 
   private async verifyList(endpoint: RegistryEndpoint, credential: string, ownCard: RegistryCard): Promise<TrustListVerdict> {
-    const lastSeen = this.seenSerials?.get(endpoint.did);
+    const latest = (): TrustListObservation | undefined => {
+      const observed = this.seenTrustLists.get(endpoint.did);
+      const legacy = this.seenSerials?.get(endpoint.did);
+      return legacy !== undefined && (!observed || legacy > observed.serial) ? { serial: legacy, digest: null } : observed;
+    };
+    const prior = latest();
     const verdict = await verifyTrustListCredential({
       credential,
       issuerCard: ownCard.c1_credential,
       expectedIssuer: endpoint.did,
-      ...(lastSeen !== undefined ? { lastSeenSerial: lastSeen } : {}),
+      ...(prior ? { lastSeenSerial: prior.serial, ...(prior.digest === null ? {} : { lastSeenDigest: prior.digest }) } : {}),
       now: this.now(),
     });
-    if (verdict.valid && verdict.serial !== null && this.seenSerials) {
-      this.seenSerials.set(endpoint.did, verdict.serial);
+    if (!verdict.valid || verdict.serial === null || verdict.digest === undefined) return verdict;
+    const observed = { serial: verdict.serial, digest: verdict.digest };
+    // A second lookup may have finished during signature verification. Compare and commit
+    // synchronously against the current shared state, never the snapshot from before the await.
+    const problem = trustListObservationProblem(observed, latest());
+    if (problem !== null) {
+      const { digest: _digest, ...result } = verdict;
+      return { ...result, valid: false, entries: [], errors: [problem] };
     }
+    this.seenTrustLists.set(endpoint.did, observed);
+    this.seenSerials?.set(endpoint.did, observed.serial);
     return verdict;
   }
 
@@ -988,6 +1014,8 @@ export interface FederatedVerifyOptions extends FederationFetchOptions {
   acceptedVouchers?: Set<string> | string[];
   /** Keep this across verifications to catch a registry rolling its trust list back. */
   seenSerials?: Map<string, number>;
+  /** Share or persist both the serial and digest of each verified trust list. */
+  seenTrustLists?: Map<string, TrustListObservation>;
   /**
    * Equivocation evidence a monitor produced: two registries' signed logs, each covering a
    * registration of the same DID. A proof that verifies about this passport's subject makes the
@@ -1137,6 +1165,7 @@ export async function verifyFederatedPassport(
     ...(options.ca !== undefined ? { ca: options.ca } : {}),
     ...(options.requireHttps ? { requireHttps: true } : {}),
     ...(options.seenSerials ? { seenSerials: options.seenSerials } : {}),
+    ...(options.seenTrustLists ? { seenTrustLists: options.seenTrustLists } : {}),
     now: () => now,
   });
 

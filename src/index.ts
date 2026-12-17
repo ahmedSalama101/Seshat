@@ -148,6 +148,7 @@ export {
   type HttpDidSourceOptions,
   type ResolverOptions,
 } from "./didresolver.js";
+export type { TrustListObservation } from "./trust-list-memory.js";
 export { discoverDid, DEFAULT_DISCOVERY_BUDGET, type DiscoverDidOptions, type DiscoveryBudget,
   type DiscoveryOutcome, type DiscoveryResult } from "./discover.js";
 export {
