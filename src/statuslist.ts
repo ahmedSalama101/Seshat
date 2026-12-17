@@ -37,6 +37,8 @@ import { join } from "node:path";
 import { httpRequest } from "./http.js";
 
 export const STATUS_LIST_TYPE = "BitstringStatusListCredential";
+/** The `credentialSubject.type` of a status list, which the published schema pins. */
+export const STATUS_LIST_SUBJECT_TYPE = "BitstringStatusList";
 export const STATUS_ENTRY_TYPE = "BitstringStatusListEntry";
 export const STATUS_PURPOSE = "revocation";
 
@@ -209,7 +211,9 @@ export async function issueStatusListCredential(
       type: "BitstringStatusList",
       statusPurpose: STATUS_PURPOSE,
       encodedList: encodeBitstring(bits),
-      ...(options.serial !== undefined ? { serial: options.serial } : {}),
+      // Always present: a list with no serial is one a verifier must refuse, so omitting it here
+      // produced a first list its own reader would not read.
+      serial: options.serial ?? 1,
     },
   };
   const key = await signingKey(options.issuerKey);
@@ -325,6 +329,25 @@ async function verifyStatusListCredentialUnguarded(options: {
     errors.push("credentialSubject.statusPurpose does not match the credential");
   }
   if (!isDidSeshat(payload.iss)) errors.push("status list issuer must be a did:seshat identifier");
+  // The schema is the contract: a list that does not meet it is not a list this protocol defines,
+  // and reading a bit out of one is reading a bit out of something nobody specified.
+  if (typeof payload.jti !== "string" || payload.jti.length === 0) {
+    errors.push("status list has no jti, so it does not name itself and cannot be matched to the identifier it was fetched under");
+  }
+  // A NumericDate is an integer number of seconds. `isDateSeconds` bounds the value; it does not
+  // insist on a whole second, and the schema does.
+  if (!isDateSeconds(payload.iat) || !Number.isInteger(payload.iat)) {
+    errors.push("status list has no iat, or an iat that is not whole seconds");
+  }
+  if (!isDateSeconds(payload.nbf) || !Number.isInteger(payload.nbf)) {
+    errors.push("status list has no nbf, or an nbf that is not whole seconds");
+  }
+  if (payload.exp !== undefined && !Number.isInteger(payload.exp)) {
+    errors.push("status list exp is not whole seconds");
+  }
+  if (payload.credentialSubject?.type !== STATUS_LIST_SUBJECT_TYPE) {
+    errors.push(`credentialSubject.type must be ${STATUS_LIST_SUBJECT_TYPE}, got ${JSON.stringify(payload.credentialSubject?.type)}`);
+  }
 
   if (errors.length === 0 && typeof header.kid === "string") {
     const card = options.ctx.cards[payload.iss];
@@ -341,6 +364,10 @@ async function verifyStatusListCredentialUnguarded(options: {
           const record = findKey(cardPayload.layer as C1CoreIdentity, fragment, { at: instantOf(payload.iat) });
           if (!record) {
             errors.push(`key ${fragment} is not in ${payload.iss}'s archive`);
+          } else if (record.role !== "verification") {
+            // A list is a statement by the issuer about its own credentials; only the verification
+            // key speaks for the issuer, exactly as the issuer API and the trust-list verifier say.
+            errors.push(`the status list is signed by ${fragment}, which is not a verification key`);
           } else {
             await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase));
           }
@@ -395,6 +422,8 @@ async function verifyStatusListCredentialUnguarded(options: {
       : null;
   if (serial === null) {
     errors.push("the status list has no serial, so a replay of an older list could not be detected");
+  } else if (serial < 1) {
+    errors.push(`the status list serial ${serial} is not a positive integer: a serial starts at 1`);
   } else if (options.lastSeenSerial !== undefined && serial < options.lastSeenSerial) {
     errors.push(
       `the status list serial ${serial} is older than the ${options.lastSeenSerial} this verifier already saw from ${payload.iss}: a replayed status list is refused`,
@@ -717,12 +746,22 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
   // and none of them is an index a status list will agree with (SECURITY-REVIEW §8).
   const rawIndex = String(entry.statusListIndex ?? "");
   const index = Number(rawIndex);
-  if (!/^[0-9]+$/.test(rawIndex) || !Number.isInteger(index) || index < 0) {
+  if (!/^(0|[1-9][0-9]*)$/.test(rawIndex) || !Number.isInteger(index) || index < 0) {
     return {
       state: "invalid",
       listId,
       index: null,
       detail: `statusListIndex ${JSON.stringify(entry.statusListIndex)} is not a non-negative integer`,
+    };
+  }
+  // The entry's id is the list and the index joined by `#`. An entry whose id names another index
+  // is an entry for another bit, however the two members read on their own.
+  if (typeof entry.id === "string" && entry.id !== `${listId}#${index}`) {
+    return {
+      state: "invalid",
+      listId,
+      index,
+      detail: `the status entry's id ${JSON.stringify(entry.id)} is not ${JSON.stringify(`${listId}#${index}`)}, so it does not name this list and this index`,
     };
   }
   if (entry.statusPurpose !== STATUS_PURPOSE) {
