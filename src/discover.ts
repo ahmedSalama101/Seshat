@@ -4,6 +4,7 @@
 import { collectDiscoveryReads, type DiscoveryReads } from "./discovery-command.js";
 import { discoveryHttpReader } from "./discovery-transport.js";
 import { RegistryDirectory, type RegistryEndpoint } from "./federation.js";
+import { type TrustListObservation } from "./trust-list-memory.js";
 import { PassportError } from "./issue.js";
 
 export interface DiscoveryBudget { registries: number; requests: number; timeoutMs: number }
@@ -24,6 +25,7 @@ export interface DiscoverDidOptions {
   ca?: string | string[];
   /** Optional verifier-held trust-list serials; no subject results are cached. */
   seenSerials?: Map<string, number>;
+  seenTrustLists?: Map<string, TrustListObservation>;
 }
 
 export function summarizeDiscovery(reads: DiscoveryReads, requestsAttempted: number, stopped: string[] = []): DiscoveryResult {
@@ -51,7 +53,8 @@ export async function discoverDid(options: DiscoverDidOptions): Promise<Discover
   const now = new Date();
   const directory = new RegistryDirectory({ anchors: options.anchors, now: () => now,
     ...(options.maxChainDepth === undefined ? {} : { maxChainDepth: options.maxChainDepth }),
-    ...(options.seenSerials === undefined ? {} : { seenSerials: options.seenSerials }) });
+    ...(options.seenSerials === undefined ? {} : { seenSerials: options.seenSerials }),
+    ...(options.seenTrustLists === undefined ? {} : { seenTrustLists: options.seenTrustLists }) });
   const controller = new AbortController();
   const until = performance.now() + budget.timeoutMs;
   const expiry = setTimeout(() => controller.abort(), budget.timeoutMs).unref();

@@ -167,6 +167,39 @@ test("a registry limit leaves an unchecked path, rather than consuming its card"
   assert.ok(!calls.some(([url]) => url === b.endpoint.url));
 });
 
+test("a completed trust-list verification cannot lower the shared serial after its initial read", async () => {
+  const [anchor, child] = await Promise.all([registry("anchor"), registry("child")]);
+  const memory = new Map([[anchor.endpoint.did, 1]]);
+  const { read, calls } = reader([anchor, child], new Map([[anchor.endpoint.did, await list(anchor, [child.endpoint], 2)]]));
+  const directory = new RegistryDirectory({ anchors: [anchor.endpoint], seenSerials: memory, now: () => {
+    // The check already read serial 1; model another lookup recording serial 3 before it commits.
+    memory.set(anchor.endpoint.did, 3);
+    return NOW;
+  } });
+  const result = await directory.walkScope(read, 8);
+  assert.equal(memory.get(anchor.endpoint.did), 3);
+  assert.ok(!calls.some(([url]) => url === child.endpoint.url));
+  assert.match(result.errors.join(" "), /serial.*older/);
+});
+
+test("the same serial remembers its signed content across directories sharing their state", async () => {
+  const [anchor, first, second] = await Promise.all([registry("anchor"), registry("first"), registry("second")]);
+  const memory = new Map<string, number>();
+  const walk = async (entries: RegistryEndpoint[]) => {
+    const { read, calls } = reader([anchor, first, second], new Map([[anchor.endpoint.did, await list(anchor, entries, 2)]]));
+    const result = await new RegistryDirectory({ anchors: [anchor.endpoint], seenSerials: memory, now: () => NOW }).walkScope(read, 8);
+    return { result, calls };
+  };
+  for (let i = 0; i < 2; i++) {
+    const { result } = await walk([first.endpoint]);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.paths.length, 2);
+  }
+  const changed = await walk([second.endpoint]);
+  assert.match(changed.result.errors.join(" "), /same serial.*different signed content/);
+  assert.ok(!changed.calls.some(([url]) => url === second.endpoint.url));
+});
+
 async function claim() {
   const identity = generateAgentIdentity();
   const registry = generateAgentIdentity().did;
