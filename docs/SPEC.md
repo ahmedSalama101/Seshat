@@ -2259,7 +2259,25 @@ base64url(canonical JSON of { seshat_version, passport_hash, valid_until })
 ```
 
 That is a statement about the *assembly* - this set of layer credentials, at this hash, at this
-version, valid until this date - and not about the agent. The agent's own keys never count toward the
+version, valid until this date - and not about the agent.
+**The envelope, exactly.** The passport carries the quorum as two members beside its credentials:
+
+```json
+"passport_meta": { "threshold": { "k": 3, "n": 3, "signers": ["did:seshat:…", "…", "…"] } },
+"passport_signature": {
+  "statement": "<base64url of the canonical JSON above>",
+  "shares": [ { "kid": "did:seshat:…#verification-1", "jws": "<compact JWS>" } ]
+}
+```
+
+The statement is base64url without padding over the canonical JSON, and `valid_until` is the
+`passport_meta` instant exactly as written there, an RFC 3339 UTC instant with milliseconds: a share
+signs the string in the file, not a re-rendered date. Each share is a compact JWS with `typ`
+`seshat-threshold+jws`, `alg` `EdDSA`, and a `kid` that is the signer's DID and its verification key
+fragment. `conformance/vectors/quorum-envelope.json` is a complete passport with a 3-of-3 quorum,
+the three signer cards beside it, and the counted set, so an implementation can reproduce the bytes
+rather than infer them.
+ The agent's own keys never count toward the
 quorum: a quorum the agent is part of would let the agent plus two friends vouch for anything, and the
 point of the requirement is that a passport is not the agent's word alone.
 

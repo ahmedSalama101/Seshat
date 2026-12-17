@@ -80,6 +80,26 @@ const checks = {
     if (!verifyJws(vector.jws, vector.public_key_jwk)) problems.push("the JWS does not verify");
     return problems;
   },
+  "quorum-envelope": (vector) => {
+    const problems = [];
+    // The statement is the bytes every share signs, and it is derived from the passport, not trusted
+    // from the vector: an implementation that computes different bytes cannot produce this quorum.
+    const statement = impl.thresholdStatement(vector.passport);
+    if (statement !== vector.statement) problems.push("the statement bytes differ from the vector");
+    for (const share of vector.passport.passport_signature?.shares ?? []) {
+      const payload = Buffer.from(share.jws.split(".")[1] ?? "", "base64url").toString("utf8");
+      if (payload !== statement) problems.push(`share ${share.kid} does not sign the statement`);
+    }
+    // Counted by the implementation, against cards supplied beside the passport rather than inside it.
+    const counted = vector.expected?.counted ?? [];
+    return impl.verifyThresholdQuorum(vector.passport, { cards: vector.signer_cards }).then((quorum) => {
+      if (quorum.met !== vector.expected?.met) problems.push(`met is ${quorum.met}, expected ${vector.expected?.met}`);
+      if (JSON.stringify(quorum.counted) !== JSON.stringify(counted)) {
+        problems.push(`counted ${JSON.stringify(quorum.counted)}, expected ${JSON.stringify(counted)}`);
+      }
+      return problems;
+    });
+  },
   "status-list-encoding": (vector) => {
     const problems = [];
     if (impl.encodeBitstring(Buffer.from(vector.bytes_hex, "hex")) !== vector.encoded) {
