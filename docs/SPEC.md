@@ -199,6 +199,55 @@ only for known members where this document or the schemas in §6 name it as one 
 member as the same claim: where a rule says "C1 signs a home and the metadata does not carry it",
 a `null` the metadata carries is not an absent home.
 
+### 4.2 Presence, null and representation, member by member
+
+Two questions decide whether two implementations read the same file: whether a member is there, and
+what a member that is there may hold. The tables below answer both for the metadata and for the
+signed C1 layer. "Required" means the member MUST be present; a member whose null column says
+"allowed" may hold the JSON literal `null`, and one whose column says "no" must be omitted when it
+has no value. Duplicate member names are refused before any of this is read (§4.1).
+
+**Dates.** Every ISO-8601 member is written in UTC with milliseconds and an uppercase `Z`, which is
+what `Date.prototype.toISOString()` produces: `2026-03-10T00:00:00.000Z`. The metadata dates are
+derived from integer `iat` and `exp` seconds, so they always end `.000Z`. A reader MUST accept any
+RFC 3339 date-time with a numeric offset, and MUST compare instants rather than strings: two
+spellings of one instant are one instant.
+
+`passport_meta`:
+
+| Member | Presence | Null | Value |
+| --- | --- | --- | --- |
+| `seshat_version` | required | no | `"1.0"` or `"1.1"`, and equal to `seshat_passport_version` (§19.2) |
+| `schema_did` | required | no | `urn:seshat:schema:passport:v1.0` |
+| `issued_at` | required | no | earliest credential `iat` |
+| `last_updated` | required | no | latest credential `iat` |
+| `valid_until` | required | no | earliest credential `exp` |
+| `issuing_registry` | required | allowed | a bare DID, or `null` when the passport names no home. An absent member is not a null one: the member is always written |
+| `passport_hash` | required | no | 64 lowercase hex characters |
+| `previous_version_hash` | required | allowed | `null` on a first issue; when set, `update_proof` is required (§3) |
+| `revocation_status` | required | no | `active`, `revoked` or `suspended`. It is the subject's own claim and never a revocation check (§9) |
+| `revocation_registry` | required | allowed | a bare DID, or `null` |
+| `threshold` | optional | not written | absent when the passport carries no quorum signature; when present, `{ k, n, signers }` with `1 <= k <= n`, `n === signers.length`, and every signer a bare DID (§20) |
+
+The signed C1 layer:
+
+| Member | Presence | Null | Value |
+| --- | --- | --- | --- |
+| `did` | required | no | `did:seshat:<64 lowercase hex>` |
+| `agent_name`, `agent_version` | required | no | plain text: no control characters, bidi overrides, zero-width marks or lone surrogates (§11) |
+| `created_at` | required | no | ISO-8601 date-time |
+| `creator_did` | required | no | a bare DID. A passport without one is refused rather than read as "no creator": the accountable professional is not optional (R-006) |
+| `did_document_url` | required | allowed | an absolute URL, or `null` while no document is published |
+| `cryptographic_keys` | required | no | exactly the three named slots, each `{ type, public_key_multibase }` with the type its role requires (§6) |
+| `key_archive` | required | no | array with unique `key_id` values and one current entry per role, which is what makes a key resolvable at all |
+| `key_rotation_history` | required | no | array, empty before the first rotation; each entry's members are all required and none is null |
+| `last_key_rotation` | required | allowed | `null` before the first rotation |
+
+An archive entry carries `key_id`, `role`, `type`, `public_key_multibase`, `active_from`,
+`active_until` and `revoked_at`; the last two are required members whose value is `null` while the
+key is current and unrevoked. A rotation entry carries `key_id`, `role`, `rotated_at`,
+`previous_key_multibase`, `new_key_multibase`, `signed_by` and `reason`, all required and non-null.
+
 ## 5. Layer credentials
 
 Each layer is a compact JWS (VC-JWT form, VC Data Model 1.1 §6.3.1).
