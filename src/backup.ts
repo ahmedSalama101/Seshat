@@ -276,11 +276,6 @@ export async function restoreRegistryBackup(
       `${dir} is being served by a running registry (pid ${serveLock.pid}): stop it first, or the restore leaves it answering from a mix of the old state in memory and the new state on disk`,
     );
   }
-  if (serveLock !== null) {
-    // The lock names a process that is gone: it is the leftover of a crash, and the restore is the
-    // documented way back from one, so it is removed rather than treated as an owner.
-    rmSync(join(dir, "registry.serve.lock"), { force: true });
-  }
   // `--force` means "replace this store", not "throw away this identity". A directory holding a
   // registry.keys.json for another DID is a registry somebody is running; its identity is not the
   // backup's to overwrite (INTEROP review 3, F9).
@@ -341,6 +336,9 @@ export async function restoreRegistryBackup(
     }
   }
   try {
+    // A server can acquire its lifetime lock after the early check but before this writer lock.
+    const live = readServeLock(dir);
+    if (live?.alive) throw new PassportError(`${dir} is being served by a running registry (pid ${live.pid}): stop it first`);
     return await writeRestore(backup, dir, options, identityChecked);
   } finally {
     rmSync(restoreLock, { force: true });

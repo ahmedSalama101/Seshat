@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { createServer, request as nodeRequest } from "node:http";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -513,6 +513,65 @@ test("promotion needs the registry's own key, then advances the epoch and serves
     rmSync(primaryDir, { recursive: true, force: true });
     rmSync(replicaDir, { recursive: true, force: true });
   }
+});
+
+test("fork latch syncs the temporary file before publishing and the directory after", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-fork-durable-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const latch = join(dir, "replication-fork.json");
+  const fs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs");
+  const realSync = fs.fsyncSync;
+  const syncs: { directory: boolean; published: boolean }[] = [];
+  const hook = t.mock.method(fs, "fsyncSync", (fd: number) => {
+    syncs.push({ directory: fs.fstatSync(fd).isDirectory(), published: existsSync(latch) });
+    realSync(fd);
+  });
+  syncBuiltinESMExports();
+  try {
+    const store = new ReplicaStore({ dir });
+    store.recordRefusal("fork", ["checkpoint fork"], NOW.getTime());
+    assert.deepEqual(syncs, [{ directory: false, published: false }, { directory: true, published: true }]);
+    assert.equal(new ReplicaStore({ dir }).hasFork(), true);
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("promotion cannot replace the checkpoint while a local replica is serving", async (t) => {
+  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const dir = mkdtempSync(join(tmpdir(), "oap-promote-live-"));
+  const primary = await startRegistryServer({ dir: primaryDir, port: 0, now: () => NOW, replication: { token: TOKEN } });
+  const replica = await startRegistryServer({ dir, port: 0, now: () => NOW, replication: replicaOptions(primary) as never });
+  t.after(async () => {
+    await replica.close();
+    await primary.close();
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(primaryDir, { recursive: true, force: true });
+  });
+  copyFileSync(join(primaryDir, "registry.keys.json"), join(dir, "registry.keys.json"));
+  await assert.rejects(promoteReplicaDirectory({ dir }), /already being served by process/);
+  assert.equal(existsSync(join(dir, "checkpoint.jwt")), true);
+  assert.equal(existsSync(join(dir, "registry.json")), false);
+});
+
+test("promotion rechecks the fork latch after verifying its on-disk checkpoint", async (t) => {
+  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const dir = mkdtempSync(join(tmpdir(), "oap-promote-latch-"));
+  const primary = await startRegistryServer({ dir: primaryDir, port: 0, now: () => NOW, replication: { token: TOKEN } });
+  t.after(async () => {
+    await primary.close();
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(primaryDir, { recursive: true, force: true });
+  });
+  writeFileSync(join(dir, "checkpoint.jwt"), await checkpointFrom(primary));
+  copyFileSync(join(primaryDir, "registry.keys.json"), join(dir, "registry.keys.json"));
+  const promotion = promoteReplicaDirectory({ dir });
+  // Model a latch arriving from an older process that does not participate in the new lock.
+  writeFileSync(join(dir, "replication-fork.json"), JSON.stringify({ reasons: ["checkpoint fork"], at: NOW.getTime() }));
+  await assert.rejects(promotion, /clear the replica fork latch/);
+  assert.equal(existsSync(join(dir, "checkpoint.jwt")), true);
+  assert.equal(existsSync(join(dir, "registry.json")), false);
 });
 
 test("promotion preserves verified log and allocation state and advances the checkpoint epoch", async (t) => {

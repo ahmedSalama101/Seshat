@@ -23,7 +23,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CompactSign, compactVerify } from "jose";
 import { keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
@@ -32,6 +32,7 @@ import { findKey, instantOf } from "./identity.js";
 import { decodeCredentialHeader, PassportError } from "./issue.js";
 import { identityFromFile, signingKey, type AgentKeyFile } from "./keys.js";
 import { leafHash, merkleRoot, verifyTreeHead, type LogEntry } from "./log.js";
+import { acquireRegistryServeLock, type RegistryServeLock } from "./registry-lock.js";
 import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
 import { bitAt, decodeStatusListCredential, verifyStatusListCredential } from "./statuslist.js";
 import { isDateSeconds } from "./time.js";
@@ -554,19 +555,23 @@ export class ReplicaStore implements RegistryBackend {
   lastContactAt: number | null = null;
   private latestInvalid: string[] | null = null;
   private latchedFork: string[] | null = null;
+  private forkDurable = false;
+  private readonly serveLock?: RegistryServeLock;
   /** History of the most recent refusal, kept even after current health recovers. */
   refusal: { kind: "invalid" | "stale" | "fork" | "unreachable"; reasons: string[]; at: number } | null = null;
 
-  constructor(options: { dir: string; registryDid?: string }) {
+  constructor(options: { dir: string; registryDid?: string; serveLock?: RegistryServeLock }) {
     this.dir = options.dir;
     mkdirSync(this.dir, { recursive: true });
     this.configuredDid = options.registryDid ?? "";
+    if (options.serveLock) this.serveLock = options.serveLock;
     try {
       const held = JSON.parse(readFileSync(join(this.dir, FORK_LATCH_FILE), "utf8")) as { reasons?: unknown };
       if (!Array.isArray(held.reasons) || held.reasons.some((reason) => typeof reason !== "string")) {
         throw new PassportError("the replica fork latch is unreadable");
       }
       this.latchedFork = held.reasons;
+      this.forkDurable = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -607,16 +612,15 @@ export class ReplicaStore implements RegistryBackend {
   recordRefusal(kind: "invalid" | "stale" | "fork" | "unreachable", reasons: string[], at: number = Date.now()): void {
     this.refusal = { kind, reasons, at };
     if (kind === "invalid") this.latestInvalid = reasons;
-    if (kind === "fork" && this.latchedFork === null) {
-      this.latchedFork = reasons;
-      const latch = join(this.dir, FORK_LATCH_FILE);
-      const temp = `${latch}.${randomUUID()}.tmp`;
-      try {
-        writeFileSync(temp, `${JSON.stringify({ reasons, at })}\n`, { mode: 0o600, flag: "wx" });
-        renameSync(temp, latch);
-      } finally {
-        rmSync(temp, { force: true });
-      }
+    if (kind !== "fork" || this.forkDurable) return;
+    this.latchedFork ??= [...reasons];
+    const lock = this.serveLock ?? acquireRegistryServeLock(this.dir);
+    try {
+      lock.assertHeld(this.dir);
+      persistForkLatch(this.dir, this.latchedFork, at);
+      this.forkDurable = true;
+    } finally {
+      if (this.serveLock === undefined) lock.release();
     }
   }
 
@@ -786,6 +790,29 @@ export class ReplicaStore implements RegistryBackend {
   }
 }
 
+function persistForkLatch(dir: string, reasons: string[], at: number): void {
+  const latch = join(dir, FORK_LATCH_FILE);
+  const temp = `${latch}.${randomUUID()}.tmp`;
+  try {
+    const file = openSync(temp, "wx", 0o600);
+    try {
+      writeFileSync(file, `${JSON.stringify({ reasons, at })}\n`);
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    renameSync(temp, latch);
+    const parent = openSync(dir, "r");
+    try {
+      fsyncSync(parent);
+    } finally {
+      closeSync(parent);
+    }
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Promotion
 // ---------------------------------------------------------------------------
@@ -811,7 +838,25 @@ export async function promoteReplicaDirectory(options: { dir: string; now?: Date
   records: number;
   treeSize: number;
 }> {
-  if (existsSync(join(options.dir, FORK_LATCH_FILE))) throw new PassportError("resolve and clear the replica fork latch before promotion");
+  if (!existsSync(options.dir)) throw new PassportError(`${options.dir} holds no ${CHECKPOINT_FILE}: there is no replicated state here to promote`);
+  const lock = acquireRegistryServeLock(options.dir);
+  try {
+    return await promoteLockedReplicaDirectory(options, lock);
+  } finally {
+    lock.release();
+  }
+}
+
+async function promoteLockedReplicaDirectory(options: { dir: string; now?: Date }, lock: RegistryServeLock): Promise<{
+  epoch: number;
+  registryDid: string;
+  records: number;
+  treeSize: number;
+}> {
+  const assertNoFork = (): void => {
+    if (existsSync(join(options.dir, FORK_LATCH_FILE))) throw new PassportError("resolve and clear the replica fork latch before promotion");
+  };
+  assertNoFork();
   const checkpoint = loadInstalledCheckpoint(options.dir);
   if (checkpoint === null) {
     throw new PassportError(
@@ -830,6 +875,8 @@ export async function promoteReplicaDirectory(options: { dir: string; now?: Date
     expectedIssuer: identity.did,
     pinnedKey: identity.keys.verification.publicKeyMultibase,
   });
+  lock.assertHeld(options.dir);
+  assertNoFork();
   const storeFile = join(options.dir, "registry.json");
   if (existsSync(storeFile)) {
     throw new PassportError(
