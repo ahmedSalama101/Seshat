@@ -15,6 +15,15 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+
+### Fixed — a test file that could hang instead of failing
+
+`test/security-review-ops-1.test.ts` made seven bare `fetch` calls. `fetch` has no timeout, so on a
+loaded runner a request to a server that is listening but not answering waits, and the file waits with
+it: the node 20 job once ran test 1 in 6ms and was then killed at the 120s file timeout with the rest
+of the file unrun. Every request now goes through `request()`, which carries `AbortSignal.timeout`, and
+the spawned registry gets five seconds to answer SIGTERM before SIGKILL, with the test asserting it
+exited. A wedged server now fails one test in seconds and says so.
 ### Added — SPEC 19, the departures row, and a conformance vector for selective disclosure
 
 SPEC §19 documents the whole mechanism: issuance, the version rule and why it moves, what is always
