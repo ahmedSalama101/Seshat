@@ -246,6 +246,17 @@ export interface VerifyOptions {
   now?: Date;
   clockSkewSeconds?: number;
   requireFreshLive?: boolean;
+  /**
+   * The caller's minimum policy for revocation: refuse a passport whose revocation was not
+   * actually checked, rather than reporting it as `valid-unchecked`.
+   *
+   * `valid-unchecked` is the honest word for a verdict where nothing was checked, and a relying
+   * party that will not accept that has no way to say so at verification time - it could only
+   * refuse the word afterwards, which is a policy decision about a verdict it has already been
+   * handed. Set this and the `revocation` check fails by name instead, so the verdict is invalid
+   * and the report says which requirement was not met.
+   */
+  requireRevocationChecked?: boolean;
 }
 
 export const LIVE_FRESHNESS_SECONDS = 5 * 60;
@@ -1275,12 +1286,22 @@ async function verifyPassportUnguarded(
   const declaresStatusEntry = result.layers.some((layer) => layer.present && layer.credentialStatus !== null);
   const declaredListUnread =
     declaresStatusEntry && checks.find((c) => c.id === "status-lists")?.status === "skipped";
-  result.valid = !anyFail;
-  result.status = anyFail
-    ? "invalid"
-    : declaredListUnread || (!revocationChecked && !statusListsChecked)
-      ? "valid-unchecked"
-      : "valid";
+  const unchecked = declaredListUnread || (!revocationChecked && !statusListsChecked);
+  // A caller's minimum policy: unchecked revocation is not a verdict this verifier accepts, so it
+  // is a failed check with a name rather than a word on a passport that otherwise passed.
+  const refusedUnchecked = options.requireRevocationChecked === true && unchecked;
+  if (refusedUnchecked) {
+    checks.push({
+      id: "revocation-required",
+      status: "fail",
+      detail: declaredListUnread
+        ? "this verifier requires revocation to be checked, and a declared status entry was not consulted"
+        : "this verifier requires revocation to be checked, and no revocation path ran",
+    });
+    result.errors.push("revocation was required to be checked, and it was not");
+  }
+  result.valid = !anyFail && !refusedUnchecked;
+  result.status = result.valid ? (unchecked ? "valid-unchecked" : "valid") : "invalid";
 
   if (result.status === "invalid") {
     result.headline = "INVALID";
