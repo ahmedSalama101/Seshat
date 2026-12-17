@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import * as oap from "../src/index.js";
+
+test("a monitor has an independent report and evidence store", () => {
+  assert.equal(typeof Reflect.get(oap, "GossipStore"), "function");
+});
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+async function fixture(t: TestContext, anchored = true, maxEvidenceHeads = 8, maxReportsPerRegistry = 8) {
+  const dir = mkdtempSync(join(tmpdir(), "oap-gossip-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const observer = oap.generateAgentIdentity();
+  const remote = oap.generateAgentIdentity();
+  const registry = oap.generateAgentIdentity();
+  const card = await oap.issueLayerCredential({
+    layer: "C1_core_identity", payload: oap.sampleC1(registry, oap.SAMPLE_SCRIBE, NOW), issuerDid: registry.did,
+    subjectDid: registry.did, issuerRole: "agent", issuerKey: registry.keys.verification, now: NOW,
+  });
+  const pin = (identity: oap.AgentIdentity) => ({ did: identity.did, keyId: identity.keys.verification.keyId,
+    publicKeyMultibase: identity.keys.verification.publicKeyMultibase });
+  const options = { dir, observer: pin(observer), peers: new Map([[remote.did, pin(remote)]]), now: () => NOW,
+    watch: new Map([[registry.did, anchored ? card : null]]), maxEvidenceHeads, maxReportsPerRegistry };
+  const make = async (size: number, root: string, source: "local" | "peer" = "local") => {
+    const head = await oap.signTreeHead({ registryDid: registry.did, key: registry.keys.verification, treeSize: size,
+      root: root.repeat(64), now: NOW });
+    return oap.signGossipHeadReport({ observer: source === "local" ? observer : remote, head, observedAt: NOW });
+  };
+  return { open: () => new oap.GossipStore(options), make, remote: remote.did, registry: registry.did };
+}
+
+test("a same-size anchored conflict keeps both signed views across restart and holds them out of the feed", async (t) => {
+  const { open, make, remote } = await fixture(t);
+  const first = await make(3, "a");
+  const second = await make(3, "b", "peer");
+  const store = open();
+  assert.equal((await store.acceptLocal(first)).outcome, "accepted");
+  assert.deepEqual(store.feed(0).reports, [first]);
+  assert.equal((await store.acceptPeer(remote, second)).outcome, "conflict");
+  assert.equal((await store.acceptPeer(remote, second)).outcome, "duplicate");
+  const reopened = open();
+  assert.deepEqual(reopened.conflicts()[0]?.reports, [first, second]);
+  assert.deepEqual(reopened.feed(0).reports, []);
+});
+
+test("different sizes and unanchored same-size views do not produce evidence, and peer reports are not relayed", async (t) => {
+  const unanchored = await fixture(t, false);
+  const store = unanchored.open();
+  const local = await unanchored.make(3, "a");
+  await store.acceptLocal(local);
+  await store.acceptPeer(unanchored.remote, await unanchored.make(3, "b", "peer"));
+  assert.deepEqual(store.conflicts(), []);
+  assert.deepEqual(store.feed(0).reports, [local]);
+  const anchored = await fixture(t);
+  const fresh = anchored.open();
+  await fresh.acceptLocal(await anchored.make(3, "a"));
+  await fresh.acceptPeer(anchored.remote, await anchored.make(4, "b", "peer"));
+  assert.deepEqual(fresh.conflicts(), []);
+});
+
+test("when evidence fills its quota, older evidence stays and publication is held", async (t) => {
+  const { open, make, remote } = await fixture(t, true, 2);
+  const store = open();
+  await store.acceptLocal(await make(3, "a"));
+  await store.acceptPeer(remote, await make(3, "b", "peer"));
+  const evidence = store.conflicts();
+  await assert.rejects(store.acceptPeer(remote, await make(3, "c", "peer")), /quota reached/);
+  assert.deepEqual(open().conflicts(), evidence);
+  assert.throws(() => open().feed(0), /feed held/);
+});
+
+test("the local feed is paged and bounded, independent of peer receipts", async (t) => {
+  const { open, make, remote } = await fixture(t, true, 8, 2);
+  const store = open();
+  await store.acceptLocal(await make(1, "a"));
+  await store.acceptPeer(remote, await make(2, "b", "peer"));
+  const afterPeer = store.feed(0).cursor;
+  const local = await make(2, "b");
+  await store.acceptLocal(local);
+  assert.deepEqual(store.feed(afterPeer).reports, [local], "a local observation gets its own cursor");
+  const later = await make(3, "c");
+  await store.acceptLocal(later);
+  const first = store.feed(0, 1);
+  assert.equal(first.more, true);
+  assert.deepEqual(first.reports, [local], "older observations were evicted");
+  assert.deepEqual(store.feed(first.cursor).reports, [later]);
+});
