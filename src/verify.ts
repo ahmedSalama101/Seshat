@@ -4,6 +4,14 @@
 import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
+
+/**
+ * The longest authorisation an update proof may carry. SPEC §8 has the issuer pick `exp`, 90 days
+ * after `iat` by default; this is the verifier's ceiling on that choice, because a proof whose window
+ * is unbounded authorises a supersession for ever and the key that signed it can be retired long
+ * before the passport is read.
+ */
+const MAX_UPDATE_PROOF_LIFETIME_SECONDS = 366 * 24 * 60 * 60;
 import { crossLayerProblems } from "./crosslayer.js";
 import { verifyThresholdQuorum, type ThresholdVerdict } from "./threshold.js";
 import { layerPayloadForHash, materializeSdLayer } from "./sdjwt-layer.js";
@@ -1108,9 +1116,16 @@ async function verifyPassportUnguarded(
       ) as Record<string, unknown>;
       const header = decodeCredentialHeader(doc.update_proof);
       const kid = typeof header.kid === "string" ? header.kid : "";
-      const { fragment } = parseKeyId(kid);
+      const { did: kidDid, fragment } = parseKeyId(kid);
       if (proof.typ !== "seshat-update-proof") {
         fail("update-proof", "update proof has the wrong type");
+      } else if (kidDid !== subjectDid) {
+        // The fragment alone is not a binding: a kid's DID is what says whose key this is, and a
+        // proof that names another DID's key id is not this subject's statement about itself.
+        fail(
+          "update-proof",
+          `the update proof's key id names ${kidDid}, not the passport subject ${subjectDid}: a key id is a DID and a fragment, and both have to be this subject's`,
+        );
       } else if (proof.iss !== subjectDid) {
         fail("update-proof", "update proof is not issued by the passport subject");
       } else if (proof.prev !== doc.passport_meta.previous_version_hash) {
@@ -1121,6 +1136,18 @@ async function verifyPassportUnguarded(
         fail("update-proof", "update proof has no iat, so there is no instant its key can be judged against");
       } else if (!isDateSeconds(proof.exp) || !Number.isFinite(proof.exp)) {
         fail("update-proof", "update proof has no exp, so it would authorise this update for ever");
+      } else if (proof.iat * 1000 > now.getTime() + skew * 1000) {
+        fail(
+          "update-proof",
+          `the update proof's iat ${isoText(proof.iat)} is in the future: a proof cannot authorise an update before it was made`,
+        );
+      } else if (proof.exp <= proof.iat) {
+        fail("update-proof", "the update proof's exp is not after its iat, so its window is not a window");
+      } else if (proof.exp - proof.iat > MAX_UPDATE_PROOF_LIFETIME_SECONDS) {
+        fail(
+          "update-proof",
+          `the update proof's window is ${proof.exp - proof.iat} seconds, and this verifier accepts at most ${MAX_UPDATE_PROOF_LIFETIME_SECONDS}: a proof is a bounded authorisation, not a standing one`,
+        );
       } else if (proof.exp * 1000 + skew * 1000 < now.getTime()) {
         fail(
           "update-proof",
@@ -1133,7 +1160,17 @@ async function verifyPassportUnguarded(
         // once the assertion key rotated. The archive is what answers this, which is what it is for.
         // `exp` is what bounds how long a proof by a since-retired key stays usable.
         const record = findKey(subjectC1, fragment, { at: instantOf(proof.iat) });
-        if (!record || record.role !== "assertion") {
+        if (!record) {
+          // Why it is not usable at that instant, rather than only that it is not: a key that was
+          // not yet active and one that had been retired are different mistakes by the issuer.
+          const refusal = keyRefusal(subjectC1, fragment, { at: instantOf(proof.iat) });
+          fail(
+            "update-proof",
+            refusal === null
+              ? `update proof was signed by ${fragment}, which is not in the subject's archive`
+              : describeKeyRefusal(fragment, refusal, subjectDid),
+          );
+        } else if (record.role !== "assertion") {
           fail("update-proof", `update proof was signed by ${fragment}, which is not an assertion key`);
         } else {
           await compactVerify(doc.update_proof, publicJwkFromMultibase(record.public_key_multibase));
