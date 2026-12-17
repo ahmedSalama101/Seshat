@@ -28,6 +28,7 @@ import {
   assertExpectedPrevious,
 } from "./registry.js";
 import type { LogEntry } from "./log.js";
+import type { CheckpointSnapshot } from "./replication.js";
 import type { AgentIdentity, IssuerRole } from "./types.js";
 import type { DidDocument } from "./didresolver.js";
 
@@ -391,6 +392,16 @@ export class SqliteRegistryStore implements RegistryBackend {
 
   nextIndex(): number {
     return Number(this.meta("next_index") ?? "0");
+  }
+
+  captureCheckpointState(): CheckpointSnapshot {
+    return this.atomic(() => ({
+      registry_did: this.registryDid,
+      next_index: this.nextIndex(),
+      records: this.all(),
+      reservations: this.reservations(),
+      log: this.logEntries(),
+    }));
   }
 
   reservedCount(): number {
