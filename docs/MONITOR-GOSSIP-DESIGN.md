@@ -129,11 +129,15 @@ belongs to `AcceptancePolicy` and to the operator.
   status lists and no queries: a head is a public statement by the registry that the monitor merely
   repeats.
 
-## Decision still open
+## Cross-registry claims remain separate
 
-Whether a trust-listed registry may produce an equivocation proof about a DID homed elsewhere is
-still open. Same-registry split-view evidence has no subject DID and says nothing about who may
-produce cross-registry evidence. No design or implementation may rely on an answer until it is settled.
+A trust-listed registry may contribute an equivocation claim about a DID homed elsewhere only if
+that registration was authorized by a key the DID itself holds. Trust in the registry's signing
+key authenticates its log, not the DID's consent to register there. The claim still needs the
+separate `OAPEquivocationProof` checks in SPEC §16.4, including the registration authorization.
+Being observed through gossip or being on a trust list does not supply that authorization.
+
+Same-registry split-view evidence has no subject DID and cannot stand in for cross-registry evidence.
 
 ## The first implementation, if this is approved
 
