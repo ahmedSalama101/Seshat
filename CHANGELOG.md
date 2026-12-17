@@ -18,6 +18,17 @@ publisher card it controlled and clear its own credential's bit. The publisher's
 from a source the verifier chose. The issuer's own binding is unchanged: when the publisher is the
 issuer, the layer signature's rules apply as before.
 
+### Fixed: an update proof's window was unbounded at both ends
+
+A proof was judged at its `iat` and refused once `exp` had passed, and nothing else: `exp` could be
+any distance from `iat`, `iat` could be in the future, the `kid`'s DID was dropped so only its
+fragment was used, and the key archive enforced retirement but not activation, so a key could vouch
+for an instant before it existed. A verifier now bounds the window (366 days), refuses a future
+`iat`, refuses an `exp` that is not after it, requires the key id's DID to be the passport subject,
+and requires the signing key to have been active at `iat`. This does not rule out a proof backdated
+to an instant the key was legitimately active; SPEC §8 says so plainly, and §18.1 is what orders
+versions.
+
 ### Fixed: a third-party layer accepted a status list from a stranger
 
 A layer signed by one party could declare a status entry naming a list that another, unrelated
