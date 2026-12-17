@@ -456,7 +456,7 @@ which side wins.
 | Successor key named by a registration | `now` at the registry | The key must be current at registration, and the presented card may not un-retire or un-revoke a key the record holds closed | Not applicable |
 | Passport update proof | The proof's `iat` | The assertion key that signed it must have been current at `iat`, and the proof must not be past `exp + skew` as judged at `now`. A key retired after `iat` still signed it; a key retired at or before `iat` fails `update-proof`. A proof with no readable `iat` fails | No: a proof made before the key was retired stays valid while it is unexpired |
 | DID document proof | `now` at the verifier | The proof key must be in `assertionMethod` and must not be retired as of `now` according to the archive the verifier trusts. With no trusted archive the retirement check is `skipped`, with its reason | Yes: a document signed by a key that has since been retired fails once the verifier holds that archive |
-| DID document ordering (`proof.created`) | The resolver's memory | A document whose `proof.created` is earlier than the newest one this resolver accepted for that DID is refused. Equal instants are indistinguishable, and a fresh resolver has no memory | Not applicable |
+| DID document ordering (`proof.created`) | The resolver's memory | A document whose `proof.created` is earlier than the newest one this resolver accepted for that DID is refused. This is a guard, not a proof: `proof.created` is outside the signed input (the proof covers the document with `proof` removed), so a subject that re-signs can date a document anywhere, equal instants are indistinguishable, and a fresh resolver has no memory. What orders a DID's documents is the signed key archive judged against a `trustedKeyArchive` the verifier holds (§11, check `key-retirement`); `proof.created` only catches an old document replayed by a source, which is worth catching and is not a rule anyone can rely on | Not applicable |
 
 **The update proof's window.** A proof is judged at the instant it was made, `iat`, so a key retired
 after signing still authorised what it signed. The verifier owns four bounds on that:
@@ -489,7 +489,12 @@ to be visible in a verdict reads the `issuer-key` check; one that needs the seco
 **What the verifier's clock cannot see.** `proof.created` is not covered by the document's proof,
 because the signing input is the document with `proof` removed (§4 of the DID method). It orders
 the answers a resolver accepts; it does not authenticate the claim that a document was created at
-that time. Likewise an artifact judged at `now` cannot be judged "as of" a past instant: there is
+that time, and it cannot be the thing a verifier relies on for freshness or ordering. What a verifier
+can rely on is signed: the document's key archive, judged against a `trustedKeyArchive` it holds
+itself, which is the `key-retirement` check. A document that puts a retired assertion key back into
+`assertionMethod` is refused when the verifier holds that archive and reported `skipped`, with the
+reason, when it does not. The document's own `seshat.retired_keys` cannot stand in for it, because
+the signer the rule constrains is the one who wrote it. Likewise an artifact judged at `now` cannot be judged "as of" a past instant: there is
 no way to ask this version whether a passport was valid last week.
 
 **Consequence for assertion-key rotation.** Rotating the assertion key does not retract a passport

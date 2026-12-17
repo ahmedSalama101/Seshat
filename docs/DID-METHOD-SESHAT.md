@@ -226,7 +226,13 @@ one: a tampered answer is an error, not a miss.
 * **No caching rule yet.** `didDocumentMetadata` carries `created` only. There is no
   `versionId`, no `updated`, and no signed version chain, so an older document replayed by a
   hostile source is indistinguishable from the current one unless the caller pins a document
-  or the registry answers.
+  or the registry answers. `proof.created` is not a substitute: the proof covers the document with
+  `proof` removed, so `created` is not signed, and a subject that re-signs can date a document
+  anywhere. A resolver may remember the newest `created` it accepted per DID as a guard against a
+  stale mirror (SPEC §8.1), and a verifier that needs ordering uses the document's signed key
+  archive against an archive it holds itself. A cache inherits exactly that limit: it is a source
+  like any other, and a document it serves is only as current as the archive the verifier can
+  judge it against.
 * **No global resolvability.** Two implementations resolve the same DID only if they share a
   source. `did:seshat` is not resolvable "from the identifier alone" the way `did:web` is
   from DNS.
