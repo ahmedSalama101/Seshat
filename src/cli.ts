@@ -1652,7 +1652,7 @@ async function cmdRegistryRestore(args: Args): Promise<number> {
  */
 async function cmdRegistryPromote(args: Args): Promise<number> {
   const dir = requireFlag(args, "dir");
-  const promoted = promoteReplicaDirectory({ dir });
+  const promoted = await promoteReplicaDirectory({ dir });
   process.stdout.write(
     `promoted ${dir} to a writable primary for ${promoted.registryDid}\n` +
       `epoch            ${promoted.epoch} (a checkpoint from an older epoch is now stale)\n` +

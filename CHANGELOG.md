@@ -15,6 +15,13 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Fixed: verify saved checkpoints on replica startup and promotion
+
+Replica startup verifies the saved checkpoint against its configured DID and key before it fetches
+or serves anything. A verified saved checkpoint can serve stale reads during an outage without making
+the replica ready. Promotion verifies the saved checkpoint against the separately supplied registry
+key before writing any primary state.
+
 ### Added — read-only replicas, from signed complete checkpoints
 
 One operator can now run a primary and any number of read-only replicas for one registry DID

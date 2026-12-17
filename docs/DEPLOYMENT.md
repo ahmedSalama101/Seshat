@@ -97,6 +97,11 @@ registry's own self-signed card, so without a pin the replica would trust whatev
 it just fetched named. `--replica-max-stale` (default 60s) and `--replica-max-lag` (default 120s) are
 the bounds `/ready` enforces.
 
+The replica re-verifies `checkpoint.jwt` using the configured DID and pinned key on every start.
+An absent file means a fresh replica; a present file that fails verification prevents startup rather
+than being overwritten by the next poll. When started from a valid saved checkpoint, the replica can
+serve that state while disconnected, but `/ready` does not count the disk read as verified contact.
+
 The replica's directory holds `checkpoint.jwt` and nothing else that matters. It has no admin token
 and no signing key, so it cannot revoke, deactivate or publish a trust list, and every write answers
 `403 readOnly`. Answers carry `x-registry-epoch`, `x-registry-revision`, `x-log-tree-size`,
@@ -111,7 +116,9 @@ node dist/src/cli.js registry promote --dir /replica
 node dist/src/cli.js registry serve --dir /replica --port 8443 --replication-token ...
 ```
 
-`promote` refuses a directory without the registry's key file, which is deliberately not replicated:
+`promote` verifies the saved checkpoint against the DID and verification key from the separately
+supplied registry key file before writing primary state. It refuses a directory without that key
+file, which is deliberately not replicated:
 every replica holding the registry's private key is every replica that can be turned into a second
 writer.
 
