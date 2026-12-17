@@ -394,7 +394,7 @@ async function verifyStatusListCredentialUnguarded(options: {
   } else {
     try {
       bits = decodeBitstring(payload.credentialSubject?.encodedList ?? "");
-      if (bits.length === 0 || bits.length % 8 !== 0) errors.push("decoded bitstring length is not a positive multiple of 8 bytes");
+      if (bits.length === 0) errors.push("decoded bitstring must contain at least one byte");
     } catch (error) {
       errors.push(error instanceof Error ? error.message : "encodedList does not decode");
     }

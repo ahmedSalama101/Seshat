@@ -121,6 +121,22 @@ test("a status list verifies, and its bits say who is revoked", async () => {
   assert.equal(verdict.valid, true, verdict.errors.join("; "));
   assert.equal(verdict.list?.id, listId);
   assert.deepEqual(revokedIndexes(verdict.list as NonNullable<typeof verdict.list>), [3]);
+  const short = await issueStatusListCredential({
+    serial: 2,
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    id: listId,
+    size: 8,
+    revoked: [3],
+    now: NOW,
+  });
+  const shortVerdict = await verifyStatusListCredential({
+    credential: short,
+    ctx: { cards: cardsFromPassports(passport) },
+    now: NOW,
+  });
+  assert.equal(shortVerdict.valid, true, shortVerdict.errors.join("; "));
+  assert.equal(shortVerdict.list?.size, 8);
 });
 
 test("an entry pointing at a clear bit is valid, and at a set bit is revoked", async () => {
