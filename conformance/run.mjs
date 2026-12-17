@@ -59,6 +59,20 @@ const checks = {
     if (hash !== vector.expected) problems.push(`hash is ${hash}, expected ${vector.expected}`);
     return problems;
   },
+  "sd-disclosure": (vector) => {
+    const problems = [];
+    const encoded = Buffer.from(JSON.stringify([vector.salt, vector.name, vector.value]), "utf8").toString("base64url");
+    if (encoded !== vector.disclosure) problems.push(`disclosure is ${encoded}, expected ${vector.disclosure}`);
+    const digest = createHash("sha256").update(Buffer.from(encoded, "utf8")).digest("base64url");
+    if (digest !== vector.digest) problems.push(`digest is ${digest}, expected ${vector.digest}`);
+    if (impl.disclosureDigest(vector.disclosure) !== vector.digest) {
+      problems.push("the implementation's disclosureDigest disagrees with the vector");
+    }
+    if (impl.makeDisclosure(vector.name, vector.value, vector.salt).disclosure !== vector.disclosure) {
+      problems.push("the implementation's makeDisclosure disagrees with the vector");
+    }
+    return problems;
+  },
   "layer-signature": (vector) => {
     const problems = [];
     const payload = Buffer.from(vector.jws.split(".")[1] ?? "", "base64url").toString("utf8");
