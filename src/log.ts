@@ -726,10 +726,18 @@ export interface MonitoredRegistry {
   entries: number;
 }
 
+export interface MonitorObservation {
+  did: string;
+  registries: string[];
+  reason: string;
+}
+
 export interface MonitorResult {
   checked: MonitoredRegistry[];
-  /** DIDs that two registries both logged as theirs. */
+  /** Proofs whose registrations both verify against the DID's independently supplied card. */
   findings: EquivocationProof[];
+  /** Conflicting registration entries that do not yet establish authorization by the DID. */
+  observations: MonitorObservation[];
   errors: string[];
   /**
    * What this monitor saw, to pass back in as `previous` next time: it is how append-only is
@@ -741,6 +749,8 @@ export interface MonitorResult {
 export interface MonitorOptions {
   /** The registries to compare. Usually the ones on your trust list. */
   registries: LogRegistry[];
+  /** Subject cards from the operator's independent source, never from the claimant being checked. */
+  didCards?: Record<string, string>;
   ca?: string | string[];
   timeoutMs?: number;
   now?: Date;
@@ -902,17 +912,32 @@ export async function monitorRegistries(options: MonitorOptions): Promise<Monito
   }
 
   const findings: EquivocationProof[] = [];
+  const observations: MonitorObservation[] = [];
+  const trustedRegistries = new Set(options.registries.map((registry) => registry.did));
   for (const [did, found] of claims) {
-    const distinct = found.filter(
-      (claim, index) => found.findIndex((other) => other.log.registry.did === claim.log.registry.did) === index,
-    );
-    if (distinct.length < 2) continue;
-    const [first, second] = distinct as [{ log: FetchedLog; index: number }, { log: FetchedLog; index: number }];
-    findings.push({
-      type: EQUIVOCATION_PROOF_TYPE,
-      did,
-      claims: [claimOf(first), claimOf(second)],
+    // The current registration is the last for a DID in a registry's log, not its first.
+    const byRegistry = new Map(found.map((claim) => [claim.log.registry.did, claim]));
+    if (byRegistry.size < 2) continue;
+    const registries = [...byRegistry.keys()];
+    const card = options.didCards?.[did];
+    if (typeof card !== "string") {
+      observations.push({ did, registries, reason: "no independently supplied subject card; registration authorization was not checked" });
+      continue;
+    }
+    const [first, second] = [...byRegistry.values()] as [{ log: FetchedLog; index: number }, { log: FetchedLog; index: number }];
+    const candidate: EquivocationProof = { type: EQUIVOCATION_PROOF_TYPE, did, claims: [claimOf(first), claimOf(second)] };
+    const verdict = await verifyEquivocationProof(candidate, {
+      trustedRegistries,
+      didCardFor: async () => card,
+      ca: options.ca,
+      timeoutMs: options.timeoutMs,
+      now: options.now,
     });
+    if (verdict.valid && verdict.authorised.length === 2 && verdict.authorised.every(Boolean)) {
+      findings.push(candidate);
+    } else {
+      observations.push({ did, registries, reason: "both registrations could not be verified as authorized by the subject" });
+    }
   }
 
   return {
@@ -926,6 +951,7 @@ export async function monitorRegistries(options: MonitorOptions): Promise<Monito
       entries: log.entries.length,
     })),
     findings,
+    observations,
     errors,
     state,
   };
