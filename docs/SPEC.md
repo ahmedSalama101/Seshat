@@ -1348,6 +1348,9 @@ Federated verification reports seven checks beyond the offline ones:
 | `status-home` | the passport declares a status entry, and that entry names the home registry's own status list |
 | `equivocation` | no proof naming this DID verifies: `skipped` when none was supplied, `pass` when the proof is about another DID, `fail` and a refusal when one proves two homes (§16.4) |
 
+A list can add edges only when the registry's verification key authorized it. A protected header or
+payload with duplicate JSON members is ambiguous and is refused before it can add an edge.
+
 `max_path_length` on a trust-list entry is OpenID Federation's constraint, applied per entry:
 how many levels *below* the listed registry the listing registry stands behind. The default is
 0 — "I vouch for this registry, not for whoever it names" — so a chain through a listed registry
