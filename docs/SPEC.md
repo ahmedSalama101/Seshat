@@ -582,6 +582,29 @@ credential still resolves. A registry that reaches `--max-registrations` live re
 next one with `507` and a message naming the limit and the block size - an operator's bound, not a
 silent cliff. What no registry can do is promise the same index twice.
 
+The two shapes are normative as schemas, not only as prose:
+[`status-list-credential.schema.json`](schemas/status-list/v1.0/status-list-credential.schema.json) for
+the payload of the list's JWS, and
+[`status-entry.schema.json`](schemas/status-list/v1.0/status-entry.schema.json) for the entry a
+credential carries. `statusListIndex` is a decimal string with no sign and no leading zero, and the
+entry's `id` ends in `#<index>` matching it.
+
+**Who may publish the list.** A list proves nothing unless the party that signed it is a party that
+may take this credential out of circulation. That is decided per credential, not per list:
+
+| Credential being checked | Who may have signed its list | What another signer means |
+| --- | --- | --- |
+| The subject's own credential (`iss == sub`), and C1 names a home registry | that home registry | `invalid`: only the home registry's list can take this DID out of circulation |
+| The subject's own credential, with no home registry named | a registry the verifier was configured with (`knownRegistries`) | `invalid` by default: the presenter chose the only authority that could revoke it. `allowUnboundStatusList` turns this into `skipped`, never into `pass` |
+| A layer another party signed (`iss != sub`) | any party whose card the verifier can resolve | checked, not refused: the requirement is that the list verifies under the key of the DID that signed it. The protocol does not demand that the layer's own issuer signed its list, so a verifier that needs that says so in its policy. A list the subject signed is still refused |
+| Any credential whose list is signed by the DID the credential is about | nobody | `invalid`: a subject can always publish a list that clears its own bit |
+
+**What a verdict reports when the entries disagree.** Every declared entry is checked on its own and
+the passport-level row is the sum of them: one entry whose bit is set, or whose list is refused,
+fails the credential; entries that were not checked leave the passport `valid-unchecked`; and only a
+passport where every declared entry was checked and clear is `valid`. A credential that declares no
+entry is not unchecked, it is unreachable by this mechanism, and §14.6 says what that costs.
+
 A verifier MUST, at verification time:
 
 1. fetch the list named by `statusListCredential`;
