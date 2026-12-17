@@ -108,6 +108,24 @@ test("three versions of one identity form a chain, ordered from the version that
   assert.ok(verdict.root !== null && /^[0-9a-f]{64}$/.test(verdict.root));
 });
 
+test("a chain refuses a version whose metadata namespace is not the one this build reads", async () => {
+  // The shell validator checked the outer version and the credentials and then threw away what
+  // `validatePassportMeta` said, so a chain could certify a file whose outer marker and credentials
+  // were paired with an obsolete metadata namespace: a reader that trusted the chain was reading a
+  // passport nobody had checked.
+  const { identity, versions } = await chainOfThree();
+  const tampered = {
+    ...(versions[1] as PassportEnvelope),
+    passport_meta: { ...(versions[1] as PassportEnvelope).passport_meta, schema_did: "urn:seshat:schema:obsolete" },
+  };
+  const verdict = verifyPassportChain([versions[0] as PassportEnvelope, tampered, versions[2] as PassportEnvelope]);
+  assert.equal(verdict.valid, false, "a version with an obsolete metadata namespace is not a version of this history");
+  assert.ok(
+    verdict.problems.some((problem) => /schema_did/.test(problem)),
+    `the refusal names the metadata member: ${verdict.problems.join("; ")}`,
+  );
+});
+
 test("the root is a commitment to the history, and a version can be proved into it from its path", async () => {
   const { versions } = await chainOfThree();
   const verdict = verifyPassportChain(versions);
