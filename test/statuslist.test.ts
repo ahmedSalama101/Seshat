@@ -66,14 +66,15 @@ function bits(size: number): Uint8Array {
   return new Uint8Array(size / 8);
 }
 
-test("the bitstring round-trips, and bit i is the LSB-first bit of byte i/8", () => {
+test("the bitstring round-trips, and bit i is the MSB-first bit of byte i/8", () => {
   const raw = bits(64);
   setBit(raw, 0, true);
   setBit(raw, 9, true);
   setBit(raw, 63, true);
-  assert.equal(raw[0], 0b00000001);
-  assert.equal(raw[1], 0b00000010);
-  assert.equal(raw[7], 0b10000000);
+  // The order SPEC §9.1 and status-list-encoding.json pin: 0x80 >> (i % 8).
+  assert.equal(raw[0], 0b10000000);
+  assert.equal(raw[1], 0b01000000);
+  assert.equal(raw[7], 0b00000001);
 
   const decoded = decodeBitstring(encodeBitstring(raw));
   assert.deepEqual(Array.from(decoded), Array.from(raw));
@@ -576,4 +577,56 @@ test("a passport that declares no status list is unaffected", async () => {
   const result = await verifyPassport(passport, { now: NOW });
   assert.equal(result.valid, true, result.errors.join("\n"));
   assert.ok(result.checks.some((check) => check.id === "status-lists" && check.status === "skipped"));
+});
+
+/**
+ * The defect this fixes: `setBit` and `bitAt` counted from the least significant bit while SPEC
+ * §9.1 and `status-list-encoding.json` count from the most significant one. A credential revoked
+ * at index 17 had its bit set at 22 by the specification's arithmetic, so a conforming verifier
+ * read it as clear. The encoder's bytes are compared with the vector's own mask, not with the
+ * library's, so the two cannot drift back together.
+ */
+test("a credential revoked at index 17 reads revoked, at the bit the specification names", async () => {
+  const issuer = generateAgentIdentity();
+  const listId = `${issuer.did}#statuslist`;
+  const credential = await issueStatusListCredential({
+    issuerDid: issuer.did,
+    issuerKey: issuer.keys.verification,
+    size: 64,
+    revoked: [17],
+    id: listId,
+    serial: 1,
+    now: NOW,
+  });
+  const payload = decodeStatusListCredential(credential);
+  const raw = decodeBitstring(payload.credentialSubject.encodedList);
+  assert.equal(raw[17 >> 3], 0x80 >> (17 % 8), "the encoder sets the bit the specification names");
+  assert.equal(bitAt(raw, 17), true);
+  assert.equal(bitAt(raw, 22), false, "the bit the old order would have set is clear");
+
+  // And the verifier agrees: a credential whose entry names index 17 fails against this list.
+  const subject = generateAgentIdentity();
+  const entry = statusEntry(listId, 17);
+  const passport = await assemblePassport({
+    subjectDid: issuer.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+      issuerDid: issuer.did,
+      issuerRole: "agent",
+      issuerKey: issuer.keys.verification,
+    }],
+  });
+  const cards = cardsFromPassports(passport);
+  const verdict = await verifyStatusListCredential({ credential, ctx: { cards }, now: NOW });
+  assert.equal(verdict.valid, true, verdict.errors.join("; "));
+  const checked = await checkStatusEntry({
+    entry,
+    fetcher: new MemoryStatusListFetcher({ [listId]: credential }),
+    ctx: { cards },
+    subjectDid: subject.did,
+    now: NOW,
+  });
+  assert.equal(checked.state, "revoked", `index 17 must read revoked: ${checked.detail}`);
 });
