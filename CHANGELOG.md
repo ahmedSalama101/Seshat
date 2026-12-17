@@ -18,6 +18,25 @@ that report ranked it.
 
 
 
+
+### Added — the registry can say who is calling
+
+State-changing registry routes now accept a **signed request**: a detached JWS over the method, path,
+query, SHA3-256 of the body's canonical form, the registry's own DID, an instant and a nonce, sent as
+`Authorization: OAP-Sig` and signed by the caller's verification key (`src/registry-auth.ts`,
+`test/registry-auth.test.ts`, SPEC pending, `docs/REGISTRY-CLIENT-AUTH-DESIGN.md`).
+
+Authority becomes a table rather than a path check: the subject may revoke itself and never another,
+the operator and its guards may revoke anyone, deactivation is the operator's alone, a vouch must be
+signed by the voucher, and a registration needs the subject's own possession proof. `/revoke`,
+`/deactivate` and `/status/release` use it.
+
+The shared admin token is still accepted while `allowAdminToken` is on - the default for one migration
+window - with a warning on first use, because it says someone holds a string rather than which DID
+acted. `POST /status/reserve` stays open for now: a passport must declare its status entry before it
+can be registered, so a client reserves before it has anything to prove itself with, and tightening
+that needs the client to sign the reservation.
+
 ### Added — a quorum of signatures over the passport
 
 `passport_meta.threshold` declares `{ k, n, signers }` and `passport_signature` carries one Ed25519
