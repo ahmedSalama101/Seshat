@@ -236,3 +236,17 @@ test("JSON quorum policy accepts only booleans and counts the enabled rule", asy
   assert.equal(evaluateAcceptancePolicy(verdict, disabled).rules_checked, 1);
   assert.throws(() => parseAcceptancePolicy({ requireThresholdQuorum: "true" }), /requireThresholdQuorum must be true or false/);
 });
+
+test("an authenticated share for a different statement fails even after its signer was counted", async () => {
+  const { passport, signers } = await fixture();
+  const correct = await sharesFor(passport, signers.slice(0, 3));
+  const other: PassportEnvelope = { ...passport, passport_meta: { ...passport.passport_meta, valid_until: "2027-01-01T00:00:00.000Z" } };
+  const different = await sharesFor(other, signers.slice(0, 1));
+  for (const shares of [[...correct, ...different], [...different, ...correct]]) {
+    passport.passport_signature = { statement: thresholdStatement(passport), shares };
+    const result = await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+    assert.equal(result.checks.find((entry) => entry.id === "threshold-quorum")?.status, "fail");
+    assert.match(result.quorum?.problems.join(" ") ?? "", /signed a different statement/);
+    assert.equal(result.valid, false);
+  }
+});

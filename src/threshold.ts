@@ -166,6 +166,8 @@ export async function verifyThresholdQuorum(
     return verdict;
   }
 
+  const checkedKeys = new Map<string, Awaited<ReturnType<typeof cardKey>>>();
+  const acceptedJws = new Map<string, string>();
   for (const share of signature.shares ?? []) {
     let did: string;
     try {
@@ -183,7 +185,9 @@ export async function verifyThresholdQuorum(
       verdict.rejected.push(`${did}: not a declared signer`);
       continue;
     }
-    if (verdict.counted.includes(did)) {
+    // An exact repeat needs no second signature check. A different share from a counted signer
+    // still needs authentication: it can contradict the statement rather than merely duplicate it.
+    if (acceptedJws.get(did) === share.jws) {
       verdict.rejected.push(`${did}: already counted, one signer is one share`);
       continue;
     }
@@ -192,7 +196,8 @@ export async function verifyThresholdQuorum(
       verdict.rejected.push(`${did}: no independently trusted card`);
       continue;
     }
-    const key = await cardKey(card, did);
+    if (!checkedKeys.has(did)) checkedKeys.set(did, await cardKey(card, did));
+    const key = checkedKeys.get(did) ?? null;
     if (key === null || key.kid !== share.kid) {
       verdict.rejected.push(`${did}: its trusted card does not verify or name the share's verification key`);
       continue;
@@ -203,19 +208,26 @@ export async function verifyThresholdQuorum(
         verdict.rejected.push(`${did}: the protected key ID differs from the share's key ID`);
         continue;
       }
-      const covered = new TextDecoder().decode(verified.payload);
-      if (covered !== statement) {
-        verdict.rejected.push(`${did}: the share does not cover this statement`);
-        continue;
-      }
       if (verified.protectedHeader.typ !== "oap-threshold+jws") {
         verdict.rejected.push(`${did}: the share is typed ${JSON.stringify(verified.protectedHeader.typ)} rather than "oap-threshold+jws"`);
+        continue;
+      }
+      const covered = new TextDecoder().decode(verified.payload);
+      if (covered !== statement) {
+        const contradiction = `${did}: an authenticated share signed a different statement`;
+        verdict.rejected.push(contradiction);
+        problems.push(contradiction);
         continue;
       }
     } catch {
       verdict.rejected.push(`${did}: the share does not verify under the key its card names`);
       continue;
     }
+    if (acceptedJws.has(did)) {
+      verdict.rejected.push(`${did}: already counted, one signer is one share`);
+      continue;
+    }
+    acceptedJws.set(did, share.jws);
     verdict.counted.push(did);
   }
 
