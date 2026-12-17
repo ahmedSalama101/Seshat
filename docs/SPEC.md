@@ -632,6 +632,20 @@ may take this credential out of circulation. That is decided per credential, not
 | A layer another party signed (`iss != sub`) | the layer's issuer, or the party its own status entry names in `statusListCredential` | `invalid`: a list served by anyone else can revoke, or un-revoke, a credential they never issued, so it is refused rather than reported unchecked. The entry's own list identifier is the issuer's signed choice of publisher, which is why that one is allowed |
 | Any credential whose list is signed by the DID the credential is about | nobody | `invalid`: a subject can always publish a list that clears its own bit |
 
+**What a list identifier binds.** The identifier is the one thing an entry says about who may answer
+for a bit, and what it binds depends on its form:
+
+* A **DID-form identifier** (`did:seshat:<id>#statuslist`) names a publisher. The list's `iss` must be
+  that DID, and a list signed by anyone else is refused however well it verifies: the entry named a
+  party, and this is not it.
+* A **URL-form identifier** names a place and no publisher at all. A list reached there can only be
+  the credential's own issuer's list; a third party serving a list at a URL the entry names is
+  refused, because the entry said where to look, not who may speak.
+
+In both forms the list's `jti` must equal the identifier it was fetched under, so a list cannot answer
+for a name it does not carry. The two rules together are what stops "a list is at this address" from
+being read as "whoever answers at this address may revoke this credential".
+
 **Who supplied the publisher's card.** A list verifies under a key from a C1 credential, and
 `did:seshat` commits to entropy rather than to a key, so a card that verifies proves a signature and
 not who made it. When the publisher is a party other than the credential's issuer — the case the

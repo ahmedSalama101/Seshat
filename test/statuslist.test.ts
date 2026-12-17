@@ -846,6 +846,56 @@ test("a status list that is refused does not move the serial memory", async () =
 });
 
 /**
+ * What a list identifier binds. A DID-form identifier names a publisher, so the list's `iss` must be
+ * that DID. A URL-form identifier names a place and no publisher at all, so a list reached there can
+ * only be the credential's own issuer's list: a delegated publisher has to be named by DID, because
+ * otherwise the identifier says nothing about who may answer for it.
+ */
+test("a list identifier binds a publisher only when it names a DID", async () => {
+  const issuer = generateAgentIdentity();
+  const publisher = generateAgentIdentity();
+  const subject = generateAgentIdentity();
+  const cards = cardsFromPassports(
+    await assemblePassport({
+      subjectDid: publisher.did,
+      now: NOW,
+      layers: [{
+        layer: "C1_core_identity",
+        payload: sampleC1(publisher, SAMPLE_SCRIBE, NOW),
+        issuerDid: publisher.did,
+        issuerRole: "agent",
+        issuerKey: publisher.keys.verification,
+      }],
+    }),
+    await assemblePassport({
+      subjectDid: issuer.did,
+      now: NOW,
+      layers: [{
+        layer: "C1_core_identity",
+        payload: sampleC1(issuer, SAMPLE_SCRIBE, NOW),
+        issuerDid: issuer.did,
+        issuerRole: "agent",
+        issuerKey: issuer.keys.verification,
+      }],
+    }),
+  );
+  const urlList = "https://publisher.example/status/1";
+  const list = await issueStatusListCredential({
+    serial: 1, issuerDid: publisher.did, issuerKey: publisher.keys.verification, id: urlList, size: 64, now: NOW,
+  });
+  const verdict = await checkStatusEntry({
+    entry: statusEntry(urlList, 3),
+    fetcher: new MemoryStatusListFetcher({ [urlList]: list }),
+    ctx: { cards },
+    subjectDid: subject.did,
+    issuerDid: issuer.did,
+    now: NOW,
+  });
+  assert.equal(verdict.state, "invalid", verdict.detail);
+  assert.match(verdict.detail, /names no DID|URL/);
+});
+
+/**
  * A presenter can ship the publisher's card, and `did:seshat` is not a key commitment, so a card
  * that verifies proves a signature and not who made it. A card that came with the passport must
  * therefore not decide whether a credential issued by somebody else is revoked: that is the
