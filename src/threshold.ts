@@ -24,9 +24,10 @@
 
 import { CompactSign, compactVerify, importJWK } from "jose";
 import { canonicalize } from "./canonical.js";
-import { parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeLayerCredential } from "./issue.js";
-import type { AgentKeyPair, C1CoreIdentity, PassportEnvelope } from "./types.js";
+import { verifyRegistryCard } from "./registry-card.js";
+import type { AgentKeyPair, PassportEnvelope } from "./types.js";
 
 export interface ThresholdPolicy {
   k: number;
@@ -86,15 +87,15 @@ export async function signThresholdShare(options: {
   return { kid: `${options.signerDid}#${options.key.keyId}`, jws };
 }
 
-/** The key a DID's card names, for checking a share offline. */
-function cardKey(cards: Record<string, string>, did: string): string | null {
-  const card = cards[did];
-  if (typeof card !== "string") return null;
+/** The independently supplied C1 must verify and name this DID and its verification key. */
+async function cardKey(card: string, did: string): Promise<{ kid: string; multibase: string } | null> {
   try {
-    const payload = decodeLayerCredential(card);
-    const c1 = payload.layer as C1CoreIdentity;
-    const key = c1?.cryptographic_keys?.verification_key?.public_key_multibase;
-    return typeof key === "string" ? key : null;
+    const result = await verifyRegistryCard(card, did);
+    const c1 = result.card?.payload;
+    const current = c1?.cryptographic_keys.verification_key.public_key_multibase;
+    const key = c1?.key_archive.find((entry) => entry.role === "verification" &&
+      entry.public_key_multibase === current && entry.active_until === null && entry.revoked_at === null);
+    return !result.valid || !key ? null : { kid: keyIdFor(did, key.key_id), multibase: key.public_key_multibase };
   } catch {
     return null;
   }
@@ -110,7 +111,7 @@ function cardKey(cards: Record<string, string>, did: string): string | null {
  */
 export async function verifyThresholdQuorum(
   passport: PassportEnvelope,
-  options: { cards?: Record<string, string> } = {},
+  options: { /** Independently supplied signer cards, never cards from the passport. */ cards?: Record<string, string> } = {},
 ): Promise<ThresholdVerdict> {
   const problems: string[] = [];
   const statement = thresholdStatement(passport);
@@ -142,6 +143,20 @@ export async function verifyThresholdQuorum(
     problems.push("threshold names the same signer twice");
     return verdict;
   }
+  let subjectDid: string | null = null;
+  try {
+    const subject = decodeLayerCredential(passport.credentials.C1_core_identity ?? "").sub;
+    if (isDidPangea(subject)) subjectDid = subject;
+  } catch {
+    // A caller of the standalone verifier may not have validated the envelope yet.
+  }
+  if (subjectDid === null) {
+    problems.push("the passport subject could not be identified; no quorum can be counted");
+    return verdict;
+  }
+  if (declared.includes(subjectDid)) {
+    problems.push(`${subjectDid}: the passport subject cannot be a quorum signer`);
+  }
   if (signature === null) {
     problems.push(`no shares: 0 of ${k} required`);
     return verdict;
@@ -149,17 +164,6 @@ export async function verifyThresholdQuorum(
   if (signature.statement !== statement) {
     problems.push("the shares sign a different statement than this passport's, so they attest some other passport");
     return verdict;
-  }
-
-  const cards = { ...(passport.issuers ?? {}), ...(options.cards ?? {}) };
-  const subjectCard = passport.credentials.C1_core_identity;
-  if (typeof subjectCard === "string") {
-    try {
-      const did = decodeLayerCredential(subjectCard).sub;
-      if (typeof did === "string" && cards[did] === undefined) cards[did] = subjectCard;
-    } catch {
-      // A C1 that cannot be read is the passport's own failure, reported by its layer check.
-    }
   }
 
   for (const share of signature.shares ?? []) {
@@ -170,6 +174,11 @@ export async function verifyThresholdQuorum(
       verdict.rejected.push(`${share.kid}: kid is malformed`);
       continue;
     }
+    if (did === subjectDid) {
+      verdict.rejected.push(`${did}: the passport subject cannot be a quorum signer`);
+      if (!declared.includes(did)) problems.push(`${did}: the passport subject cannot be a quorum signer`);
+      continue;
+    }
     if (!declared.includes(did)) {
       verdict.rejected.push(`${did}: not a declared signer`);
       continue;
@@ -178,13 +187,22 @@ export async function verifyThresholdQuorum(
       verdict.rejected.push(`${did}: already counted, one signer is one share`);
       continue;
     }
-    const multibase = cardKey(cards, did);
-    if (multibase === null) {
-      verdict.rejected.push(`${did}: no card for it, so its share cannot be checked offline`);
+    const card = options.cards?.[did];
+    if (typeof card !== "string") {
+      verdict.rejected.push(`${did}: no independently trusted card`);
+      continue;
+    }
+    const key = await cardKey(card, did);
+    if (key === null || key.kid !== share.kid) {
+      verdict.rejected.push(`${did}: its trusted card does not verify or name the share's verification key`);
       continue;
     }
     try {
-      const verified = await compactVerify(share.jws, publicJwkFromMultibase(multibase));
+      const verified = await compactVerify(share.jws, publicJwkFromMultibase(key.multibase), { algorithms: ["EdDSA"] });
+      if (verified.protectedHeader.kid !== share.kid) {
+        verdict.rejected.push(`${did}: the protected key ID differs from the share's key ID`);
+        continue;
+      }
       const covered = new TextDecoder().decode(verified.payload);
       if (covered !== statement) {
         verdict.rejected.push(`${did}: the share does not cover this statement`);
@@ -201,7 +219,7 @@ export async function verifyThresholdQuorum(
     verdict.counted.push(did);
   }
 
-  verdict.met = verdict.counted.length >= k;
+  verdict.met = problems.length === 0 && verdict.counted.length >= k;
   if (!verdict.met) {
     problems.push(`${verdict.counted.length} of ${k} required signature(s): the quorum is not met`);
   }

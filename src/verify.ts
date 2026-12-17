@@ -5,7 +5,7 @@ import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
 import { crossLayerProblems } from "./crosslayer.js";
-import { verifyThresholdQuorum } from "./threshold.js";
+import { verifyThresholdQuorum, type ThresholdVerdict } from "./threshold.js";
 import { layerPayloadForHash, materializeSdLayer } from "./sdjwt-layer.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
@@ -164,6 +164,8 @@ export interface VerifyResult {
   freshness: { maxAgeSeconds: number | null; oldestListAgeSeconds: number | null };
   /** What this verification rested on: the counts and sources behind the verdict. */
   policy: VerifyPolicy;
+  /** Authenticated signers, for relying-party policy. A pass label alone carries no signer provenance. */
+  quorum?: ThresholdVerdict;
   checks: CheckResult[];
   errors: string[];
   subject: {
@@ -995,7 +997,8 @@ async function verifyPassportUnguarded(
   if (doc.passport_meta.threshold === undefined && doc.passport_signature === undefined) {
     skip("threshold-quorum", "no quorum signature: this passport is attested per layer only");
   } else {
-    const quorum = await verifyThresholdQuorum(doc);
+    const quorum = await verifyThresholdQuorum(doc, { cards: independentCards });
+    result.quorum = quorum;
     if (quorum.met) {
       pass("threshold-quorum", `${quorum.counted.length} of ${quorum.k} required signature(s), all from declared signers`);
     } else if (quorum.problems.some((problem) => !/quorum is not met|no shares/.test(problem))) {
@@ -1003,7 +1006,9 @@ async function verifyPassportUnguarded(
     } else {
       // Fewer than k is not a failure of the passport: it is the absence of an assurance, recorded
       // as skipped so a policy can refuse it and a reader can see it was not met.
-      skip("threshold-quorum", `${quorum.counted.length} of ${quorum.k} required signature(s): the quorum is not met`);
+      const firstRefusal = quorum.rejected[0];
+      const detail = `${quorum.counted.length} of ${quorum.k} required signature(s): the quorum is not met`;
+      skip("threshold-quorum", firstRefusal ? `${detail}; ${firstRefusal}` : detail);
     }
   }
 

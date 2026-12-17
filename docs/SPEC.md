@@ -1846,12 +1846,13 @@ relying party decides whether it trusts that set, the same way it decides whethe
 
 | Check | What it holds |
 | --- | --- |
-| `threshold-quorum` | at least `k` distinct declared signers signed this passport's statement |
+| `threshold-quorum` | at least `k` distinct declared signers authenticated by the verifier signed this passport's statement |
 
 A share counts once per signer. A second share from a signer already counted is rejected and named,
 because otherwise one party could fill a 3-of-5 quorum alone. A share from a DID the passport did not
-declare is rejected and named: naming a DID is not what makes a share count. A share whose signature
-does not verify under the key its card names is rejected. Shares that cover a different statement are
+declare is rejected and named. The subject cannot be a declared signer or submit a share. A share
+counts only if the verifier independently obtained the signer's card and verifies the signature with
+its named verification key. A card carried by the passport does not authenticate a quorum signer. Shares that cover a different statement are
 a **failure**, not a shortfall: they attest some other passport, and that is a different thing from
 having too few.
 
@@ -1866,8 +1867,9 @@ and it is not a failure, because nothing was contradicted.
 
 The strength of a passport is never lifted by a partial quorum. A relying party that requires the
 stronger statement asks for it with the policy rule `requireThresholdQuorum`, which refuses a passport
-whose `threshold-quorum` is not `pass`. That is the same shape as `requireRevocationChecked`: the
-verdict records what happened, the policy decides whether it is enough.
+without an authenticated quorum. A policy can also specify `trustedQuorumSigners`, a non-empty list
+of signer DIDs it accepts. When set, at least `k` of the authenticated signers must be on that list.
+An allowlist constrains an independently verified quorum; it does not authenticate the cards.
 
 No version bump accompanies this section. The members are additive, and an older verifier ignoring
 them is safe in a way that an older verifier ignoring a hidden claim is not: it misses an extra
