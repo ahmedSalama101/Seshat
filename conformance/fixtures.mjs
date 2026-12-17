@@ -145,7 +145,12 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
       file_version: selective.passport.seshat_passport_version,
       status: selectiveVerdict.status,
       sd_version: impl.decodeLayerCredential((selective.passport.credentials.C2_technical_qualifications ?? "").split("~")[0]).seshat.sd_version,
-      disclosure_count: (selective.passport.credentials.C2_technical_qualifications ?? "").split("~").length - 1,
+      // Counted from the credential, not stated: the note and the token disagreed about how many
+      // disclosures the layer carries.
+      disclosure_count: (selective.passport.credentials.C2_technical_qualifications ?? "")
+        .split("~")
+        .slice(1)
+        .filter((part) => part !== "").length,
     },
   });
 
@@ -257,9 +262,15 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
   write("sdjwt-issuance-and-presentation.json", {
     kind: "sdjwt-presentation",
     now: now.toISOString(),
-    note: "one selective layer, issued with two disclosable claims, presented with one of them opened and the other kept back. The verifier learns the opened claim, the fact that one was hidden, and the holder's key binding for this verifier and nonce",
+    note: "one selective layer, issued with two disclosable claims, presented with one of them opened and the other kept back; the C1 layer carries one disclosure of its own. The verifier learns the opened claim, the fact that one was hidden, and the holder's key binding for this verifier and nonce",
     issuer_credential: issued.credentials.C2_technical_qualifications,
-    disclosure_count: 2,
+    disclosure_count: issued.credentials.C2_technical_qualifications.split("~").slice(1).filter((part) => part !== "").length,
+    presentation_disclosures_by_layer: Object.fromEntries(
+      Object.entries(presentation.layers).map(([layerName, token]) => [
+        layerName,
+        typeof token === "string" ? (token.endsWith("~") ? token.split("~").length - 2 : token.split("~").length - 1) : 0,
+      ]),
+    ),
     disclosed_claim: "declared_capabilities",
     hidden_claim: "base_model_disclosure",
     presentation,
