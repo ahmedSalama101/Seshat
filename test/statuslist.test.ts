@@ -632,6 +632,49 @@ test("a credential revoked at index 17 reads revoked, at the bit the specificati
 });
 
 /**
+ * A presenter can ship the publisher's card, and `did:seshat` is not a key commitment, so a card
+ * that verifies proves a signature and not who made it. A card that came with the passport must
+ * therefore not decide whether a credential issued by somebody else is revoked: that is the
+ * presenter choosing the key that answers the question about itself.
+ */
+test("a presenter-supplied publisher card does not decide revocation", async () => {
+  const issuer = generateAgentIdentity();
+  const publisher = generateAgentIdentity();
+  const subject = generateAgentIdentity();
+  const publisherPassport = await assemblePassport({
+    subjectDid: publisher.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(publisher, SAMPLE_SCRIBE, NOW),
+      issuerDid: publisher.did,
+      issuerRole: "agent",
+      issuerKey: publisher.keys.verification,
+    }],
+  });
+  const cards = cardsFromPassports(publisherPassport);
+  const listId = `${publisher.did}#statuslist`;
+  const list = await issueStatusListCredential({
+    serial: 1, issuerDid: publisher.did, issuerKey: publisher.keys.verification, id: listId, size: 64, now: NOW,
+  });
+  const fetcher = new MemoryStatusListFetcher({ [listId]: list });
+  const entry = statusEntry(listId, 3);
+
+  // The same card bytes, twice: once as the passport shipped them, once as the verifier's own.
+  const fromPresenter = await checkStatusEntry({
+    entry, fetcher, ctx: { cards, presenterCards: new Set([publisher.did]) },
+    subjectDid: subject.did, issuerDid: issuer.did, now: NOW,
+  });
+  assert.equal(fromPresenter.state, "invalid", fromPresenter.detail);
+  assert.match(fromPresenter.detail, /came with the passport/);
+
+  const fromVerifier = await checkStatusEntry({
+    entry, fetcher, ctx: { cards }, subjectDid: subject.did, issuerDid: issuer.did, now: NOW,
+  });
+  assert.equal(fromVerifier.state, "valid", fromVerifier.detail);
+});
+
+/**
  * A third-party layer's list has to be published by that layer's issuer, or by the party the
  * credential's own status entry names. Otherwise whoever can serve the list URL revokes, or
  * un-revokes, a credential they never issued: a guild's C2 could be cleared by a stranger.

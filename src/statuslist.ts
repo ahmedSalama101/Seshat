@@ -123,7 +123,11 @@ export function decodeBitstring(encoded: string, options: { maxBytes?: number } 
   return new Uint8Array(raw);
 }
 
-/** The bit at `index`, least significant bit of each byte first. */
+/**
+ * The bit at `index`, counted from the left: bit `i` is the most significant bit of byte
+ * `floor(i/8)`, `0x80 >> (i % 8)`. SPEC §9.1 and the encoding vector count this way; an earlier
+ * build counted from the least significant bit and read revoked credentials as clear.
+ */
 export function bitAt(bits: Uint8Array, index: number): boolean {
   if (!Number.isInteger(index) || index < 0) throw new PassportError(`status list index must be a non-negative integer, got ${index}`);
   const byte = Math.floor(index / 8);
@@ -237,6 +241,13 @@ export function decodeStatusListCredential(credential: string): BitstringStatusL
 export interface StatusListKeyContext {
   /** DID -> that issuer's own C1 credential, so its key resolves offline. */
   cards: Record<string, string>;
+  /**
+   * DIDs whose card came with the passport being checked. `did:seshat` commits to entropy, not to
+   * a key, so a card that verifies proves a signature and not who made it. When the list's
+   * publisher is a party other than the credential's issuer, a card from this set cannot decide
+   * revocation: that would let the presenter choose the key that answers a question about itself.
+   */
+  presenterCards?: Set<string>;
 }
 
 export interface StatusListVerdict {
@@ -823,6 +834,22 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
         detail: `${listId} is served by ${verdict.list.issuer}, which is neither the issuer of this credential (${options.issuerDid}) nor the party its status entry names (${named}): a list from anyone else can revoke a credential they never issued`,
       };
     }
+  }
+  if (
+    options.subjectCredential !== true &&
+    typeof options.issuerDid === "string" &&
+    verdict.list.issuer !== options.issuerDid &&
+    options.ctx.presenterCards?.has(verdict.list.issuer) === true
+  ) {
+    // The publisher is a distinct party and the only card this verifier has for it came with the
+    // passport. Verifying the list against that card would say the presenter signed its own
+    // all-clear: nothing binds a card to a DID except a source the verifier chose.
+    return {
+      state: "invalid",
+      listId,
+      index,
+      detail: `the card for ${verdict.list.issuer} came with the passport, and nothing binds a card to a DID except a source the verifier trusts: a presenter-supplied publisher card cannot decide whether a credential ${String(options.issuerDid)} issued is revoked`,
+    };
   }
   if (options.homeRegistry && verdict.list.issuer !== options.homeRegistry) {
     return {
