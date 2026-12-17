@@ -15,6 +15,21 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — a policy layer
+
+Verification answers what a passport is; it does not answer whether that is enough, and that is the
+relying party's judgement. `src/policy.ts` turns that judgement into data: required layers, allowed
+issuers and roles, a minimum trust level per layer, maximum ages for a credential, a passport and a
+status list, a required strength, and a requirement that revocation was actually checked. The
+decision says which rule failed and with what value, and carries how many rules the policy stated,
+so "accepted" and "nothing was asked" are different answers.
+
+A policy can only narrow: it is evaluated against a verdict that was already reached, so an invalid
+passport is refused before any rule is read. `oap verify --policy <file>` prints the decision under
+the report and exits `3` when the policy refuses a passport that verified, which is neither `1`
+(invalid) nor `0` (accepted). A policy's freshness requirement is also handed to the verifier, so a
+stale list fails the check that reads it. `docs/SPEC.md` §17 is the specification.
+
 ### Changed — the project is called Seshat
 
 Seshat, after the Egyptian goddess of writing and records. The package name, the README, the

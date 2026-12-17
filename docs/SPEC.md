@@ -1445,3 +1445,91 @@ case are not implemented.
   because there is no cache.
 * **TRQP is not implemented.** §16.2 says why the statements here would be the natural thing to
   serve over it, and nothing in this version does.
+
+## 17. Policy: what a relying party requires
+
+Verification answers what a passport is. It does not answer whether that is enough, because "enough"
+is the relying party's judgement and not a fact about the passport. A policy is that judgement,
+written once as data, evaluated against a verdict that has already been reached.
+
+**A policy can only narrow.** It is read after verification, so it can refuse a passport the
+verifier accepted and can never make the verifier accept one it refused. An `invalid` verdict is a
+rejection before any rule is read, and the decision says so under the rule `verdict`. A federated
+verification's own answer is read the same way, under the rule `federation`.
+
+### 17.1 The fields
+
+```json
+{
+  "name": "bank-grade",
+  "minStrength": "strong",
+  "maxPassportAgeSeconds": 3600,
+  "maxStatusListAgeSeconds": 300,
+  "requireRevocationChecked": true,
+  "layers": [
+    { "layer": "C3_security_record", "roles": ["guard"],
+      "issuers": ["did:pangea:…"], "minTrust": "role-attested",
+      "maxAgeSeconds": 86400, "requireStatusEntry": true }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | a label, echoed in the decision so a stored decision says which policy produced it |
+| `layers[]` | per-layer requirements; a layer named here is required unless `required: false` |
+| `layers[].roles` | the `oap.issuer_role` the credential must carry |
+| `layers[].issuers` | the DIDs allowed to sign this layer |
+| `layers[].minTrust` | the minimum level this layer must reach (§7) |
+| `layers[].maxAgeSeconds` | the maximum age of the credential, from its `iat` |
+| `layers[].requireStatusEntry` | the credential must declare a status entry, so somebody can revoke it |
+| `minStrength` | `weak`, `role-attested` or `strong` (§7) |
+| `maxPassportAgeSeconds` | the maximum age of the passport, from `issued_at` |
+| `maxStatusListAgeSeconds` | the maximum age of the oldest status list read (§9.1) |
+| `requireRevocationChecked` | refuse a verdict that did not check revocation |
+
+An absent field is a requirement that was not stated, never one that was waived. The decision
+carries `rules_checked`, so "accepted" and "nothing was asked" are different answers, and every
+refusal names the rule and the value that failed it.
+
+An empty `issuers` or `roles` list is refused rather than read as "any": a policy that lists nobody
+would accept nothing, and silently reading it as a wildcard is how a relying party ends up with no
+rule where it believed it had one. A field the parser does not know is refused for the same reason.
+
+### 17.2 Where the rules are enforced
+
+A policy's `maxStatusListAgeSeconds` is handed to the verifier as its freshness policy as well as
+being evaluated in the decision, so a list that is too old fails the `status-list` check rather than
+merely failing the decision. The rest are properties of a verdict that already exists, so they are
+read from it.
+
+Ages are measured at one instant, the instant of the verification, and the decision records it in
+`evaluated_at`. A passport verified as of last week and judged by today's clock would be judged
+about two different moments.
+
+### 17.3 The decision, and the exit code
+
+The decision is `accept` or `reject`, with `policy_name`, `rules_checked`, `violations` and
+`evaluated_at`. `oap verify --policy <file>` prints it under the report:
+
+```
+DECISION  REJECT bank-grade (2 of 7 rule(s) failed)
+  · layers.C3_security_record.minTrust: C3_security_record is peer-attested, and this policy requires at least role-attested
+  · requireRevocationChecked: the verdict is valid-unchecked: a declared status entry was not checked
+```
+
+With a policy, the exit code answers the policy's question: `0` accepted, `3` refused by the policy,
+`1` the passport did not verify. `3` is new and deliberately not `1`: a passport that verifies and is
+then refused by the relying party's own requirements is neither invalid nor valid, and a script that
+checks for zero still gets zero only on acceptance. The `valid-unchecked` distinction remains the
+verdict's own, in the report and in `--json`; a caller that needs it as a rule asks for
+`requireRevocationChecked`.
+
+### 17.4 What a policy does not do
+
+* **It does not change the verdict.** The report and `--json` carry both, side by side.
+* **It does not see what the verifier did not check.** A policy can require that revocation was
+  checked, not that the issuer is honest.
+* **It is not a trust framework.** A policy states one relying party's requirements; nothing makes
+  two relying parties agree, and nothing publishes the policy a decision was made under beyond the
+  decision itself.
