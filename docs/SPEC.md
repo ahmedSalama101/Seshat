@@ -18,9 +18,10 @@ build on it, including commercially, with attribution. The reference implementat
 this repository is licensed under the Apache License 2.0; see `LICENSE`.
 
 Version 0.4 closes the defects the three reviews found, adds the operations a deployment needs,
-and makes the registry measurable. The passport document is unchanged: `oap_version` is still
-`urn:oap:schema:passport:v0.3`, and `VERSIONING.md` says why the two numbers are separate. The one
-wire change is the tier commitment, `oap-tier-v2` (§13), with v1 deprecated and still verified.
+and makes the registry measurable. The schema namespace remains `urn:oap:schema:passport:v0.3`.
+`oap_version` is `0.3` without selective layers and `0.4` with them (§19). `VERSIONING.md` separates
+release and wire versions. The tier commitment uses `oap-tier-v2` (§13); v1 is deprecated and still
+verified.
 
 Conformance words "MUST", "MUST NOT", "SHOULD" are used in their RFC 2119 sense.
 
@@ -38,7 +39,7 @@ without any other Kemet protocol:
 * a **trust level** per layer, derived by the verifier from who signed, so a self-asserted
   claim can never be read as an attested one;
 * a **verification procedure** that needs only the passport file and, optionally, a static
-  revocation list. No network access is required or performed;
+  revocation list. This offline procedure does not require network access;
 * a **work loop** (§12): a two-party work agreement, a completion attestation issued by the
   client, and the effect that attestation has on the worker's passport.
 
@@ -156,7 +157,7 @@ Every field is recomputed by the verifier from the layer credentials and compare
 | `valid_until` | earliest `exp` among the layer credentials. Every layer credential MUST carry `nbf`, `iat` and `exp`: one without them is refused at `validity-window` (§8), so the minimum is always over a finite set and never `null` |
 | `passport_hash` | SHA3-256 over the canonical map of `layer -> layer_hash` |
 | `previous_version_hash` | hash of the passport this one replaces, or null |
-| `oap_version`, `schema_did` | `"0.3"` and `urn:oap:schema:passport:v0.3` |
+| `oap_version`, `schema_did` | `"0.3"` without selective layers or `"0.4"` with them (§19); `urn:oap:schema:passport:v0.3` in both cases |
 | `issuing_registry` | the registry that speaks for this DID, or null (§16). It is not derived: it MUST equal the `oap.home_registry` claim the subject signs in its own C1 credential, and a mismatch is a failure |
 | `revocation_status` | the issuer's own claim; never a revocation check |
 
@@ -290,7 +291,7 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 
 | # | Check | Rule |
 | --- | --- | --- |
-| 1 | `envelope-format` | file parses; version is `0.3`; `credentials.C1_core_identity` present; C1 names a `did:pangea` |
+| 1 | `envelope-format` | file parses; version matches whether selective layers are present (§19.2); `credentials.C1_core_identity` present; C1 names a `did:pangea` |
 | 2 | `passport-meta` | metadata is structurally valid (§4.1) |
 | 3 | `layer-credentials` | every present layer passes the per-layer checks below |
 | 4 | `passport-hash` | recomputed hash over layer hashes matches `passport_hash` |
@@ -303,6 +304,8 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 | 11 | `live-freshness` | only when requested: C7 timestamp at most 300 s old |
 | 12 | `work-record` | every carried completion attestation passes the checks in §12.2; `skipped` when none are carried |
 | 13 | `status-lists` | every declared status entry checked against a verified list; `skipped` when no layer declares one (§9.1) |
+| 14 | `cross-layer` | shared checks on disclosed dates and DID references (§18.2) |
+| 15 | `threshold-quorum` | if supplied, checks the quorum of ordinary signatures (§20); otherwise `skipped` |
 
 Per-layer checks: `format`, `layer-match`, `issuer`, `issuer-role`, `issuer-key`,
 `signature`, `subject-binding`, `layer-hash`, `derived-from`, `schema`, `validity-window`,
@@ -448,7 +451,7 @@ to look. Only its issuer can add the entry, by reissuing it.
 | `issuing_registry`, on-chain revocation | `oap.home_registry` in C1 and `passport_meta.issuing_registry`, bound to the registry that serves the DID document; revocation by a status list credential | A registry exists and one home per DID makes the claim checkable (§16.1). Nothing is on-chain, and there is no chain. |
 | ZK proofs (`zk_security_proof`, `zk_economic_proof`) | fields accepted, never produced or verified | Out of scope. |
 | Nested VCs per C2 credential with `vc_signature` | carried as data, never verified | The layer credential is the signature that counts. |
-| Field-level selective disclosure (BBS+/SD-JWT) | SD-JWT (RFC 9901) presentations: a layer is issued with disclosable claims, and a holder opens the ones it chooses (§19) | It hides claims from the verifier, not the issuer or the subject: RFC 9901 keeps `iss` and `exp` in the clear and this keeps `sub` there too. So it does not replace §13 - hiding *which client* still needs the commitment, because that field names a third party. It is not zero knowledge, and two presentations of one credential are byte-identical and therefore linkable. |
+| Field-level selective disclosure (BBS+/SD-JWT) | SD-JWT (RFC 9901) presentations: a layer is issued with disclosable claims, and a holder opens the ones it chooses (§19) | It hides claims from the verifier, not the issuer or the subject: RFC 9901 keeps `iss` and `exp` in the clear and this keeps `sub` there too. So it does not replace §13 - hiding *which client* still needs the commitment, because that field names a third party. It is not zero knowledge, and the same issuer-signed JWT appears in presentations of one credential and makes them linkable. |
 | `Fresh(C7) <= 5 min` inside `Valid()` | opt-in check, off by default | A passport lives 90 days; its live layer does not. |
 | Live monitoring feed for C7 (R-027) | C7 is a credential like any other, usually self-issued; a registry's log records its own registrations, revocations and deactivations (§16.4) | There is no feed of live C7 assertions. What a monitor can now compare is what registries said about DIDs, which is a different thing, and the trust level still says what C7 is worth. |
 | Registry-anchored issuer identity | offline, issuer identity rests on its own card; online, a verifier can require the issuer to be registered at a registry on its own chain (§16) | Offline there is nothing to check a card against. Federated verification adds a registry's word about the issuer, and the chain says who vouches for that registry. |
@@ -639,7 +642,7 @@ attesting each other's work in a circle: the evidence is real, its value is not.
 ## 12. The work loop (v0.4)
 
 KRS-006 describes the passport, not the transaction around it. The paper records completed
-work in C4, whose mandated issuer is the MIZAN registry, and there is no registry. v0.3 adds
+work in C4, whose mandated issuer is the MIZAN registry; Seshat's registry does not issue C4. OAP adds
 the smallest object that makes a passport useful before the registry exists: a two-party
 agreement both sides sign, and a completion attestation one of them issues about the other.
 
@@ -841,10 +844,8 @@ So the mechanism is a commitment plus an authority that already knows the answer
 same verifier experience with primitives already present — and it costs what it looks like it
 costs, which the next section states.
 
-**One thing in this section is now out of date, and deliberately left visible.** §19 adds SD-JWT, so
-the sentence above that "no SD-JWT" is available no longer holds. The argument itself still does: an
-SD-JWT keeps the issuer in the clear, so it cannot hide which client vouched. The tier credential is
-still the mechanism for that question, and §19 is the mechanism for every other one.
+Section 19 uses SD-JWT for selective layer claims. It leaves the issuer visible and does not replace
+the tier credential when the verifier must not learn which client vouched.
 
 ### 13.3 What it does not protect
 
@@ -919,13 +920,29 @@ still the mechanism for that question, and §19 is the mechanism for every other
 | `GET /registry`, `GET /registry/<did>` | the records, without the credential material |
 | `POST /register` | register an agent or an issuer: a passport plus a DID document signed by the agent |
 | `POST /verify` | verify a passport online (§14.3), optionally with equivocation evidence (§16.4) |
-| `POST /revoke` | revoke a DID; requires the admin token from the store directory |
-| `POST /deactivate` | take a DID out of circulation for good; requires the admin token (§14.6) |
-| `POST /status/reserve` | assign this DID its bit in the status list, before there is a passport to register. The reservation lives 15 minutes by default (`reservationTtlSeconds`) |
-| `POST /status/release` | clear a reservation that never became a record; requires the admin token |
+| `POST /revoke` | revoke a DID; accepts a signed request from the subject for itself, a configured operator or guard, or the admin token by default |
+| `POST /revoke/self` | revoke the subject's own DID; accepts only the subject's signed request, not the admin token |
+| `POST /deactivate` | take a DID out of circulation for good; accepts a signed request from a configured operator, or the admin token by default (§14.6) |
+| `POST /status/reserve` | assign a bit before registration; requires a signed request and self-signed C1 by default. The reservation lives 15 minutes by default (`reservationTtlSeconds`) |
+| `POST /status/release` | clear a reservation that never became a record; accepts a signed request from the subject for itself, a configured operator or guard, or the admin token by default |
 | `POST /vouch` | record a signed issuer vouch from a registered DID (§14.5) |
 | `POST /vouch/anchor` | the registry vouches for an issuer itself; requires the admin token |
 | `GET /vouches/<did>` | every vouch for a subject, with each voucher's strikes and whether it counts |
+| `GET /replication/checkpoint` | signed snapshot for replicas; off unless a separate replication token is configured (§21) |
+
+`Authorization: OAP-Sig <compact-jws>` signs a canonical object containing the uppercased method,
+path, raw query without `?`, SHA3-256 hash of the canonical JSON request body (or null), registry
+DID, `iat` and `nonce`. The registry resolves the exact verification key named by `kid` at the signed
+instant, checks the signature and its 120-second time window, records the nonce, and applies the
+route's authority rule. Nonces remain spent through the request's acceptance deadline, including
+across a restart in the same directory. A deactivated DID cannot use a signed grant. A reservation uses
+the supplied self-signed C1 to check key possession, not to establish ownership of an unregistered
+DID. The unsigned reservation path is an explicit opt-out (`--allow-unsigned-reservations`).
+
+`--admin-port` moves `/revoke`, `/deactivate`, `/status/release` and `/vouch/anchor` to a separate
+loopback listener; the public listener refuses those paths. Without it those routes stay on the
+same listener as the public ones. `/revoke/self` remains public and requires the subject's signature.
+
 
 Registration is open, and it requires a passport that declares a status entry naming this
 registry's list at the bit this registry reserved for the DID. That is what makes the entry
@@ -1007,23 +1024,20 @@ binding, and is reported as `subject_bound: false` rather than assumed to match.
 
 ### 14.4 What it does not do
 
-* **No client identity on the transport.** TLS is served when it is configured (§14.6), but
-  there are no client certificates, so a registry cannot tell one verifier from another and
-  authorisation is the admin token rather than a caller. The admin token is a bearer token in a
-  file with mode 0600; it is not a user system, and there is one of them. The per-client rate
+* **No client certificates or verifier accounts.** TLS is served when configured (§14.7). Signed
+  requests identify the calling DID at the application layer where the route uses them. A bearer
+  token in a mode 0600 file does not identify who used it. The per-client rate
   limit (§14.7) is a guard against a runaway script, not a defence against a distributed one.
 * **A reservation is not free, and the store still rewrites.** A reservation expires after
-  fifteen minutes by default, so filling the list is a temporary denial rather than a permanent
-  one, and an operator can clear one by hand. What remains is the cost of the write: the JSON
-  store replaces the whole file on every reservation, so filling the list is quadratic in bytes
-  written (about 700 GiB at the published capacity, measured by SECURITY-REVIEW-PRIVACY-DOS 4's
-  second PoC, which still passes). The fix is an append-only store, not a policy, and it is
-  outstanding.
-* **No replication.** One process, one JSON file, one list. Federation (§16) lets several
-  registries hold different DIDs and lets a verifier walk from one it trusts to the one that
-  speaks for a DID; it does not copy records between them, and there is no aggregate view.
-* **No revocation of registrations by anyone but the operator**, and no appeal, no expiry, no
-  re-verification of stored passports as they age.
+  fifteen minutes by default and an operator can clear it. Signing proves possession of the
+  supplied C1 key, so it does not stop a caller from making new identities. The JSON backend
+  still rewrites the file for each reservation. The SQLite backend does not have that full-file
+  rewrite cost (§15.1).
+* **One writer per registry, no automatic failover.** Optional read-only replicas serve signed
+  checkpoints (§21). Federation (§16) is separate: distinct registries do not copy or aggregate
+  each other's records.
+* **No appeal, expiry of registration, or re-verification of stored passports as they age.**
+  The subject can revoke its own registration using a signed request.
 * **Every write takes the directory lock, and the lock can be abandoned.** The JSON store's
   mutators all re-read under a lock file and write the whole state, so two processes on one
   directory cannot revert each other's revocation or roll the serials back. A lock file left by a
@@ -1169,8 +1183,10 @@ in `test/fixtures/tls/` are a throwaway self-signed certificate for `127.0.0.1` 
 What this does not do: no client certificates, so the transport says nothing about who is
 calling; no rotation, no OCSP, no HSTS; and nothing here checks that a registry's host is the
 host its operator meant beyond the certificate chain. Redirects are followed to a bound of five,
-and a redirect that changes scheme is refused rather than followed, because that is the one
-redirect that silently removes the transport.
+and a redirect that changes scheme is refused. Credentialed requests require HTTPS except to
+literal loopback and cannot follow a redirect to a different origin (scheme, host or port).
+The server checks TLS on the actual connection or requires both socket addresses to be loopback
+before it accepts credentials.
 
 ### 14.8 Rate limiting
 
@@ -1480,8 +1496,8 @@ case are not implemented.
   design exists to avoid.
 * **Equivocation is provable, and only when somebody looks.** A DID's holder can still sign two
   passports naming two homes and register each at its home; a registry can still run two logs.
-  Both are caught by a monitor that compares logs (§16.4), and the proof it produces refuses the
-  passport at any verifier given it. Neither is prevented: a registry that accepts the second
+  A monitor that sees both claims can produce cross-registry proof (§16.4). A replica can detect a
+  fork in a checkpoint it receives (§21); that is not proof of two homes for a DID. Neither is prevented: a registry that accepts the second
   registration is not stopped, a verifier that is handed no proof does not look, and there is no
   gossip between monitors, so two monitors can be shown two different logs. This is the largest
   gap left, and it is now a gap in *detection coverage* rather than in *evidence*.
@@ -1492,13 +1508,13 @@ case are not implemented.
   (`registries_asked`) rather than leaving a reader to assume every party was consulted; asking
   further would multiply the requests a passport can cause and would mean trusting registries the
   verifier never chose.
-* **Nothing is cached, gossiped or aggregated.** A verifier reads the home registry live, every
-  time. An outage is a refusal, not a stale answer, and there is no way for one registry to learn
-  what another holds.
+* **Federation does not aggregate or gossip records.** A verifier requests the home registry's
+  response rather than keeping its own local copy. An unreachable home cannot answer; if a request
+  reaches a read-only replica, it can receive the last verified checkpoint with its head labels
+  (§21). Replication does not share records with separate registries.
 * **Transport and rate limits are per process.** TLS is served and can be required (§14.7), and
-  every registry rate-limits its own clients (§14.8); there is no rate limit across a federation,
-  no caching layer in front of a registry, and no freshness policy for a cached registry answer,
-  because there is no cache.
+  every registry rate-limits its own clients (§14.8); there is no shared rate limit across a federation. Replica readiness measures checkpoint age and time
+  since verified contact (§21); relying parties still apply their own status-list freshness policy.
 * **TRQP is not implemented.** §16.2 says why the statements here would be the natural thing to
   serve over it, and nothing in this version does.
 
@@ -1733,8 +1749,7 @@ passport holding none.
 
 The rule exists because of what an old reader would do. A v0.3 verifier's schema does not reject
 unknown members, so it would read a selective layer with the disclosable claims silently missing and
-call the passport verified. It refuses the version instead, by name, because `validatePassportMeta`
-accepts one version per build.
+call the passport verified. A verifier that only implements v0.3 refuses the version instead.
 
 ### 19.3 What is always visible
 
@@ -1805,9 +1820,9 @@ A passport must carry every disclosure of a layer it presents; a claim kept back
 * **The revocation index and list.** Visible, so a verifier can check them.
 * **How many claims are hidden.** The number of digests in `_sd` is visible, and a credential with
   eleven digests and one disclosure says something about what it is not showing.
-* **Linkability across presentations.** The issuer's JWT and the disclosures are byte-identical every
-  time one credential is presented, so two verifiers comparing notes can tell they saw the same
-  credential. Fresh salts per presentation would break that and are impossible: the salt is inside the
+* **Linkability across presentations.** The issuer's JWT is unchanged and reused disclosures contain
+  the same bytes. The chosen disclosures and key binding can differ, but two verifiers comparing
+  the issuer's JWT can still tell they saw the same credential. Fresh salts per presentation would break that and are impossible: the salt is inside the
   issuer's signature. A verifier-side blinded form needs a different scheme, not SD-JWT.
 * **Anything about the hidden values.** Selective disclosure is not zero knowledge. A disclosed value
   is plaintext to every verifier that receives it and cannot be taken back, and a digest is only as
