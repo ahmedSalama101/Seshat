@@ -23,11 +23,12 @@
  */
 
 import { CompactSign, compactVerify } from "jose";
-import { canonicalize, hashOf } from "./canonical.js";
+import { canonicalize, duplicateMemberName, hashOf } from "./canonical.js";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { findKey } from "./identity.js";
 import { credentialsHash, decodeLayerCredential, PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
+import { isDateSeconds } from "./time.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import type { AgentIdentity, C1CoreIdentity, KeyRecord, PassportEnvelope } from "./types.js";
 
@@ -337,6 +338,50 @@ function instantOrNull(value: string | null | undefined): number | null {
   if (value === null || value === undefined) return null;
   const at = Date.parse(value);
   return Number.isNaN(at) ? null : at;
+}
+
+/**
+ * Check a published statement against the saved registration fields and the registry's copy of
+ * the card. Admission recency applies at the recorded registration time, not at lookup time.
+ * Without the former card, this can confirm only keys permitted by the archive it has now.
+ */
+export async function checkPublishedRegistrationPossession(options: {
+  possession: string;
+  expected: Omit<PossessionStatement, "typ" | "iat">;
+  card: C1CoreIdentity;
+  registeredAt: Date;
+}): Promise<string | null> {
+  const { expected } = options;
+  try {
+    const { payload, protectedHeader } = await decodePossession(options.possession);
+    const parts = options.possession.split(".");
+    if (parts.slice(0, 2).some((part) => duplicateMemberName(Buffer.from(part, "base64url").toString("utf8")) !== null)) {
+      return "registration possession is not an unambiguous compact JWS";
+    }
+    if (protectedHeader.alg !== "EdDSA" || typeof protectedHeader.kid !== "string" || payload.typ !== REGISTRATION_POSSESSION_TYPE) {
+      return "registration possession does not name the expected signature and statement type";
+    }
+    if (payload.home_registry !== expected.home_registry) return "registration possession was signed for a different or missing home";
+    for (const field of ["did", "passport_hash", "credentials_hash", "did_document_hash", "kind", "issuer_role"] as const) {
+      if (payload[field] !== expected[field]) return `registration possession does not cover the record's ${field}`;
+    }
+    const { did, fragment } = parseKeyId(protectedHeader.kid);
+    if (did !== expected.did || options.card.did !== did) return "registration possession does not name the subject's key";
+    const registered = options.registeredAt.getTime() / 1000;
+    if (!isDateSeconds(payload.iat) || !Number.isFinite(registered) ||
+      registered - payload.iat < -POSSESSION_CLOCK_SKEW_SECONDS || registered - payload.iat > POSSESSION_WINDOW_SECONDS) {
+      return "registration possession has no valid signing time near the recorded registration";
+    }
+    const at = new Date(payload.iat * 1000);
+    const key = findKey(options.card, fragment, { at });
+    if (key?.role !== "verification" || Math.floor(Date.parse(key.active_from) / 1000) > payload.iat) {
+      return "registration possession is not signed by a verification key permitted by the published archive at signing";
+    }
+    await compactVerify(options.possession, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
+    return null;
+  } catch {
+    return "registration possession could not be read or its signature did not verify";
+  }
 }
 
 async function decodePossession(

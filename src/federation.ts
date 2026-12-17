@@ -68,6 +68,7 @@ import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./did
 import { HttpDidSource, PangeaResolver, type DidResolutionResult } from "./didresolver.js";
 import { findKey, instantOf } from "./identity.js";
 import { httpRequest } from "./http.js";
+import { duplicateMemberName } from "./canonical.js";
 import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
 import { checkEquivocationEvidence, type EquivocationProof } from "./log.js";
 import { credentialsHash, decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
@@ -491,6 +492,42 @@ export interface LocatedRegistry {
   errors: string[];
 }
 
+async function readRegistryCard(endpoint: RegistryEndpoint, text: string, strict = false): Promise<RegistryCard> {
+  let body: { did?: unknown; c1_credential?: unknown };
+  try {
+    body = JSON.parse(text) as { did?: unknown; c1_credential?: unknown };
+    if (strict && duplicateMemberName(text) !== null) throw new PassportError("/card has duplicate JSON members");
+  } catch (error) {
+    if (error instanceof PassportError) throw error;
+    throw new PassportError(`${endpoint.url}/card did not answer with JSON`);
+  }
+  if (!body || typeof body.c1_credential !== "string") {
+    throw new PassportError(`${endpoint.url}/card returned no C1 credential`);
+  }
+  // The field has to be there and be this registry's DID. Accepting a card with no `did` left the
+  // binding to whichever caller happened to re-check it, which is not a guard (fifth pass).
+  if (typeof body.did !== "string" || body.did !== endpoint.did) {
+    throw new PassportError(`${endpoint.url}/card belongs to ${String(body.did)}, not ${endpoint.did}`);
+  }
+  const verdict = await verifyRegistryCard(body.c1_credential, endpoint.did);
+  if (!verdict.valid || !verdict.card) {
+    throw new PassportError(`${endpoint.url}/card does not verify: ${verdict.errors.join("; ")}`);
+  }
+  return verdict.card;
+}
+
+/** A scoped reader supplied by discovery, not the ordinary federation transport. */
+export type DiscoveryScopeRead = (
+  endpoint: RegistryEndpoint,
+  path: "/card" | "/trustlist",
+) => Promise<{ status: number; text: string }>;
+
+export interface DiscoveryScope {
+  paths: RegistryEndpoint[][];
+  attempted: number;
+  errors: string[];
+}
+
 /**
  * A verifier's view of a set of registries: their cards, their trust lists, their records and
  * the documents they serve.
@@ -670,25 +707,7 @@ export class RegistryDirectory {
     this.checkTransport(endpoint);
     const response = await this.get(`${endpoint.url}/card`, "application/json", "walk");
     if (response.status !== 200) throw new PassportError(`${endpoint.url}/card answered ${response.status}`);
-    let body: { did?: unknown; c1_credential?: unknown };
-    try {
-      body = JSON.parse(response.text) as { did?: unknown; c1_credential?: unknown };
-    } catch {
-      throw new PassportError(`${endpoint.url}/card did not answer with JSON`);
-    }
-    if (typeof body.c1_credential !== "string") {
-      throw new PassportError(`${endpoint.url}/card returned no C1 credential`);
-    }
-    // The field has to be there and be this registry's DID. Accepting a card with no `did` left the
-    // binding to whichever caller happened to re-check it, which is not a guard (fifth pass).
-    if (typeof body.did !== "string" || body.did !== endpoint.did) {
-      throw new PassportError(`${endpoint.url}/card belongs to ${String(body.did)}, not ${endpoint.did}`);
-    }
-    const verdict = await verifyRegistryCard(body.c1_credential, endpoint.did);
-    if (!verdict.valid || !verdict.card) {
-      throw new PassportError(`${endpoint.url}/card does not verify: ${verdict.errors.join("; ")}`);
-    }
-    return verdict.card;
+    return await readRegistryCard(endpoint, response.text);
   }
 
   /** The registry's trust list, verified against its card and checked against any serial already seen. */
@@ -706,6 +725,10 @@ export class RegistryDirectory {
         expiresAt: null,
       };
     }
+    return await this.verifyList(endpoint, credential, ownCard);
+  }
+
+  private async verifyList(endpoint: RegistryEndpoint, credential: string, ownCard: RegistryCard): Promise<TrustListVerdict> {
     const lastSeen = this.seenSerials?.get(endpoint.did);
     const verdict = await verifyTrustListCredential({
       credential,
@@ -763,6 +786,97 @@ export class RegistryDirectory {
       ],
     });
     return await resolver.resolve(did);
+  }
+
+  /**
+   * Check all reachable registry identities, following only their verified trust lists. No
+   * default transport: the discovery caller must supply its own origin and request policy.
+   */
+  async walkScope(read: DiscoveryScopeRead, maxRegistries: number): Promise<DiscoveryScope> {
+    if (!Number.isSafeInteger(maxRegistries) || maxRegistries < 1) {
+      throw new PassportError("the discovery registry limit must be a positive integer");
+    }
+    type Node = { endpoint: RegistryEndpoint; path: RegistryEndpoint[]; allowance: number };
+    type Registry = { url: string; offered: number; card?: RegistryCard; cardFailed?: boolean; list?: TrustListVerdict | null };
+    const directories = new Map<string, Registry>();
+    const conflicts = new Set<string>();
+    const queue: Node[] = [];
+    const paths = new Map<string, RegistryEndpoint[]>();
+    const errors: string[] = [];
+    let attempted = 0;
+    let limitHit = false;
+
+    const offer = (named: RegistryEndpoint, path: RegistryEndpoint[], allowance: number): void => {
+      let url: string;
+      try {
+        const parsed = new URL(named.url);
+        if (parsed.username || parsed.password || parsed.search || parsed.hash || /[?#]/.test(named.url)) {
+          throw new PassportError("a discovery registry base URL cannot contain credentials, a query or a fragment");
+        }
+        url = parsed.href.replace(/\/+$/, "");
+        this.checkTransport({ ...named, url });
+      } catch (error) {
+        errors.push(`${named.did}: ${error instanceof Error ? error.message : "invalid registry URL"}`);
+        return;
+      }
+      let registry = directories.get(named.did);
+      if (registry?.url !== undefined && registry.url !== url) {
+        if (!conflicts.has(named.did)) errors.push(`${named.did}: conflicting registry endpoints in the configured scope`);
+        conflicts.add(named.did);
+        return;
+      }
+      if (path.some((parent) => parent.did === named.did) || conflicts.has(named.did)) return;
+      if (registry === undefined) {
+        registry = { url, offered: -1 };
+        directories.set(named.did, registry);
+      }
+      if (allowance <= registry.offered) return;
+      registry.offered = allowance;
+      const endpoint = { ...named, url };
+      queue.push({ endpoint, path: [...path, endpoint], allowance });
+    };
+
+    for (const anchor of this.anchors) offer(anchor, [], this.maxChainDepth);
+    for (let i = 0; i < queue.length; i++) {
+      const node = queue[i] as Node;
+      if (node.path.some((endpoint) => conflicts.has(endpoint.did))) continue;
+      const registry = directories.get(node.endpoint.did) as Registry;
+      if (registry.cardFailed) continue;
+      if (registry.card === undefined) {
+        if (attempted >= maxRegistries) {
+          if (!limitHit) errors.push("the discovery registry limit left reachable registries unchecked");
+          limitHit = true;
+          continue;
+        }
+        attempted++;
+        try {
+          const response = await read({ ...node.endpoint }, "/card");
+          if (response.status !== 200) throw new PassportError(`/card answered ${response.status}`);
+          registry.card = await readRegistryCard(node.endpoint, response.text, true);
+        } catch (error) {
+          registry.cardFailed = true;
+          errors.push(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not read the registry card"}`);
+          continue;
+        }
+      }
+      if (!paths.has(node.endpoint.did)) paths.set(node.endpoint.did, node.path);
+      if (node.allowance === 0) continue;
+      if (registry.list === undefined) {
+        try {
+          const response = await read({ ...node.endpoint }, "/trustlist");
+          if (response.status !== 200) throw new PassportError(`/trustlist answered ${response.status}`);
+          registry.list = await this.verifyList(node.endpoint, response.text.trim(), registry.card);
+          if (!registry.list.valid) throw new PassportError(registry.list.errors.join("; "));
+        } catch (error) {
+          registry.list = null;
+          errors.push(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not verify the trust list"}`);
+        }
+      }
+      for (const entry of registry.list?.entries ?? []) {
+        offer(entry, node.path, Math.min(node.allowance - 1, pathLengthAllowance(entry)));
+      }
+    }
+    return { paths: [...paths.values()].filter((path) => path.every((endpoint) => !conflicts.has(endpoint.did))), attempted, errors };
   }
 
   /**
