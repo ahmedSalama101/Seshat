@@ -403,7 +403,7 @@ which side wins.
 | Trust list credential (`nbf`, `exp`, serial) | `now` | Same window rule, plus a serial lower than the last one seen from that registry is refused, and an equal serial is accepted only with the same signed payload (§16.3) | Not applicable |
 | Registration proof of possession (`iat`) | The registration instant reported by the registry | Refused when the proof is more than 60 s in the future or more than 300 s old, measured at registration | Not applicable: it authorises a registration now |
 | Successor key named by a registration | `now` at the registry | The key must be current at registration, and the presented card may not un-retire or un-revoke a key the record holds closed | Not applicable |
-| Passport update proof | `now` | The assertion key that signed it must be current now, and the proof must not be past `exp + skew`. An expired or retired-key proof fails `update-proof` | Not applicable: it authorises a supersession now |
+| Passport update proof | The proof's `iat` | The assertion key that signed it must have been current at `iat`, and the proof must not be past `exp + skew` as judged at `now`. A key retired after `iat` still signed it; a key retired at or before `iat` fails `update-proof`. A proof with no readable `iat` fails | No: a proof made before the key was retired stays valid while it is unexpired |
 | DID document proof | `now` at the verifier | The proof key must be in `assertionMethod` and must not be retired as of `now` according to the archive the verifier trusts. With no trusted archive the retirement check is `skipped`, with its reason | Yes: a document signed by a key that has since been retired fails once the verifier holds that archive |
 | DID document ordering (`proof.created`) | The resolver's memory | A document whose `proof.created` is earlier than the newest one this resolver accepted for that DID is refused. Equal instants are indistinguishable, and a fresh resolver has no memory | Not applicable |
 
@@ -420,13 +420,14 @@ the answers a resolver accepts; it does not authenticate the claim that a docume
 that time. Likewise an artifact judged at `now` cannot be judged "as of" a past instant: there is
 no way to ask this version whether a passport was valid last week.
 
-**Consequence for assertion-key rotation.** Because the update proof is judged at `now`, rotating
-the assertion key makes the previous passport's update proof stale: the key that signed it is no
-longer current. The holder MUST reissue the passport with the new assertion key. The check is written that way because a
-proof is a standing authorization to supersede, and a retired key must not hold one. The cost is
-visible: a superseded passport whose proof key has since been retired does not verify, so a holder
-who rotates the assertion key reissues the current version. It is also why the rotation payloads
-below carry an authorizing signature by the old key and a document proof by the new one.
+**Consequence for assertion-key rotation.** Rotating the assertion key does not retract a passport
+that was validly updated before the rotation: its proof was made while the key that signed it was
+current, and the archive says so. What rotation changes is the next update, which needs the new
+assertion key. The residual is the one every non-retroactive rule carries: a proof whose `iat`
+precedes the retirement still authorises while it is unexpired, so `exp` is what bounds how long a
+retired key's proof can be presented, and a holder should not set it far beyond the rotation
+cadence. It is also why the rotation payloads below carry an authorizing signature by the old key
+and a document proof by the new one.
 
 #### Exact rotation payloads
 

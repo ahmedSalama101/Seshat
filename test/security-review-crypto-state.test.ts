@@ -1129,3 +1129,26 @@ test("a key marked revoked in the archive cannot sign a passport after the revoc
   const said = JSON.stringify({ checks: before.checks, layers: before.layers });
   assert.doesNotMatch(said, /was revoked at/, "a signature made before the revocation is not undone by it");
 });
+
+/**
+ * The update proof is a signature, so its key is judged at the instant the proof was made, the
+ * same way a layer signature is. Judged at the wall clock instead, a passport that was validly
+ * updated before an assertion rotation stopped verifying after it, which is a rotation breaking a
+ * document it never touched.
+ */
+test("an update proof made before its key was retired still verifies after the retirement", async () => {
+  const identity = generateAgentIdentity();
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  const first = await c1OnlyPassport({ did: identity.did, payload: c1, key: identity.keys.verification, now: NOW });
+
+  // The archive records assertion-1's retirement at at(1). The proof is made now, while that key
+  // is still current, and covers the passport the rotated archive belongs to.
+  const rotation = rotateKey({ c1, role: "assertion", assertionKey: identity.keys.assertion, now: at(1) });
+  const second = await renewPassport({ previous: first, c1: rotation.c1, identity, now: NOW });
+  const verdict = await verifyPassport(second, { now: at(2) });
+  assert.equal(
+    verdict.checks.find((check) => check.id === "update-proof")?.status,
+    "pass",
+    `the proof was made while its key was current: ${JSON.stringify(verdict.errors)}`,
+  );
+});
