@@ -17,6 +17,7 @@ import {
   evaluateAcceptancePolicy,
   generateAgentIdentity,
   parseAcceptancePolicy,
+  rotateKey,
   sampleC1,
   sampleC2,
   SAMPLE_SCRIBE,
@@ -276,4 +277,49 @@ test("an authenticated share for a different statement fails even after its sign
     assert.match(result.quorum?.problems.join(" ") ?? "", /signed a different statement/);
     assert.equal(result.valid, false);
   }
+});
+
+/**
+ * Which clock judges a signer's key. A share carries no timestamp of its own, so the verifier can only
+ * use the key the signer's card publishes as current when it reads it: a share signed by a key the
+ * signer has since rotated away from is refused, however well the signature verifies. That is a real
+ * difference from a layer signature, which is judged at the credential's `iat`, and it belongs in the
+ * specification rather than in the reader's head.
+ */
+test("a quorum share signed by a key the signer has rotated away from is refused", async () => {
+  const { passport, signers } = await fixture();
+  const shares = await sharesFor(passport, signers.slice(0, 3));
+  const withShares = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares } };
+  const met = await verifyPassport(withShares, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  assert.equal(met.checks.find((check) => check.id === "threshold-quorum")?.status, "pass");
+
+  // The first signer rotates its verification key, so its card publishes a new current key and keeps
+  // the old one in the archive as retired. The share was signed by the old key: it still verifies as
+  // a signature, and it no longer counts, because the verifier reads the key the card publishes now.
+  const signer = signers[0] as AgentIdentity;
+  const rotation = rotateKey({
+    c1: sampleC1(signer, SAMPLE_SCRIBE, NOW),
+    role: "verification",
+    assertionKey: signer.keys.assertion,
+    now: NOW,
+  });
+  const rotatedCard = await assemblePassport({
+    subjectDid: signer.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: rotation.c1,
+      issuerDid: signer.did,
+      issuerRole: "agent",
+      issuerKey: rotation.newKey,
+    }],
+  });
+  const rotated = { ...(passport.issuers ?? {}) };
+  rotated[signer.did] = rotatedCard.credentials.C1_core_identity as string;
+  const refused = await verifyPassport(
+    { ...withShares, issuers: rotated },
+    { ...OPTIONS, trustedCards: rotated, trustedCardSource: "own-list" },
+  );
+  const quorum = refused.checks.find((check) => check.id === "threshold-quorum");
+  assert.notEqual(quorum?.status, "pass", quorum?.detail);
 });
