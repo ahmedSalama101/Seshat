@@ -264,7 +264,8 @@ export function authorizeRequest(options: AuthorizeOptions): { ok: boolean; prob
  * A reservation happens before a passport exists - the passport has to declare the status entry the
  * reservation hands out - so there is no issued C1 to send. This is the smallest credential that can
  * bind the reservation to a key: the subject's DID, its verification key, signed by that key. The
- * registry checks the signature and that the DID matches; it does not treat this as a passport.
+ * registry checks key possession and matching DID labels. It does not treat this as a passport
+ * or proof of ownership of an unregistered DID.
  */
 export async function reservationBindingC1(options: {
   identity: { did: string; keys: { verification: AgentKeyPair } };

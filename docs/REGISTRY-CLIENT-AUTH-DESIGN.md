@@ -101,14 +101,11 @@ should be visible as such.
 A reservation spends a bit of a bounded list, and it used to be an open write - which was a review
 finding once, so "open" needs an argument rather than a shrug.
 
-**The right fix is in the code and can be turned on.** `requireSignedReservations` makes a reservation
-carry the subject's own C1 credential and a signed request from the key that C1 names; the registry
-checks that the C1 is about the DID, that its signature verifies, and that the request was signed by
-that same key for that same DID. A DID is derived from entropy, not from a key, so that C1 is the only
-thing that can tie a reservation to a holder. It is **on by default**. A reservation happens
-*before* a passport exists - the passport has to declare the status entry the reservation hands out -
-so a client carries a self-signed C1 (`reservationBindingC1`), which is the smallest credential that
-can bind a reservation to a key. `oap registry reserve` requires `--keys` for that reason. A registry
+**Signed reservations are on by default.** The request includes a self-signed C1 and is signed by
+its verification key. The registry checks both signatures and that the DID labels agree. This proves
+possession of the key in the supplied card, not ownership of an unregistered DID. The card can be
+made before issuance, when the client needs to reserve the status entry its passport will declare.
+`oap registry reserve` requires `--keys` for that reason. A registry
 that must accept bare reservations - a test suite driving the registry over plain HTTP, an old client
 not yet updated - turns it off explicitly with `requireSignedReservations: false` or
 `--allow-unsigned-reservations`, and that opt-out is visible in the code that made it.
@@ -129,9 +126,9 @@ the TTL, which is a denial of service against other registrants rather than agai
 integrity.
 
 `test/registry-reserve-bound.test.ts` holds all three: a signed reservation is accepted and an
-unsigned one refused when the registry requires signing; a burst past the cap gets 507 and only the cap
+unsigned one refused with no flag set; a burst past the cap gets 507 and only the cap
 is handed out; a burst inside the cap gets 429 once the window is spent.
 
 **The default flipped once the clients signed.** The CLI requires `--keys` and signs; the library
 client signs when given an identity; the fixtures that reserve with a bare DID say so out loud with
-`requireSignedReservations: false`. There is no window in which the shipped default is the weak one.
+`requireSignedReservations: false`. The unsigned path remains an explicit compatibility opt-out.

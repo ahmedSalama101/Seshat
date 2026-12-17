@@ -19,9 +19,9 @@ import { generateAgentIdentity, RegistryClient, startRegistryServer } from "../s
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
-test("a registry that requires signed reservations refuses an unsigned one and takes a signed one", async () => {
+test("by default the registry refuses an unsigned reservation and accepts a signed one", async () => {
   const dir = mkdtempSync(join(tmpdir(), "oap-reserve-signed-"));
-  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, requireSignedReservations: true });
+  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const client = new RegistryClient(registry.url);
     const identity = generateAgentIdentity();
