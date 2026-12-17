@@ -632,6 +632,128 @@ test("a credential revoked at index 17 reads revoked, at the bit the specificati
 });
 
 /**
+ * The published schema is the contract, and the verifier used to be looser than it: `jti` could be
+ * absent or empty, `iat` and `nbf` could be missing or fractional, `serial` could be zero, the
+ * credential subject could be any type, and a list could be signed by an assertion key. A list that
+ * does not meet the schema is not a list this protocol defines, and reading a bit out of one is
+ * reading a bit out of something nobody specified.
+ */
+test("a status list that does not meet the published schema is refused", async () => {
+  const { CompactSign } = await import("jose");
+  const { signingKey } = await import("../src/keys.js");
+  const { keyIdFor } = await import("../src/index.js");
+  const identity = generateAgentIdentity();
+  const at = Math.floor(NOW.getTime() / 1000);
+  const good = decodeStatusListCredential(await issueStatusListCredential({
+    serial: 1, issuerDid: identity.did, issuerKey: identity.keys.verification, size: 64, now: NOW,
+  }));
+  const payload = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+    iss: identity.did,
+    jti: `${identity.did}#statuslist`,
+    nbf: at,
+    iat: at,
+    exp: at + 3600,
+    seshat: { type: ["VerifiableCredential", "BitstringStatusListCredential"], context: ["https://www.w3.org/2018/credentials/v1"], statusPurpose: "revocation" },
+    credentialSubject: {
+      id: `${identity.did}#statuslist#list`,
+      type: "BitstringStatusList",
+      statusPurpose: "revocation",
+      encodedList: good.credentialSubject.encodedList,
+      serial: 1,
+    },
+    ...overrides,
+  });
+  const sign = async (body: Record<string, unknown>, fragment = "verification-1"): Promise<string> => {
+    const key = fragment === "assertion-1" ? identity.keys.assertion : identity.keys.verification;
+    return await new CompactSign(new TextEncoder().encode(JSON.stringify(body)))
+      .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: keyIdFor(identity.did, fragment) })
+      .sign(await signingKey(key));
+  };
+  const cards = cardsFromPassports(await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+      issuerDid: identity.did,
+      issuerRole: "agent",
+      issuerKey: identity.keys.verification,
+    }],
+  }));
+  const verdictFor = async (credential: string) =>
+    await verifyStatusListCredential({ credential, ctx: { cards }, now: NOW });
+
+  // The shape this test builds is valid, so every refusal below is about the one thing changed.
+  assert.equal((await verdictFor(await sign(payload()))).valid, true);
+
+  const missingJti = payload();
+  delete missingJti.jti;
+  assert.equal((await verdictFor(await sign(missingJti))).valid, false, "a list with no jti names nothing");
+
+  assert.equal((await verdictFor(await sign(payload({ jti: "" })))).valid, false, "an empty jti names nothing");
+
+  const noNbf = payload();
+  delete noNbf.nbf;
+  assert.equal((await verdictFor(await sign(noNbf))).valid, false, "a list with no nbf is not a credential the schema defines");
+
+  const fractionalIat = payload({ iat: at + 0.5 });
+  assert.equal((await verdictFor(await sign(fractionalIat))).valid, false, "iat is an integer number of seconds");
+
+  assert.equal(
+    (await verdictFor(await sign(payload({ credentialSubject: { ...(payload().credentialSubject as object), serial: 0 } })))).valid,
+    false,
+    "a serial starts at 1",
+  );
+  assert.equal(
+    (await verdictFor(await sign(payload({ credentialSubject: { ...(payload().credentialSubject as object), type: "SomethingElse" } })))).valid,
+    false,
+    "the credential subject is a BitstringStatusList",
+  );
+  assert.equal(
+    (await verdictFor(await sign(payload(), "assertion-1"))).valid,
+    false,
+    "a status list is signed by the verification key, not the assertion key",
+  );
+});
+
+test("a list issued without a serial still verifies, and an entry names its own list and index", async () => {
+  // `issueStatusListCredential` used to leave `serial` out when the caller gave none, which produced
+  // a list its own verifier refuses: an issuer could not publish a first list through the API.
+  const identity = generateAgentIdentity();
+  const listId = `${identity.did}#statuslist`;
+  const credential = await issueStatusListCredential({ issuerDid: identity.did, issuerKey: identity.keys.verification, size: 64, now: NOW });
+  const cards = cardsFromPassports(await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+      issuerDid: identity.did,
+      issuerRole: "agent",
+      issuerKey: identity.keys.verification,
+    }],
+  }));
+  const verdict = await verifyStatusListCredential({ credential, ctx: { cards }, now: NOW });
+  assert.equal(verdict.valid, true, verdict.errors.join("; "));
+
+  const fetcher = new MemoryStatusListFetcher({ [listId]: credential });
+  const ctx = { cards };
+
+  // An entry whose id does not name this list and this index is not an entry for this bit.
+  const wrongId = await checkStatusEntry({
+    entry: { ...statusEntry(listId, 3), id: `${listId}#4` }, fetcher, ctx, subjectDid: identity.did, now: NOW,
+  });
+  assert.equal(wrongId.state, "invalid", wrongId.detail);
+  assert.match(wrongId.detail, /id|names/);
+
+  // A leading zero is not the index the schema defines, even though Number() reads it as one.
+  const leadingZero = await checkStatusEntry({
+    entry: { ...statusEntry(listId, 3), statusListIndex: "03" }, fetcher, ctx, subjectDid: identity.did, now: NOW,
+  });
+  assert.equal(leadingZero.state, "invalid", leadingZero.detail);
+});
+
+/**
  * A refused answer must not move the verifier's memory of what it has seen. The serial high-water
  * mark is shared state: writing it before the list is authorised for this credential, or before the
  * list is matched to the requested identifier, lets a response that decided nothing teach the

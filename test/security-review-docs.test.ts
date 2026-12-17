@@ -411,11 +411,28 @@ test("an update proof without exp is refused, and SPEC 3 now requires one", asyn
 test("a status list with no serial is refused, and SPEC 9.1 now requires one", async () => {
   const issuer = generateAgentIdentity();
   const card = await cardFor(issuer, "List Issuer");
-  const list = await issueStatusListCredential({
-    issuerDid: issuer.did,
-    issuerKey: issuer.keys.verification,
-    now: NOW,
-  });
+  // A list with no serial, signed by the issuer, so the only defect is the missing serial. The
+  // issuer API no longer produces one: it carries serial 1 when the caller names none, because a
+  // first list that its own verifier refuses is not an issuable list.
+  const at = Math.floor(NOW.getTime() / 1000);
+  const bare = {
+    iss: issuer.did,
+    jti: `${issuer.did}#statuslist`,
+    nbf: at,
+    iat: at,
+    exp: at + 3600,
+    seshat: { type: ["VerifiableCredential", "BitstringStatusListCredential"], context: ["https://www.w3.org/2018/credentials/v1"], statusPurpose: "revocation" },
+    credentialSubject: {
+      id: `${issuer.did}#statuslist#list`,
+      type: "BitstringStatusList",
+      statusPurpose: "revocation",
+      encodedList: (await import("../src/statuslist.js")).encodeBitstring(new Uint8Array(8)),
+    },
+  };
+  const { signingKey } = await import("../src/keys.js");
+  const list = await new CompactSign(new TextEncoder().encode(JSON.stringify(bare)))
+    .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: keyIdFor(issuer.did, "verification-1") })
+    .sign(await signingKey(issuer.keys.verification));
   const verdict = await verifyStatusListCredential({ credential: list, ctx: { cards: { [issuer.did]: card } }, now: NOW });
   assert.equal(verdict.valid, false);
   assert.ok(verdict.errors.some((error) => /has no serial/.test(error)));
