@@ -10,11 +10,12 @@
  */
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import {
   assemblePassport,
   bitAt,
@@ -24,6 +25,7 @@ import {
   decodeStatusListCredential,
   didDocumentForRegistration,
   generateAgentIdentity,
+  issueStatusListCredential,
   leafHash,
   merkleRoot,
   promoteReplicaDirectory,
@@ -413,7 +415,7 @@ test("readiness fails on a stale contact, on an old checkpoint, and on a detecte
       log: [],
     },
   } as unknown as CheckpointPayload;
-  store.adopt({ checkpoint: "a.b.c", payload, card: {} as never });
+  store.adopt({ checkpoint: "a.b.c", payload, card: {} as never, statusListId: "" });
   store.markContact(now);
   const fresh = store.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 });
   assert.equal(fresh.ready, true, JSON.stringify(fresh));
@@ -681,3 +683,89 @@ for (const backend of ["JSON", "SQLite"] as const) {
     assert.equal(newest.state.records.find(({ did }) => did === subject.did)?.revoked, true);
   });
 }
+
+async function statusListFixture(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "oap-status-list-checkpoint-"));
+  const primary = await startRegistryServer({ dir, port: 0, now: () => NOW, replication: { token: TOKEN } });
+  t.after(async () => {
+    await primary.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const identity = primary.store.identity;
+  const initial = payloadOf(await checkpointFrom(primary));
+  async function list(serial: number, now = NOW): Promise<string> {
+    return issueStatusListCredential({ issuerDid: identity.did, issuerKey: identity.keys.verification, id: primary.listId, serial, now });
+  }
+  async function checkpoint(credential: string, serial: number, revision: number, epoch = 0): Promise<string> {
+    return createRegistryCheckpoint({
+      identity,
+      counters: { epoch, revision },
+      state: { ...initial.state, status_list: credential, status_list_serial: serial },
+      treeHead: initial.tree_head,
+      now: NOW,
+    });
+  }
+  return { identity, list, checkpoint };
+}
+
+test("a verified checkpoint still requires an independently verified status list", async (t) => {
+  const { identity, list, checkpoint } = await statusListFixture(t);
+  const validList = await list(5);
+  const [header, payload, signature] = validList.split(".");
+  // Corrupt the nested signature only, then sign the outer checkpoint normally.
+  const damaged = `${header}.${payload}.${signature!.startsWith("A") ? "B" : "A"}${signature!.slice(1)}`;
+  const result = await verifyRegistryCheckpoint({
+    checkpoint: await checkpoint(damaged, 5, 1),
+    expectedIssuer: identity.did,
+    pinnedKey: identity.keys.verification.publicKeyMultibase,
+  });
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join("; "), /status list signature does not verify/);
+});
+
+test("startup polling never installs a lower status-list serial, even after a change of epoch", async (t) => {
+  const { identity, list, checkpoint } = await statusListFixture(t);
+  const previous = await checkpoint(await list(5), 5, 1);
+  const older = await checkpoint(await list(4), 4, 1, 1);
+  const dir = mkdtempSync(join(tmpdir(), "oap-status-list-replica-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "checkpoint.jwt");
+  writeFileSync(file, previous);
+  const upstream = createServer((_request, response) => response.end(older));
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+  const address = upstream.address() as { port: number };
+  const replica = await startRegistryServer({
+    dir,
+    port: 0,
+    replication: { replica: {
+      primaryUrl: `http://127.0.0.1:${address.port}`,
+      primaryDid: identity.did,
+      primaryKey: identity.keys.verification.publicKeyMultibase,
+      token: TOKEN,
+      pollSeconds: 3600,
+    } },
+  });
+  t.after(() => replica.close());
+  const status = await fetch(`${replica.url}/statuslist`);
+  const [card, servedList] = await Promise.all([
+    (await fetch(`${replica.url}/card`)).json() as Promise<{ status_list: string }>,
+    status.text(),
+  ]);
+  assert.equal(status.headers.get("x-status-list-serial"), "5");
+  assert.equal(servedList, payloadOf(previous).state.status_list);
+  assert.equal(card.status_list, decodeStatusListCredential(servedList).jti);
+  assert.equal(readFileSync(file, "utf8").trim(), previous);
+  assert.equal((await fetch(`${replica.url}/ready`)).status, 503);
+});
+
+test("the same status-list serial only permits the exact same bytes", async (t) => {
+  const { list, checkpoint } = await statusListFixture(t);
+  const first = await list(5, new Date(NOW.getTime() - 2_000));
+  const changed = await list(5, new Date(NOW.getTime() - 1_000));
+  assert.notEqual(first, changed);
+  const previous = payloadOf(await checkpoint(first, 5, 1));
+  assert.equal(compareCheckpoints(previous, payloadOf(await checkpoint(changed, 5, 1))).verdict, "fork");
+  assert.equal(compareCheckpoints(previous, payloadOf(await checkpoint(changed, 5, 2))).verdict, "fork");
+  assert.equal(compareCheckpoints(previous, payloadOf(await checkpoint(first, 5, 2))).verdict, "new");
+});

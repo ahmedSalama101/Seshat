@@ -31,7 +31,8 @@ import { decodeCredentialHeader, PassportError } from "./issue.js";
 import { identityFromFile, signingKey, type AgentKeyFile } from "./keys.js";
 import { leafHash, merkleRoot, verifyTreeHead, type LogEntry } from "./log.js";
 import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
-import { bitAt, decodeBitstring, decodeStatusListCredential } from "./statuslist.js";
+import { bitAt, decodeStatusListCredential, verifyStatusListCredential } from "./statuslist.js";
+import { isDateSeconds } from "./time.js";
 import type { AgentIdentity } from "./types.js";
 import type { RegistryBackend, RegistryRecord } from "./registry.js";
 
@@ -176,6 +177,7 @@ export interface VerifiedCheckpoint {
   checkpoint: string;
   payload: CheckpointPayload;
   card: RegistryCard;
+  statusListId: string;
 }
 
 export interface CheckpointVerdict {
@@ -235,7 +237,7 @@ async function verifyUnguarded(options: {
     errors.push(`this checkpoint is from ${String(payload.iss)}, and this replica follows ${options.expectedIssuer}`);
   }
   for (const field of ["epoch", "revision", "tree_size", "iat"] as const) {
-    if (!Number.isInteger(payload[field]) || (payload[field] as number) < 0) {
+    if (!Number.isSafeInteger(payload[field]) || (payload[field] as number) < 0) {
       errors.push(`${field} must be a non-negative integer, got ${String(payload[field])}`);
     }
   }
@@ -299,73 +301,64 @@ async function verifyUnguarded(options: {
 
   // Records and the status list, which is where a replica would otherwise serve a lie.
   if (!Array.isArray(state.records)) return refusal([...errors, "the state carries no records"]);
-  if (!Number.isInteger(state.next_index) || state.next_index < 0) {
+  if (!Number.isSafeInteger(state.next_index) || state.next_index < 0) {
     errors.push(`next_index must be a non-negative integer, got ${String(state.next_index)}`);
   }
-  let list;
-  try {
-    list = decodeStatusListCredential(state.status_list);
-  } catch (error) {
-    return refusal([...errors, `the status list cannot be read: ${error instanceof Error ? error.message : "?"}`]);
+  if (!isDateSeconds(payload.iat)) return refusal([...errors, "checkpoint iat is not a date"]);
+  const listPayload = decodeStatusListCredential(state.status_list);
+  const listHeader = decodeCredentialHeader(state.status_list);
+  if (listPayload.iss !== payload.iss || listHeader.kid !== header.kid) {
+    return refusal([...errors, "the status list must be issued by the pinned registry verification key"]);
   }
-  const listSerial = list.credentialSubject.serial;
-  if (typeof listSerial !== "number") {
-    errors.push("the carried status list has no serial");
-  } else if (listSerial !== state.status_list_serial) {
-    errors.push(`the status list's serial is ${listSerial}, and the checkpoint says ${state.status_list_serial}`);
+  // The checkpoint is an archival statement. Check the list at capture time; a relying party
+  // reading its bytes today still applies its own expiry and freshness policy.
+  const status = await verifyStatusListCredential({
+    credential: state.status_list,
+    ctx: { cards: { [payload.iss]: state.registry_card } },
+    now: instantOf(payload.iat),
+    clockSkewSeconds: 0,
+  });
+  if (status.list === null) return refusal([...errors, ...status.errors]);
+  const list = status.list;
+  const listId = new URL(list.id);
+  if ((listId.protocol !== "http:" && listId.protocol !== "https:") || listId.username || listId.password ||
+      listId.hash || listId.search || !listId.pathname.endsWith("/statuslist") ||
+      listPayload.credentialSubject?.id !== `${list.id}#list` ||
+      listPayload.credentialSubject?.type !== "BitstringStatusList") {
+    return refusal([...errors, "invalid status-list id or credential subject in checkpoint"]);
   }
-  if (list.iss !== payload.iss) errors.push(`the status list is issued by ${list.iss}, not ${payload.iss}`);
-  let bits: Uint8Array | null = null;
-  try {
-    bits = decodeBitstring(list.credentialSubject.encodedList);
-  } catch (error) {
-    errors.push(`the status list bitstring does not decode: ${error instanceof Error ? error.message : "?"}`);
+  if (list.serial === null || !Number.isSafeInteger(list.serial) || list.serial < 1 ||
+      list.serial !== state.status_list_serial) {
+    errors.push(`the status list's serial ${String(list.serial)} is invalid or does not match the checkpoint`);
   }
-  if (bits !== null) {
-    const size = bits.length * 8;
-    const revokedIndexes = new Set<number>();
-    const knownIndexes = new Set<number>();
-    for (const record of state.records) {
-      if (!Number.isInteger(record.status_list_index)) {
-        errors.push(`a record for ${String(record.did)} has no status_list_index`);
-        continue;
-      }
-      if (knownIndexes.has(record.status_list_index)) {
-        errors.push(`two records claim status-list index ${record.status_list_index}`);
-      }
-      knownIndexes.add(record.status_list_index);
-      if (record.status_list_index >= size) {
-        errors.push(`record ${record.did} holds index ${record.status_list_index}, outside a list of ${size} bits`);
-        continue;
-      }
-      const set = bitAt(bits, record.status_list_index);
-      const shouldBeSet = record.revoked || record.deactivated;
-      if (set !== shouldBeSet) {
-        errors.push(
-          `the list says ${set ? "revoked" : "not revoked"} for ${record.did} at index ${record.status_list_index}, and the record says ${shouldBeSet ? "revoked or deactivated" : "live"}`,
-        );
-      }
-      if (set) revokedIndexes.add(record.status_list_index);
+  if (!isDateSeconds(listPayload.iat) || listPayload.iat > payload.iat) {
+    errors.push("the status list must have been issued by the checkpoint time");
+  }
+  const { bits, size } = list;
+  const knownIndexes = new Set<number>();
+  for (const record of state.records) {
+    const index = record.status_list_index;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= size || index >= state.next_index) {
+      errors.push(`record ${record.did} holds index ${String(index)} outside the allocated status list`);
+      continue;
     }
-    // A set bit with no record behind it is a revocation of something this checkpoint does not
-    // describe: the replica would serve "revoked" for a DID it cannot show. Refuse it.
-    for (let index = 0; index < size; index += 1) {
-      if (!bitAt(bits, index)) continue;
-      if (!knownIndexes.has(index)) {
-        errors.push(`the status list sets bit ${index}, and no record in this checkpoint holds that index`);
-        break;
-      }
+    if (knownIndexes.has(index)) errors.push(`two records claim status-list index ${index}`);
+    knownIndexes.add(index);
+    const shouldBeSet = record.revoked || record.deactivated;
+    if (bitAt(bits, index) !== shouldBeSet) {
+      errors.push(`the status-list bit for ${record.did} at index ${index} disagrees with the record`);
     }
-    if (state.records.length > 0) {
-      const highest = Math.max(...state.records.map((record) => record.status_list_index));
-      if (state.next_index <= highest) {
-        errors.push(`next_index ${state.next_index} is not above the highest index in use, ${highest}`);
-      }
+  }
+  // A set bit with no record behind it describes a revocation the checkpoint cannot explain.
+  for (let index = 0; index < size; index += 1) {
+    if (bitAt(bits, index) && !knownIndexes.has(index)) {
+      errors.push(`the status list sets bit ${index}, and no record in this checkpoint holds that index`);
+      break;
     }
   }
 
   if (errors.length > 0) return refusal(errors);
-  return { valid: true, errors: [], checkpoint: { checkpoint: options.checkpoint, payload, card } };
+  return { valid: true, errors: [], checkpoint: { checkpoint: options.checkpoint, payload, card, statusListId: list.id } };
 }
 
 // ---------------------------------------------------------------------------
@@ -396,6 +389,14 @@ export function compareCheckpoints(previous: CheckpointPayload, next: Checkpoint
       verdict: "stale",
       reasons: [`the checkpoint is revision ${next.revision} at epoch ${next.epoch}, and ${previous.revision} is installed`],
     };
+  }
+  const previousSerial = previous.state.status_list_serial;
+  const candidateSerial = next.state.status_list_serial;
+  if (candidateSerial < previousSerial) {
+    return { verdict: "stale", reasons: [`status-list serial ${candidateSerial} is below installed serial ${previousSerial}`] };
+  }
+  if (candidateSerial === previousSerial && next.state.status_list !== previous.state.status_list) {
+    return { verdict: "fork", reasons: [`different signed status lists claim serial ${previousSerial}`] };
   }
   const samePosition = next.epoch === previous.epoch && next.revision === previous.revision;
   if (samePosition && next.root === previous.root && next.tree_size === previous.tree_size) {
