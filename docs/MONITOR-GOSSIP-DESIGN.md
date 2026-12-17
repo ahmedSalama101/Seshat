@@ -1,14 +1,13 @@
 # Monitor gossip: two views of one log
 
-Status: signed reports, receiver-side verification, bounded retention and configured peer pull are
-implemented. Explicit operator publication is a separate stage; the running monitor does not send
-conflict evidence to peers.
+Status: implemented. The running monitor pulls observations from configured peers and stores
+verified conflicts locally. It does not publish conflicts automatically.
 
 ## The gap it fills
 
 A registry's signed log makes what it said checkable and when. It does not make the registry say the
 same thing to everyone. A registry can run two logs and show one to each visitor, and a head over a
-log that omits an entry is a perfectly valid head. SPEC §18.5 states the consequence plainly:
+log that omits an entry is a perfectly valid head. SPEC §16.4 states the consequence plainly:
 detection requires a monitor, and a monitor sees only what it is shown.
 
 Today detection is manual and single-viewed. `oap monitor` fetches each registry's log, compares leaf
@@ -158,14 +157,18 @@ Being observed through gossip or being on a trust list does not supply that auth
 
 Same-registry split-view evidence has no subject DID and cannot stand in for cross-registry evidence.
 
-## The first implementation, if this is approved
+## Inspect or publish a conflict
 
-One process, one configured peer list, one bounded store, the two routes, signed reports, and the
-conflict path ending in local split-view evidence and a changed status line. Pull shareable
-observations, deduplicate by content and hold conflict publication for an explicit operator command.
-Refuse reports about registries outside the configured watch list. No discovery, no relaying, no consensus, and no automatic consequence for the registry that
-equivocated.
+Use `oap gossip status` with the same `--dir`, `--keys` and `--gossip-config` as the running monitor.
+It lists each held conflict by registry DID and tree size. Add `--json` to inspect the signed heads.
+To send a specific conflict to one explicitly selected configured peer, run:
 
-A test of whether it works is not "did the monitors agree" but "given a registry that signs two heads
-at one position, does a monitor holding one of them end up with both, a proof, and a status that says
-the registry equivocated". That test is writable without a network of more than two peers.
+```sh
+oap gossip publish --dir "$MONITOR_DIR" --keys "$OBSERVER_KEYS" --gossip-config "$GOSSIP_CONFIG" \
+  --publish-conflict --peer "$PEER_DID" --registry "$REGISTRY_DID" --tree-size "$TREE_SIZE"
+```
+
+This sends two signed tree heads, observed by the publishing monitor, without forwarding the original
+observing peers' identities or reports. The receiving monitor requires its own registry anchor and
+checks both heads before it writes either. Receipt never causes a further send. This does not revoke
+anything, replace a log, or produce cross-registry registration proof.

@@ -60,6 +60,65 @@ function reply(response: ServerResponse, status: number, body: unknown): void {
   response.end(JSON.stringify(body));
 }
 
+async function publicationBody(request: IncomingMessage): Promise<{ reports?: unknown }> {
+  const maxBytes = 64 * 1024;
+  if (Number(request.headers["content-length"]) > maxBytes) throw new PassportError("gossip publication is too large");
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buffer.length;
+    if (bytes > maxBytes) throw new PassportError("gossip publication is too large");
+    chunks.push(buffer);
+  }
+  const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { reports?: unknown } | null;
+  if (parsed === null || typeof parsed !== "object" || Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, "reports")) {
+    throw new PassportError("a publication must carry one report pair");
+  }
+  return parsed;
+}
+
+/** Explicitly send one existing, independently verified conflict to one configured peer. */
+export async function publishGossipConflict(options: Pick<GossipMonitorOptions, "dir" | "identity" | "peers" | "watch" | "ca" | "timeoutMs" | "now"> & {
+  publishConflict: boolean;
+  peerDid: string;
+  registry: string;
+  treeSize: number;
+}): Promise<void> {
+  if (options.publishConflict !== true) throw new PassportError("publishing needs explicit operator approval for this conflict");
+  if (!Number.isSafeInteger(options.treeSize) || options.treeSize < 0) throw new PassportError("invalid tree size");
+  const peer = options.peers.find((entry) => entry.did === options.peerDid);
+  const watch = options.watch.find((entry) => entry.did === options.registry);
+  if (!peer || options.peers.filter((entry) => entry.did === options.peerDid).length !== 1 || peer.did === options.identity.did) {
+    throw new PassportError("publication requires one specified configured peer");
+  }
+  if (!watch || typeof watch.registryCard !== "string") throw new PassportError("publication requires an independent registry anchor");
+  const origin = configuredOrigin(peer.url, true);
+  const key = options.identity.keys.verification;
+  const store = new GossipStore({ dir: options.dir, observer: { did: options.identity.did, keyId: key.keyId,
+    publicKeyMultibase: key.publicKeyMultibase }, peers: new Map(options.peers.map((entry) => [entry.did, entry])),
+    watch: new Map(options.watch.map((entry) => [entry.did, entry.registryCard ?? null])) });
+  const held = store.conflicts().find((entry) => entry.registry === options.registry && entry.tree_size === options.treeSize);
+  if (!held || held.reports.length < 2) throw new PassportError("no such local split-view evidence");
+  const observedAt = new Date(held.detected_at);
+  // Share only the public signed heads. Re-sign the report as this monitor's own observation of
+  // the held evidence; never relay the original peer's identity, report or timestamp.
+  const reports = await Promise.all(held.reports.slice(0, 2).map(({ head }) => signGossipHeadReport({
+    observer: options.identity, head, observedAt, registryCard: watch.registryCard,
+  })));
+  if (reports[0]!.registry !== options.registry || reports.some((report) => report.tree_size !== options.treeSize || report.registry !== options.registry) ||
+      reports[0]!.root === reports[1]!.root) throw new PassportError("held evidence does not describe the requested conflict");
+  const body = { reports };
+  const now = options.now?.() ?? new Date();
+  const authorization = await signRequest({ method: "POST", path: GOSSIP_HEADS_PATH, query: "", body,
+    registry: peer.did, iat: Math.floor(now.getTime() / 1000), nonce: randomUUID(), signerDid: options.identity.did, key });
+  const response = await httpRequest(`${origin}${GOSSIP_HEADS_PATH}`, { method: "POST", headers: { authorization, "content-type": "application/json" },
+    body: JSON.stringify(body), maxBytes: 4096, maxRedirects: 0, ca: options.ca, timeoutMs: options.timeoutMs });
+  if (response.status !== 200 || (JSON.parse(response.body) as { accepted?: unknown })?.accepted !== true) {
+    throw new PassportError(`peer did not acknowledge the publication (HTTP ${response.status})`);
+  }
+}
+
 export async function startGossipMonitor(options: GossipMonitorOptions): Promise<{
   url: string;
   store: GossipStore;
@@ -127,7 +186,7 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
         if (typeof value.head !== "string") throw new PassportError("registry response carries no signed head");
         const report = await signGossipHeadReport({ observer: options.identity, head: value.head, observedAt: now(), registryCard: watch.registryCard });
         if (report.registry !== registry) throw new PassportError("registry endpoint returned a head for a different DID");
-        if ((await store.acceptLocal(report)).outcome === "conflict") notice(registry, "conflict", "independently anchored conflicting heads retained locally");
+        if ((await store.acceptLocal(report)).outcome === "conflict") notice(registry, "conflict", `split view for ${registry} at tree size ${report.tree_size} retained locally`);
       } catch (error) { notice(registry, "error", error instanceof Error ? error.message : "could not observe registry"); }
     }
     for (const peer of peers.values()) {
@@ -150,7 +209,7 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
             // The peer may watch more registries than we do. Do not accept them or block the
             // rest of the page on them. Malformed reports for our own watch list fail the pull.
             if (report !== null && typeof report === "object" && typeof report.registry === "string" && !watches.has(report.registry)) continue;
-            if ((await store.acceptPeer(peer.did, report)).outcome === "conflict") notice(peer.did, "conflict", "independently anchored conflicting heads retained locally");
+            if ((await store.acceptPeer(peer.did, report)).outcome === "conflict") notice(peer.did, "conflict", `split view for ${report.registry} at tree size ${report.tree_size} retained locally`);
           }
           if (page.cursor !== cursor) saveCursor(peer.did, page.cursor);
           cursor = page.cursor;
@@ -164,26 +223,37 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
     void (async () => {
       try {
         const url = new URL(request.url ?? "/", "http://monitor.invalid");
-        if (request.method !== "GET" || url.pathname !== GOSSIP_HEADS_PATH) return reply(response, 404, { error: "route not found" });
+        if ((request.method !== "GET" && request.method !== "POST") || url.pathname !== GOSSIP_HEADS_PATH) return reply(response, 404, { error: "route not found" });
         const tls = (request.socket as { encrypted?: boolean }).encrypted === true;
         if (!tls && ![request.socket.remoteAddress, request.socket.localAddress].every((address) => address !== undefined && isLoopbackAddress(address))) {
           return reply(response, 403, { error: "gossip requires TLS except on a loopback connection" });
         }
+        const publication = request.method === "POST";
         const since = url.searchParams.get("since") ?? "0";
-        if ([...url.searchParams.keys()].some((key) => key !== "since") || url.searchParams.getAll("since").length > 1 ||
-            !/^\d{1,16}$/.test(since)) return reply(response, 400, { error: "invalid gossip cursor" });
-        const verdict = await verifyRequestSignature({ authorization: request.headers.authorization, method: "GET",
-          path: GOSSIP_HEADS_PATH, query: url.search.slice(1), body: null, registry: did, now: now(),
+        if ((publication && url.search !== "") || [...url.searchParams.keys()].some((key) => key !== "since") ||
+            url.searchParams.getAll("since").length > 1 || !/^\d{1,16}$/.test(since)) return reply(response, 400, { error: "invalid gossip query" });
+        if (request.headers.authorization === undefined) return reply(response, 401, { error: "a configured peer must sign the request" });
+        const body = publication ? await publicationBody(request) : null;
+        const verdict = await verifyRequestSignature({ authorization: request.headers.authorization, method: request.method,
+          path: GOSSIP_HEADS_PATH, query: url.search.slice(1), body, registry: did, now: now(),
           resolveKey: (caller, _at, kid) => peers.get(caller)?.keyId === kid ? peers.get(caller)!.publicKeyMultibase : null,
           consumeNonce: (nonce, deadline, time) => withRegistryDirectoryLock(options.dir,
             () => consumePersistedNonce(options.dir, nonce, deadline, time)),
         });
-        if (!verdict.ok) return reply(response, 401, { error: "a configured peer must sign the request" });
+        if (!verdict.ok || verdict.did === null) return reply(response, 401, { error: "a configured peer must sign the request" });
+        if (publication) {
+          const imported = await store.acceptPublishedConflict(verdict.did, body?.reports);
+          if (imported.stored) notice(verdict.did, "conflict",
+            `published split view for ${imported.evidence.registry} at tree size ${imported.evidence.tree_size} retained locally`);
+          return reply(response, 200, { accepted: true });
+        }
         return reply(response, 200, store.feed(Number(since)));
       } catch { return reply(response, 409, { error: "the local gossip feed or requested cursor is unavailable" }); }
     })();
   };
   const server = options.tls ? createTlsServer(options.tls, handler) : createServer(handler);
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 10_000;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port ?? 8082, host, () => { server.off("error", reject); resolve(); });

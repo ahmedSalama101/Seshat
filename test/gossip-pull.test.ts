@@ -44,7 +44,7 @@ test("configured peers pull heads, verify locally and retain a same-size conflic
   await aServer.sync();
   assert.equal(aServer.store.feed(0).reports.length, 1);
   assert.equal((await fetch(`${aServer.url}${oap.GOSSIP_HEADS_PATH}?since=0`)).status, 401);
-  assert.equal((await fetch(`${aServer.url}${oap.GOSSIP_HEADS_PATH}`, { method: "POST" })).status, 404);
+  assert.equal((await fetch(`${aServer.url}${oap.GOSSIP_HEADS_PATH}`, { method: "POST" })).status, 401);
   const notices: string[] = [];
   const bOptions = { dir: join(root, "b"), identity: b, port: 0, pollSeconds: 3600, now: clock,
     watch: [await watch("b")], peers: [pinned(a, aServer.url)], onNotice: (entry: { kind: string }) => notices.push(entry.kind) };
@@ -71,4 +71,49 @@ test("a peer cannot be configured on off-loopback plaintext transport", async (t
   const peer = oap.generateAgentIdentity();
   await assert.rejects(oap.startGossipMonitor({ dir, identity: oap.generateAgentIdentity(), port: 0, watch: [],
     peers: [pinned(peer, "http://example.invalid")] }), /requires HTTPS/);
+});
+
+test("publishing a particular split view is a separate operator action", () => {
+  assert.equal(typeof Reflect.get(oap, "publishGossipConflict"), "function");
+});
+
+test("explicit publication sends one held pair to one configured peer without relaying its original observers", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "oap-publication-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const registry = oap.generateAgentIdentity();
+  const publisher = oap.generateAgentIdentity();
+  const witness = oap.generateAgentIdentity();
+  const receiver = oap.generateAgentIdentity();
+  const registryCard = await oap.issueLayerCredential({ layer: "C1_core_identity", payload: oap.sampleC1(registry, oap.SAMPLE_SCRIBE, NOW),
+    issuerDid: registry.did, subjectDid: registry.did, issuerRole: "agent", issuerKey: registry.keys.verification, now: NOW });
+  const watch = { did: registry.did, url: "http://127.0.0.1:1", registryCard };
+  const dest = await oap.startGossipMonitor({ dir: join(root, "dest"), identity: receiver, port: 0, pollSeconds: 3600, now: clock,
+    watch: [watch], peers: [pinned(publisher, "http://127.0.0.1:1")] });
+  t.after(() => dest.close());
+  const dir = join(root, "source");
+  const peer = pinned(receiver, dest.url);
+  const observed = pinned(witness, "http://127.0.0.1:1");
+  const store = new oap.GossipStore({ dir, observer: pinned(publisher, "http://127.0.0.1:1"), peers: new Map([[witness.did, observed]]),
+    watch: new Map([[registry.did, registryCard]]), now: clock });
+  const head = async (character: string, observer: oap.AgentIdentity) => oap.signGossipHeadReport({ observer, observedAt: NOW,
+    head: await oap.signTreeHead({ registryDid: registry.did, key: registry.keys.verification, treeSize: 5, root: character.repeat(64), now: NOW }),
+  });
+  const local = await head("a", publisher);
+  const other = await head("b", publisher);
+  await assert.rejects(dest.store.acceptPublishedConflict(publisher.did, [local, { ...other, anchored: true }]), /not an independently anchored split view/);
+  assert.deepEqual(dest.store.conflicts(), []);
+  assert.equal(dest.store.feed(0).cursor, 0, "an invalid second report does not commit the first");
+  await store.acceptLocal(local);
+  await store.acceptPeer(witness.did, await head("b", witness));
+  assert.deepEqual(dest.store.conflicts(), []);
+  const options = { dir, identity: publisher, peers: [peer], watch: [watch], now: clock,
+    peerDid: receiver.did, registry: registry.did, treeSize: 5 };
+  await assert.rejects(oap.publishGossipConflict({ ...options, publishConflict: false }), /explicit operator approval/);
+  await assert.rejects(oap.publishGossipConflict({ ...options, publishConflict: true, treeSize: 6 }), /no such local/);
+  assert.deepEqual(dest.store.conflicts(), []);
+  await oap.publishGossipConflict({ ...options, publishConflict: true });
+  const received = dest.store.conflicts()[0]?.reports ?? [];
+  assert.deepEqual(received.map((report) => report.root), ["a".repeat(64), "b".repeat(64)]);
+  assert.deepEqual(received.map((report) => report.observer), [publisher.did, publisher.did]);
+  assert.deepEqual(dest.store.feed(0).reports, []);
 });

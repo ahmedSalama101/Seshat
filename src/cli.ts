@@ -23,7 +23,8 @@
 
 import { backupRegistryDirectory, restoreRegistryBackup, type RegistryBackup } from "./backup.js";
 import { isoText } from "./time.js";
-import { startGossipMonitor, type GossipEndpoint, type GossipWatch } from "./gossip-monitor.js";
+import { publishGossipConflict, startGossipMonitor, type GossipEndpoint, type GossipWatch } from "./gossip-monitor.js";
+import { GossipStore } from "./gossip-store.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -242,6 +243,9 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
                                                    at /ui
   oap gossip serve --dir <dir> --keys <key-file> --gossip-config <file>
                    [--host <loopback>] [--port 8082] [--tls-cert <pem> --tls-key <pem>] [--ca <pem>]
+  oap gossip status --dir <dir> --keys <key-file> --gossip-config <file> [--json]
+  oap gossip publish --dir <dir> --keys <key-file> --gossip-config <file> [--ca <pem>]
+                     --publish-conflict --peer <did> --registry <did> --tree-size <n>
   oap monitor --registry <did@url>[,<did@url>]    compare the registries' signed logs and
               [--out <proofs.json>] [--state <f>]  output proofs only with independent subject cards
               [--trusted-cards <path>] [--ca <pem>] [--json]
@@ -375,6 +379,9 @@ export const KNOWN_FLAGS: readonly string[] = [
   "draft",
   "from",
   "gossip-config",
+  "peer",
+  "publish-conflict",
+  "tree-size",
   "index",
   "list",
   "passport",
@@ -1118,11 +1125,38 @@ async function cmdMonitor(args: Args): Promise<number> {
 }
 
 async function cmdGossip(args: Args): Promise<number> {
-  if (args.positional[0] !== "serve") throw new Error("gossip expects the serve subcommand");
+  const action = args.positional[0];
+  if (action !== "serve" && action !== "status" && action !== "publish") throw new Error("gossip expects serve, status or publish");
+  if (action === "publish" && !flagBool(args, "publish-conflict")) {
+    throw new Error("gossip publish requires --publish-conflict for the specified evidence and peer");
+  }
   const dir = requireFlag(args, "dir");
   const identity = loadIdentity(requireFlag(args, "keys"));
   const config = readJson(requireFlag(args, "gossip-config")) as { peers?: GossipEndpoint[]; watch?: GossipWatch[]; pollSeconds?: number };
   if (!Array.isArray(config?.peers) || !Array.isArray(config?.watch)) throw new Error("gossip config needs peers and watch arrays");
+  if (action === "status") {
+    const key = identity.keys.verification;
+    const store = new GossipStore({ dir, observer: { did: identity.did, keyId: key.keyId, publicKeyMultibase: key.publicKeyMultibase },
+      peers: new Map(config.peers.map((peer) => [peer.did, peer])),
+      watch: new Map(config.watch.map((entry) => [entry.did, entry.registryCard ?? null])) });
+    const conflicts = store.conflicts();
+    if (flagBool(args, "json")) process.stdout.write(`${JSON.stringify({ conflicts }, null, 2)}\n`);
+    else if (conflicts.length === 0) process.stdout.write("no split-view evidence held\n");
+    else for (const conflict of conflicts) {
+      process.stdout.write(`${conflict.registry} at tree size ${conflict.tree_size}: ${conflict.reports.length} distinct signed roots\n`);
+    }
+    return 0;
+  }
+  if (action === "publish") {
+    const rawSize = requireFlag(args, "tree-size");
+    if (!/^\d{1,16}$/.test(rawSize)) throw new Error("--tree-size must be a non-negative integer");
+    const peerDid = requireFlag(args, "peer");
+    const registry = requireFlag(args, "registry");
+    await publishGossipConflict({ dir, identity, peers: config.peers, watch: config.watch,
+      ...caFromFlags(args), publishConflict: true, peerDid, registry, treeSize: Number(rawSize) });
+    process.stdout.write(`peer ${peerDid} acknowledged evidence for ${registry} at tree size ${rawSize}\n`);
+    return 0;
+  }
   const host = flagString(args, "host") ?? "127.0.0.1";
   const port = Number(flagString(args, "port") ?? "8082");
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("--port must be an integer from 0 to 65535");
