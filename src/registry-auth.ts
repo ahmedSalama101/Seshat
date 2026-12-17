@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Registry client authentication: who is calling, as a fact rather than an assumption.
+ *
+ * Today the registry has one shared bearer token, which says someone holds a string. It cannot say
+ * which DID acted, so it cannot answer "may this party revoke this DID" - only "does this party know
+ * the operator's password" - and every authority presents the same credential.
+ *
+ * This makes the caller a DID, proved by a signature over the request itself. That is the same move
+ * the rest of the codebase makes: a credential is worth what the key that signed it is worth, and the
+ * registry should not be the one place where a shared string stands in for a key.
+ *
+ * The signed description covers the method, the path, the query, the body's canonical hash, the
+ * registry's own DID, the time and a nonce. The body is hashed in its RFC 8785 canonical form rather
+ * than its raw bytes, so whitespace and key order do not matter and a re-serialised body cannot be
+ * smuggled past the signature.
+ */
+
+import { CompactSign, compactVerify, importJWK } from "jose";
+import { canonicalize, hashOf } from "./canonical.js";
+import { parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import type { AgentKeyPair } from "./types.js";
+
+/** The scheme name in the Authorization header. */
+export const REQUEST_SIGNATURE_SCHEME = "OAP-Sig";
+
+/** How far from the registry's clock a signed request may be. */
+export const REQUEST_MAX_AGE_SECONDS = 120;
+
+export interface SignedRequestFields {
+  method: string;
+  path: string;
+  /** The query string as sent, without the leading `?`. Empty when there is none. */
+  query: string;
+  /** The parsed body, or null when there is none. Canonicalised before hashing. */
+  body: unknown;
+  /** The registry's own DID: a signature for one registry does not authorise another. */
+  registry: string;
+  /** Seconds since the epoch. */
+  iat: number;
+  nonce: string;
+}
+
+/** What a signature covers: the request, and which registry it is for. */
+export function canonicalRequest(fields: SignedRequestFields): string {
+  return canonicalize({
+    method: fields.method.toUpperCase(),
+    path: fields.path,
+    query: fields.query,
+    body: fields.body === null || fields.body === undefined ? null : hashOf(fields.body),
+    registry: fields.registry,
+    iat: fields.iat,
+    nonce: fields.nonce,
+  });
+}
+
+/** Sign a request with the caller's verification key, returning the Authorization header value. */
+export async function signRequest(options: SignedRequestFields & { key: AgentKeyPair; signerDid: string }): Promise<string> {
+  if (options.key.role !== "verification") {
+    throw new Error(`a request is signed with a verification key, got a ${options.key.role} key`);
+  }
+  const jws = await new CompactSign(new TextEncoder().encode(canonicalRequest(options)))
+    .setProtectedHeader({
+      alg: "EdDSA",
+      typ: "oap-request+jws",
+      kid: `${options.signerDid}#${options.key.keyId}`,
+    })
+    .sign(await importJWK(options.key.privateKeyJwk, "EdDSA"));
+  return `${REQUEST_SIGNATURE_SCHEME} ${jws}`;
+}
+
+/** The JWS out of an Authorization header, or null when the header is not a signed request. */
+export function signedRequestFrom(header: string | undefined): string | null {
+  if (typeof header !== "string") return null;
+  const match = /^OAP-Sig\s+(.+)$/i.exec(header.trim());
+  return match ? (match[1] as string).trim() : null;
+}
+
+export interface RequestSignatureVerdict {
+  ok: boolean;
+  /** The DID that signed, when the signature verified. */
+  did: string | null;
+  problems: string[];
+}
+
+export interface VerifyRequestOptions {
+  authorization: string | undefined;
+  method: string;
+  path: string;
+  query: string;
+  body: unknown;
+  /** The registry's own DID, which the signature must name. */
+  registry: string;
+  /** Resolve a DID's current verification key, as a multibase string. */
+  resolveKey: (did: string, at?: Date) => string | null;
+  /** Nonces already seen, with the instant they were seen. The caller owns the cache. */
+  seenNonces?: Map<string, number>;
+  now?: Date;
+  maxAgeSeconds?: number;
+}
+
+/**
+ * Check a signed request.
+ *
+ * The order matters: the signature is checked before anything it claims is believed, and the nonce is
+ * only recorded once the signature holds, so an attacker cannot burn nonces it cannot sign for.
+ */
+export async function verifyRequestSignature(options: VerifyRequestOptions): Promise<RequestSignatureVerdict> {
+  const problems: string[] = [];
+  const now = options.now ?? new Date();
+  const maxAge = options.maxAgeSeconds ?? REQUEST_MAX_AGE_SECONDS;
+  const jws = signedRequestFrom(options.authorization);
+  if (jws === null) return { ok: false, did: null, problems: ["no signed request: the Authorization header is not OAP-Sig"] };
+
+  let header: Record<string, unknown>;
+  let claims: SignedRequestFields;
+  try {
+    const protectedHeader = JSON.parse(Buffer.from(jws.split(".")[0] ?? "", "base64url").toString("utf8")) as Record<string, unknown>;
+    header = protectedHeader;
+    if (protectedHeader.typ !== "oap-request+jws") {
+      return { ok: false, did: null, problems: [`the request is typed ${JSON.stringify(protectedHeader.typ)} rather than "oap-request+jws"`] };
+    }
+    const kid = protectedHeader.kid;
+    if (typeof kid !== "string") return { ok: false, did: null, problems: ["the signed request carries no kid"] };
+    const { did } = parseKeyId(kid);
+    // The signed instant is inside the payload, and a key retired after that instant still signed the
+    // request, so the key is resolved as of it rather than as of now.
+    const unverified = JSON.parse(Buffer.from(jws.split(".")[1] ?? "", "base64url").toString("utf8")) as { iat?: unknown };
+    const signedAt = typeof unverified.iat === "number" ? new Date(unverified.iat * 1000) : undefined;
+    const multibase = options.resolveKey(did, signedAt);
+    if (multibase === null) {
+      return { ok: false, did: null, problems: [`no key for ${did}, so its signature cannot be checked`] };
+    }
+    const verified = await compactVerify(jws, publicJwkFromMultibase(multibase));
+    const covered = new TextDecoder().decode(verified.payload);
+    const claimed = JSON.parse(covered) as Partial<SignedRequestFields>;
+    if (typeof claimed.iat !== "number" || typeof claimed.nonce !== "string") {
+      return { ok: false, did: null, problems: ["the signed request carries no usable iat or nonce"] };
+    }
+    const expected = canonicalRequest({
+      method: options.method,
+      path: options.path,
+      query: options.query,
+      body: options.body,
+      registry: options.registry,
+      iat: claimed.iat,
+      nonce: claimed.nonce,
+    });
+    if (covered !== expected) {
+      return {
+        ok: false,
+        did: null,
+        problems: ["the signature does not cover this request: method, path, query, body, registry, iat or nonce differ from what was signed"],
+      };
+    }
+    claims = JSON.parse(covered) as SignedRequestFields;
+    if (claims.registry !== options.registry) {
+      return { ok: false, did: null, problems: [`the request was signed for ${claims.registry}, not for this registry`] };
+    }
+    const age = Math.floor(now.getTime() / 1000) - claims.iat;
+    if (!Number.isFinite(age)) return { ok: false, did: null, problems: ["the signed request carries no usable iat"] };
+    if (age > maxAge) return { ok: false, did: null, problems: [`the signed request is ${age}s old, beyond the ${maxAge}s this registry accepts`] };
+    if (age < -60) return { ok: false, did: null, problems: ["the signed request is dated in the future"] };
+    const seen = options.seenNonces?.get(claims.nonce);
+    if (seen !== undefined && Math.floor(now.getTime() / 1000) - seen <= maxAge) {
+      return { ok: false, did: null, problems: ["this nonce has already been used: a signed request is not replayable"] };
+    }
+    options.seenNonces?.set(claims.nonce, Math.floor(now.getTime() / 1000));
+    return { ok: true, did, problems: [] };
+  } catch (error) {
+    return {
+      ok: false,
+      did: null,
+      problems: [`the signed request does not verify: ${error instanceof Error ? error.message : "?"}`],
+    };
+  }
+}
+
+/** Who may call which state-changing route. */
+export type RouteRule =
+  /** The caller must be the DID the request is about. */
+  | "subject"
+  /** The caller must be an operator DID. */
+  | "operator"
+  /** The subject itself, or an operator, or a guard the operator names. */
+  | "subject-or-authority"
+  /** The caller must be the DID the request names as the voucher. */
+  | "voucher"
+  /** No signature needed: the route is a read, or it carries its own possession proof. */
+  | "anyone";
+
+export const AUTHORITY: Record<string, { rule: RouteRule; description: string }> = {
+  "POST /register": { rule: "anyone", description: "the subject's possession proof is the authority; a signature, when present, must be the subject's" },
+  "POST /status/reserve": {
+    rule: "anyone",
+    description:
+      "open for now: a passport must declare its status entry before it can be registered, so a client reserves before it has anything to prove itself with. Tightening it to the subject needs the client to sign the reservation, which is the next stage",
+  },
+  "POST /status/release": { rule: "subject-or-authority", description: "the subject, or the operator" },
+  "POST /revoke": { rule: "subject-or-authority", description: "the subject may always revoke itself; the operator and its guards may revoke anyone" },
+  "POST /deactivate": { rule: "operator", description: "deactivation is final, so only the operator" },
+  "POST /vouch": { rule: "voucher", description: "a vouch is the voucher's own statement" },
+  "POST /vouch/anchor": { rule: "operator", description: "anchoring a vouch is the operator's act" },
+};
+
+export interface AuthorizeOptions {
+  route: string;
+  callerDid: string | null;
+  targetDid: string | null;
+  operatorDids: readonly string[];
+  guardDids?: readonly string[];
+}
+
+/**
+ * Whether this caller may make this call.
+ *
+ * Two rules carry more weight than the table: a subject may always revoke itself and never anyone
+ * else, and an operator's authority adds nothing to a registration, because a registration already
+ * needs the subject's own possession proof.
+ */
+export function authorizeRequest(options: AuthorizeOptions): { ok: boolean; problems: string[] } {
+  const entry = AUTHORITY[options.route];
+  if (entry === undefined) return { ok: false, problems: [`${options.route} has no authority rule, so nobody may call it`] };
+  const caller = options.callerDid;
+  const target = options.targetDid;
+  const isOperator = caller !== null && options.operatorDids.includes(caller);
+  const isGuard = caller !== null && (options.guardDids ?? []).includes(caller);
+
+  switch (entry.rule) {
+    case "anyone":
+      if (caller !== null && target !== null && caller !== target) {
+        return { ok: false, problems: [`${caller} signed a request about ${target}, and this route is the subject's own`] };
+      }
+      return { ok: true, problems: [] };
+    case "subject":
+      if (caller === null) return { ok: false, problems: [`${options.route} needs a signed request from the subject`] };
+      if (target !== null && caller !== target) {
+        return { ok: false, problems: [`${caller} may not act for ${target}: a subject acts for itself`] };
+      }
+      return { ok: true, problems: [] };
+    case "operator":
+      if (isOperator) return { ok: true, problems: [] };
+      return { ok: false, problems: [`${options.route} is the operator's, and ${caller ?? "an unsigned caller"} is not one`] };
+    case "subject-or-authority":
+      if (caller !== null && target !== null && caller === target) return { ok: true, problems: [] };
+      if (isOperator || isGuard) return { ok: true, problems: [] };
+      return {
+        ok: false,
+        problems: [`${caller ?? "an unsigned caller"} may not act on ${target ?? "this DID"}: neither the subject, nor an operator, nor a guard`],
+      };
+    case "voucher":
+      if (caller !== null && target !== null && caller === target) return { ok: true, problems: [] };
+      return { ok: false, problems: [`a vouch must be signed by the voucher itself, not by ${caller ?? "nobody"}`] };
+    default:
+      return { ok: false, problems: [`${options.route} has an unknown rule ${JSON.stringify(entry.rule)}`] };
+  }
+}
