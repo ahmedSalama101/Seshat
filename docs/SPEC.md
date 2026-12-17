@@ -276,65 +276,63 @@ primitive vector that pins only bytes, a hash, or a signature is not a complete 
 
 ## 7. Trust levels
 
-Every present layer gets a level, derived from the cryptographic relationship between
-issuer and subject — never from a role string alone:
+Each verified layer has a trust level. Select its issuer card and assign the level using the
+[decision table in §7.1](#71-what-makes-a-layer-role-attested-and-what-does-not), not the issuer's
+role string alone. The mandated roles are C1 `agent`; C2 `guild` or `platform`; C3 `guard`; C4
+`registry`; C5 `authorised-entity`; C6 `science-guild`; and C7 `network-monitor`.
 
-| Level | Rule |
-| --- | --- |
-| `self-asserted` | `iss == sub`: the agent is talking about itself, whatever role it names |
-| `peer-attested` | `iss != sub`, and `oap.issuer_role` is not the role KRS-006 mandates for that layer |
-| `role-attested` | `iss != sub`, and `oap.issuer_role` is the mandated role |
-
-Mandated roles: C1 agent; C2 guild or platform; C3 guard; C4 registry; C5
-authorised-entity; C6 science-guild; C7 network-monitor.
-
-`role-attested` means "a DID other than the subject signed this in the role the paper
-requires". It does not mean the signer is that organisation: until the registry exists
-(§10), an issuer's identity rests on its own card. See §11.
-
-**Strength.** `Strong(I(a))` requires C2, C3 and C4 each present and each not
-`self-asserted`. A passport that verifies but is not strong is reported as **valid but
-weak**, in words, with the reason per layer.
-
-Online, `strong` is bound to `attested` (§14.5): the registry also requires that every
-strong-layer issuer has been vouched for by a registered party, so being on file is not enough.
-Whether the verifier *accepts* the attesting party is reported separately (`registry.accepted`),
-because that is the verifier's own list and not a fact about the passport.
+`role-attested` says a DID other than the subject signed in the mandated role and the verifier
+had an independently sourced key binding for that DID. It does not attest accreditation, truth,
+permission to act, or independence of real-world people. Layer trust, passport strength, and a
+relying party's acceptance decision (§17) are different results.
 
 ### 7.1 What makes a layer `role-attested`, and what does not
 
-A trust level is only as good as the binding between a DID and the key that signed the layer.
-`did:pangea` commits to **entropy, not to a key** (section 3), so nothing in the identifier says
-which key belongs to it. The only thing that binds a DID to a key is a C1 credential the DID
-signed about itself - and a card that travelled inside the passport proves nothing about the DID
-it names, because anyone can build one: a card is self-consistent by construction, its signature
-checking out against the key it carries.
+`did:pangea` commits to entropy, not to a key (§3). A self-signed card proves possession of its key;
+where the verifier obtained it determines whether it can use the card as an independent DID-to-key
+binding. Apply the following rows in order for each issuer, using the online selection rule below
+when more than one independently sourced card is available. Only a layer that passes its other
+checks gets the listed trust result for strength.
 
-So the rule is about where the card came from, not whether its signature checks out:
+| Case | Card to verify with | Trust result |
+| --- | --- | --- |
+| Issuer equals subject, regardless of the role or another card named for that DID | The passport's own C1 for the subject, never an issuer-map or configured replacement | `self-asserted` |
+| A different issuer has a verifier-configured independent card or a selected registry card and claims a mandated role | The selected independent card, even if the passport carries different bytes for that DID | `role-attested` if the signature and other checks pass |
+| A different issuer has the same independent provenance but claims a recognized role that is not mandated for this layer | The selected independent card | `peer-attested`; it cannot satisfy the role-attested strength requirement |
+| Only the passport presents a usable issuer card, even if the role is mandated | The passport's issuer card, with no independent provenance | At most `peer-attested`; it cannot satisfy the role-attested strength requirement |
+| A caller supplies a card map without declaring an independent source | Ignore that map. Use the passport's issuer card if present | Same as passport-only, or fail key resolution if none exists |
+| The selected card does not verify for the exact issuer, no acceptable key exists in it, or the layer signature fails under it | No fallback to a lower-priority card to make the layer pass | Layer fails |
+| No card is available for a different issuer | No usable key | Layer fails |
 
-| Where the verifier got the issuer's card | Highest level that layer can reach |
-| --- | --- |
-| the passport's own `issuers` map | `peer-attested` - somebody signed it, and this verifier cannot say who |
-| a source the verifier trusts: a registry's record for that DID, a list it was configured with, the caller's `trustedCards` | `role-attested` |
+**Resolving independent-card conflicts.** A direct verifier uses its configured independent card
+rather than a presenter card. The library takes that configuration as `trustedCards` and
+`trustedCardSource` (`own-list` or `registry-record`); the source is the caller's assertion, not
+proof that the caller handled the bytes securely. A registry's local verification uses its own
+registry card or its record's card ahead of the presenter copy. Federated verification uses the
+verified home registry's own card for the home DID; for other DIDs an explicitly configured issuer
+card takes precedence, then a reached registry's own verified card. For a still-unresolved
+issuer, use the first valid card for the exact issuer from a reached registry that holds a record
+for it, in the selected trust path's order from anchor to home. Registries that cannot answer that
+card lookup do not provide a candidate. Do not use off-path registries. Competing independently
+supplied cards are not merged and a failure to validate a credential under the selected key is
+not a reason to try another card. This is the verification path, not discovery's comparison of
+competing registrations (§16.7).
 
-Offline, the cards a verifier holds itself are supplied as `trustedCards` in the library and with
-`oap verify --trusted-cards <file|dir>` on the command line, which sets `trustedCardSource` to
-`own-list`. That flag reads two shapes: a card file (`{ "did": ..., "c1_credential": ... }`, what
-`GET /card/<did>` returns) and a passport, from which only the subject's own C1 is taken. The second
-rule is what keeps the flag honest: a passport also carries an `issuers` map, and those are the
-presenter's copies of other parties' cards, so reading them would launder exactly the cards the flag
-exists to replace. Pointing the flag at the passport being verified therefore adds one card, for that
-passport's own subject, and nothing else. It is refused together with `--registry`, where the cards
-come from the registries the walk reached.
+The CLI `--trusted-cards <file|dir>` treats the selected files as `own-list`. A card file names
+`did` and `c1_credential`; a passport file contributes only its own subject C1, not its `issuers`
+map. In a directory, the last usable file for the DID in sorted filename order supplies the card;
+keep one entry per DID to avoid accidental overrides. The CLI refuses this option with `--registry`.
+A caller must not relabel presenter bytes as independently obtained; the verifier cannot verify
+how the caller acquired them.
 
-A layer capped this way carries the check `issuer-card-source: skipped`, and the passport cannot
-be `strong`: "strong" is reserved for a layer attested by a party the verifier can identify from
-something other than the presenter. The consequence is worth stating plainly, because it changes
-what the headline means: **offline, with only the passport in hand, no layer signed by a third
-party is `role-attested`.** A verifier that wants more has to hold the card it trusts, which
-online means asking a registry that knows the issuer, and offline means being given the card out
-of band. This came out of an adversarial review, which reached "VALID - strong identity" for a
-passport whose every layer its own holder had signed against a card it made up.
+**Passport strength.** For a valid passport, all three of C2, C3 and C4 must be present, verified
+and individually `role-attested`, with three distinct issuer DIDs. Otherwise strength is `weak`.
+With those three layers and no attested-issuer standing check, the passport is `role-attested`
+(`strengthRule: role-attested-only`), not `strong`. When standing is checked, strength is `strong`
+(`strengthRule: attested-issuers`) only if all three issuers are attested under the applicable
+vouch rules (§14.5). An empty standing set or an issuer missing from it leaves the passport `weak`.
+`registry.accepted` separately reports whether the relying party accepts the voucher; it cannot
+make a weak passport strong. An invalid passport is never accepted on the basis of its strength.
 
 ## 8. Verification rules
 
@@ -552,9 +550,9 @@ first would have closed. What it does not yet cover: a DID document presented to
 registry that lists a retired key in `assertionMethod` is still accepted, because the document
 verifier has no archive to compare against. That gap is named here rather than implied closed.
 
-**A role claim is not an accreditation.** `role-attested` proves that a DID other than the
-subject signed a layer in the mandated role. It does not prove that DID is a guild, a guard or
-a registry. An issuer card is self-signed, and a registration is not a vetting: a registry
+**A role claim is not an accreditation.** The table in §7.1 requires both a mandated role and
+an independent key binding for the issuer. Even `role-attested` does not prove that DID is a guild,
+a guard or a registry. An issuer card is self-signed, and a registration is not a vetting: a registry
 records what was presented and verifies that it verifies, nothing more (§14.2). So treat
 `role-attested` as "someone else signed this", not as "an authority confirmed it". A verifier
 that needs more has to decide who to trust: its own list of issuer DIDs, or a registry on its
@@ -749,15 +747,11 @@ A verified attestation from a party other than the subject is `peer-attested`. I
 `role-attested`: C4 economic reputation is mandated to the registry, and a client is not the
 registry. That is the same rule as §7, applied to work.
 
-For the passport, C4's effective trust is the higher of its own credential's trust and the
-best verified attestation. Nothing else moves:
-
-* a self-issued attestation changes nothing and makes the passport invalid, because carrying
-  evidence that fails is worse than carrying none;
-* C2 and C3 are still judged on their own issuers, so a work record can never turn a
-  self-signed identity into a strong one;
-* the passport's `strength` verdict stays a statement about identity layers, and the work
-  record is reported next to it, in its own words.
+For work reporting, the strongest counted client attestation can raise the effective economic
+assessment to `peer-attested`, even when the worker self-issued C4. It does not change the trust
+of the C4 credential or create a missing C4. A missing or self-issued C4 therefore cannot satisfy
+the role-attested strength requirement (§7.1). C2 and C3 are still judged on their own credentials.
+A self-issued completion attestation is invalid and makes a passport carrying it invalid.
 
 ### 12.4 Independence, and why a loop counts for nothing
 
@@ -1660,7 +1654,7 @@ verification's own answer is read the same way, under the rule `federation`.
 | `layers[].minTrust` | the minimum level this layer must reach (§7) |
 | `layers[].maxAgeSeconds` | the maximum age of the credential, from its `iat` |
 | `layers[].requireStatusEntry` | the credential must declare a status entry, so somebody can revoke it |
-| `minStrength` | `weak`, `role-attested` or `strong` (§7) |
+| `minStrength` | The minimum passport strength from §7.1, ordered `weak` < `role-attested` < `strong`. This is not a one-layer requirement; use `layers[].minTrust` to constrain a specific layer. |
 | `maxPassportAgeSeconds` | the maximum age of the passport, from `issued_at` |
 | `maxStatusListAgeSeconds` | the maximum age of the oldest status list read (§9.1) |
 | `requireRevocationChecked` | refuse a verdict that did not check revocation |
