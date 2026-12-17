@@ -1390,6 +1390,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       });
       highestListSerial = serial;
       cachedList = { credential, issuedAt: clock().getTime(), fingerprint, serial };
+      wakeListWaiters();
       return credential;
     });
     listSigning = signed.catch(() => undefined);
@@ -1399,6 +1400,21 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   // The trust list is re-signed when it ages past the refresh window, and every signature
   // takes the next serial, so a verifier that remembers the last one it saw can tell a
   // rollback from a republication.
+  /**
+   * Callers waiting for the status list to move.
+   *
+   * A verifier that holds a list of serial N has no way to learn that the registry signed N+1 until
+   * it asks again, and asking again on a timer is a poll with a latency nobody chose. These waiters
+   * are woken when a list is signed and when a route changes what the list would say, so
+   * `GET /statuslist?since=N&wait=25` answers the moment there is something new to answer with.
+   */
+  const listWaiters = new Set<() => void>();
+  const wakeListWaiters = (): void => {
+    for (const wake of [...listWaiters]) wake();
+  };
+  /** How long a caller may hold the connection open, in seconds. Bounded, so a request cannot pin a socket for ever. */
+  const MAX_STATUS_LIST_WAIT_SECONDS = 30;
+
   let cachedTrustList: { credential: string; issuedAt: number; serial: number } | null = null;
   let trustListSigning: Promise<unknown> = Promise.resolve();
   let highestTrustListSerial = 0;
@@ -1708,11 +1724,51 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // a fetcher has to be able to read the bytes and verify them, and a quoted JWT is
         // not a JWS.
         if (method === "GET" && path === "/statuslist") {
+          // `since` turns a poll into a wait: a caller that already holds serial N asks for the
+          // next one, and the registry holds the request until it has something to say or the wait
+          // runs out. 304 says "nothing newer than what you hold", which is the answer a cache
+          // needs; 200 carries the list and its serial in a header.
+          const sinceRaw = url.searchParams.get("since");
+          const waitRaw = url.searchParams.get("wait");
+          const since = sinceRaw === null ? null : Number(sinceRaw);
+          if (since !== null && (!Number.isInteger(since) || since < 0)) {
+            return json(response, { status: 400, body: { error: "since must be a non-negative integer serial" } });
+          }
+          const wait = waitRaw === null ? 0 : Number(waitRaw);
+          if (!Number.isInteger(wait) || wait < 0 || wait > MAX_STATUS_LIST_WAIT_SECONDS) {
+            return json(response, {
+              status: 400,
+              body: { error: `wait must be a whole number of seconds between 0 and ${MAX_STATUS_LIST_WAIT_SECONDS}` },
+            });
+          }
+
+          let credential = await statusListCredential();
+          if (since !== null && wait > 0 && (cachedList?.serial ?? 0) <= since) {
+            await new Promise<void>((resolve) => {
+              const wake = (): void => {
+                clearTimeout(timer);
+                listWaiters.delete(wake);
+                resolve();
+              };
+              const timer = setTimeout(() => {
+                listWaiters.delete(wake);
+                resolve();
+              }, wait * 1000);
+              listWaiters.add(wake);
+            });
+            credential = await statusListCredential();
+          }
+          const serial = cachedList?.serial ?? null;
+          if (since !== null && serial !== null && serial <= since) {
+            response.writeHead(304, { "cache-control": "no-store", ...(serial === null ? {} : { "x-status-list-serial": String(serial) }) });
+            return response.end();
+          }
           response.writeHead(200, {
             "content-type": "application/vc+jwt; charset=utf-8",
             "cache-control": "no-store",
+            ...(serial === null ? {} : { "x-status-list-serial": String(serial) }),
           });
-          return response.end(await statusListCredential());
+          return response.end(credential);
         }
 
         // This registry's trust list: the registries whose registrations it accepts, signed by
@@ -2340,6 +2396,9 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           if (!body?.did) return json(response, { status: 400, body: { error: "did is required" } });
           try {
             const record = store.revoke(body.did, body.reason ?? "unspecified", clock());
+            // A revocation changes the list, and a caller waiting on `since` should hear it now
+            // rather than after the refresh interval.
+            wakeListWaiters();
             return json(response, {
               status: 200,
               body: { revoked: true, did: record.did, status_list_index: record.status_list_index },
@@ -2357,6 +2416,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           if (!body?.did) return json(response, { status: 400, body: { error: "did is required" } });
           try {
             const record = store.deactivate(body.did, body.reason ?? "unspecified", clock());
+            wakeListWaiters();
             return json(response, {
               status: 200,
               body: {

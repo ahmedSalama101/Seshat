@@ -464,6 +464,26 @@ export class FileStatusListFetcher implements StatusListFetcher {
   }
 }
 
+/**
+ * The wait a verifier can hold, rather than polling on a timer.
+ *
+ * `fetch` reads a list once. `fetchSince` asks for the list newer than the serial the caller already
+ * holds and lets the registry hold the request until it has one: `?since=N&wait=25` answers the
+ * moment the registry signs a new list, or with 304 when the wait runs out and nothing changed. A
+ * revocation therefore reaches a verifier at the registry's own latency instead of at whatever
+ * interval the verifier happened to pick.
+ *
+ * The wait is bounded by the registry (30 seconds here), so a caller that asks for more is refused
+ * rather than quietly given less.
+ */
+export interface StatusListUpdate {
+  changed: boolean;
+  /** The list, when it changed. Null on 304. */
+  credential: string | null;
+  /** The serial the registry says it is serving, when it says. */
+  serial: number | null;
+}
+
 export class HttpStatusListFetcher implements StatusListFetcher {
   readonly name = "https";
   /**
@@ -519,9 +539,49 @@ export class HttpStatusListFetcher implements StatusListFetcher {
     }
     return response.body.trim();
   }
+
+  /**
+   * Ask for the list newer than `since`, holding the connection for up to `waitSeconds`.
+   *
+   * The timeout is set past the wait on purpose: the default five seconds would cut a legitimate
+   * wait short and report a slow registry as a broken one.
+   */
+  async fetchSince(id: string, since: number, waitSeconds: number): Promise<StatusListUpdate> {
+    if (!/^https?:\/\//.test(id)) {
+      throw new PassportError(`status list ${id} is not an HTTP(S) URL, so the HTTPS fetcher cannot read it`);
+    }
+    if (this.options.allowOrigins) {
+      let origin: string;
+      try {
+        origin = new URL(id).origin;
+      } catch {
+        throw new PassportError(`status list ${id} is not a URL`);
+      }
+      if (!this.options.allowOrigins.has(origin)) {
+        throw new PassportError(
+          `status list ${id} is at ${origin}, which this verifier does not read status lists from: a list is fetched from the registry that publishes it, not from a URL the passport chose`,
+        );
+      }
+    }
+    const url = new URL(id);
+    url.searchParams.set("since", String(since));
+    url.searchParams.set("wait", String(waitSeconds));
+    const response = await httpRequest(url.toString(), {
+      accept: "application/vc+jwt, text/plain, application/json",
+      ...(this.options.onRequest !== undefined ? { onRequest: this.options.onRequest } : {}),
+      ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
+      timeoutMs: this.options.timeoutMs !== undefined ? this.options.timeoutMs : (waitSeconds + 10) * 1000,
+    });
+    const header = response.headers["x-status-list-serial"];
+    const serial = typeof header === "string" && /^[0-9]+$/.test(header) ? Number(header) : null;
+    if (response.status === 304) return { changed: false, credential: null, serial };
+    if (response.status < 200 || response.status >= 300) {
+      throw new PassportError(`status list ${id} returned ${response.status} when asked for a newer serial`);
+    }
+    return { changed: true, credential: response.body.trim(), serial };
+  }
 }
 
-/** A fetcher that tries several, in order. */
 export class ChainStatusListFetcher implements StatusListFetcher {
   readonly name: string;
   private readonly fetchers: StatusListFetcher[];
@@ -816,7 +876,10 @@ export async function revokeInList(options: {
 }
 
 /** Every index set in a list, for reporting. */
-export function revokedIndexes(list: DecodedStatusList): number[] {
+export function revokedIndexes(list: DecodedStatusList): number[];
+/** The same, for a caller that has decoded the bits and nothing else (a watch that reports what moved). */
+export function revokedIndexes(list: Pick<DecodedStatusList, "bits" | "size">): number[];
+export function revokedIndexes(list: Pick<DecodedStatusList, "bits" | "size">): number[] {
   const out: number[] = [];
   for (let index = 0; index < list.size; index += 1) {
     if (bitAt(list.bits, index)) out.push(index);
