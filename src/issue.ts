@@ -3,6 +3,7 @@
 
 import { CompactSign } from "jose";
 import { duplicateMemberName, hashOf } from "./canonical.js";
+import { disclosureDigest, makeDisclosure, serializeSdJwt, SD_ALG } from "./sdjwt.js";
 import { keyIdFor } from "./didpangea.js";
 import { signingKey } from "./keys.js";
 import { validateLayers } from "./schema.js";
@@ -11,6 +12,7 @@ import {
   LAYER_KEYS,
   OAP_SCHEMA_ID,
   OAP_VERSION,
+  OAP_VERSION_SELECTIVE,
   PASSPORT_FILE_VERSION,
   VC_CONTEXT,
   type AgentIdentity,
@@ -60,6 +62,10 @@ export interface IssueLayerOptions {
    * the subject: a third party cannot say where someone else's identity lives.
    */
   homeRegistry?: string | null;
+  /** Claims of the layer to make selectively disclosable (RFC 9901). Empty means a plain credential. */
+  selective?: string[];
+  /** The claims a verifier must be shown for this credential to count. Written into `oap.required`. */
+  required?: string[];
 }
 
 /**
@@ -121,14 +127,39 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
     layer: options.payload,
   };
 
+  // Selective disclosure is decided here, at signing: the digests go inside the payload, so a holder
+  // cannot convert a credential that was issued whole. The claims move out of `layer` into
+  // disclosures, and the credential travels as an SD-JWT carrying all of them - a passport carries
+  // every disclosure; a presentation is what drops some.
+  const selective = [...new Set(options.selective ?? [])];
+  const disclosures: string[] = [];
+  if (selective.length > 0) {
+    const layerRecord = payload.layer as unknown as Record<string, unknown>;
+    const digests: string[] = [];
+    for (const name of selective) {
+      if (!Object.prototype.hasOwnProperty.call(layerRecord, name)) {
+        throw new PassportError(`${options.layer} has no claim ${JSON.stringify(name)} to make disclosable`);
+      }
+      const disclosure = makeDisclosure(name, layerRecord[name]);
+      disclosures.push(disclosure.disclosure);
+      digests.push(disclosureDigest(disclosure.disclosure));
+      delete layerRecord[name];
+    }
+    (payload as unknown as Record<string, unknown>)._sd = digests;
+    (payload as unknown as Record<string, unknown>)._sd_alg = SD_ALG;
+    payload.oap.sd_version = "1";
+    payload.oap.required = [...new Set(options.required ?? [])];
+  }
+
   const key = await signingKey(options.issuerKey);
-  return await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
+  const issuerJwt = await new CompactSign(new TextEncoder().encode(JSON.stringify(payload)))
     .setProtectedHeader({
       alg: "EdDSA",
       typ: "JWT",
       kid: keyIdFor(options.issuerDid, options.issuerKey.keyId),
     })
     .sign(key);
+  return selective.length > 0 ? serializeSdJwt({ issuerJwt, disclosures }) : issuerJwt;
 }
 
 export interface LayerInput {
@@ -141,6 +172,8 @@ export interface LayerInput {
   validForSeconds?: number;
   credentialStatus?: CredentialStatus | null;
   homeRegistry?: string | null;
+  selective?: string[];
+  required?: string[];
 }
 
 export interface AssembleOptions {
@@ -254,6 +287,8 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
       validForSeconds: input.validForSeconds ?? validity,
       ...(input.derivedFrom ? { derivedFrom: input.derivedFrom } : {}),
       ...(input.credentialStatus ? { credentialStatus: input.credentialStatus } : {}),
+      ...(input.selective ? { selective: input.selective } : {}),
+      ...(input.required ? { required: input.required } : {}),
       ...(input.layer === "C1_core_identity" && options.homeRegistry
         ? { homeRegistry: options.homeRegistry }
         : {}),
@@ -287,7 +322,9 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
   }
 
   const meta: PassportMeta = {
-    oap_version: OAP_VERSION,
+    oap_version: Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
+      ? OAP_VERSION_SELECTIVE
+      : OAP_VERSION,
     schema_did: OAP_SCHEMA_ID,
     issued_at: new Date(Math.min(...issued)).toISOString(),
     last_updated: new Date(Math.max(...issued)).toISOString(),
@@ -523,7 +560,9 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
   return {
     oap_passport_version: PASSPORT_FILE_VERSION,
     passport_meta: {
-      oap_version: OAP_VERSION,
+      oap_version: Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
+        ? OAP_VERSION_SELECTIVE
+        : OAP_VERSION,
       schema_did: OAP_SCHEMA_ID,
       issued_at: new Date(Math.min(...issued)).toISOString(),
       last_updated: new Date(Math.max(...issued)).toISOString(),
