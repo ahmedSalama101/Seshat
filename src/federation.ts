@@ -64,7 +64,7 @@
 
 import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { CompactSign, compactVerify } from "jose";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didpangea.js";
 import { HttpDidSource, PangeaResolver, type DidResolutionResult } from "./didresolver.js";
 import { findKey, instantOf } from "./identity.js";
 import { httpRequest } from "./http.js";
@@ -255,13 +255,16 @@ export async function issueTrustListCredential(options: IssueTrustListOptions): 
 export function decodeTrustListCredential(credential: string): TrustListPayload {
   const parts = credential.split(".");
   if (parts.length !== 3) throw new PassportError("trust list is not a compact JWS");
+  const text = Buffer.from(parts[1] as string, "base64url").toString("utf8");
   let payload: unknown;
   try {
-    payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8"));
+    payload = JSON.parse(text);
   } catch {
     throw new PassportError("trust list payload is not valid base64url JSON");
   }
-  if (payload === null || typeof payload !== "object") throw new PassportError("trust list payload is not an object");
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) throw new PassportError("trust list payload is not an object");
+  const repeated = duplicateMemberName(text);
+  if (repeated !== null) throw new PassportError(`trust list payload has a duplicate JSON member: ${JSON.stringify(repeated).slice(0, 60)}`);
   return payload as TrustListPayload;
 }
 
@@ -340,6 +343,10 @@ async function verifyTrustListCredentialUnguarded(options: {
   try {
     payload = decodeTrustListCredential(options.credential);
     header = decodeCredentialHeader(options.credential);
+    if (Array.isArray(header)) throw new PassportError("trust list protected header is not an object");
+    const protectedText = Buffer.from(options.credential.split(".")[0] as string, "base64url").toString("utf8");
+    const repeated = duplicateMemberName(protectedText);
+    if (repeated !== null) throw new PassportError(`trust list protected header has a duplicate JSON member: ${JSON.stringify(repeated).slice(0, 60)}`);
   } catch (error) {
     return { ...empty, errors: [error instanceof Error ? error.message : "unreadable trust list"] };
   }
@@ -418,8 +425,10 @@ async function verifyTrustListCredentialUnguarded(options: {
         const record = findKey(card.layer as C1CoreIdentity, fragment, { at: instantOf(payload.iat) });
         if (!record) {
           errors.push(`key ${fragment} is not in ${issuer}'s archive`);
+        } else if (record.role !== "verification" || roleOfFragment(fragment) !== "verification") {
+          errors.push("a trust list must be signed by the registry's verification key");
         } else {
-          await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase));
+          await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
         }
       }
     } catch (error) {
