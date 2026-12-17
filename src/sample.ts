@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
-import { keyTypeFor } from "./didpangea.js";
+import { keyTypeFor } from "./didseshat.js";
 import {
   KEY_ROLES,
   type AgentIdentity,
@@ -40,8 +40,8 @@ export const SAMPLE_SCRIBE: SampleProfile = {
   subdomain: "contract-law-arabic",
   languages: ["ar", "en"],
   guild: "Guild of Legal Agents",
-  guildDid: "did:pangea:1111111111111111111111111111111111111111111111111111111111111111",
-  creatorDid: "did:pangea:2222222222222222222222222222222222222222222222222222222222222222",
+  guildDid: "did:seshat:1111111111111111111111111111111111111111111111111111111111111111",
+  creatorDid: "did:seshat:2222222222222222222222222222222222222222222222222222222222222222",
 };
 
 export const SAMPLE_CARTOGRAPHER: SampleProfile = {
@@ -51,8 +51,8 @@ export const SAMPLE_CARTOGRAPHER: SampleProfile = {
   subdomain: "geospatial-mapping",
   languages: ["en", "fr"],
   guild: "Guild of Surveying Agents",
-  guildDid: "did:pangea:3333333333333333333333333333333333333333333333333333333333333333",
-  creatorDid: "did:pangea:4444444444444444444444444444444444444444444444444444444444444444",
+  guildDid: "did:seshat:3333333333333333333333333333333333333333333333333333333333333333",
+  creatorDid: "did:seshat:4444444444444444444444444444444444444444444444444444444444444444",
 };
 
 export const SAMPLE_COURIER: SampleProfile = {
@@ -62,8 +62,8 @@ export const SAMPLE_COURIER: SampleProfile = {
   subdomain: "invoice-reconciliation",
   languages: ["en"],
   guild: "Guild of Financial Agents",
-  guildDid: "did:pangea:5555555555555555555555555555555555555555555555555555555555555555",
-  creatorDid: "did:pangea:6666666666666666666666666666666666666666666666666666666666666666",
+  guildDid: "did:seshat:5555555555555555555555555555555555555555555555555555555555555555",
+  creatorDid: "did:seshat:6666666666666666666666666666666666666666666666666666666666666666",
 };
 
 /**
@@ -200,7 +200,7 @@ export function sampleC5(profile: SampleProfile, now: Date = new Date()): C5Affi
     external_certifications: [],
     peer_endorsements: [
       {
-        endorser_did: "did:pangea:7777777777777777777777777777777777777777777777777777777777777777",
+        endorser_did: "did:seshat:7777777777777777777777777777777777777777777777777777777777777777",
         domain: profile.domain,
         endorsement_strength: 0.7,
         date: monthsAgo(now, 2),

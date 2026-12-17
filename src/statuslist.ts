@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Status lists (OAP v0.4, Phase 2): revocation a verifier can actually check.
+ * Status lists (Seshat v0.4, Phase 2): revocation a verifier can actually check.
  *
  * v0.3 revocation was a local file: whoever happened to receive it knew, and everyone else
  * verified a revoked passport happily. This module replaces that with a credential a
@@ -26,7 +26,7 @@
 import { isDateSeconds, isoText } from "./time.js";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { CompactSign } from "jose";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { findKey, instantOf } from "./identity.js";
@@ -55,7 +55,7 @@ export interface BitstringStatusListCredentialPayload {
   nbf: number;
   iat: number;
   exp: number;
-  oap: {
+  seshat: {
     type: string[];
     context: string[];
     statusPurpose: typeof STATUS_PURPOSE;
@@ -172,8 +172,8 @@ export async function issueStatusListCredential(
       `a status list must be signed with a verification key, got a ${options.issuerKey.role} key`,
     );
   }
-  if (!isDidPangea(options.issuerDid)) {
-    throw new PassportError("a status list issuer must be a did:pangea identifier");
+  if (!isDidSeshat(options.issuerDid)) {
+    throw new PassportError("a status list issuer must be a did:seshat identifier");
   }
   const size = options.size ?? DEFAULT_STATUS_LIST_SIZE;
   if (!Number.isInteger(size) || size <= 0 || size % 8 !== 0) {
@@ -191,7 +191,7 @@ export async function issueStatusListCredential(
     nbf: iat,
     iat,
     exp: iat + (options.validForSeconds ?? DEFAULT_STATUS_LIST_VALIDITY_SECONDS),
-    oap: {
+    seshat: {
       type: ["VerifiableCredential", STATUS_LIST_TYPE],
       context: [VC_CONTEXT],
       statusPurpose: STATUS_PURPOSE,
@@ -301,15 +301,15 @@ async function verifyStatusListCredentialUnguarded(options: {
   if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
     errors.push("status list must be a compact JWS with alg=EdDSA and a kid");
   }
-  const types = Array.isArray(payload.oap?.type) ? payload.oap.type : [];
-  if (!types.includes(STATUS_LIST_TYPE)) errors.push(`oap.type must include ${STATUS_LIST_TYPE}`);
-  if (payload.oap?.statusPurpose !== STATUS_PURPOSE) {
-    errors.push(`statusPurpose must be ${STATUS_PURPOSE}, got ${JSON.stringify(payload.oap?.statusPurpose)}`);
+  const types = Array.isArray(payload.seshat?.type) ? payload.seshat.type : [];
+  if (!types.includes(STATUS_LIST_TYPE)) errors.push(`seshat.type must include ${STATUS_LIST_TYPE}`);
+  if (payload.seshat?.statusPurpose !== STATUS_PURPOSE) {
+    errors.push(`statusPurpose must be ${STATUS_PURPOSE}, got ${JSON.stringify(payload.seshat?.statusPurpose)}`);
   }
   if (payload.credentialSubject?.statusPurpose !== STATUS_PURPOSE) {
     errors.push("credentialSubject.statusPurpose does not match the credential");
   }
-  if (!isDidPangea(payload.iss)) errors.push("status list issuer must be a did:pangea identifier");
+  if (!isDidSeshat(payload.iss)) errors.push("status list issuer must be a did:seshat identifier");
 
   if (errors.length === 0 && typeof header.kid === "string") {
     const card = options.ctx.cards[payload.iss];
@@ -318,7 +318,7 @@ async function verifyStatusListCredentialUnguarded(options: {
     } else {
       try {
         const cardPayload = decodeLayerCredential(card);
-        if (cardPayload.oap.layer !== "C1_core_identity" || cardPayload.iss !== payload.iss) {
+        if (cardPayload.seshat.layer !== "C1_core_identity" || cardPayload.iss !== payload.iss) {
           errors.push(`the card for ${payload.iss} is not that DID's own C1 credential`);
         } else {
           const { did, fragment } = parseKeyId(header.kid);
@@ -408,7 +408,7 @@ async function verifyStatusListCredentialUnguarded(options: {
     list: {
       id: typeof payload.jti === "string" ? payload.jti : "",
       issuer: payload.iss,
-      purpose: payload.oap.statusPurpose,
+      purpose: payload.seshat.statusPurpose,
       serial,
       size: bits.length * 8,
       bits,

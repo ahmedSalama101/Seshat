@@ -109,7 +109,7 @@ function replicaOptions(primary: RunningRegistry, overrides: Record<string, unkn
 }
 
 test("a primary offers a checkpoint only to a caller holding the replication token", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
   const off = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     // A registry that replicates nothing has no such route: the feature is opt-in, and a route that
@@ -120,7 +120,7 @@ test("a primary offers a checkpoint only to a caller holding the replication tok
     rmSync(dir, { recursive: true, force: true });
   }
 
-  const onDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const onDir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
   const primary = await startRegistryServer({
     dir: onDir,
     port: 0,
@@ -149,7 +149,7 @@ test("a primary offers a checkpoint only to a caller holding the replication tok
 });
 
 test("a checkpoint verifies against the pinned key and recomputes its own root", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
   const primary = await startRegistryServer({ dir, port: 0, now: () => NOW, replication: { token: TOKEN } });
   try {
     await register(primary, generateAgentIdentity());
@@ -207,8 +207,8 @@ test("a checkpoint verifies against the pinned key and recomputes its own root",
 });
 
 test("a replica serves labelled reads from its checkpoint and refuses every write", async () => {
-  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
-  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const primaryDir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "seshat-replica-"));
   const primary = await startRegistryServer({
     dir: primaryDir,
     port: 0,
@@ -278,8 +278,8 @@ test("a replica serves labelled reads from its checkpoint and refuses every writ
 });
 
 test("a replica serves the primary's exact status-list bytes, with the primary's serial", async () => {
-  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
-  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const primaryDir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "seshat-replica-"));
   const primary = await startRegistryServer({
     dir: primaryDir,
     port: 0,
@@ -313,7 +313,7 @@ test("a replica serves the primary's exact status-list bytes, with the primary's
 });
 
 test("a replica with no checkpoint is not ready and serves nothing", async () => {
-  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "seshat-replica-"));
   const unreachable = await startRegistryServer({
     dir: replicaDir,
     port: 0,
@@ -321,7 +321,7 @@ test("a replica with no checkpoint is not ready and serves nothing", async () =>
     replication: {
       replica: {
         primaryUrl: "http://127.0.0.1:1",
-        primaryDid: "did:pangea:primary",
+        primaryDid: "did:seshat:primary",
         primaryKey: "z6Mknotarealkey",
         token: TOKEN,
         timeoutMs: 500,
@@ -347,17 +347,17 @@ test("a replica with no checkpoint is not ready and serves nothing", async () =>
 test("a checkpoint that does not extend the installed log is a fork, and a smaller one is stale", () => {
   const entry = (did: string): LogEntry => ({
     type: "registration",
-    registry: "did:pangea:primary",
+    registry: "did:seshat:primary",
     did,
     at: NOW.toISOString(),
   });
-  const base = entry("did:pangea:first");
-  const later = entry("did:pangea:second");
-  const forged = entry("did:pangea:forged");
+  const base = entry("did:seshat:first");
+  const later = entry("did:seshat:second");
+  const forged = entry("did:seshat:forged");
   const rootOf = (log: LogEntry[]): string => merkleRoot(log.map((item) => leafHash(item)));
   const payload = (revision: number, log: LogEntry[]): CheckpointPayload => ({
-    iss: "did:pangea:primary",
-    typ: "oap-registry-checkpoint",
+    iss: "did:seshat:primary",
+    typ: "seshat-registry-checkpoint",
     epoch: 0,
     revision,
     tree_size: log.length,
@@ -365,7 +365,7 @@ test("a checkpoint that does not extend the installed log is a fork, and a small
     tree_head: "",
     iat: 0,
     state: {
-      registry_did: "did:pangea:primary",
+      registry_did: "did:seshat:primary",
       registry_card: "",
       next_index: 0,
       records: [],
@@ -390,17 +390,17 @@ test("a checkpoint that does not extend the installed log is a fork, and a small
 });
 
 test("readiness fails on a stale contact, on an old checkpoint, and on a detected fork", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-replica-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const store = new ReplicaStore({ dir, registryDid: "did:pangea:primary" });
+  const store = new ReplicaStore({ dir, registryDid: "did:seshat:primary" });
   const now = 1_800_000_000_000;
   const empty = store.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 });
   assert.equal(empty.ready, false);
   assert.match(empty.reason ?? "", /no checkpoint/);
 
   const payload = {
-    iss: "did:pangea:primary",
-    typ: "oap-registry-checkpoint",
+    iss: "did:seshat:primary",
+    typ: "seshat-registry-checkpoint",
     epoch: 0,
     revision: 3,
     tree_size: 0,
@@ -408,7 +408,7 @@ test("readiness fails on a stale contact, on an old checkpoint, and on a detecte
     tree_head: "head",
     iat: Math.floor(now / 1000),
     state: {
-      registry_did: "did:pangea:primary",
+      registry_did: "did:seshat:primary",
       registry_card: "",
       next_index: 0,
       records: [],
@@ -443,21 +443,21 @@ test("readiness fails on a stale contact, on an old checkpoint, and on a detecte
   assert.equal(forked.ready, false);
   assert.match(forked.reason ?? "", /fork was detected/);
   assert.deepEqual(forked.last_refusal?.reasons, ["the first 1 entries hash to X"]);
-  const reopened = new ReplicaStore({ dir, registryDid: "did:pangea:primary" });
+  const reopened = new ReplicaStore({ dir, registryDid: "did:seshat:primary" });
   reopened.adopt(store.installedCheckpoint()!);
   reopened.markContact(now);
   reopened.recordRefusal("stale", ["an older view arrived"], now);
   assert.match(reopened.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 }).reason ?? "", /a fork was detected/);
   rmSync(join(dir, "replication-fork.json"));
-  const cleared = new ReplicaStore({ dir, registryDid: "did:pangea:primary" });
+  const cleared = new ReplicaStore({ dir, registryDid: "did:seshat:primary" });
   cleared.adopt(store.installedCheckpoint()!);
   cleared.markContact(now);
   assert.equal(cleared.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 }).ready, true);
 });
 
 test("promotion needs the registry's own key, then advances the epoch and serves writes", async () => {
-  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
-  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const primaryDir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "seshat-replica-"));
   const primary = await startRegistryServer({
     dir: primaryDir,
     port: 0,
@@ -516,7 +516,7 @@ test("promotion needs the registry's own key, then advances the epoch and serves
 });
 
 test("fork latch syncs the temporary file before publishing and the directory after", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-fork-durable-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-fork-durable-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const latch = join(dir, "replication-fork.json");
   const fs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs");
@@ -539,8 +539,8 @@ test("fork latch syncs the temporary file before publishing and the directory af
 });
 
 test("promotion cannot replace the checkpoint while a local replica is serving", async (t) => {
-  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
-  const dir = mkdtempSync(join(tmpdir(), "oap-promote-live-"));
+  const primaryDir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-promote-live-"));
   const primary = await startRegistryServer({ dir: primaryDir, port: 0, now: () => NOW, replication: { token: TOKEN } });
   const replica = await startRegistryServer({ dir, port: 0, now: () => NOW, replication: replicaOptions(primary) as never });
   t.after(async () => {
@@ -556,8 +556,8 @@ test("promotion cannot replace the checkpoint while a local replica is serving",
 });
 
 test("promotion rechecks the fork latch after verifying its on-disk checkpoint", async (t) => {
-  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
-  const dir = mkdtempSync(join(tmpdir(), "oap-promote-latch-"));
+  const primaryDir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-promote-latch-"));
   const primary = await startRegistryServer({ dir: primaryDir, port: 0, now: () => NOW, replication: { token: TOKEN } });
   t.after(async () => {
     await primary.close();
@@ -575,8 +575,8 @@ test("promotion rechecks the fork latch after verifying its on-disk checkpoint",
 });
 
 test("promotion preserves verified log and allocation state and advances the checkpoint epoch", async (t) => {
-  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
-  const dir = mkdtempSync(join(tmpdir(), "oap-promote-"));
+  const primaryDir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-promote-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const primary = await startRegistryServer({ dir: primaryDir, port: 0, now: () => NOW, replication: { token: TOKEN } });
   t.after(async () => {
@@ -612,7 +612,7 @@ test("promotion preserves verified log and allocation state and advances the che
 });
 
 test("the status list a checkpoint carries agrees with the records it carries", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
   const primary = await startRegistryServer({ dir, port: 0, now: () => NOW, replication: { token: TOKEN } });
   try {
     const revoked = generateAgentIdentity();
@@ -646,10 +646,10 @@ test("the status list a checkpoint carries agrees with the records it carries", 
 
 for (const scenario of ["damaged signature", "checkpoint for a different registry"] as const) {
   test(`startup and promotion refuse a saved ${scenario}`, async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+    const dir = mkdtempSync(join(tmpdir(), "seshat-replica-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const startPrimary = async () => {
-      const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+      const primaryDir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
       t.after(() => rmSync(primaryDir, { recursive: true, force: true }));
       const primary = await startRegistryServer({ dir: primaryDir, port: 0, replication: { token: TOKEN } });
       t.after(() => primary.close());
@@ -683,8 +683,8 @@ for (const scenario of ["damaged signature", "checkpoint for a different registr
 }
 
 test("a restarted replica serves a verified saved checkpoint without claiming verified contact", async (t) => {
-  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
-  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  const primaryDir = mkdtempSync(join(tmpdir(), "seshat-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "seshat-replica-"));
   t.after(() => rmSync(primaryDir, { recursive: true, force: true }));
   t.after(() => rmSync(replicaDir, { recursive: true, force: true }));
   const primary = await startRegistryServer({ dir: primaryDir, port: 0, replication: { token: TOKEN } });
@@ -721,7 +721,7 @@ for (const backend of ["JSON", "SQLite"] as const) {
       try { createRequire(import.meta.url)("node:sqlite"); }
       catch { t.skip("requires node:sqlite"); return; }
     }
-    const dir = mkdtempSync(join(tmpdir(), "oap-consistent-"));
+    const dir = mkdtempSync(join(tmpdir(), "seshat-consistent-"));
     let duringCheckpoint: (() => void) | undefined;
     const primary = await startRegistryServer({
       dir,
@@ -764,7 +764,7 @@ for (const backend of ["JSON", "SQLite"] as const) {
 }
 
 async function statusListFixture(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), "oap-status-list-checkpoint-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-status-list-checkpoint-"));
   const primary = await startRegistryServer({ dir, port: 0, now: () => NOW, replication: { token: TOKEN } });
   t.after(async () => {
     await primary.close();
@@ -806,7 +806,7 @@ test("startup polling never installs a lower status-list serial, even after a ch
   const { identity, list, checkpoint } = await statusListFixture(t);
   const previous = await checkpoint(await list(5), 5, 1);
   const older = await checkpoint(await list(4), 4, 1, 1);
-  const dir = mkdtempSync(join(tmpdir(), "oap-status-list-replica-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-status-list-replica-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "checkpoint.jwt");
   writeFileSync(file, previous);
@@ -854,7 +854,7 @@ test("verified contact with a behind primary keeps the installed healthy replica
   const bytes = await list(5);
   const current = await checkpoint(bytes, 5, 2);
   const behind = await checkpoint(bytes, 5, 1);
-  const dir = mkdtempSync(join(tmpdir(), "oap-stale-contact-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-stale-contact-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "checkpoint.jwt"), current);
   const upstream = createServer((_request, response) => response.end(behind));
@@ -874,8 +874,8 @@ test("verified contact with a behind primary keeps the installed healthy replica
 });
 
 test("a replica verification request keeps its labelled checkpoint through a concurrent refresh", async (t) => {
-  const primaryDir = mkdtempSync(join(tmpdir(), "oap-view-primary-"));
-  const replicaDir = mkdtempSync(join(tmpdir(), "oap-view-replica-"));
+  const primaryDir = mkdtempSync(join(tmpdir(), "seshat-view-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "seshat-view-replica-"));
   const primary = await startRegistryServer({ dir: primaryDir, port: 0, now: () => NOW, replication: { token: TOKEN } });
   t.after(async () => { await primary.close(); rmSync(primaryDir, { recursive: true, force: true }); });
   const identity = generateAgentIdentity();

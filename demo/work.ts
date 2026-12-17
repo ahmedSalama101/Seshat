@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * The work loop, end to end, offline (OAP v0.3).
+ * The work loop, end to end, offline (Seshat v0.3).
  *
  * Two identities, one task: a client posts it, a worker takes it, both sign the same
  * agreement, the client attests completion, and the attestation lands in the worker's

@@ -11,21 +11,29 @@ change looks like a breaking one, or the reverse.
 
 | Wire version | Where it lives | Changes when |
 | --- | --- | --- |
-| `urn:oap:schema:passport:v0.3` | `oap_version` in every passport | the passport document's shape changes incompatibly |
-| `oap-tier-v1`, `oap-tier-v2` | `oap.commitment_version` in a tier credential | the commitment's derivation changes |
-| `oap-tiers-v1` | `oap.tier_scheme` | the tier vocabulary changes |
+| `urn:seshat:schema:passport:v1.0` | `seshat_version` in every passport: `1.0` without selective layers, `1.1` with one | the passport document's shape changes incompatibly |
+| `seshat-tier-v1`, `seshat-tier-v2` | `seshat.commitment_version` in a tier credential | the commitment's derivation changes |
+| `seshat-tiers-v1` | `seshat.tier_scheme` | the tier vocabulary changes |
 | conformance vector ids | `conformance/*.json` | a computation changes; the old vector stays |
-| `did:pangea` method | `docs/DID-METHOD-PANGEA.md` | the DID document or resolution rules change |
+| `did:seshat` method | `docs/DID-METHOD-SESHAT.md` | the DID document or resolution rules change |
 
-Release 0.4.0 writes schema `v0.3`: the package grew, the document did not change. A verifier
-should trust the wire version in the artifact, and only fall back to the package version for
-"which build produced this".
+Release 1.0.0 writes schema `v1.0` and passport wire version `1.0`, or `1.1` when a layer is
+selective. A verifier should trust the wire version in the artifact, and only fall back to the
+package version for "which build produced this".
 
-## What 0.x means
+## The 1.0 rename
 
-Pre-1.0, a minor release may break something. The promise below still holds, so a break is never a
-surprise: it is announced, it is in the CHANGELOG, and there is a way to keep reading what you
-already have.
+1.0.0 renames the protocol from its earlier `oap` names to Seshat, in the wire as well as the
+prose: the schema namespace, the credential member prefix, the CLI command and the DID method
+(`did:pangea` to `did:seshat`). The package version went to 1.0.0 and the schema to `v1.0`. The
+rename is deliberately incompatible; `CHANGELOG.md` records what moved.
+
+## What 0.x meant
+
+Releases before 1.0.0 were pre-1.0, so a minor release could break something. The promise below
+still held, so a break was never a surprise: it is announced, it is in the CHANGELOG, and there is a
+way to keep reading what you already have. 1.0.0 is the first release that does not carry that
+allowance, and the rename it makes is the one announced break.
 
 ## What is covered
 
@@ -65,13 +73,13 @@ A wire change is a contract change, and it is done in one commit that carries al
 
 The tier commitment is the worked example. v1 binds the client, the worker and the nonce, so the
 same three values under two authorities produce the same commitment and the two credentials can be
-joined. v2 adds the authority and the tier. A credential without `oap.commitment_version` is still
-read as v1, still verified, and the verdict reports `commitmentVersion: "oap-tier-v1"`, so a
+joined. v2 adds the authority and the tier. A credential without `seshat.commitment_version` is still
+read as v1, still verified, and the verdict reports `commitmentVersion: "seshat-tier-v1"`, so a
 relying party can refuse v1 by itself without this library deciding for it. v1 is deprecated, not
 removed, and removal is a major release.
 
 A change that refuses artifacts which used to pass is still allowed, and it is announced as such.
-The refusal of a self-named revocation authority in 0.4.0 is the example: those credentials were
+The refusal of a self-named revocation authority in 0.4.0 was the example: those credentials were
 passing on a claim nobody could check, and the release refuses them by default rather than
 continuing to accept an unverifiable assertion.
 
@@ -79,8 +87,8 @@ continuing to accept an unverifiable assertion.
 
 ```bash
 # CI green on Node 20, 22 and 24 for main
-git tag -a v0.4.0 -m "0.4.0"
-git push origin v0.4.0
+git tag -a v1.0.0 -m "1.0.0"
+git push origin v1.0.0
 ```
 
 The tag is on the merge commit that main's CI proved, and the CHANGELOG entry for that version is

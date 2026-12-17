@@ -4,7 +4,7 @@
 /**
  * A registry's card: its own C1 credential, checked on its own terms.
  *
- * This is the one piece of identity a `did:pangea` registry can prove about itself — that the
+ * This is the one piece of identity a `did:seshat` registry can prove about itself — that the
  * holder of the key listed in the card produced it. Everything else (that the DID is the
  * registry at this URL, that it is the one your anchor named) comes from the trust chain, which
  * lives in federation.ts. It is a separate module because the registration log needs the same
@@ -12,7 +12,7 @@
  */
 
 import { compactVerify } from "jose";
-import { isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidSeshat, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { describeKeyRefusal, findKey, instantOf, keyRefusal } from "./identity.js";
 import { validateLayerPayload } from "./schema.js";
 import { decodeCredentialHeader, decodeLayerCredential } from "./issue.js";
@@ -29,7 +29,7 @@ export interface RegistryCard {
  * Verify a registry's card on its own terms: it is a C1 credential a DID issued to itself, and
  * its signature checks out against a key in its own archive.
  *
- * That is all a `did:pangea` card can prove — that the holder of the key listed in it produced
+ * That is all a `did:seshat` card can prove — that the holder of the key listed in it produced
  * it. Binding the DID to a host is the chain's job, not the card's.
  */
 export async function verifyRegistryCard(
@@ -48,9 +48,9 @@ export async function verifyRegistryCard(
   if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
     errors.push("a registry card must be a compact JWS with alg=EdDSA and a kid");
   }
-  if (payload.oap?.layer !== "C1_core_identity") errors.push("a registry card must be a C1_core_identity credential");
+  if (payload.seshat?.layer !== "C1_core_identity") errors.push("a registry card must be a C1_core_identity credential");
   if (payload.iss !== payload.sub) errors.push("a registry card must be issued by the DID it describes");
-  if (!isDidPangea(payload.iss)) errors.push("a registry card must name a did:pangea identifier");
+  if (!isDidSeshat(payload.iss)) errors.push("a registry card must name a did:seshat identifier");
   if (expectedDid !== undefined && payload.iss !== expectedDid) {
     errors.push(`this card is for ${payload.iss}, not ${expectedDid}`);
   }

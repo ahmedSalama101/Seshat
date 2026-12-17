@@ -5,12 +5,12 @@ import { createHash } from "node:crypto";
 import type { Jwk, KeyRole } from "./types.js";
 
 /**
- * The `did:pangea` identifier:
+ * The `did:seshat` identifier:
  *
- *   did:pangea:<sha3-256(agent_entropy)>, lowercase hex
+ *   did:seshat:<sha3-256(agent_entropy)>, lowercase hex
  *
  * KRS-006 §4.1 writes this same identifier under the name did:kemet. The derivation is
- * unchanged and only the namespace differs: Pangea is the project name that stays.
+ * unchanged and only the namespace differs: Seshat is the project name that stays.
  * The method itself (a DID document and a resolution path) is not specified yet — see
  * docs/SPEC.md §3, open item, and §10.
  *
@@ -19,12 +19,12 @@ import type { Jwk, KeyRole } from "./types.js";
  * the identifier *be* the key, so rotation was indistinguishable from becoming a
  * different agent.
  *
- * Keys are addressed by fragment: `did:pangea:<hash>#verification-1`. The fragment names a
+ * Keys are addressed by fragment: `did:seshat:<hash>#verification-1`. The fragment names a
  * role and a generation, and C1's `key_archive` maps it to the public key.
  */
 
-const DID_PREFIX = "did:pangea:";
-const DID_PATTERN = /^did:pangea:[0-9a-f]{64}$/;
+const DID_PREFIX = "did:seshat:";
+const DID_PATTERN = /^did:seshat:[0-9a-f]{64}$/;
 const KEY_ID_PATTERN = /^(verification|assertion|agreement)-(\d+)$/;
 
 const MULTIBASE_BASE58BTC = "z";
@@ -149,15 +149,15 @@ export function publicJwkFromMultibase(multibase: string): Jwk {
   };
 }
 
-/** `did:pangea:<sha3-256(entropy)>` from 32 bytes of agent entropy. */
+/** `did:seshat:<sha3-256(entropy)>` from 32 bytes of agent entropy. */
 export function didFromEntropy(entropy: Uint8Array): string {
   if (entropy.length < 32) {
-    throw new Error(`did:pangea: entropy must be at least 32 bytes, got ${entropy.length}`);
+    throw new Error(`did:seshat: entropy must be at least 32 bytes, got ${entropy.length}`);
   }
   return DID_PREFIX + createHash("sha3-256").update(entropy).digest("hex");
 }
 
-export function isDidPangea(value: unknown): value is string {
+export function isDidSeshat(value: unknown): value is string {
   return typeof value === "string" && DID_PATTERN.test(value);
 }
 
@@ -166,13 +166,13 @@ const METHOD_ID_PART = /^(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})*$/;
 
 /**
  * A bare DID, never a DID URL. Foreign methods are checked against DID Core's generic syntax;
- * their method-specific semantics are not interpreted here. Pangea uses its exact method syntax.
+ * their method-specific semantics are not interpreted here. Seshat uses its exact method syntax.
  */
 export function isDid(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const match = BARE_DID.exec(value);
   if (match === null) return false;
-  if (match[1] === "pangea") return isDidPangea(value);
+  if (match[1] === "seshat") return isDidSeshat(value);
   const parts = (match[2] as string).split(":");
   return parts.at(-1) !== "" && parts.every((part) => METHOD_ID_PART.test(part));
 }
@@ -195,8 +195,8 @@ export function parseKeyId(kid: string): { did: string; fragment: string } {
   }
   const did = kid.slice(0, hashIndex);
   const fragment = kid.slice(hashIndex + 1);
-  if (!isDidPangea(did)) {
-    throw new Error(`kid must reference a did:pangea identifier, got ${JSON.stringify(did)}`);
+  if (!isDidSeshat(did)) {
+    throw new Error(`kid must reference a did:seshat identifier, got ${JSON.stringify(did)}`);
   }
   if (!KEY_ID_PATTERN.test(fragment)) {
     throw new Error(`kid fragment must be "<role>-<n>", got ${JSON.stringify(fragment)}`);

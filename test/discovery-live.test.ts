@@ -16,7 +16,7 @@ import { assemblePassport, didDocumentForRegistration, discoverDid, generateAgen
   registryEndpoint, sampleC1, SAMPLE_SCRIBE, statusEntry, type RunningRegistry } from "../src/index.js";
 
 async function registry(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), "oap-discovery-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-discovery-"));
   let started: RunningRegistry | undefined;
   t.after(async () => {
     try { await started?.close(); } finally { rmSync(dir, { recursive: true, force: true }); }

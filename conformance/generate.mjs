@@ -35,7 +35,7 @@ function canonicalize(value) {
 }
 
 // A fixed Ed25519 key, so the signatures in the vectors are reproducible.
-const seed = createHash("sha256").update("oap conformance vector key v1").digest();
+const seed = createHash("sha256").update("seshat conformance vector key v1").digest();
 const privateKey = createPrivateKey({
   key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]),
   format: "der",
@@ -45,14 +45,14 @@ const publicKey = createPublicKey(privateKey);
 const publicJwk = publicKey.export({ format: "jwk" });
 // The multibase form is base58btc with the Ed25519 multicodec prefix, which is what C1 stores;
 // the implementation's own encoder writes it, so the vector cannot drift from it.
-const { publicKeyToMultibase } = await import("../dist/src/didpangea.js");
+const { publicKeyToMultibase } = await import("../dist/src/didseshat.js");
 const rawPublic = Buffer.from(publicKey.export({ format: "der", type: "spki" }).subarray(-32));
 const publicKeyMultibase = publicKeyToMultibase(new Uint8Array(rawPublic), "verification");
 
 // The key-agreement key is X25519, a different curve, so it is derived the same deterministic way
 // from its own seed. A C1 payload carries three keys and the schema names their types, so a vector
 // without one is not a C1 payload a conforming verifier accepts.
-const xSeed = createHash("sha256").update("oap conformance vector key x25519 v1").digest();
+const xSeed = createHash("sha256").update("seshat conformance vector key x25519 v1").digest();
 const xPrivate = createPrivateKey({
   key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), xSeed]),
   format: "der",
@@ -72,7 +72,7 @@ function jws(payload, kid, typ) {
   return `${header}.${body}.${signature.toString("base64url")}`;
 }
 
-const DID = "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f";
+const DID = "did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f";
 
 // 1. Layer hash: the hash that binds a credential to its payload.
 const layer = {
@@ -142,11 +142,11 @@ const credentialPayload = {
   iat: 1765706400,
   nbf: 1765706400,
   exp: 1773482400,
-  oap: {
+  seshat: {
     layer: "C1_core_identity",
     issuer_role: "agent",
     layer_hash: sha3(canonicalize(layer)),
-    type: ["VerifiableCredential", "OpenAgentPassportLayerCredential"],
+    type: ["VerifiableCredential", "SeshatLayerCredential"],
     context: ["https://www.w3.org/2018/credentials/v1"],
     derived_from: null,
   },
@@ -189,10 +189,10 @@ writeFileSync(
 );
 
 // 4. The tier commitment.
-const client = "did:pangea:2222222222222222222222222222222222222222222222222222222222222222";
-const worker = "did:pangea:3333333333333333333333333333333333333333333333333333333333333333";
+const client = "did:seshat:2222222222222222222222222222222222222222222222222222222222222222";
+const worker = "did:seshat:3333333333333333333333333333333333333333333333333333333333333333";
 const nonce = "9f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f";
-const commitmentInput = `oap:tier:${client}:${worker}:${nonce}`;
+const commitmentInput = `seshat:tier:${client}:${worker}:${nonce}`;
 writeFileSync(
   join(dir, "tier-commitment.json"),
   `${JSON.stringify(
@@ -213,18 +213,18 @@ writeFileSync(
 
 // 4b. The v2 commitment: the authority and the tier are part of the input, so two authorities
 // cannot be joined through one client and worker.
-const authority = "did:pangea:1111111111111111111111111111111111111111111111111111111111111111";
+const authority = "did:seshat:1111111111111111111111111111111111111111111111111111111111111111";
 const tier = "gold";
 // A v2 nonce has to be the shape the scheme requires: 32 random bytes, base64url.
 const nonceV2 = "q3Zk9xPm2Rt7Wv4Yb8Nc1Sd6Fg0Hj5Kl2Mn7Pq4Rs8T";
-const commitmentV2Input = `oap:tier:v2:${authority}:${tier}:${client}:${worker}:${nonceV2}`;
+const commitmentV2Input = `seshat:tier:v2:${authority}:${tier}:${client}:${worker}:${nonceV2}`;
 writeFileSync(
   join(dir, "tier-commitment-v2.json"),
   `${JSON.stringify(
     {
       kind: "tier-commitment-v2",
       note: "expected is lowercase hex of SHA3-256 over the UTF-8 bytes of `input`, with no JSON canonicalization",
-      version: "oap-tier-v2",
+      version: "seshat-tier-v2",
       authority,
       tier,
       client,
@@ -240,7 +240,7 @@ writeFileSync(
 
 // 5. A registration possession proof: the statement, its canonical bytes, and its signature.
 const possession = {
-  typ: "oap-registration-possession",
+  typ: "seshat-registration-possession",
   did: DID,
   passport_hash: "a".repeat(64),
   credentials_hash: "b".repeat(64),
@@ -273,13 +273,13 @@ const trustList = {
   nbf: 1765706400,
   iat: 1765706400,
   exp: 1765792800,
-  oap: {
-    type: ["VerifiableCredential", "OAPRegistryTrustListCredential"],
+  seshat: {
+    type: ["VerifiableCredential", "SeshatRegistryTrustListCredential"],
     context: ["https://www.w3.org/2018/credentials/v1"],
   },
   credentialSubject: {
     id: "https://registry.example/trustlist#list",
-    type: "OAPRegistryTrustList",
+    type: "SeshatRegistryTrustList",
     serial: 7,
     registries: [{ did: worker, url: "https://registry.example", max_path_length: 0 }],
   },
@@ -289,7 +289,7 @@ writeFileSync(
   `${JSON.stringify(
     {
       kind: "trust-list",
-      note: "a trust list credential in the shape this implementation issues: the serial lives in credentialSubject.serial, the accepted registries in credentialSubject.registries, and oap.type includes OAPRegistryTrustListCredential. Verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; `issuer_card` is the C1 credential the signature is checked against, and a verifier refuses a serial lower than the last one it saw (an equal serial is the same policy served twice)",
+      note: "a trust list credential in the shape this implementation issues: the serial lives in credentialSubject.serial, the accepted registries in credentialSubject.registries, and seshat.type includes SeshatRegistryTrustListCredential. Verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; `issuer_card` is the C1 credential the signature is checked against, and a verifier refuses a serial lower than the last one it saw (an equal serial is the same policy served twice)",
       signing_input: canonicalize(trustList),
       serial: 7,
       registries: trustList.credentialSubject.registries,
@@ -302,7 +302,7 @@ writeFileSync(
           iat: 1765706400,
           nbf: 1765706400,
           exp: 1773482400,
-          oap: { layer: "C1_core_identity", issuer_role: "agent", layer_hash: sha3(canonicalize(layer)) },
+          seshat: { layer: "C1_core_identity", issuer_role: "agent", layer_hash: sha3(canonicalize(layer)) },
           layer,
         },
         `${DID}#verification-1`,
@@ -344,7 +344,7 @@ const credentialsPassport = {
   creator_attestation: null,
 };
 const credentialsObject = {
-  binding: "oap-passport-envelope-v1",
+  binding: "seshat-passport-envelope-v1",
   credentials: credentialsPassport.credentials,
   attestations: credentialsPassport.attestations.map(String),
   creator_attestation: credentialsPassport.creator_attestation,
@@ -371,7 +371,7 @@ writeFileSync(
 // implementation is most likely to get wrong, because the signature still checks out.
 // ---------------------------------------------------------------------------
 
-const otherSeed = createHash("sha256").update("oap conformance vector key v2").digest();
+const otherSeed = createHash("sha256").update("seshat conformance vector key v2").digest();
 const otherPrivate = createPrivateKey({
   key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), otherSeed]),
   format: "der",
@@ -420,7 +420,7 @@ const cardPayload = {
   iat: 1765706400,
   nbf: 1765706400,
   exp: 1773482400,
-  oap: { layer: "C1_core_identity", issuer_role: "agent", layer_hash: sha3(canonicalize(layer)) },
+  seshat: { layer: "C1_core_identity", issuer_role: "agent", layer_hash: sha3(canonicalize(layer)) },
   layer,
 };
 writeFileSync(
@@ -447,7 +447,7 @@ const subjectList = {
   sub: DID,
   iat: 1765706400,
   exp: 1765792800,
-  oap: { type: ["VerifiableCredential", "OpenAgentPassportStatusList"], statusPurpose: "revocation" },
+  seshat: { type: ["VerifiableCredential", "SeshatStatusList"], statusPurpose: "revocation" },
   credentialSubject: { id: `${DID}#statuslist`, type: "BitstringStatusList", statusPurpose: "revocation", encodedList },
 };
 writeFileSync(

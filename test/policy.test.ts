@@ -397,7 +397,7 @@ test("a policy that parses is the policy that was written", () => {
     maxStatusListAgeSeconds: 300,
     requireRevocationChecked: true,
     layers: [
-      { layer: "C3_security_record", required: true, roles: ["guard"], issuers: ["did:pangea:" + "1".repeat(64)], minTrust: "role-attested", maxAgeSeconds: 86400, requireStatusEntry: true },
+      { layer: "C3_security_record", required: true, roles: ["guard"], issuers: ["did:seshat:" + "1".repeat(64)], minTrust: "role-attested", maxAgeSeconds: 86400, requireStatusEntry: true },
     ],
   });
   assert.equal(policy.name, "bank-grade");
@@ -429,7 +429,7 @@ function runCli(args: string[]): { status: number | null; stdout: string; stderr
 
 test("the CLI accepts a passport that meets the policy, and exits 0", async () => {
   const fx = await fixture();
-  const dir = mkdtempSync(join(tmpdir(), "oap-policy-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-policy-"));
   try {
     const passportPath = join(dir, "passport.json");
     writeFileSync(passportPath, JSON.stringify(fx.passport));
@@ -449,7 +449,7 @@ test("the CLI accepts a passport that meets the policy, and exits 0", async () =
 
 test("the CLI exits 3 for a policy refusal and 0 when the policy is met", async () => {
   const fx = await fixture();
-  const dir = mkdtempSync(join(tmpdir(), "oap-policy-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-policy-"));
   try {
     const passportPath = join(dir, "passport.json");
     writeFileSync(passportPath, JSON.stringify(fx.passport));
@@ -474,7 +474,7 @@ test("the CLI exits 3 for a policy refusal and 0 when the policy is met", async 
 
 test("a freshness requirement is refused when nothing was read, with exit 3", async () => {
   const fx = await fixture();
-  const dir = mkdtempSync(join(tmpdir(), "oap-policy-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-policy-"));
   try {
     const passportPath = join(dir, "passport.json");
     writeFileSync(passportPath, JSON.stringify(fx.passport));
@@ -495,7 +495,7 @@ test("a freshness requirement is refused when nothing was read, with exit 3", as
 
 test("a policy the CLI cannot read is an error, not a verdict", async () => {
   const fx = await fixture();
-  const dir = mkdtempSync(join(tmpdir(), "oap-policy-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-policy-"));
   try {
     const passportPath = join(dir, "passport.json");
     writeFileSync(passportPath, JSON.stringify(fx.passport));
@@ -511,7 +511,7 @@ test("a policy the CLI cannot read is an error, not a verdict", async () => {
 
 test("the JSON output carries the decision beside the verdict", async () => {
   const fx = await fixture();
-  const dir = mkdtempSync(join(tmpdir(), "oap-policy-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-policy-"));
   try {
     const passportPath = join(dir, "passport.json");
     writeFileSync(passportPath, JSON.stringify(fx.passport));
@@ -530,7 +530,7 @@ test("the JSON output carries the decision beside the verdict", async () => {
 
 test("without --policy the output and the exit codes are what they were", async () => {
   const fx = await fixture();
-  const dir = mkdtempSync(join(tmpdir(), "oap-policy-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-policy-"));
   try {
     const passportPath = join(dir, "passport.json");
     writeFileSync(passportPath, JSON.stringify(fx.passport));

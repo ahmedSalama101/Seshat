@@ -62,7 +62,7 @@ interface Started {
 async function startTls(trust: { did: string; url: string }[] = []): Promise<Started> {
   const dirs: string[] = [];
   const registries: RunningRegistry[] = [];
-  const dir = mkdtempSync(join(tmpdir(), "oap-tls-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-tls-"));
   dirs.push(dir);
   const registry = await startRegistryServer({
     dir,
@@ -181,7 +181,7 @@ test("without the authority, the certificate fails and the verification fails cl
 });
 
 test("requireHttps refuses a plain-http registry by name, so no-plaintext can be a rule", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-tls-plain-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-tls-plain-"));
   const plain = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     assert.match(plain.url, /^http:\/\//);

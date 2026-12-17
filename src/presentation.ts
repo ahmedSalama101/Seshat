@@ -15,13 +15,13 @@
  * reason rather than computing something and calling it the passport's hash.
  */
 
-import { publicJwkFromMultibase } from "./didpangea.js";
+import { publicJwkFromMultibase } from "./didseshat.js";
 import { passportHashFrom } from "./issue.js";
 import { makeKeyBindingJwt, parseDisclosure, parseSdJwt, serializeSdJwt, verifyKeyBindingJwt } from "./sdjwt.js";
 import { materializeSdLayer } from "./sdjwt-layer.js";
 import {
-  OAP_SCHEMA_ID,
-  OAP_VERSION_SELECTIVE,
+  SESHAT_SCHEMA_ID,
+  SESHAT_VERSION_SELECTIVE,
   PASSPORT_FILE_VERSION,
   type AgentKeyPair,
   type Jwk,
@@ -45,7 +45,7 @@ export const REQUIRED_CLAIMS: Partial<Record<LayerKey, string[]>> = {
 };
 
 export interface PresentationDocument {
-  oap_presentation_version: typeof PRESENTATION_VERSION;
+  seshat_presentation_version: typeof PRESENTATION_VERSION;
   /** The subject the presentation is about, as C1 names it. */
   subject: string;
   /** The verifier this presentation was made for. */
@@ -116,7 +116,7 @@ export async function presentPassport(options: PresentOptions): Promise<Presenta
   }
 
   return {
-    oap_presentation_version: PRESENTATION_VERSION,
+    seshat_presentation_version: PRESENTATION_VERSION,
     subject: c1Layer.payload.sub,
     aud: options.aud,
     created_at: now.toISOString(),
@@ -177,8 +177,8 @@ async function checkPresentation(
     presentationChecks.push({ id, status: ok ? "pass" : "fail", detail });
   };
 
-  if (document?.oap_presentation_version !== PRESENTATION_VERSION) {
-    throw new Error(`not a presentation: oap_presentation_version is ${JSON.stringify(document?.oap_presentation_version)}`);
+  if (document?.seshat_presentation_version !== PRESENTATION_VERSION) {
+    throw new Error(`not a presentation: seshat_presentation_version is ${JSON.stringify(document?.seshat_presentation_version)}`);
   }
   const c1 = document.layers?.C1_core_identity;
   if (typeof c1 !== "string") throw new Error("a presentation must carry C1: it names the subject and the holder key");
@@ -214,7 +214,7 @@ async function checkPresentation(
     const parsed = parseSdJwt(compact);
     const materialized = materializeSdLayer(serializeSdJwt({ issuerJwt: parsed.issuerJwt, disclosures: parsed.disclosures }));
     credentials[key] = serializeSdJwt({ issuerJwt: parsed.issuerJwt, disclosures: parsed.disclosures });
-    layerHashes[key] = materialized.payload.oap.layer_hash;
+    layerHashes[key] = materialized.payload.seshat.layer_hash;
     issued.push(materialized.payload.iat * 1000);
     expiries.push(materialized.payload.exp * 1000);
 
@@ -243,7 +243,7 @@ async function checkPresentation(
     const disclosed = new Set(
       parsed.disclosures.map((disclosure) => parseDisclosure(disclosure).name).filter((name): name is string => name !== null),
     );
-    const required = new Set([...(materialized.payload.oap.required ?? []), ...(REQUIRED_CLAIMS[key] ?? [])]);
+    const required = new Set([...(materialized.payload.seshat.required ?? []), ...(REQUIRED_CLAIMS[key] ?? [])]);
     const missing = [...required].filter((name) => !disclosed.has(name) && !(name in cleartext));
     add(
       `sd-required:${key}`,
@@ -255,14 +255,14 @@ async function checkPresentation(
   }
 
   const envelope: PassportEnvelope = {
-    oap_passport_version: PASSPORT_FILE_VERSION,
+    seshat_passport_version: PASSPORT_FILE_VERSION,
     passport_meta: {
-      oap_version: OAP_VERSION_SELECTIVE,
-      schema_did: OAP_SCHEMA_ID,
+      seshat_version: SESHAT_VERSION_SELECTIVE,
+      schema_did: SESHAT_SCHEMA_ID,
       issued_at: new Date(Math.min(...issued)).toISOString(),
       last_updated: new Date(Math.max(...issued)).toISOString(),
       valid_until: new Date(Math.min(...expiries)).toISOString(),
-      issuing_registry: typeof c1Payload.oap?.home_registry === "string" ? c1Payload.oap.home_registry : null,
+      issuing_registry: typeof c1Payload.seshat?.home_registry === "string" ? c1Payload.seshat.home_registry : null,
       // Not the passport's hash and never reported as one: the verdict records `passport-hash:
       // skipped`, and this value exists only so the envelope shape validates.
       passport_hash: passportHashFrom(layerHashes),

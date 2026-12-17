@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:oap:schema:layer-payload:v0.3:C2_technical_qualifications",
-  "title": "Open Agent Passport C2_technical_qualifications payload",
-  "description": "Normative complete layer object, not the enclosing credential. Used by wire v0.3 and for reconstructed v0.4 layers. See SPEC section 6 for additional checks.",
+  "$id": "urn:seshat:schema:layer-payload:v1.0:C2_technical_qualifications",
+  "title": "Seshat C2_technical_qualifications payload",
+  "description": "Normative complete layer object, not the enclosing credential. Used by wire 1.0 and for reconstructed 1.1 layers. See SPEC section 6 for additional checks.",
   "type": "object",
   "properties": {
     "credentials": {
@@ -46,7 +46,7 @@
           },
           "vc_signature": {
             "type": "string",
-            "description": "Optional nested evidence. The OAP layer verifier does not verify this signature."
+            "description": "Optional nested evidence. The Seshat layer verifier does not verify this signature."
           }
         },
         "required": [
@@ -174,18 +174,18 @@
       "format": "date-time",
       "description": "An RFC 3339 date-time with a numeric offset or uppercase Z. The pattern checks spelling; calendar validity also applies."
     },
-    "pangeaDid": {
+    "seshatDid": {
       "type": "string",
-      "pattern": "^did:pangea:[0-9a-f]{64}(?![\\s\\S])"
+      "pattern": "^did:seshat:[0-9a-f]{64}(?![\\s\\S])"
     },
     "bareDid": {
       "anyOf": [
         {
-          "$ref": "#/$defs/pangeaDid"
+          "$ref": "#/$defs/seshatDid"
         },
         {
           "type": "string",
-          "pattern": "^did:(?!pangea:)[a-z0-9]+:(?:(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})*:)*(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+(?![\\s\\S])"
+          "pattern": "^did:(?!seshat:)[a-z0-9]+:(?:(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})*:)*(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+(?![\\s\\S])"
         }
       ],
       "description": "Bare DID, not a DID URL. For foreign methods this checks DID Core syntax only, not registration or key ownership."

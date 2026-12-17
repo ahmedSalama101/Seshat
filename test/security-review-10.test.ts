@@ -112,15 +112,15 @@ test("a stale serve lock does not refuse the documented way back from a crash", 
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { backupRegistryDirectory, restoreRegistryBackup } = await import("../src/index.js");
-  const DID = `did:pangea:${"b".repeat(64)}`;
+  const DID = `did:seshat:${"b".repeat(64)}`;
 
-  const source = mkdtempSync(join(tmpdir(), "oap-serve-lock-src-"));
+  const source = mkdtempSync(join(tmpdir(), "seshat-serve-lock-src-"));
   writeFileSync(join(source, "registry.json"), JSON.stringify({ registry_did: DID, records: {} }));
   writeFileSync(join(source, "registry.keys.json"), JSON.stringify({ did: DID }));
   const backup = backupRegistryDirectory(source);
 
   // A pid that cannot be running: far above the kernel's pid_max default, so process.kill fails.
-  const staleDir = mkdtempSync(join(tmpdir(), "oap-serve-lock-stale-"));
+  const staleDir = mkdtempSync(join(tmpdir(), "seshat-serve-lock-stale-"));
   writeFileSync(join(staleDir, "registry.serve.lock"), "4194305:dead\n");
   await assert.doesNotReject(
     async () => await restoreRegistryBackup(backup, staleDir, { force: true }),
@@ -128,7 +128,7 @@ test("a stale serve lock does not refuse the documented way back from a crash", 
   );
 
   // A live process still refuses it: the rule is liveness, not existence.
-  const liveDir = mkdtempSync(join(tmpdir(), "oap-serve-lock-live-"));
+  const liveDir = mkdtempSync(join(tmpdir(), "seshat-serve-lock-live-"));
   writeFileSync(join(liveDir, "registry.serve.lock"), `${process.pid}:live\n`);
   await assert.rejects(
     async () => await restoreRegistryBackup(backup, liveDir, { force: true }),
@@ -152,7 +152,7 @@ test("a registration cannot move the record's card backwards to before a rotatio
     statusEntry,
   } = await import("../src/index.js");
 
-  const dir = mkdtempSync(join(tmpdir(), "oap-rollback-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-rollback-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const victim = generateAgentIdentity();
@@ -196,8 +196,8 @@ test("a registration cannot move the record's card backwards to before a rotatio
       homeRegistry: registry.registryDid,
     });
     const secondDocument = await didDocumentForRegistration(second, rotatedIdentity, NOW);
-    const { oap_possession: _carried, ...plainSecondDocument } = secondDocument as typeof secondDocument & {
-      oap_possession?: string;
+    const { seshat_possession: _carried, ...plainSecondDocument } = secondDocument as typeof secondDocument & {
+      seshat_possession?: string;
     };
     assert.equal(
       (await new RegistryClient(registry.url).register({
@@ -216,8 +216,8 @@ test("a registration cannot move the record's card backwards to before a rotatio
 
     // Now the replay: the OLD card, which does not mention the rotation, signed by the record's
     // current key - which is exactly the material a compromised holder would have.
-    const { oap_possession: _carriedFirst, ...plainFirstDocument } = firstDocument as typeof firstDocument & {
-      oap_possession?: string;
+    const { seshat_possession: _carriedFirst, ...plainFirstDocument } = firstDocument as typeof firstDocument & {
+      seshat_possession?: string;
     };
     const rollback = await new RegistryClient(registry.url).register({
       passport: first,

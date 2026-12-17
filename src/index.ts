@@ -2,11 +2,11 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Seshat — reference implementation of the OAP v0.3 wire format.
+ * Seshat — reference implementation of the Seshat v0.3 wire format.
  *
  * A passport is a set of layer credentials: each of the seven identity layers is signed
  * by the party KRS-006 assigns to it, so a verifier can tell a claim the agent makes about
- * itself from a claim someone else attested. The subject is a `did:pangea` identifier
+ * itself from a claim someone else attested. The subject is a `did:seshat` identifier
  * derived from entropy, which stays fixed while its three keys rotate.
  *
  *   import { generateAgentIdentity, assemblePassport, verifyPassport } from "seshat";
@@ -102,7 +102,7 @@ export {
   base58btcEncode,
   didFromEntropy,
   isDid,
-  isDidPangea,
+  isDidSeshat,
   keyFragment,
   keyIdFor,
   keyTypeFor,
@@ -111,7 +111,7 @@ export {
   publicJwkFromMultibase,
   publicKeyToMultibase,
   roleOfFragment,
-} from "./didpangea.js";
+} from "./didseshat.js";
 export {
   generateAgentIdentity,
   identityFromFile,
@@ -132,7 +132,7 @@ export {
   MemoryDidSource,
   methodSpecificId,
   METHOD_SPECIFIC_ID,
-  PangeaResolver,
+  SeshatResolver,
   verifyDidDocument,
   type BuildDidDocumentOptions,
   type DidDocument,

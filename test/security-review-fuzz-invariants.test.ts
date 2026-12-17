@@ -136,7 +136,7 @@ async function corpus(): Promise<Corpus> {
     ["layer=null", (text: string) => text.replace(/"layer":\{/, '"layer":null,"x":{')],
     ["key_archive=null", (text: string) => text.replace(/"key_archive":\[[^\]]*\]/, '"key_archive":null')],
     ["key_archive={}", (text: string) => text.replace(/"key_archive":\[[^\]]*\]/, '"key_archive":{}')],
-    ["oap=[]", (text: string) => text.replace(/"oap":\{/, '"oap":[')],
+    ["seshat=[]", (text: string) => text.replace(/"seshat":\{/, '"seshat":[')],
     ["layer string", (text: string) => text.replace(/"layer":\{/, '"layer":"x","y":{')],
   ] as [string, (text: string) => string][]) {
     withCredential(name, await resign(credential, edit, subject));
@@ -149,7 +149,7 @@ async function corpus(): Promise<Corpus> {
       await resign(credential, (text) => text.replace('"layer":{', `"layer":{"nested":${deep},`), subject),
     );
   }
-  // Duplicate member names: the last one matches `oap.layer_hash`.
+  // Duplicate member names: the last one matches `seshat.layer_hash`.
   const layer = (JSON.parse(payloadText(credential)) as { layer: Record<string, unknown> }).layer;
   withCredential(
     "duplicate layer",
@@ -317,7 +317,7 @@ test("invariant: a status list cannot expand beyond a bounded number of bytes", 
   const list = await issueStatusListCredential({
     issuerDid: built.subject.did,
     issuerKey: built.subject.keys.verification,
-    id: "urn:oap:invariant:bomb",
+    id: "urn:seshat:invariant:bomb",
     size: 64,
     now: NOW,
   });
@@ -351,7 +351,7 @@ test("invariant: a status list cannot expand beyond a bounded number of bytes", 
  * response has to name the second half.
  */
 test("invariant: an online refusal of a passport the offline verifier accepts names its reason", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-fuzz-inv-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-fuzz-inv-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const client = new RegistryClient(registry.url);

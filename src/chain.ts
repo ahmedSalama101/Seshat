@@ -5,7 +5,7 @@
  * A chain of passport versions, and the Merkle root over it (KRS-006 R-035).
  *
  * A passport that supersedes another carries `previous_version_hash`, and the update proof that
- * authorises the supersession is checked by `oap verify` for that one passport (SPEC §8, check 9).
+ * authorises the supersession is checked by `seshat verify` for that one passport (SPEC §8, check 9).
  * What nothing checked is the history: that a set of versions is one DID's, in order, with no gap
  * and nothing re-signed behind it.
  *
@@ -20,7 +20,7 @@
  */
 
 import { hashOf } from "./canonical.js";
-import { isDidPangea } from "./didpangea.js";
+import { isDidSeshat } from "./didseshat.js";
 import { passportHashFrom } from "./issue.js";
 import { validateEnvelopeShell } from "./schema.js";
 import { materializeSdLayer } from "./sdjwt-layer.js";
@@ -57,7 +57,7 @@ export interface ChainVerdict {
 
 /** SHA3-256 over the concatenation of two 32-byte hashes, as hex. */
 function hashPair(left: string, right: string): string {
-  return hashOf({ left, right, domain: "oap:version-chain:v1" });
+  return hashOf({ left, right, domain: "seshat:version-chain:v1" });
 }
 
 /**
@@ -92,16 +92,16 @@ export function versionHash(passport: PassportEnvelope): { hash: string; subject
     try {
       const layer = materializeSdLayer(credential);
       if (layer.problems.length > 0) throw new Error(layer.problems.join("; "));
-      if (layer.hidden.length > 0 || (!layer.selective && layer.payload.oap?.sd_version !== undefined)) {
+      if (layer.hidden.length > 0 || (!layer.selective && layer.payload.seshat?.sd_version !== undefined)) {
         throw new Error("the version does not carry all selective disclosures");
       }
-      if (layer.payload.oap?.layer !== key || layer.payload.layer === null || typeof layer.payload.layer !== "object" ||
+      if (layer.payload.seshat?.layer !== key || layer.payload.layer === null || typeof layer.payload.layer !== "object" ||
           Array.isArray(layer.payload.layer)) throw new Error("the credential does not contain this layer's claims");
       const computed = hashOf(layer.payload.layer);
-      if (computed !== layer.payload.oap.layer_hash) throw new Error("the layer hash does not match the materialized claims");
+      if (computed !== layer.payload.seshat.layer_hash) throw new Error("the layer hash does not match the materialized claims");
       hashes[key as LayerKey] = computed;
       if (key === "C1_core_identity") {
-        if (!isDidPangea(layer.payload.sub) || !isDateSeconds(layer.payload.iat)) {
+        if (!isDidSeshat(layer.payload.sub) || !isDateSeconds(layer.payload.iat)) {
           throw new Error("C1 does not name a subject and valid issuance time");
         }
         subject = layer.payload.sub;

@@ -1,4 +1,4 @@
-# Seshat — Specification v0.4
+# Seshat — Specification v1.0
 
 Status: implementation specification for the reference code in this repository.
 Derived from KRS-006 (Kemet Research Series, March 2026), §3 (identity model), §4.1
@@ -6,9 +6,9 @@ Derived from KRS-006 (Kemet Research Series, March 2026), §3 (identity model), 
 the code is a bug and this document is the intent. Where this document and KRS-006
 disagree, §10 says why.
 
-This specification was published as Open Agent Passport. The project is now Seshat; the wire
-identifiers (`urn:oap:schema:passport:v0.3`, the `oap` credential members) and the `oap` command
-keep the old name, because a passport signed before the rename has to keep verifying. `OAP` below
+This specification was published as Seshat. The project is now Seshat; the wire
+identifiers (`urn:seshat:schema:passport:v1.0`, the `seshat` credential members) and the `seshat` command
+keep the old name, because a passport signed before the rename has to keep verifying. `Seshat` below
 means the wire format, never the project.
 
 Copyright 2026 Ahmed Salama. This specification is licensed under the Creative Commons
@@ -18,9 +18,9 @@ build on it, including commercially, with attribution. The reference implementat
 this repository is licensed under the Apache License 2.0; see `LICENSE`.
 
 Version 0.4 closes the defects the three reviews found, adds the operations a deployment needs,
-and makes the registry measurable. The schema namespace remains `urn:oap:schema:passport:v0.3`.
-`oap_version` is `0.3` without selective layers and `0.4` with them (§19). `VERSIONING.md` separates
-release and wire versions. The tier commitment uses `oap-tier-v2` (§13); v1 is deprecated and still
+and makes the registry measurable. The schema namespace remains `urn:seshat:schema:passport:v1.0`.
+`seshat_version` is `0.3` without selective layers and `0.4` with them (§19). `VERSIONING.md` separates
+release and wire versions. The tier commitment uses `seshat-tier-v2` (§13); v1 is deprecated and still
 verified.
 
 Conformance words "MUST", "MUST NOT", "SHOULD" are used in their RFC 2119 sense.
@@ -29,10 +29,10 @@ Conformance words "MUST", "MUST NOT", "SHOULD" are used in their RFC 2119 sense.
 
 ## 1. Scope
 
-OAP v0.3 defines a portable identity credential for an autonomous agent, usable on its own
+Seshat v1.0 defines a portable identity credential for an autonomous agent, usable on its own
 without any other Kemet protocol:
 
-* an **identifier** — `did:pangea`, derived from agent entropy, fixed for the agent's life,
+* an **identifier** — `did:seshat`, derived from agent entropy, fixed for the agent's life,
   with three keys that rotate independently;
 * a **passport** — seven layers of claims about one agent, each layer carried in **its own
   credential**, signed by the party KRS-006 assigns to that layer;
@@ -43,7 +43,7 @@ without any other Kemet protocol:
 * a **work loop** (§12): a two-party work agreement, a completion attestation issued by the
   client, and the effect that attestation has on the worker's passport.
 
-Out of scope for v0.3: the on-chain registry, zero-knowledge proofs, BBS+, field-level
+Out of scope for v1.0: the on-chain registry, zero-knowledge proofs, BBS+, field-level
 selective disclosure, reputation calibration, live monitoring feeds, payment or escrow, and
 the other Kemet protocols.
 
@@ -51,7 +51,7 @@ the other Kemet protocols.
 
 | Term | Meaning here |
 | --- | --- |
-| Subject | The agent the passport is about, named by a `did:pangea`. |
+| Subject | The agent the passport is about, named by a `did:seshat`. |
 | Issuer | The DID that signs a layer credential. |
 | Layer credential | One compact JWS carrying one layer, signed by that layer's issuer. |
 | Passport | The file: metadata plus the layer credentials plus the issuer cards. |
@@ -60,17 +60,17 @@ the other Kemet protocols.
 
 ## 3. Identity substrate
 
-**Identifier.** `did:pangea:<sha3-256(agent_entropy)>`, lowercase hex, where the entropy is
+**Identifier.** `did:seshat:<sha3-256(agent_entropy)>`, lowercase hex, where the entropy is
 32 bytes generated at creation. The DID MUST NOT change for the life of the agent. It is
 not derived from a key, so replacing every key leaves the identity intact.
 
-**The method.** `did:pangea` is specified as its own DID method in
-[`DID-METHOD-PANGEA.md`](DID-METHOD-PANGEA.md): identifier syntax, the DID document, the
+**The method.** `did:seshat` is specified as its own DID method in
+[`DID-METHOD-SESHAT.md`](DID-METHOD-SESHAT.md): identifier syntax, the DID document, the
 document proof, resolution sources and the four operations. This specification owns the
 passport; that document owns resolution, and it is normative for it.
 
 The method is honest about its one structural weakness, and so is this specification: a
-`did:pangea` identifier commits to entropy and to nothing else, so it is **not
+`did:seshat` identifier commits to entropy and to nothing else, so it is **not
 self-certifying**. Nothing can be recomputed from the identifier, which means resolution
 needs a source — a file, an HTTPS endpoint, or the registry — and a document proves only
 that its signer holds the key it lists, not that the key belongs to the identifier. That
@@ -83,9 +83,9 @@ path exists that an outside implementation can reach.
 | --- | --- | --- |
 | `verification` | Ed25519 | signs layer credentials the agent issues |
 | `assertion` | Ed25519 | signs passport updates and rotations |
-| `agreement` | X25519 | key agreement; carried, not used by v0.3 |
+| `agreement` | X25519 | key agreement; carried, not used by v1.0 |
 
-Keys are addressed as `did:pangea:<hash>#<role>-<n>`, for example `#verification-1`.
+Keys are addressed as `did:seshat:<hash>#<role>-<n>`, for example `#verification-1`.
 The wire roles are exactly `verification`, `assertion`, and `agreement`. The agreement slot is
 named `cryptographic_keys.key_agreement_key`, but its key fragment is `agreement-1`, not
 `key-agreement-1`. A fragment ends with one or more ASCII decimal digits; readers compare the
@@ -113,16 +113,16 @@ exact payloads and the instant each is judged at.
 `issuer_did`, and affiliation DIDs, require a bare DID, not a DID URL with a path, query,
 or fragment. Foreign methods are accepted in those reference fields by their generic
 [DID Core syntax](https://www.w3.org/TR/did-core/#did-syntax); this does not resolve or verify
-them. A `did:pangea` reference must use exactly 64 lowercase hexadecimal characters after
-`did:pangea:`, with no suffix. Key IDs and fields explicitly defined as URLs have their own rules.
+them. A `did:seshat` reference must use exactly 64 lowercase hexadecimal characters after
+`did:seshat:`, with no suffix. Key IDs and fields explicitly defined as URLs have their own rules.
 
 **Creator binding.** C1 MUST carry `creator_did`, the professional accountable for the
 agent. An optional `creator_attestation` — a JWS by the creator over
-`{iss: creator, sub: agent, typ: "oap-creator-attestation"}` — is verified when present.
+`{iss: creator, sub: agent, typ: "seshat-creator-attestation"}` — is verified when present.
 
 **Update proof.** A passport that supersedes another (`previous_version_hash` non-null)
 MUST carry `update_proof`: a JWS by the subject's assertion key over
-`{prev, next, iat, exp, typ: "oap-update-proof"}`. `exp` is required, and check 9 (§8) refuses a
+`{prev, next, iat, exp, typ: "seshat-update-proof"}`. `exp` is required, and check 9 (§8) refuses a
 proof without one: a proof that never expires authorises a supersession for ever, so one captured
 proof would be a permanent right to replace the passport it belongs to. Renewal is the only way to change C1; it
 MUST NOT re-sign any other layer.
@@ -131,10 +131,10 @@ MUST NOT re-sign any other layer.
 
 ```json
 {
-  "oap_passport_version": "0.3",
+  "seshat_passport_version": "1.0",
   "passport_meta": { "...": "derived, see §4.1" },
   "credentials": { "C1_core_identity": "<jws>", "C2_technical_qualifications": "<jws>" },
-  "issuers": { "did:pangea:<issuer>": "<that issuer's C1 credential>" },
+  "issuers": { "did:seshat:<issuer>": "<that issuer's C1 credential>" },
   "attestations": ["<completion attestation, exactly as its client signed it>"],
   "update_proof": null,
   "creator_attestation": null
@@ -176,8 +176,8 @@ Every field is recomputed by the verifier from the layer credentials and compare
 | `valid_until` | earliest `exp` among the layer credentials. Every layer credential MUST carry `nbf`, `iat` and `exp`: one without them is refused at `validity-window` (§8), so the minimum is always over a finite set and never `null` |
 | `passport_hash` | SHA3-256 over the canonical map of `layer -> layer_hash` |
 | `previous_version_hash` | hash of the passport this one replaces, or null |
-| `oap_version`, `schema_did` | `"0.3"` without selective layers or `"0.4"` with them (§19); `urn:oap:schema:passport:v0.3` in both cases |
-| `issuing_registry` | the registry that speaks for this DID, or null (§16). It is not derived: it MUST equal the `oap.home_registry` claim the subject signs in its own C1 credential, and a mismatch is a failure |
+| `seshat_version`, `schema_did` | `"1.0"` without selective layers or `"1.1"` with them (§19); `urn:seshat:schema:passport:v1.0` in both cases |
+| `issuing_registry` | the registry that speaks for this DID, or null (§16). It is not derived: it MUST equal the `seshat.home_registry` claim the subject signs in its own C1 credential, and a mismatch is a failure |
 | `revocation_status` | the issuer's own claim; never a revocation check |
 
 A mismatch in any derived field is a failure. The metadata is a summary a reader skims;
@@ -195,7 +195,7 @@ any hash is computed. `conformance/vectors/canonicalisation.json` pins all of it
 `{"a":null}` and `{}` are different bytes and hash differently: they are two different claims, and
 an issuer MUST omit a member it has no value for rather than writing `null`. `null` is a value
 only for known members where this document or the schemas in §6 name it as one (for example
-`oap.derived_from`, `home_registry`, registration `issuer_role`, `creator_attestation`, `update_proof`, and nullable layer fields), and a verifier MUST NOT read an absent member and a `null`
+`seshat.derived_from`, `home_registry`, registration `issuer_role`, `creator_attestation`, `update_proof`, and nullable layer fields), and a verifier MUST NOT read an absent member and a `null`
 member as the same claim: where a rule says "C1 signs a home and the metadata does not carry it",
 a `null` the metadata carries is not an absent home.
 
@@ -213,11 +213,11 @@ Payload:
 | `sub` | subject DID |
 | `jti` | credential id, `urn:uuid:...`; the revocation key |
 | `nbf`, `iat`, `exp` | seconds since epoch |
-| `oap.layer` | which layer this credential carries; MUST match where it is stored |
-| `oap.issuer_role` | the role the issuer claims: `agent`, `guild`, `platform`, `guard`, `registry`, `authorised-entity`, `science-guild`, `network-monitor` |
-| `oap.layer_hash` | SHA3-256 of the canonical layer payload |
-| `oap.type`, `oap.context` | Emit exactly `["VerifiableCredential","OpenAgentPassportLayerCredential"]` and `["https://www.w3.org/2018/credentials/v1"]`, respectively. A layer verifier requires these entries; additional entries do not change the credential's type for OAP. Do not dereference the context. |
-| `oap.derived_from` | null, or `{issuer, vc_id, layer_hash}` when re-issuing content first attested by someone else |
+| `seshat.layer` | which layer this credential carries; MUST match where it is stored |
+| `seshat.issuer_role` | the role the issuer claims: `agent`, `guild`, `platform`, `guard`, `registry`, `authorised-entity`, `science-guild`, `network-monitor` |
+| `seshat.layer_hash` | SHA3-256 of the canonical layer payload |
+| `seshat.type`, `seshat.context` | Emit exactly `["VerifiableCredential","SeshatLayerCredential"]` and `["https://www.w3.org/2018/credentials/v1"]`, respectively. A layer verifier requires these entries; additional entries do not change the credential's type for Seshat. Do not dereference the context. |
+| `seshat.derived_from` | null, or `{issuer, vc_id, layer_hash}` when re-issuing content first attested by someone else |
 | `layer` | the layer payload (§6) |
 
 `layer_hash` binds the credential to the exact payload, so a payload cannot be swapped for
@@ -227,25 +227,25 @@ another of the same shape. `iss` is what the trust level is derived from.
 
 The following [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) documents are
 normative for the **complete `layer` object**, not the JWS header, credential claims or passport
-envelope. Each schema is self-contained. These same payload shapes apply to v0.3 and to a v0.4
+envelope. Each schema is self-contained. These payload shapes apply to wire 1.0 and to a selective 1.1
 layer reconstructed from all its disclosures. A presentation with claims kept back follows the
 partial-presentation rules in §19.5 instead of being verified as a complete layer.
 
 | Layer | Schema | Presence in a passport |
 | --- | --- | --- |
-| `C1_core_identity` | [Core identity](schemas/layer-payload/v0.3/C1_core_identity.schema.json) | Required |
-| `C2_technical_qualifications` | [Technical qualifications](schemas/layer-payload/v0.3/C2_technical_qualifications.schema.json) | Optional |
-| `C3_security_record` | [Security record](schemas/layer-payload/v0.3/C3_security_record.schema.json) | Optional |
-| `C4_economic_reputation` | [Economic reputation](schemas/layer-payload/v0.3/C4_economic_reputation.schema.json) | Optional |
-| `C5_affiliations` | [Affiliations](schemas/layer-payload/v0.3/C5_affiliations.schema.json) | Optional |
-| `C6_scientific_record` | [Scientific record](schemas/layer-payload/v0.3/C6_scientific_record.schema.json) | Optional |
-| `C7_live_operational` | [Live operational data](schemas/layer-payload/v0.3/C7_live_operational.schema.json) | Optional |
+| `C1_core_identity` | [Core identity](schemas/layer-payload/v1.0/C1_core_identity.schema.json) | Required |
+| `C2_technical_qualifications` | [Technical qualifications](schemas/layer-payload/v1.0/C2_technical_qualifications.schema.json) | Optional |
+| `C3_security_record` | [Security record](schemas/layer-payload/v1.0/C3_security_record.schema.json) | Optional |
+| `C4_economic_reputation` | [Economic reputation](schemas/layer-payload/v1.0/C4_economic_reputation.schema.json) | Optional |
+| `C5_affiliations` | [Affiliations](schemas/layer-payload/v1.0/C5_affiliations.schema.json) | Optional |
+| `C6_scientific_record` | [Scientific record](schemas/layer-payload/v1.0/C6_scientific_record.schema.json) | Optional |
+| `C7_live_operational` | [Live operational data](schemas/layer-payload/v1.0/C7_live_operational.schema.json) | Optional |
 
 **Presence and extensions.** Each object lists its required names in `required`. A required
 nullable member must be present and may hold the JSON literal `null`. A known optional member may
 be omitted; `null` is not accepted in its place unless its schema names it. Arrays may be empty
 unless the schema says otherwise. Unknown members are permitted at all levels (`additionalProperties`
-is true). They do not meet a known requirement or acquire OAP semantics, but they remain in the
+is true). They do not meet a known requirement or acquire Seshat semantics, but they remain in the
 signed payload and canonical layer hash. Do not drop them or insert defaults before hashing.
 Duplicate JSON names are invalid before schema validation (§4.1).
 
@@ -274,10 +274,10 @@ shape, still apply the signature and binding rules (§§5 and 8) and the cross-l
 `C5.guild_memberships[].membership_since`, `C5.external_certifications[].issued_at`,
 `C5.peer_endorsements[].date`, and `C5.strategic_partnerships[].since`. An equal instant is allowed.
 
-**Standalone C1 cards.** A C1 card is a self-issued, self-signed credential whose `oap.layer` is
+**Standalone C1 cards.** A C1 card is a self-issued, self-signed credential whose `seshat.layer` is
 `C1_core_identity` and whose complete C1 layer conforms to the same C1 schema. A standalone card
-check does not confer layer validity: its key-binding profile does not depend on `oap.type` or
-`oap.context`. They may be omitted in a card used only by that check. A C1 credential presented as
+check does not confer layer validity: its key-binding profile does not depend on `seshat.type` or
+`seshat.context`. They may be omitted in a card used only by that check. A C1 credential presented as
 part of a passport must meet the regular credential rules in §§5 and 8. An unsigned payload or a
 primitive vector that pins only bytes, a hash, or a signature is not a complete C1 example.
 
@@ -295,7 +295,7 @@ relying party's acceptance decision (§17) are different results.
 
 ### 7.1 What makes a layer `role-attested`, and what does not
 
-`did:pangea` commits to entropy, not to a key (§3). A self-signed card proves possession of its key;
+`did:seshat` commits to entropy, not to a key (§3). A self-signed card proves possession of its key;
 where the verifier obtained it determines whether it can use the card as an independent DID-to-key
 binding. Apply the following rows in order for each issuer, using the online selection rule below
 when more than one independently sourced card is available. Only a layer that passes its other
@@ -347,12 +347,12 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 
 | # | Check | Rule |
 | --- | --- | --- |
-| 1 | `envelope-format` | file parses; version matches whether selective layers are present (§19.2); `credentials.C1_core_identity` present; C1 names a `did:pangea` |
+| 1 | `envelope-format` | file parses; version matches whether selective layers are present (§19.2); `credentials.C1_core_identity` present; C1 names a `did:seshat` |
 | 2 | `passport-meta` | metadata is structurally valid (§4.1) |
 | 3 | `layer-credentials` | every present layer passes the per-layer checks below |
 | 4 | `passport-hash` | recomputed hash over layer hashes matches `passport_hash` |
 | 5 | `meta-consistency` | `issued_at`, `last_updated`, `valid_until` match the layer credentials |
-| 6 | `registry-binding` | `passport_meta.issuing_registry` equals the `oap.home_registry` claim in C1; `skipped` when neither names a home (§16.3) |
+| 6 | `registry-binding` | `passport_meta.issuing_registry` equals the `seshat.home_registry` claim in C1; `skipped` when neither names a home (§16.3) |
 | 7 | `passport-expiry` | `valid_until` is in the future (60 s skew) |
 | 8 | `creator-binding` | `creator_did` is a DID; if `creator_attestation` is present it MUST verify against a key of the creator resolved from a card the verifier chose, and a card the passport shipped cannot vouch for it (`skipped`, with the reason) |
 | 9 | `update-proof` | if `previous_version_hash` is set, the proof MUST verify under an assertion key in the archive |
@@ -461,26 +461,26 @@ version. The payload is canonical JSON of exactly these members, and the `kid` n
 authorising key. Canonical JSON sorts the members, so the bytes start with `exp`:
 
 ```json
-{ "exp": 1805284800, "iat": 1797508800, "iss": "did:pangea:<subject>",
+{ "exp": 1805284800, "iat": 1797508800, "iss": "did:seshat:<subject>",
   "next": "<passport_hash of the new version>",
   "prev": "<passport_hash of the version being superseded>",
-  "typ": "oap-update-proof" }
+  "typ": "seshat-update-proof" }
 ```
 
 `iat` is the rotation instant and `exp` is the issuer's chosen expiry, 90 days after `iat` by
 default. The verifier reads `exp` and the key's eligibility at `now`; it does not read `iat`.
 
 ```json
-{ "alg": "EdDSA", "typ": "JWT", "kid": "did:pangea:<subject>#assertion-1" }
+{ "alg": "EdDSA", "typ": "JWT", "kid": "did:seshat:<subject>#assertion-1" }
 ```
 
 4. **The DID document**, reissued with `assertion-2` in `assertionMethod` and `assertion-1` kept in
-`verificationMethod` and listed in `oap.retired_keys`, whose `proof` is made by the *new* key:
+`verificationMethod` and listed in `seshat.retired_keys`, whose `proof` is made by the *new* key:
 
 ```json
 { "type": "JsonWebSignature2020", "created": "2026-12-17T12:00:00.000Z",
   "proofPurpose": "assertionMethod",
-  "verificationMethod": "did:pangea:<subject>#assertion-2", "jws": "<...>" }
+  "verificationMethod": "did:seshat:<subject>#assertion-2", "jws": "<...>" }
 ```
 
 5. **The registration**, if the DID is homed, presented again with a fresh proof of possession
@@ -549,7 +549,7 @@ be checked. The policy belongs to the relying party — the party taking the ris
 the list's issuer: an issuer decides how often it republishes, not how old an answer a
 verifier has to live with. `verifyPassport` takes it as `maxStatusListAgeSeconds`,
 `verifyStatusListCredential` as `maxAgeSeconds`, and the command line as
-`oap verify --max-status-list-age 10m`.
+`seshat verify --max-status-list-age 10m`.
 
 **A minimum policy, for a verifier that will not accept an unchecked answer.** The freshness
 policy above says how old a list may be; it does not say that a list has to be read at all, and a
@@ -575,14 +575,14 @@ than `since`, or until the wait runs out:
   served then, not at the next refresh.
 
 The library side is `HttpStatusListFetcher.fetchSince(id, since, waitSeconds)`, and the command
-line is `oap statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once]`, which
+line is `seshat statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once]`, which
 prints each new serial and what it revoked. What this does not give: a durable subscription (a
 restarted verifier starts again from the serial it last saw), and any push to a party that is not
 holding a connection.
 
 `verifyPassport` refuses a passport that declares a status list when the caller supplies no
 fetcher. Passing `allowUncheckedRevocation` downgrades that to a skipped check, and is the
-only way to get the v0.3 behaviour back; it is a deliberate weakening and the report says so.
+only way to get the non-selective behaviour back; it is a deliberate weakening and the report says so.
 
 A verified status list also settles the passport's status: a passport whose status lists were
 checked reports `valid`, not `valid-unchecked`.
@@ -592,7 +592,7 @@ checked reports `valid`, not `valid-unchecked`.
 A JSON list the verifier chooses to trust:
 
 ```json
-{ "type": "OAPRevocationList2026", "id": "urn:oap:revocation:list",
+{ "type": "SeshatRevocationList2026", "id": "urn:seshat:revocation:list",
   "updated": "2026-12-14T09:00:00.000Z",
   "entries": [ { "id": "urn:uuid:...", "did": "", "reason": "...", "revoked_at": "..." } ] }
 ```
@@ -620,10 +620,10 @@ to look. Only its issuer can add the entry, by reissuing it.
 | KRS-006 | v0.4 | Why |
 | --- | --- | --- |
 | `passport_signature` as a 3-of-5 threshold signature | a quorum of ordinary Ed25519 signatures over the passport's statement (§20) | Not a threshold signature, and not called one: one artifact any three of five parties can produce together needs group arithmetic (FROST over Ed25519) and a cryptography library this implementation does not carry. What is here gives the property - no single party vouches for a passport, any three of five can - at the cost of three signatures instead of one. |
-| The identifier is written `did:kemet:{sha3-256(agent_entropy)}` | `did:pangea:{sha3-256(agent_entropy)}` | Same derivation, different namespace: Pangea is the project name that stays. Nothing else about the identifier changes. |
-| A published DID method with a DID document and a resolution path | method specified in `DID-METHOD-PANGEA.md`, documents built and signed, resolver implemented for file and HTTPS sources, and a registry that serves the document at `GET /did/pangea/<id>` | The method is written and runs. It is not registered with the W3C DID Extensions registry — that submission is handled separately from this repository — it is not self-certifying, and no DID Core conformance is claimed. |
+| The identifier is written `did:kemet:{sha3-256(agent_entropy)}` | `did:seshat:{sha3-256(agent_entropy)}` | Same derivation, different namespace: Seshat is the project name that stays. Nothing else about the identifier changes. |
+| A published DID method with a DID document and a resolution path | method specified in `DID-METHOD-SESHAT.md`, documents built and signed, resolver implemented for file and HTTPS sources, and a registry that serves the document at `GET /did/seshat/<id>` | The method is written and runs. It is not registered with the W3C DID Extensions registry — that submission is handled separately from this repository — it is not self-certifying, and no DID Core conformance is claimed. |
 | `did_document_url` published to IPFS (R-005) | field carried, always null | No IPFS publishing yet. |
-| `issuing_registry`, on-chain revocation | `oap.home_registry` in C1 and `passport_meta.issuing_registry`, bound to the registry that serves the DID document; revocation by a status list credential | A registry exists and one home per DID makes the claim checkable (§16.1). Nothing is on-chain, and there is no chain. |
+| `issuing_registry`, on-chain revocation | `seshat.home_registry` in C1 and `passport_meta.issuing_registry`, bound to the registry that serves the DID document; revocation by a status list credential | A registry exists and one home per DID makes the claim checkable (§16.1). Nothing is on-chain, and there is no chain. |
 | ZK proofs (`zk_security_proof`, `zk_economic_proof`) | fields accepted, never produced or verified | Out of scope. |
 | Nested VCs per C2 credential with `vc_signature` | carried as data, never verified | The layer credential is the signature that counts. |
 | Field-level selective disclosure (BBS+/SD-JWT) | SD-JWT (RFC 9901) presentations: a layer is issued with disclosable claims, and a holder opens the ones it chooses (§19) | It hides claims from the verifier, not the issuer or the subject: RFC 9901 keeps `iss` and `exp` in the clear and this keeps `sub` there too. So it does not replace §13 - hiding *which client* still needs the commitment, because that field names a third party. It is not zero knowledge, and the same issuer-signed JWT appears in presentations of one credential and makes them linkable. |
@@ -633,8 +633,8 @@ to look. Only its issuer can add the entry, by reissuing it.
 | On-chain revocation | status list credentials checked at verification time (§9.1) | A list is a signed credential a verifier fetches; nothing is on-chain, and there is no chain. |
 | Reputation calibration and transfer | `ported_reputation` carried as data | Out of scope. |
 | Cross-layer consistency (R-023) | the `cross-layer` check: no layer may record something dated before the identity was created, and a field a layer uses to name another party by DID must carry a DID (§18.2) | Narrower than the paper. It compares the layers through C1 - dates and references - not whether their claims agree about a fact. |
-| Merkle version chain (R-035) | `previous_version_hash` chains passports, and `oap chain verify` orders a set of versions and roots them in a Merkle tree (§18.1) | The root is over `passport_hash` values, so a renewal that changes no layer payload produces the same hash as the version before it: the chain counts the two files as one version and says so. |
-| Completed work recorded by the registry in C4 | a two-party work agreement and a client-issued completion attestation (§12) | The paper puts completed work in C4 and names the registry as its issuer. A registry exists, but it records DIDs rather than completed work, and having it issue C4 would make one operator the authority over what work happened. So v0.3 records work as what it actually is: a claim by the client. |
+| Merkle version chain (R-035) | `previous_version_hash` chains passports, and `seshat chain verify` orders a set of versions and roots them in a Merkle tree (§18.1) | The root is over `passport_hash` values, so a renewal that changes no layer payload produces the same hash as the version before it: the chain counts the two files as one version and says so. |
+| Completed work recorded by the registry in C4 | a two-party work agreement and a client-issued completion attestation (§12) | The paper puts completed work in C4 and names the registry as its issuer. A registry exists, but it records DIDs rather than completed work, and having it issue C4 would make one operator the authority over what work happened. So this version records work as what it actually is: a claim by the client. |
 
 ## 11. Security considerations
 
@@ -685,7 +685,7 @@ that needs more has to decide who to trust: its own list of issuer DIDs, or a re
 own federation chain, whose trust list is that operator's policy and no one else's (§16.1).
 
 **A card is not a credential unless somebody the verifier trusts handed it over.** Section 7.1 is
-the rule; this is why it exists. A `did:pangea` identifier is a hash of entropy, so a card can
+the rule; this is why it exists. A `did:seshat` identifier is a hash of entropy, so a card can
 prove only that its own key produced it, and anyone can produce one for anyone's DID. Offline,
 with only the passport, a third-party layer is therefore worth `peer-attested`. The registry path
 is what changes that: a card out of a registry's record came from a source the verifier chose.
@@ -699,7 +699,7 @@ JSON of exactly these members, and nothing else:
 
 | Member | Value |
 | --- | --- |
-| `typ` | `oap-registration-possession` |
+| `typ` | `seshat-registration-possession` |
 | `did` | the DID being registered |
 | `passport_hash` | `passport_meta.passport_hash` of the passport it authorises |
 | `credentials_hash` | §14.3 over that passport |
@@ -717,7 +717,7 @@ which is a DID takeover at its own home.
 
 **A registration is authorised, not merely self-consistent.** `POST /register` requires a proof of
 possession: a JWS by the DID's verification key over the passport it registers, with a short
-expiry. A first registration is authorised by the key in the C1 it presents — all a `did:pangea`
+expiry. A first registration is authorised by the key in the C1 it presents — all a `did:seshat`
 can prove about itself — and replacing a record needs a key in the card that record already holds,
 so only the holder can rotate its own registration. Without that, a record could be taken over by
 anyone with a passport of their own, and every passport that DID ever issued would break with it.
@@ -734,7 +734,7 @@ by anyone other than the DID's declared home registry is refused. A passport tha
 home registry therefore does not verify by default: the list it names is one the presenter chose,
 and a status is checked where the verifier looks, not where the presenter points. Two ways out,
 both of them the verifier's: name the registries it knows (`knownRegistries` in the library,
-`--known-registry <did>` on `oap verify`, its own DID and its trust list inside a registry), or say
+`--known-registry <did>` on `seshat verify`, its own DID and its trust list inside a registry), or say
 in the open that it will take the presenter's word (`allowUncheckedStatusList`), which records the
 check as `skipped` rather than `pass`. That option does not check the presenter's list and accept
 its origin; it does not check the list at all, and the passport's status becomes `valid-unchecked`.
@@ -751,7 +751,7 @@ bytes, because a hash is over bytes, and the DID is what identifies an agent. A 
 compare what it sees normalises to NFC itself; the protocol does not do it for them.
 
 **A retired key authorises nothing, and the document says which keys are retired.** The document
-carries `oap.retired_keys`, signed like the rest of it, and a verifier refuses a document that lists
+carries `seshat.retired_keys`, signed like the rest of it, and a verifier refuses a document that lists
 a retired key under `authentication`, `assertionMethod` or `keyAgreement`. Before this, a subject
 could sign a document that put its own retired key back into `assertionMethod` and the proof still
 covered it: the document is the subject's own statement, so only its own list of retired keys can
@@ -760,7 +760,7 @@ contradict it (SECURITY-REVIEW-CRYPTO-STATE 9).
 **A DID document has no serial, so the resolver keeps the newest it has seen.** A document carries
 `proof.created` and nothing that orders two versions of it, so a source that serves an older copy
 makes a deactivated DID resolve as live, and the document still verifies on its own terms because
-its proof covers the document in front of it. `PangeaResolver` now remembers the newest
+its proof covers the document in front of it. `SeshatResolver` now remembers the newest
 `proof.created` it accepted per DID and refuses a document older than that. What this does not
 give: it is memory, not a stored history, so a fresh process starts with nothing and the first
 answer it gets is taken; two documents signed at the same instant are indistinguishable; and a
@@ -772,7 +772,7 @@ the document, refused when it goes backwards, is the complete fix and is not bui
 origin the trust walk actually reached. Otherwise a submitted credential is a request-forgery
 primitive aimed at whatever the verifier can reach, cloud metadata included. The rule is enforced
 in `verifyFederatedPassport` itself: the origins the walk reaches become the HTTP fetcher's
-allow-list, on every path including `oap verify --registry`. A caller that seeds the set is choosing
+allow-list, on every path including `seshat verify --registry`. A caller that seeds the set is choosing
 its own origins — that is its own trust decision and the library does not second-guess it — and what
 a caller cannot do is let a *passport* add one. A passport whose list lives somewhere the chain never reached fails closed. This
 was inert until SECURITY-REVIEW-PRIVACY-DOS 2: the set was filled and never read, so the
@@ -797,7 +797,7 @@ with a rotated key; a stolen assertion key forges updates. Rotation requires the
 keeps the DID; it is not recovery for a lost key. For suspected compromise, deactivate and
 re-register a new DID as above. The archive records rotations, not why they happened.
 
-**The method is not yet a standard.** `did:pangea` is a naming and derivation rule in this
+**The method is not yet a standard.** `did:seshat` is a naming and derivation rule in this
 repository, not a published DID method. Two independent implementations cannot resolve each
 other's identifiers until the method is specified, so an identifier is portable today only
 in the sense that any implementation can re-derive it from the same entropy.
@@ -813,23 +813,23 @@ A client that never attests leaves the worker's record empty, and nothing in the
 can force an attestation out of it. Equally, nothing stops two colluding DIDs from
 attesting each other's work in a circle: the evidence is real, its value is not.
 
-## 12. The work loop (v0.4)
+## 12. The work loop (wire 1.0)
 
 KRS-006 describes the passport, not the transaction around it. The paper records completed
-work in C4, whose mandated issuer is the MIZAN registry; Seshat's registry does not issue C4. OAP adds
+work in C4, whose mandated issuer is the MIZAN registry; Seshat's registry does not issue C4. Seshat adds
 the smallest object that makes a passport useful before the registry exists: a two-party
 agreement both sides sign, and a completion attestation one of them issues about the other.
 
-It is a new OAP credential type rather than a protocol pulled forward from elsewhere, and it
+It is a new Seshat credential type rather than a protocol pulled forward from elsewhere, and it
 is deliberately two-party: no consensus, no escrow, no settlement, no money.
 
-### 12.1 `OAPWorkAgreement`
+### 12.1 `SeshatWorkAgreement`
 
 | Field | Meaning |
 | --- | --- |
-| `oap_work_version` | `"0.1"` — the work objects version separately from the passport |
-| `type` | `"OAPWorkAgreement"` |
-| `agreement_id` | `urn:oap:agreement:` + SHA3-256 of the canonical terms, derived, never assigned |
+| `seshat_work_version` | `"0.1"` — the work objects version separately from the passport |
+| `type` | `"SeshatWorkAgreement"` |
+| `agreement_id` | `urn:seshat:agreement:` + SHA3-256 of the canonical terms, derived, never assigned |
 | `terms_hash` | SHA3-256 of the canonical `terms` |
 | `terms` | `client_did`, `worker_did`, `task {task_id, title, description}`, `acceptance_criteria[]`, `price {amount, currency}`, `deadline`, `created_at` |
 | `signatures` | one entry per party: `{did, kid, jws}`, where the JWS payload is the canonical terms |
@@ -849,9 +849,9 @@ Rules:
 * `agreement_id` MUST equal the id derived from the terms. An id that does not derive from
   the terms it travels with is a failure, not a warning.
 
-### 12.2 `OAPCompletionAttestation`
+### 12.2 `SeshatCompletionAttestation`
 
-A VC-shaped compact JWS: `iss` is the client, `sub` the worker, and `oap` carries
+A VC-shaped compact JWS: `iss` is the client, `sub` the worker, and `seshat` carries
 `agreement_id`, `agreement_hash`, `task_id`, `outcome`, `quality_score`, `attested_at`, and
 the signed agreement itself. Because the agreement travels inside the attestation, one file
 plus the two parties' C1 credentials is enough to verify the whole chain offline.
@@ -908,7 +908,7 @@ that point at its subject. So:
 * Without that evidence the check is `skipped` and the work record says what was not examined
   and what would examine it: "independence not examined: this passport carries only the
   attestations that point at its subject, and a mutual pair is invisible without the
-  counterparties' own attestations (`oap verify --counterparty-attestations`)". The verifier is
+  counterparties' own attestations (`seshat verify --counterparty-attestations`)". The verifier is
   told what it has not established instead of being handed a comfortable answer.
 
 **A loop is a discount, not a failure.** A record whose attestations form a cycle stays valid
@@ -938,24 +938,24 @@ evidence — from their passports, or from the registry, which is where this bec
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
-client's DID to every verifier is not an acceptable price for that, so v0.4 adds one
+client's DID to every verifier is not an acceptable price for that, so wire 1.0 adds one
 disclosure mechanism, scoped to the question a verifier actually asks: *was this worker
 vouched for by a client of at least this tier?*
 
 ### 13.1 The mechanism
 
 A **tier authority** — a party the verifier already trusts, and in the finished system the
-registry — issues an `OAPTierCredential`:
+registry — issues an `SeshatTierCredential`:
 
 | Field | Meaning |
 | --- | --- |
 | `iss` | the authority's DID |
 | `sub` | the worker's DID |
-| `oap.tier` | `bronze`, `silver`, `gold` or `platinum`, ordered |
-| `oap.client_commitment` | `sha3-256("oap:tier:v2:" + authority_did + ":" + tier + ":" + client_did + ":" + worker_did + ":" + nonce)` |
-| `oap.commitment_version` | `oap-tier-v2`. Absent means the deprecated v1, below. A verifier reads and reports it, and cannot check it: checking would mean recomputing the commitment, which needs the client's DID, and a verifier holding a tier credential usually has none. So it is a **report** about which commitment the issuer used, not a **check** that the issuer used it |
-| `oap.attestation_commitment` | `sha3-256("oap:tier:attestation:" + attestation_jti + ":" + nonce)`: the completion this credential rests on, salted with the same nonce as the client commitment. Absent when the credential rests on nothing |
-| `oap.tier_scheme` | the tier scheme's name, so a verifier can apply its own policy |
+| `seshat.tier` | `bronze`, `silver`, `gold` or `platinum`, ordered |
+| `seshat.client_commitment` | `sha3-256("seshat:tier:v2:" + authority_did + ":" + tier + ":" + client_did + ":" + worker_did + ":" + nonce)` |
+| `seshat.commitment_version` | `seshat-tier-v2`. Absent means the deprecated v1, below. A verifier reads and reports it, and cannot check it: checking would mean recomputing the commitment, which needs the client's DID, and a verifier holding a tier credential usually has none. So it is a **report** about which commitment the issuer used, not a **check** that the issuer used it |
+| `seshat.attestation_commitment` | `sha3-256("seshat:tier:attestation:" + attestation_jti + ":" + nonce)`: the completion this credential rests on, salted with the same nonce as the client commitment. Absent when the credential rests on nothing |
+| `seshat.tier_scheme` | the tier scheme's name, so a verifier can apply its own policy |
 | `credentialStatus` | optional `BitstringStatusListEntry` naming the authority's list and the index **this** credential holds in it. The index is this credential's own and a verifier MUST read it from here rather than infer one |
 
 The client's DID is an **input to the commitment and never appears in the credential**. The
@@ -978,7 +978,7 @@ of any size. So the verdict carries `authorityLevel`:
 | the credential's own `ctx.cards` | `peer-attested` | fails: the claim rests on the presenter's card |
 | the verifier's `trustedCards`, and it is the card presented | `role-attested` | checked normally |
 
-`oap tier verify` takes the same split: `--authority` is where the key is resolved from, and
+`seshat tier verify` takes the same split: `--authority` is where the key is resolved from, and
 `--trusted-authority` is the verifier's own copy of that card. Without the second, a verifier
 with two DIDs a moment old can mint itself a `platinum` and be believed, because a card for a
 DID the presenter owns verifies perfectly.
@@ -1026,14 +1026,14 @@ the tier credential when the verifier must not learn which client vouched.
   the credential is `peer-attested` and satisfies no tier requirement, so "the authority lied"
   and "there is no authority" are different answers.
 * **The commitment binds the authority, and that costs a feature.** The v1 input was
-  `sha3-256("oap:tier:" + client + ":" + worker + ":" + nonce)`, so the same triple under two
+  `sha3-256("seshat:tier:" + client + ":" + worker + ":" + nonce)`, so the same triple under two
   authorities produced the same value and the two credentials could be joined. The authority and
-  the tier are now part of the input (`oap-tier-v2`), which makes the join structural rather than a
+  the tier are now part of the input (`seshat-tier-v2`), which makes the join structural rather than a
   promise about nonce reuse. What it costs: the same client and worker are no longer recognisable
   across two authorities, so **cross-authority repeat counting is gone**. That is the price worth
   paying - a rule nobody could enforce is not a privacy property. The v1 derivation stays in the
   code and in the conformance vectors, marked deprecated, because a credential issued under it has
-  to remain checkable; a verifier reads `oap.commitment_version` to know which one it holds.
+  to remain checkable; a verifier reads `seshat.commitment_version` to know which one it holds.
 * **The nonce is still the only thing standing between the commitment and a dictionary.** It must be
   32 random bytes, base64url, with at least eight distinct byte values; a counter, a date or a short
   string is refused by name.
@@ -1072,18 +1072,18 @@ the tier credential when the verifier must not learn which client vouched.
 
 ## 14. The registry
 
-`src/registry.ts` is a running service: `oap registry serve --dir <dir> --port 8080`.
+`src/registry.ts` is a running service: `seshat registry serve --dir <dir> --port 8080`.
 
 ### 14.1 What it does
 
 | Route | Meaning |
 | --- | --- |
 | `GET /health` | the registry's DID, its status list id, and how many records it holds |
-| `GET /did/pangea/<id>` | the registered DID document — the HTTPS resolution profile of `DID-METHOD-PANGEA.md` §5.2 |
+| `GET /did/seshat/<id>` | the registered DID document — the HTTPS resolution profile of `DID-METHOD-SESHAT.md` §5.2 |
 | `GET /statuslist` | the registry's status list credential, served as the JWS itself |
 | `GET /trustlist` | the registry's trust list credential: the registries whose registrations it accepts (§16) |
 | `GET /card` | the registry's own C1 credential, which a verifier needs to check the signature on that list |
-| `GET /card/<did>` | the C1 credential the registry holds for a registered DID, or 404. This is what lets a verifier that reaches the home hold a card from a source it chose instead of the one the passport shipped, and it is why `oap verify --registry` can report `role-attested` (§7.1) |
+| `GET /card/<did>` | the C1 credential the registry holds for a registered DID, or 404. This is what lets a verifier that reaches the home hold a card from a source it chose instead of the one the passport shipped, and it is why `seshat verify --registry` can report `role-attested` (§7.1) |
 | `GET /log` | the registration log: every registration, revocation and deactivation, with the signed tree head that covers it (§16.4) |
 | `GET /log/head` | the signed tree head alone: `tree_size`, `root`, and the JWS over them |
 | `GET /log/entry/<i>` | one entry with the audit path that proves it is in the tree the head covers |
@@ -1100,7 +1100,7 @@ the tier credential when the verifier must not learn which client vouched.
 | `GET /vouches/<did>` | every vouch for a subject, with each voucher's strikes and whether it counts |
 | `GET /replication/checkpoint` | signed snapshot for replicas; off unless a separate replication token is configured (§21) |
 
-`Authorization: OAP-Sig <compact-jws>` signs a canonical object containing the uppercased method,
+`Authorization: Seshat-Sig <compact-jws>` signs a canonical object containing the uppercased method,
 path, raw query without `?`, SHA3-256 hash of the canonical JSON request body (or null), registry
 DID, `iat` and `nonce`. The registry resolves the exact verification key named by `kid` at the signed
 instant, checks the signature and its 120-second time window, records the nonce, and applies the
@@ -1137,7 +1137,7 @@ choice: a registry that gates entry needs an authority, and inventing one would 
 service the thing the papers say does not exist yet. The word to use is "known", not
 "trusted".
 
-**A contested DID.** Registration is open, and a `did:pangea` identifier is public: it appears in
+**A contested DID.** Registration is open, and a `did:seshat` identifier is public: it appears in
 every passport that DID signed and in every log entry. So the first party to present a
 self-consistent passport for a DID at a registry owns the record there, and the holder may arrive
 second. When a registration for an existing DID is refused because it is not signed by a key in the
@@ -1179,7 +1179,7 @@ status entry share it. Registration therefore stores a hash over the credential 
 themselves (`credentials_hash`), and verification recomputes it and reports
 `credentials_match`. The bytes are exact, because a registration is bound to them:
 
-1. Build this object: `binding` is the constant `oap-passport-envelope-v1`; `credentials` holds
+1. Build this object: `binding` is the constant `seshat-passport-envelope-v1`; `credentials` holds
    every layer key of §4 that is present, mapped to its JWS string byte for byte as it is stored;
    `attestations` is the passport's array mapped to strings, and `[]` when the member is absent;
    `creator_attestation` and `update_proof` are the member values, `null` when absent.
@@ -1233,7 +1233,7 @@ not the registry's.
 | `attested` | a named, registered party signed a vouch saying it checked this issuer | the registry, by recording the vouch |
 | `accepted` | an attester of this issuer is on the verifier's own list | the verifier alone |
 
-**A vouch.** `oap-issuer-vouch`: a compact JWS with payload
+**A vouch.** `seshat-issuer-vouch`: a compact JWS with payload
 `{typ, iss: voucher, sub: issuer, role, iat, card_hash}`, signed by a key the voucher's own C1 card
 carries at `iat`. `card_hash` is the SHA3-256 of the voucher's own C1 credential: the card it holds
 and is checked against. A verifier compares it to the card it holds for that voucher and a vouch that
@@ -1274,7 +1274,7 @@ reader can tell "somebody stands behind this" from "somebody I chose stands behi
 anchors: a registry's default `acceptedAttesters` is itself, a verifier that wants to accept a
 guild, a platform or a government registrar lists that DID, and a caller may pass
 `accepted_attesters` in the `/verify` body. This is the deliberate difference from eIDAS, where a
-single supervised list decides what everyone accepts. OAP says: whoever runs the verifier names
+single supervised list decides what everyone accepts. Seshat says: whoever runs the verifier names
 the parties it takes, and the answer is only meaningful next to that list.
 
 #### The threat model, by name
@@ -1308,7 +1308,7 @@ What this does **not** give:
 
 Deactivation is terminal, and it is enforced on four surfaces rather than recorded on one:
 
-1. **The record.** `POST /deactivate` (or `oap registry deactivate`) marks the record
+1. **The record.** `POST /deactivate` (or `seshat registry deactivate`) marks the record
    deactivated with a time and a reason. A deactivated DID cannot register again: the route
    answers 409 and the store throws, so deactivation cannot be undone by re-registering.
 2. **The status list.** The DID's bit is set, exactly as revocation sets it. This is the only
@@ -1324,8 +1324,8 @@ Deactivation is terminal, and it is enforced on four surfaces rather than record
 
 The honest limit: a credential that declares no `credentialStatus` cannot be reached by
 surface 2, so it stays verifiable offline after deactivation. Making it reachable means
-reissuing it with the entry — `oap registry register --status-entry-out` gives the entry, and
-`oap renew --status` puts it in C1, which the agent signs itself. The quickstart in the README
+reissuing it with the entry — `seshat registry register --status-entry-out` gives the entry, and
+`seshat renew --status` puts it in C1, which the agent signs itself. The quickstart in the README
 walks through it.
 
 ### 14.7 TLS
@@ -1335,9 +1335,9 @@ reach other registries take a CA:
 
 | Flag | Where | What it does |
 | --- | --- | --- |
-| `--tls-cert <pem> --tls-key <pem>` | `oap registry serve` | serve HTTPS on the same port; every URL the registry prints and publishes becomes `https://…` |
-| `--ca <pem>` | `oap registry serve`, `oap verify`, `oap monitor`, `oap registry trustlist`, `oap registry register`, `oap registry revoke`, `oap registry status-entry` | trust this authority (or bundle) for the registries this process fetches |
-| `--require-https` | `oap registry serve` | refuse a registry endpoint that is not `https://`, naming it |
+| `--tls-cert <pem> --tls-key <pem>` | `seshat registry serve` | serve HTTPS on the same port; every URL the registry prints and publishes becomes `https://…` |
+| `--ca <pem>` | `seshat registry serve`, `seshat verify`, `seshat monitor`, `seshat registry trustlist`, `seshat registry register`, `seshat registry revoke`, `seshat registry status-entry` | trust this authority (or bundle) for the registries this process fetches |
+| `--require-https` | `seshat registry serve` | refuse a registry endpoint that is not `https://`, naming it |
 
 `--require-https` is the one that matters for federation, because a federated verification
 fetches URLs that other registries named. A registry started with it will not make a plain-http
@@ -1403,7 +1403,7 @@ registry's own identity and admin token. Two implementations ship:
 | `RegistryStore` | `registry.json` | the default: one file, replaced atomically on every write, readable with `cat` |
 | `SqliteRegistryStore` | `registry.sqlite` | transactional writes, so two registrations at once cannot lose each other |
 
-`oap registry serve --dir <dir> --db sqlite` selects the second. It uses `node:sqlite`, which
+`seshat registry serve --dir <dir> --db sqlite` selects the second. It uses `node:sqlite`, which
 ships with Node 22 and is flagged experimental there — no dependency, and the caveat is
 stated rather than buried. There is no migration path between the two: pick one when you
 start. Neither is designed for more than one writer process.
@@ -1428,7 +1428,7 @@ service that is supposed to record signed statements.
 
 ## 16. Federation
 
-v0.4 of the registry (Phase 5) was one process that knew everything about the DIDs it held, and
+The earlier registry (Phase 5) was one process that knew everything about the DIDs it held, and
 nothing about anyone else's. That is enough to prove a registry can run and not enough to be
 useful between operators. This section specifies how several registries coexist without any of
 them becoming the authority over another, and without two of them being able to disagree about
@@ -1438,10 +1438,10 @@ the same DID.
 
 Three rules, and one of them is the only thing that makes the other two safe.
 
-**One home per DID.** A passport names the registry that speaks for its DID, in the `oap.home_registry`
+**One home per DID.** A passport names the registry that speaks for its DID, in the `seshat.home_registry`
 claim of its own C1 credential — signed by the subject, because where an identity lives is a
 claim about the identity. `passport_meta.issuing_registry` carries the same value, and the DID
-document carries it as `oap.home_registry`. A registry MUST refuse to register a passport that
+document carries it as `seshat.home_registry`. A registry MUST refuse to register a passport that
 names a different registry as its home (409), and MUST refuse a passport whose metadata and C1
 disagree, or whose document names a different home than the passport does (422). Verification
 MUST refuse a document, served at the DID's home, that names another home.
@@ -1473,8 +1473,8 @@ of them:
 | Model | What it gives | Property it fails |
 | --- | --- | --- |
 | **eIDAS trusted lists / List of Trusted Lists** (ETSI TS 119 612; the EU LOTL, `TSLType …/EUlistofthelists`) | a signed list of pointers to the lists that matter, and a legal framework behind each entry | *A verifier decides without a central authority.* The LOTL has one publisher, the Commission, and every verifier in the union follows that root. |
-| **DNS delegation** (RFC 1034 §4.2) | exactly one authoritative zone per name, so two servers cannot disagree | *Two registries cannot disagree about one DID* is met only because the name is hierarchical. A `did:pangea` identifier is a hash with no parent, so there is nothing to delegate from and no parent to be authoritative about the delegation. |
-| **KERI, and GLEIF's vLEI built on it** (KERI IETF draft: at most one valid KEL per identifier, duplicity evidence; vLEI: a GLEIF root AID with delegated QVI AIDs) | the strongest answer to equivocation: a validator can *prove* two conflicting key histories | *A verifier decides without a central authority* (vLEI has a single root), and structurally, KERI's one-log rule needs an identifier derived from key state. `did:pangea` commits to entropy only, deliberately (§3), so it has no key-event log that could be unique. Its lesson is kept in a cheaper form: a log per *registry* with signed tree heads (§16.4) proves what a registry said about a DID, which is the equivocation this design actually has to answer. |
+| **DNS delegation** (RFC 1034 §4.2) | exactly one authoritative zone per name, so two servers cannot disagree | *Two registries cannot disagree about one DID* is met only because the name is hierarchical. A `did:seshat` identifier is a hash with no parent, so there is nothing to delegate from and no parent to be authoritative about the delegation. |
+| **KERI, and GLEIF's vLEI built on it** (KERI IETF draft: at most one valid KEL per identifier, duplicity evidence; vLEI: a GLEIF root AID with delegated QVI AIDs) | the strongest answer to equivocation: a validator can *prove* two conflicting key histories | *A verifier decides without a central authority* (vLEI has a single root), and structurally, KERI's one-log rule needs an identifier derived from key state. `did:seshat` commits to entropy only, deliberately (§3), so it has no key-event log that could be unique. Its lesson is kept in a cheaper form: a log per *registry* with signed tree heads (§16.4) proves what a registry said about a DID, which is the equivocation this design actually has to answer. |
 | **Certificate Transparency** (RFC 9162) | append-only Merkle logs plus monitors, so misissuance is detectable after the fact | *Two registries cannot disagree about one DID.* CT does not say who is authoritative for a name; it records what was issued. Its mechanics are adopted where they buy something specific: a Merkle log and signed tree heads per registry, and a monitor that turns two registries claiming one DID into a checkable proof (§16.4), plus a monotonic `serial` on every trust list (§16.3) so a rolled-back list is caught. |
 | **ToIP Trust Registry Query Protocol v2.0** (approved December 2025) | a read-only query protocol for "is this entity authorised by this authority for this action", explicitly designed to carry authority statements produced by other systems, naming X.509 hierarchies, OpenID Federation and EBSI trust chains as examples | Nothing — it is not a trust model. It is the query surface a registry can put in front of the statements this section defines, and it is left as a later binding rather than reimplemented here. |
 | **DIF Universal Resolver** | resolution across many DID methods through drivers | *Two registries cannot disagree about one DID.* It aggregates sources; whichever driver answers, answers. That is the opposite of one authority per identifier. |
@@ -1490,15 +1490,15 @@ contacts. Walking down, the only registries contacted are the ones a trusted reg
 
 | Surface | Behaviour |
 | --- | --- |
-| `oap issue --home-registry <did>`, or a `--status` file written by `oap registry status-entry` (which carries the registry DID) | puts `oap.home_registry` in C1 and `passport_meta.issuing_registry` in the passport |
+| `seshat issue --home-registry <did>`, or a `--status` file written by `seshat registry status-entry` (which carries the registry DID) | puts `seshat.home_registry` in C1 and `passport_meta.issuing_registry` in the passport |
 | `POST /register` | refuses a passport naming another registry as its home (409), a passport whose metadata and C1 disagree, and a document whose home differs from the passport's (422) |
 | `GET /trustlist` | the registry's signed trust list; a new `serial` on every republication, persisted so a restart cannot reset it |
-| `oap registry trustlist --url <u>` | prints a registry's trust list, verified against its own card |
-| `oap verify <passport> --registry <did@url>[,…] [--max-chain-depth N] [--seen-serials <file>]` | federated verification: locate the home through the anchors, then check it |
+| `seshat registry trustlist --url <u>` | prints a registry's trust list, verified against its own card |
+| `seshat verify <passport> --registry <did@url>[,…] [--max-chain-depth N] [--seen-serials <file>]` | federated verification: locate the home through the anchors, then check it |
 | `POST /verify` on a registry | the same, with the registry itself as the anchor: a passport homed elsewhere is acceptable only if the registry's own trust list names that home; `equivocation_proofs` in the body are checked against the registries' own cards (§16.4) |
-| `oap monitor --registry <did@url>[,…] [--trusted-cards <path>] [--out <proofs.json>] [--state <file>] [--ca <pem>]` | compares signed logs; emits a proof and exits 1 when it verifies both registrations against an independently supplied subject card (§16.4); otherwise reports the observed disagreement separately |
-| `oap verify … --equivocation-proof <file>` | the same federated verification, refusing when a proof naming this DID verifies; it needs `--registry`, because checking a proof means reaching the registries that signed it |
-| `--trust <did@url>[,…]`, `--trust-file <json>` on `oap registry serve` | what the registry publishes in its trust list |
+| `seshat monitor --registry <did@url>[,…] [--trusted-cards <path>] [--out <proofs.json>] [--state <file>] [--ca <pem>]` | compares signed logs; emits a proof and exits 1 when it verifies both registrations against an independently supplied subject card (§16.4); otherwise reports the observed disagreement separately |
+| `seshat verify … --equivocation-proof <file>` | the same federated verification, refusing when a proof naming this DID verifies; it needs `--registry`, because checking a proof means reaching the registries that signed it |
+| `--trust <did@url>[,…]`, `--trust-file <json>` on `seshat registry serve` | what the registry publishes in its trust list |
 
 Federated verification reports seven checks beyond the offline ones:
 
@@ -1558,10 +1558,10 @@ read as a node — so a log cannot be made to prove an entry that was never writ
 head carries no expiry, deliberately: it is a statement about what happened at `iat`, and a
 signature over a past statement does not go stale.
 
-**A monitor compares registries.** `oap monitor --registry <did@url>[,…]` checks the logs against their
+**A monitor compares registries.** `seshat monitor --registry <did@url>[,…]` checks the logs against their
 signed heads. If more than one log claims a DID, the operator may supply the DID's independently
 trusted C1 card through `--trusted-cards`. Only when both registrations verify against that card
-for their respective registries does the monitor emit an `OAPEquivocationProof` with the signed
+for their respective registries does the monitor emit an `SeshatEquivocationProof` with the signed
 heads, entries and audit paths. Without the independently trusted card, or when either registration
 cannot be verified, the monitor emits a plain observation, not proof. `--out` contains proofs only.
 `--state` retains earlier log views so the monitor can also detect edited or missing entries.
@@ -1667,7 +1667,7 @@ case are not implemented.
   offers: such a registry can only lie about DIDs homed there, only to verifiers whose anchors
   name it, and only until it is removed from one trust list. Its log makes it *accountable* — an
   entry it published cannot be denied — but a consistent lie is still a lie.
-* **A registry's identity rests on its own card.** A registry DID is a `did:pangea` like any
+* **A registry's identity rests on its own card.** A registry DID is a `did:seshat` like any
   other, so its card is self-signed; the chain binds a URL to that DID and TLS binds the host
   (§14.7). There is no root above the anchors, because a root is the central authority this
   design exists to avoid.
@@ -1697,21 +1697,21 @@ case are not implemented.
 
 ### 16.6 Monitor exchange of signed heads
 
-`oap gossip serve` pulls signed head reports from configured, authenticated peers. The report labels
+`seshat gossip serve` pulls signed head reports from configured, authenticated peers. The report labels
 whether the sender used an anchor, but only the receiver's independently configured registry card
 can establish evidence for that receiver. Two signed heads for the same registry and tree size with
 different roots are stored side by side. Different sizes alone are not a contradiction.
 
 A monitor neither relays peer reports nor serves known conflicting reports in its pull feed. The
-operator may send one held conflict to one configured peer using `oap gossip publish --publish-conflict`.
+operator may send one held conflict to one configured peer using `seshat gossip publish --publish-conflict`.
 The receiver verifies both heads independently before storing either. No sharing is triggered by the
-mere detection of a conflict. This is separate from `OAPEquivocationProof` about two registrations
+mere detection of a conflict. This is separate from `SeshatEquivocationProof` about two registrations
 (§16.4). See `REGISTRY-REPLICATION-DESIGN.md` for replicas and `MONITOR-GOSSIP-DESIGN.md` for the
 head report and operator commands.
 
 ### 16.7 Scoped DID discovery
 
-`oap did discover <did> --registry <did@url>[,...]` and `discoverDid()` are explicit lookups.
+`seshat did discover <did> --registry <did@url>[,...]` and `discoverDid()` are explicit lookups.
 They never run as fallback from verification or resolution. The lookup checks only the requested
 DID at registries reached through the caller's anchors and signed trust lists. It uses HTTPS,
 rejects redirects, and refuses non-public network addresses unless the caller explicitly opted in
@@ -1738,7 +1738,7 @@ unconfirmed.
 **Trust limit.** When a verifier starts with only a subject DID, a discovery result can report a registration
 within its configured registry trust scope. A verified path binds a registry's DID to a configured
 or signed endpoint under that verifier's policy. A checked registration binds the record to the
-card and signed DID document that registry publishes. A `did:pangea` identifier commits to
+card and signed DID document that registry publishes. A `did:seshat` identifier commits to
 entropy, not to a key. These checks cannot bind an unknown key to that identifier independently
 of the registry, establish global uniqueness, or replace status-list verification. Discovery does
 not grant a new trust anchor or produce an equivocation proof. See `DID-DISCOVERY-DESIGN.md`.
@@ -1765,7 +1765,7 @@ verification's own answer is read the same way, under the rule `federation`.
   "requireRevocationChecked": true,
   "layers": [
     { "layer": "C3_security_record", "roles": ["guard"],
-      "issuers": ["did:pangea:…"], "minTrust": "role-attested",
+      "issuers": ["did:seshat:…"], "minTrust": "role-attested",
       "maxAgeSeconds": 86400, "requireStatusEntry": true }
   ]
 }
@@ -1775,7 +1775,7 @@ verification's own answer is read the same way, under the rule `federation`.
 | --- | --- |
 | `name` | a label, echoed in the decision so a stored decision says which policy produced it |
 | `layers[]` | per-layer requirements; a layer named here is required unless `required: false` |
-| `layers[].roles` | the `oap.issuer_role` the credential must carry |
+| `layers[].roles` | the `seshat.issuer_role` the credential must carry |
 | `layers[].issuers` | the DIDs allowed to sign this layer |
 | `layers[].minTrust` | the minimum level this layer must reach (§7) |
 | `layers[].maxAgeSeconds` | the maximum age of the credential, from its `iat` |
@@ -1808,7 +1808,7 @@ about two different moments.
 ### 17.3 The decision, and the exit code
 
 The decision is `accept` or `reject`, with `policy_name`, `rules_checked`, `violations` and
-`evaluated_at`. `oap verify --policy <file>` prints it under the report:
+`evaluated_at`. `seshat verify --policy <file>` prints it under the report:
 
 ```
 DECISION  REJECT bank-grade (2 of 7 rule(s) failed)
@@ -1840,19 +1840,19 @@ the verdict for a passport that was already valid.
 
 ### 18.1 The version chain (R-035)
 
-`passport_meta.previous_version_hash` already names the version a passport supersedes, and `oap
+`passport_meta.previous_version_hash` already names the version a passport supersedes, and `seshat
 verify` checks the update proof that authorises it (§8, check 9). That covers one step. What it
 could not answer is whether a set of files is one history: in order, with nothing missing, and with
 nothing re-signed behind the last version.
 
-`oap chain verify <file|dir>...` answers it.
+`seshat chain verify <file|dir>...` answers it.
 
 ```
-$ oap chain verify did-history/
+$ seshat chain verify did-history/
 CHAIN  VALID  3 versions, root 6f1c0a52…
-  · 2026-01-04  did:pangea:7c1e…  passport_hash 4a0f…  supersedes nothing
-  · 2026-04-04  did:pangea:7c1e…  passport_hash 91b2…  supersedes 4a0f…
-  · 2026-07-03  did:pangea:7c1e…  passport_hash 0d77…  supersedes 91b2…
+  · 2026-01-04  did:seshat:7c1e…  passport_hash 4a0f…  supersedes nothing
+  · 2026-04-04  did:seshat:7c1e…  passport_hash 91b2…  supersedes 4a0f…
+  · 2026-07-03  did:seshat:7c1e…  passport_hash 0d77…  supersedes 91b2…
 ```
 
 The order is read from the versions themselves, not from the order they were given in: the start is
@@ -1863,14 +1863,14 @@ loop, two subjects, or a `passport_hash` that its own credentials do not reprodu
 chain.
 
 The root is a Merkle root over the ordered `passport_hash` values, each level hashing a pair with
-the domain `oap:version-chain:v1`. A lone node at a level is promoted unchanged, so the root of a
+the domain `seshat:version-chain:v1`. A lone node at a level is promoted unchanged, so the root of a
 single-version chain is that version's hash rather than a hash of itself. Any version can be proved
 into the root from its leaf and an audit path (`chainAuditPath`, `rootFromAuditPath`), which is what
 lets a party commit to a history once and later prove one version is in it without handing over the
 rest. Each step of a path carries its side explicitly, because a level with an odd number of nodes
 leaves the leaf's index parity out of step with the tree's shape.
 
-The chain does not re-check signatures. Each version is verified by `oap verify` on its own, and a
+The chain does not re-check signatures. Each version is verified by `seshat verify` on its own, and a
 chain verdict that also re-verified would be able to disagree with the passport verdicts it was
 built from. A chain verdict says: these files are an ordered, gap-free history of one subject, and
 this is the root over them.
@@ -1943,12 +1943,12 @@ Selective disclosure is decided at signing: the digests go inside the signed pay
 cannot convert a credential that was issued whole.
 
 ```
-oap issue --keys agent.json --draft passport.json     # draft names selective and required per layer
+seshat issue --keys agent.json --draft passport.json     # draft names selective and required per layer
 ```
 
 A layer input names the claims to make disclosable (`selective`) and the claims a verifier must be
 shown (`required`). At issuance the named claims move out of `layer` into disclosures, `_sd` and
-`_sd_alg` are written into the payload, `oap.sd_version` and `oap.required` are added, and the
+`_sd_alg` are written into the payload, `seshat.sd_version` and `seshat.required` are added, and the
 credential travels as:
 
 ```
@@ -1969,12 +1969,12 @@ Naming a claim the layer does not carry is refused at issuance, by name.
 ### 19.2 The version, and why it moves
 
 A passport carrying a selective layer is written as `0.4`. `verifyPassport` refuses a version that
-disagrees with the file, in either direction: a v0.3 passport holding a selective layer, or a v0.4
+disagrees with the file, in either direction: a `1.0` passport holding a selective layer, or a `1.1`
 passport holding none.
 
-The rule exists because of what an old reader would do. A v0.3 verifier's schema does not reject
+The rule exists because of what an old reader would do. A non-selective verifier's schema does not reject
 unknown members, so it would read a selective layer with the disclosable claims silently missing and
-call the passport verified. A verifier that only implements v0.3 refuses the version instead.
+call the passport verified. A verifier that implements only the non-selective wire version refuses it instead.
 
 ### 19.3 What is always visible
 
@@ -1982,8 +1982,8 @@ call the passport verified. A verifier that only implements v0.3 refuses the ver
 | --- | --- |
 | `iss`, `sub`, `jti` | the signature is the issuer's, and the credential is about this subject |
 | `iat`, `nbf`, `exp` | RFC 9901 requires `exp` in the clear, and a hidden expiry is an unbounded credential |
-| `oap.layer`, `oap.issuer_role` | these are what the trust level is computed from |
-| `oap.sd_version`, `oap.required` | a verifier has to know it is reading a selective credential, and what it must see |
+| `seshat.layer`, `seshat.issuer_role` | these are what the trust level is computed from |
+| `seshat.sd_version`, `seshat.required` | a verifier has to know it is reading a selective credential, and what it must see |
 | `credentialStatus` | a holder must not be able to hide that it is revocable |
 
 A presentation that hides a declared `credentialStatus` fails. Hiding is not the same as not having
@@ -1993,10 +1993,10 @@ one: a credential that declares no entry is `skipped`, which a policy can refuse
 ### 19.4 Presentations
 
 ```
-oap present --keys agent.json --passport p.json --aud did:pangea:verifier \
+seshat present --keys agent.json --passport p.json --aud did:seshat:verifier \
             --nonce "$VERIFIER_NONCE" \
             --disclose C2_technical_qualifications:declared_capabilities --out pres.json
-oap present --presentation pres.json --aud did:pangea:verifier --nonce "$VERIFIER_NONCE"
+seshat present --presentation pres.json --aud did:seshat:verifier --nonce "$VERIFIER_NONCE"
 ```
 
 A presentation is one SD-JWT+KB per presented layer, plus the subject, the audience, the creation time
@@ -2028,7 +2028,7 @@ put back. On top of them:
 | --- | --- |
 | `holder-key` | the key the bindings verify under is the one C1 names |
 | `kb-jwt:<layer>` | `typ` is `kb+jwt`, the audience is this verifier, `sd_hash` covers exactly the disclosures that arrived, the signature verifies, and `iat` is inside the window |
-| `sd-required:<layer>` | the issuer's `oap.required` and the verifier's own per-layer minimum are both visible |
+| `sd-required:<layer>` | the issuer's `seshat.required` and the verifier's own per-layer minimum are both visible |
 | `sd-digests:<layer>` | every disclosure resolves into the layer; claims kept back are reported, not treated as absent. Duplicate digest values are refused under [RFC 9901 §4.1](https://www.rfc-editor.org/rfc/rfc9901.html#section-4.1) |
 | `sd-format:<layer>` | a disclosure that matches no digest, shadows a claim in the clear, or is duplicated is refused |
 
@@ -2079,7 +2079,7 @@ costs: three signatures instead of one, up to n verifications, and no unlinkabil
 Every share signs the same bytes, and nothing else:
 
 ```
-base64url(canonical JSON of { oap_version, passport_hash, valid_until })
+base64url(canonical JSON of { seshat_version, passport_hash, valid_until })
 ```
 
 That is a statement about the *assembly* - this set of layer credentials, at this hash, at this
@@ -2150,7 +2150,7 @@ What replicates is a **checkpoint**: the state itself, signed as one statement.
 ### 21.2 The checkpoint
 
 A checkpoint is a compact JWS signed by the registry's verification key, the one its card publishes.
-Its payload is `typ: "oap-registry-checkpoint"` and:
+Its payload is `typ: "seshat-registry-checkpoint"` and:
 
 | Field | Meaning |
 | --- | --- |
@@ -2212,7 +2212,7 @@ A verified checkpoint is written whole and renamed over the installed one, and o
 replica answer from it: a request never sees records from one checkpoint beside the status list of
 another.
 
-A replica serves `/registry`, `/registry/<did>`, `/did/pangea/<id>`, `/card`, `/card/<did>`,
+A replica serves `/registry`, `/registry/<did>`, `/did/seshat/<id>`, `/card`, `/card/<did>`,
 `/statuslist`, `/log`, `/log/head`, `/log/entry/<i>`, `/health`, `/ready` and `POST /verify`, from the
 one checkpoint it holds. `/statuslist` is the primary's exact signed bytes, never a re-signing: a
 replica holds no key, and a list it signed would be a claim by nobody. `/trustlist` is refused for the
@@ -2241,7 +2241,7 @@ enforce status-list expiry and their own maximum age.
 
 ### 21.7 Promotion and fencing
 
-`oap registry promote --dir <dir>` turns a replica's directory into a writable primary: it writes the
+`seshat registry promote --dir <dir>` turns a replica's directory into a writable primary: it writes the
 replicated state into a store, advances the epoch and removes the checkpoint. It refuses a directory
 with no checkpoint, and it refuses one with no `registry.keys.json` for the replicated DID, because the
 signing key is not replicated: copying the registry's private key into every replica is exactly what

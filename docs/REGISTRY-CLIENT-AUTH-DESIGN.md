@@ -29,7 +29,7 @@ Each state-changing request carries a detached JWS over a canonical description 
 method, path, query string (sorted), sha3-256 of the body, registry DID, iat, nonce
 ```
 
-sent as `Authorization: OAP-Sig <compact-jws>` with the signing key's `kid`. The registry:
+sent as `Authorization: Seshat-Sig <compact-jws>` with the signing key's `kid`. The registry:
 
 1. resolves the key from the caller's registered C1 card (or a card the operator pinned),
 2. checks the signature covers these exact bytes,
@@ -62,7 +62,7 @@ possession proof, and the operator's authority adds nothing to it.
 
 ## 4. Separating admin from public
 
-Set `oap registry serve --admin-port 8081` to put `POST /revoke`, `/deactivate`,
+Set `seshat registry serve --admin-port 8081` to put `POST /revoke`, `/deactivate`,
 `/status/release`, and `/vouch/anchor` on a separate listener bound to `127.0.0.1`. The public
 listener refuses these paths regardless of the credentials supplied. The admin listener still
 requires authorization and does not serve public endpoints. Point existing operator commands at
@@ -113,7 +113,7 @@ finding once, so "open" needs an argument rather than a shrug.
 its verification key. The registry checks both signatures and that the DID labels agree. This proves
 possession of the key in the supplied card, not ownership of an unregistered DID. The card can be
 made before issuance, when the client needs to reserve the status entry its passport will declare.
-`oap registry reserve` requires `--keys` for that reason. A registry
+`seshat registry reserve` requires `--keys` for that reason. A registry
 that must accept bare reservations - a test suite driving the registry over plain HTTP, an old client
 not yet updated - turns it off explicitly with `requireSignedReservations: false` or
 `--allow-unsigned-reservations`, and that opt-out is visible in the code that made it.

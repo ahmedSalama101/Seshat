@@ -5,7 +5,7 @@
  * Deactivation, enforced rather than recorded.
  *
  * The gap this closes, in the repository's own words: a document may carry
- * `oap.deactivated: true`, and resolution reports it, but nothing forced a deactivated
+ * `seshat.deactivated: true`, and resolution reports it, but nothing forced a deactivated
  * agent's passport to stop verifying. So these tests ask the only question that matters:
  * after deactivation, does anything still say yes?
  *
@@ -27,7 +27,7 @@ import {
   generateAgentIdentity,
   HttpDidSource,
   HttpStatusListFetcher,
-  PangeaResolver,
+  SeshatResolver,
   RegistryClient,
   SAMPLE_SCRIBE,
   sampleC1,
@@ -41,7 +41,7 @@ import {
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
 async function withRegistry<T>(body: (registry: RunningRegistry, dir: string) => Promise<T>): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-deactivation-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-deactivation-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     return await body(registry, dir);
@@ -163,7 +163,7 @@ test("deactivation takes an agent out of circulation, and nothing still says yes
 
     // 3. The document still resolves — a caller must be able to tell "deactivated" from
     //    "never existed" — and the resolution metadata carries the state.
-    const resolver = new PangeaResolver({ sources: [new HttpDidSource(registry.url)] });
+    const resolver = new SeshatResolver({ sources: [new HttpDidSource(registry.url)] });
     const resolved = await resolver.resolve(entry.did);
     assert.equal(resolved.didDocument?.id, entry.did, "a deactivated DID still resolves");
     assert.equal(resolved.didDocumentMetadata.deactivated, true);
@@ -246,7 +246,7 @@ test("deactivating a DID the registry has never seen is a 404, not a silent succ
   await withRegistry(async (registry, dir) => {
     const client = new RegistryClient(registry.url);
     const token = await adminToken(dir);
-    const result = await client.deactivate("did:pangea:" + "0".repeat(64), token, "unknown");
+    const result = await client.deactivate("did:seshat:" + "0".repeat(64), token, "unknown");
     assert.equal(result.status, 404);
   });
 });

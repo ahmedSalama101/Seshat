@@ -23,12 +23,12 @@ import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, write
 import { join } from "node:path";
 import { CompactSign, compactVerify, importJWK } from "jose";
 import { canonicalize, hashOf } from "./canonical.js";
-import { parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didpangea.js";
+import { parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
 import { isDateSeconds } from "./time.js";
 import type { AgentKeyPair } from "./types.js";
 
 /** The scheme name in the Authorization header. */
-export const REQUEST_SIGNATURE_SCHEME = "OAP-Sig";
+export const REQUEST_SIGNATURE_SCHEME = "Seshat-Sig";
 
 /** How far from the registry's clock a signed request may be. */
 export const REQUEST_MAX_AGE_SECONDS = 120;
@@ -68,7 +68,7 @@ export async function signRequest(options: SignedRequestFields & { key: AgentKey
   const jws = await new CompactSign(new TextEncoder().encode(canonicalRequest(options)))
     .setProtectedHeader({
       alg: "EdDSA",
-      typ: "oap-request+jws",
+      typ: "seshat-request+jws",
       kid: `${options.signerDid}#${options.key.keyId}`,
     })
     .sign(await importJWK(options.key.privateKeyJwk, "EdDSA"));
@@ -78,7 +78,7 @@ export async function signRequest(options: SignedRequestFields & { key: AgentKey
 /** The JWS out of an Authorization header, or null when the header is not a signed request. */
 export function signedRequestFrom(header: string | undefined): string | null {
   if (typeof header !== "string") return null;
-  const match = /^OAP-Sig\s+(.+)$/i.exec(header.trim());
+  const match = /^Seshat-Sig\s+(.+)$/i.exec(header.trim());
   return match ? (match[1] as string).trim() : null;
 }
 
@@ -158,13 +158,13 @@ export async function verifyRequestSignature(options: VerifyRequestOptions): Pro
   const now = options.now ?? new Date();
   const maxAge = options.maxAgeSeconds ?? REQUEST_MAX_AGE_SECONDS;
   const jws = signedRequestFrom(options.authorization);
-  if (jws === null) return { ok: false, did: null, problems: ["no signed request: the Authorization header is not OAP-Sig"] };
+  if (jws === null) return { ok: false, did: null, problems: ["no signed request: the Authorization header is not Seshat-Sig"] };
 
   let claims: SignedRequestFields;
   try {
     const protectedHeader = JSON.parse(Buffer.from(jws.split(".")[0] ?? "", "base64url").toString("utf8")) as Record<string, unknown>;
-    if (protectedHeader.typ !== "oap-request+jws") {
-      return { ok: false, did: null, problems: [`the request is typed ${JSON.stringify(protectedHeader.typ)} rather than "oap-request+jws"`] };
+    if (protectedHeader.typ !== "seshat-request+jws") {
+      return { ok: false, did: null, problems: [`the request is typed ${JSON.stringify(protectedHeader.typ)} rather than "seshat-request+jws"`] };
     }
     const kid = protectedHeader.kid;
     if (typeof kid !== "string") return { ok: false, did: null, problems: ["the signed request carries no kid"] };
@@ -377,7 +377,7 @@ export async function reservationBindingC1(options: {
     nbf: Math.floor(now.getTime() / 1000),
     iat: Math.floor(now.getTime() / 1000),
     exp: Math.floor(now.getTime() / 1000) + 300,
-    oap: {
+    seshat: {
       layer: "C1_core_identity",
       issuer_role: "agent",
       layer_hash: hashOf(layer),

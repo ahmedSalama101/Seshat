@@ -42,7 +42,7 @@ async function withRegistry<T>(
     reservationTtlSeconds?: number;
   } = {},
 ): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-review9-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-review9-"));
   let now = NOW;
   const registry = await startRegistryServer({
     // This test is about the release path and the list, and reserves with a bare DID.
@@ -223,7 +223,7 @@ test("a released reservation frees the live slot and never the index, and the li
   await withRegistry(
     async (registry, clock) => {
       const reserve = async (n: number) => {
-        const did = `did:pangea:${n.toString(16).padStart(64, "0")}`;
+        const did = `did:seshat:${n.toString(16).padStart(64, "0")}`;
         const response = await new RegistryClient(registry.url).reserve(did);
         return { status: response.status, index: response.body.status_list_index as number | undefined, body: response.body };
       };

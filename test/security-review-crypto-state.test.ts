@@ -31,7 +31,7 @@ import {
   httpRequest,
   MemoryDidSource,
   MemoryStatusListFetcher,
-  PangeaResolver,
+  SeshatResolver,
   RegistryClient,
   RegistryStore,
   STALE_LOCK_MS,
@@ -66,7 +66,7 @@ interface Lab {
 }
 
 async function registryLab(options: { maxRegistrations?: number } = {}): Promise<Lab> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-crypto-state-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-crypto-state-"));
   let clock = NOW;
   const registry = await startRegistryServer({
     // Counting DIDs at capacity, with bare reservations: the weaker path on purpose.
@@ -159,7 +159,7 @@ async function c1OnlyPassport(options: {
 
 /**
  * Correct behaviour: a credential issued after `verification-1` was retired, signed by
- * `verification-1`, is refused. DID-METHOD-PANGEA §3 requirement 3 says so in as many words
+ * `verification-1`, is refused. DID-METHOD-SESHAT §3 requirement 3 says so in as many words
  * ("a retired key verifies what it signed and authorises nothing new"), and rotation is the
  * only remedy the protocol offers for a compromised key (SPEC §3, R-007).
  *
@@ -247,7 +247,7 @@ test("a retired assertion key does not authorise a new passport version", async 
 
 /**
  * Correct behaviour: a DID document may reference only the current key of each role from
- * `assertionMethod` (DID-METHOD-PANGEA §3 requirement 3), and a document whose only assertion
+ * `assertionMethod` (DID-METHOD-SESHAT §3 requirement 3), and a document whose only assertion
  * key is a retired one is refused.
  *
  * Actual behaviour: `verifyDidDocument` checks that the proof key is in the document's own
@@ -278,7 +278,7 @@ test("poc: a DID document that promotes a retired assertion key back to current 
     authentication: [`${victim.did}#verification-1`],
     assertionMethod: [`${victim.did}#assertion-1`],
     keyAgreement: [`${victim.did}#agreement-1`],
-    oap: {
+    seshat: {
       creator_did: c1.creator_did,
       key_archive: rotation.c1.key_archive.map((entry) => entry.key_id),
       home_registry: null,
@@ -312,8 +312,8 @@ test("poc: a DID document that promotes a retired assertion key back to current 
 
 /**
  * Correct behaviour: a holder who rotates a key tells its home registry, and the registry
- * records the new document. That is the documented flow (`oap renew --rotate verification`
- * then `oap registry register`) and it is what makes rotation mean anything at the one place
+ * records the new document. That is the documented flow (`seshat renew --rotate verification`
+ * then `seshat registry register`) and it is what makes rotation mean anything at the one place
  * that holds a binding for the DID.
  *
  * Actual behaviour: the re-registration is authorised by a key in the card the *existing*
@@ -369,8 +369,8 @@ test("poc: after a rotation the rotated key cannot re-register the DID, and the 
     // the new card by hash, so the record itself is what says the new key follows the old one.
     // `didDocumentForRegistration` embeds the proof it signed inside the document, and the client
     // lifts it out before sending, so the proof has to be over the document without it.
-    const { oap_possession: _carriedProof, ...plainDocument } = secondDocument as typeof secondDocument & {
-      oap_possession?: string;
+    const { seshat_possession: _carriedProof, ...plainDocument } = secondDocument as typeof secondDocument & {
+      seshat_possession?: string;
     };
     const withRetiredKey = await new RegistryClient(lab.registry.url).register({
       passport: second,
@@ -643,7 +643,7 @@ test("two registrations racing for one DID never both answer 201, and a 201 hold
  * sequence is what a rolling restart or two `registry serve` on one directory produces.
  */
 test("a second store writing from a stale snapshot does not delete another's revocation", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-store-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-store-"));
   try {
     const a = new RegistryStore({ dir });
     const b = new RegistryStore({ dir });
@@ -657,8 +657,8 @@ test("a second store writing from a stale snapshot does not delete another's rev
       didDocument: { id: did } as never,
       now: NOW,
     });
-    const didA = `did:pangea:${"a".repeat(64)}`;
-    const didB = `did:pangea:${"b".repeat(64)}`;
+    const didA = `did:seshat:${"a".repeat(64)}`;
+    const didB = `did:seshat:${"b".repeat(64)}`;
 
     a.register(record(didA, "a")); // A's snapshot now holds didA
     b.register(record(didB, "b")); // B's snapshot holds both
@@ -696,11 +696,11 @@ test("a second store writing from a stale snapshot does not delete another's rev
  * configured capacity, and says the list is full when half of it is free.
  */
 test("a registry counts each DID once, and a full one is full at its capacity", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-count-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-count-"));
   try {
     const store = new RegistryStore({ dir });
     for (let i = 0; i < 3; i += 1) {
-      const did = `did:pangea:${String(i).repeat(64)}`;
+      const did = `did:seshat:${String(i).repeat(64)}`;
       store.register({
         did,
         kind: "agent",
@@ -754,7 +754,7 @@ test("a registry counts each DID once, and a full one is full at its capacity", 
  * which the process serves nothing else.
  */
 test("a lock file left by a crashed process is recovered instead of stopping the registry", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-lock-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-lock-"));
   try {
     const store = new RegistryStore({ dir });
     const lock = join(dir, "registry.lock");
@@ -762,14 +762,14 @@ test("a lock file left by a crashed process is recovered instead of stopping the
     writeFileSync(lock, "");
     const old = new Date(Date.now() - STALE_LOCK_MS - 1000);
     utimesSync(lock, old, old);
-    assert.equal(typeof store.reserve(`did:pangea:${"e".repeat(64)}`), "number", "the registry keeps working");
+    assert.equal(typeof store.reserve(`did:seshat:${"e".repeat(64)}`), "number", "the registry keeps working");
     assert.equal(existsSync(lock), false, "and the abandoned lock is gone");
 
     // A lock that is merely fresh is honoured: another process really is writing, and this one
     // waits rather than writing over it.
     writeFileSync(lock, "");
     const started = Date.now();
-    assert.throws(() => store.reserve(`did:pangea:${"f".repeat(64)}`), /has been held for 5s/);
+    assert.throws(() => store.reserve(`did:seshat:${"f".repeat(64)}`), /has been held for 5s/);
     assert.ok(Date.now() - started >= 4900, "after blocking for the full five seconds");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -872,7 +872,7 @@ test("a passport with no home registry cannot pick its own revocation authority"
  * is handed an older copy has nothing to compare it against.
  *
  * Actual behaviour: `verifyDidDocument` accepts any self-consistent document, and
- * `PangeaResolver` keeps no memory of what it resolved before (unlike trust-list serials, which
+ * `SeshatResolver` keeps no memory of what it resolved before (unlike trust-list serials, which
  * it does remember). The pre-deactivation document verifies and resolves, with
  * `didDocumentMetadata.deactivated` absent, so a deactivated DID resolves as live at every
  * source that serves a stale copy: a file source, a mirror, or a cache in front of the
@@ -891,7 +891,7 @@ test("a resolver refuses a DID document older than the one it already accepted",
     deactivated: true,
   });
 
-  const current = await new PangeaResolver({ sources: [new MemoryDidSource({ [subject.did]: after })] }).resolve(
+  const current = await new SeshatResolver({ sources: [new MemoryDidSource({ [subject.did]: after })] }).resolve(
     subject.did,
   );
   assert.equal(current.didDocumentMetadata.deactivated, true, "the current document says deactivated");
@@ -900,7 +900,7 @@ test("a resolver refuses a DID document older than the one it already accepted",
   // itself still verifies on its own terms - its proof covers the document in front of it - so the
   // resolver is where "older" has to be caught, by remembering the newest it accepted.
   const source = new MemoryDidSource({ [subject.did]: after });
-  const resolver = new PangeaResolver({ sources: [source] });
+  const resolver = new SeshatResolver({ sources: [source] });
   const first = await resolver.resolve(subject.did);
   assert.equal(first.didDocumentMetadata.deactivated, true);
   source.set(subject.did, before);
@@ -980,7 +980,7 @@ test("a weak commitment nonce is refused, so the client is not recoverable by br
  * writes, in an order.
  */
 test("a stale write does not un-revoke a DID", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-unrevoke-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-unrevoke-"));
   try {
     const record = (did: string, tag: string) => ({
       did,
@@ -992,9 +992,9 @@ test("a stale write does not un-revoke a DID", async () => {
       didDocument: { id: did } as never,
       now: NOW,
     });
-    const didX = `did:pangea:${"a".repeat(64)}`;
-    const didY = `did:pangea:${"b".repeat(64)}`;
-    const didZ = `did:pangea:${"c".repeat(64)}`;
+    const didX = `did:seshat:${"a".repeat(64)}`;
+    const didY = `did:seshat:${"b".repeat(64)}`;
+    const didZ = `did:seshat:${"c".repeat(64)}`;
 
     const a = new RegistryStore({ dir });
     a.register(record(didX, "x"));
@@ -1028,7 +1028,7 @@ test("a DID document that puts a retired key back into assertionMethod is refuse
   const document = await didDocumentFromC1({ c1: rotated.c1, assertionKey: identity.keys.assertion, now: NOW });
   const current = await verifyDidDocument(document);
   assert.equal(current.valid, true, current.errors.join("; "));
-  assert.equal(document.oap?.retired_keys?.length, 1, "the document says which key is retired");
+  assert.equal(document.seshat?.retired_keys?.length, 1, "the document says which key is retired");
 
   // The subject signs its own document, so it can put the retired key back into
   // authentication. Without the retired list this verifies: the proof covers the document in
@@ -1043,7 +1043,7 @@ test("a DID document that puts a retired key back into assertionMethod is refuse
       kid: `${identity.did}#${identity.keys.assertion.keyId}`,
     })
     .sign(key);
-  // The document's own `oap.retired_keys` is written by the signer the rule constrains, so it
+  // The document's own `seshat.retired_keys` is written by the signer the rule constrains, so it
   // grants and denies nothing: the document verifies, and the verdict says the retirement check
   // could not be made rather than implying it was (SPEC 11, docs-versus-code lens 3).
   const offline = await verifyDidDocument({ ...revived, proof: { ...revived.proof, jws } });

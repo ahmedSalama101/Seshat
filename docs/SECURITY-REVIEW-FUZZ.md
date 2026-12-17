@@ -49,7 +49,7 @@ never happens.
 |---|---|---|---|
 | 1 | **High** | `verifyPassport` throws instead of returning a verdict on four classes of input, one of them before the signature is checked: a numeric claim outside `Date`'s range, a `layer` that is not an object, a `key_archive` that is not an array, and a payload nested 5000 deep. Unauthenticated `500` at `POST /verify`, a false "That is not a passport" at `/ui/verify`, an exception for library callers, and exit 1 at the CLI, which is the code for "invalid". | 1, 2, 3, 4, 11 |
 | 2 | Medium | `verifyDidDocument` throws on a `verificationMethod` entry that is not an object, on an `assertionMethod` that is not an array, and on a deeply nested document. `POST /register` answers `500`. | 5, 6 |
-| 3 | Medium | The same unbounded date conversion crashes the status list verifier, the trust list verifier, the tier credential verifier, the tree head check and `oap statuslist show`, and for the two list verifiers it needs no valid signature at all. Reachable from a hostile registry's `/statuslist` or `/trustlist`. | 7 |
+| 3 | Medium | The same unbounded date conversion crashes the status list verifier, the trust list verifier, the tier credential verifier, the tree head check and `seshat statuslist show`, and for the two list verifiers it needs no valid signature at all. Reachable from a hostile registry's `/statuslist` or `/trustlist`. | 7 |
 | 4 | Medium | `decodeBitstring` decompresses without a size limit, and it runs before the list is known to be valid: 348 KB of `encodedList` becomes 268 MB of bitstring, +805 MB of RSS, and the list verifies. | 8 |
 | 5 | Low | A signed payload that names `layer` twice is accepted, and the layer hash is computed over the last one. The same signed bytes are a different passport to a parser that keeps the first, and RFC 8785 (the canonicalisation this protocol mandates) forbids the payload outright. | 9 |
 | 6 | Low | `POST /register` and `POST /verify` answer `500` to a body that is only *missing* fields, because both index into the passport before any shape check. | 10 |
@@ -107,7 +107,7 @@ verifier. No key, no valid passport, one unauthenticated request.
 * A library caller that was promised a verdict gets a rejected promise. `docs/SPEC.md` §8 says a
   check that cannot run is `skipped`, never an exception; the README says "any input produces a
   verdict".
-* `oap verify <file>` prints `error: Invalid time value` and exits **1**, which `docs/SPEC.md` §8
+* `seshat verify <file>` prints `error: Invalid time value` and exits **1**, which `docs/SPEC.md` §8
   defines as "invalid". A script cannot tell a crash from a verdict, and the same is true of the
   deeply nested payload, which exits 1 with `error: Maximum call stack size exceeded`.
 
@@ -143,7 +143,7 @@ finding 1.
 
 **What it lets an attacker do.** `POST /register` calls `verifyDidDocument(body.did_document)`
 before anything else, so one unauthenticated request with `verificationMethod: [null]` and a
-`passport` that decodes answers `500`. The resolver path (`PangeaResolver.resolve`) is the same
+`passport` that decodes answers `500`. The resolver path (`SeshatResolver.resolve`) is the same
 function: a document from an HTTPS source that a hostile registry serves turns "invalid document"
 into an exception, and the resolver's own contract is that an unverifiable document is
 `invalidDocument` with a reason.
@@ -171,7 +171,7 @@ issuer's key, and then repeated the status list and trust list cases with a sign
 | `src/disclosure.ts` | 269, 270, 359 | tier credential dates |
 | `src/log.ts` | 282, 310 | tree head `iat`, exercised through `verifyTreeHead` |
 | `src/work.ts` | 747, 749, 751 | completion attestation window (read, not exercised) |
-| `src/cli.ts` | 1337, 1368, 1379, 1380 | `oap statuslist show` |
+| `src/cli.ts` | 1337, 1368, 1379, 1380 | `seshat statuslist show` |
 
 **Why it is its own finding rather than a repeat of finding 1.** The reachability is different,
 and in two of these it is worse, because **the bytes do not have to be signed by anyone**. The
@@ -187,9 +187,9 @@ conversion happens while the refusal is being written, before the errors are ret
 So a hostile registry's `/trustlist` or `/statuslist` response is enough, with no key and no
 credential of its own.
 
-**What it lets an attacker do.** `oap registry trustlist --url <hostile>` exits 1 with
-`error: Invalid time value` instead of reporting a bad list, `oap verify --status-list-url` and
-`oap statuslist show --list <file>` do the same, and a registry that walks a federation chain to
+**What it lets an attacker do.** `seshat registry trustlist --url <hostile>` exits 1 with
+`error: Invalid time value` instead of reporting a bad list, `seshat verify --status-list-url` and
+`seshat statuslist show --list <file>` do the same, and a registry that walks a federation chain to
 a hostile trust list answers 500 rather than "that registry's list is not acceptable".
 
 **Where to fix it.** One exported helper, `isoFromSeconds(claim, label)` returning a string or
@@ -215,13 +215,13 @@ worse than a curiosity:
   `errors` array, then decodes the bitstring unconditionally, so an unsigned list is enough to
   reach the allocation. The only check afterwards is `bits.length % 8 === 0`;
 * `revokedIndexes` (`src/statuslist.ts:650`) loops over `list.size` one `bitAt` at a time: 187 ms
-  per 4 MB of bitset, so `oap statuslist show` on a 268 MB list spends about twelve seconds of CPU
+  per 4 MB of bitset, so `seshat statuslist show` on a 268 MB list spends about twelve seconds of CPU
   walking it before printing anything.
 
 **What it lets an attacker do.** A verifier that reads a status list from a hostile registry, or
 an operator who drops a list that arrived beside a passport into the directory
 `FileStatusListFetcher` reads, hands the process a memory-exhaustion primitive that costs the
-attacker a few hundred kilobytes. The documented offline flow (`oap verify --status-lists <dir>`)
+attacker a few hundred kilobytes. The documented offline flow (`seshat verify --status-lists <dir>`)
 is exactly a directory of files somebody else produced.
 
 **Where to fix it.** `gunzipSync(input, { maxOutputLength })` with the same bound the specification
@@ -233,7 +233,7 @@ bytes, not bits.
 ## 5. Low: a payload that names the same member twice is accepted
 
 **What I did.** Took a valid C1 payload and duplicated the `layer` member: a decoy first
-(`agent_name: "Decoy"`), the real one second, so `oap.layer_hash` matches the second. Re-signed.
+(`agent_name: "Decoy"`), the real one second, so `seshat.layer_hash` matches the second. Re-signed.
 
 **What happened.** `verifyPassport` returned `valid-unchecked`, and `result.subject.agent_name`
 was `"Scribe"`. The credential verified, and the layer it reports is the one the *last* member
@@ -294,7 +294,7 @@ values, and `nfc.normalize("NFC") === nfd.normalize("NFC")`. So two credentials 
 cannot tell apart name two different agents, and nothing in the report says the names are
 equivalent. The registry accepted the name with the bidi override (`201`) and served it unchanged
 at `/ui/agent/<did>`, where the browser renders the tail of the name reversed. The same bytes go
-to a terminal through `oap verify` and `oap inspect`.
+to a terminal through `seshat verify` and `seshat inspect`.
 
 **Why it works.** `checkC1` (`src/schema.ts`) validates `agent_name` with `c.str(...)`: a
 non-empty string and nothing more. No normalisation, no control-character check, no
@@ -332,7 +332,7 @@ key resolves. No crash, no wrong verdict.
 with a named field. The only exception is `credentials` being absent, which is finding 6's
 `/verify` 500 rather than a verifier defect.
 
-**Type swaps inside a signed payload, outside the ones reported.** `oap` as an array, `layer` as a
+**Type swaps inside a signed payload, outside the ones reported.** `seshat` as an array, `layer` as a
 string, `credentialStatus` as a string, `attestations` entries as non-strings: all produce a
 verdict. The schema validators are hand-written but thorough, and they run before the fields they
 describe are used, except for the four sites in finding 1.
@@ -358,7 +358,7 @@ is a refusal with the reason. A list signed by the subject is still refused (SEC
 holding), and so is one whose `jti` disagrees with the entry that names it.
 
 **Trust list structure.** Entries that are `null`, numbers, objects without `url`, DIDs that are
-not `did:pangea`, URLs that are not HTTP(S), a `max_path_length` that is a float or a string, a
+not `did:seshat`, URLs that are not HTTP(S), a `max_path_length` that is a float or a string, a
 `serial` of `0`, `-1`, `1.5`, `1e400` and a string, a `lastSeenSerial` above the list's: every one
 is a refusal with a reason, and the rollback check is unaffected by any of them. The one thing
 that is accepted and should not matter is the same registry listed twice: both entries survive,

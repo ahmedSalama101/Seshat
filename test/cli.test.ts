@@ -32,7 +32,7 @@ interface Run {
   stderr: string;
 }
 
-function oap(args: string[], cwd?: string): Run {
+function seshat(args: string[], cwd?: string): Run {
   const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", ...(cwd ? { cwd } : {}) });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
@@ -45,7 +45,7 @@ async function publishedList(
   dir: string,
 ): Promise<{ entry: string; listDir: string; card: string; issuerDid: string }> {
   const issuer = generateAgentIdentity();
-  const listId = "urn:oap:test:statuslist";
+  const listId = "urn:seshat:test:statuslist";
   const credential = await issueStatusListCredential({
       serial: 1,
     issuerDid: issuer.did,
@@ -75,7 +75,7 @@ function attachCard(passportPath: string, issuerDid: string, card: string): void
 }
 
 function workspace(): string {
-  return mkdtempSync(join(tmpdir(), "oap-cli-"));
+  return mkdtempSync(join(tmpdir(), "seshat-cli-"));
 }
 
 function writeDraft(dir: string, options: { withGuild?: boolean } = {}): { draft: string; guildKeys?: string } {
@@ -113,17 +113,17 @@ function writeDraft(dir: string, options: { withGuild?: boolean } = {}): { draft
 test("keygen writes a private identity file and prints the DID with three keys", () => {
   const dir = workspace();
   try {
-    const run = oap(["keygen", "--out", dir]);
+    const run = seshat(["keygen", "--out", dir]);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /did {12}did:pangea:[0-9a-f]{64}/);
-    assert.match(run.stdout, /key verification did:pangea:[0-9a-f]{64}#verification-1/);
-    assert.match(run.stdout, /key assertion {4}did:pangea:[0-9a-f]{64}#assertion-1/);
-    assert.match(run.stdout, /key agreement {4}did:pangea:[0-9a-f]{64}#agreement-1/);
+    assert.match(run.stdout, /did {12}did:seshat:[0-9a-f]{64}/);
+    assert.match(run.stdout, /key verification did:seshat:[0-9a-f]{64}#verification-1/);
+    assert.match(run.stdout, /key assertion {4}did:seshat:[0-9a-f]{64}#assertion-1/);
+    assert.match(run.stdout, /key agreement {4}did:seshat:[0-9a-f]{64}#agreement-1/);
 
     const keyPath = join(dir, "agent.keys.json");
     assert.equal(statSync(keyPath).mode & 0o777, 0o600, "identity file must not be world-readable");
     const stored = JSON.parse(readFileSync(keyPath, "utf8")) as { did: string; entropy: string; keys: object };
-    assert.match(stored.did, /^did:pangea:[0-9a-f]{64}$/);
+    assert.match(stored.did, /^did:seshat:[0-9a-f]{64}$/);
     assert.equal(typeof stored.entropy, "string");
     assert.deepEqual(Object.keys(stored.keys).sort(), ["agreement", "assertion", "verification"]);
   } finally {
@@ -134,12 +134,12 @@ test("keygen writes a private identity file and prints the DID with three keys",
 test("issue then verify from the terminal, with all three exit codes", async () => {
   const dir = workspace();
   try {
-    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    assert.equal(seshat(["keygen", "--out", dir]).status, 0);
     const { draft } = writeDraft(dir, { withGuild: true });
     const passportPath = join(dir, "passport.json");
     const list = await publishedList(dir);
 
-    const issued = oap([
+    const issued = seshat([
       "issue",
       "--keys",
       join(dir, "agent.keys.json"),
@@ -165,7 +165,7 @@ test("issue then verify from the terminal, with all three exit codes", async () 
 
     // `--known-registry` is how a verifier says which registries it will read a status from: the
     // passport declares no home, so without it the presenter would be choosing who may revoke it.
-    const verified = oap([
+    const verified = seshat([
       "verify",
       passportPath,
       "--revocations",
@@ -177,7 +177,7 @@ test("issue then verify from the terminal, with all three exit codes", async () 
     ]);
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     assert.match(verified.stdout, /VERDICT {2}VALID — weak identity/);
-    // A card that travelled with the passport is the presenter's word: `did:pangea` commits to
+    // A card that travelled with the passport is the presenter's word: `did:seshat` commits to
     // entropy and not to a key, so the CLI cannot tie the guild's card to the guild's DID. The
     // layer is peer-attested offline; a caller passing `trustedCards` (or the registry path) is
     // what makes it role-attested. Spec 7 and 11 say why.
@@ -185,11 +185,11 @@ test("issue then verify from the terminal, with all three exit codes", async () 
     assert.match(verified.stdout, /PASS  status-lists/);
 
     // The passport declares a list, and a verifier with no way to reach it must fail closed.
-    const unreachable = oap(["verify", passportPath]);
+    const unreachable = seshat(["verify", passportPath]);
     assert.equal(unreachable.status, 1, "a declared list that cannot be reached is not a clean passport");
     assert.match(unreachable.stdout, /INVALID/);
 
-    const unchecked = oap(["verify", passportPath, "--allow-unchecked-revocation"]);
+    const unchecked = seshat(["verify", passportPath, "--allow-unchecked-revocation"]);
     assert.equal(unchecked.status, 2, "explicitly not checking exits 2");
 
     // Tamper with a claim inside C2 and leave the signature alone.
@@ -210,13 +210,13 @@ test("issue then verify from the terminal, with all three exit codes", async () 
       }),
     );
 
-    const rejected = oap(["verify", tamperedPath, "--revocations", listPath]);
+    const rejected = seshat(["verify", tamperedPath, "--revocations", listPath]);
     assert.equal(rejected.status, 1, "a tampered passport exits 1");
     assert.match(rejected.stdout, /VERDICT {2}INVALID/);
     assert.match(rejected.stdout, /LAYER FAILURES/);
     assert.match(rejected.stdout, /C2_technical_qualifications[\s\S]*signature: signature does not verify/);
 
-    const json = oap(["verify", tamperedPath, "--revocations", listPath, "--json"]);
+    const json = seshat(["verify", tamperedPath, "--revocations", listPath, "--json"]);
     assert.equal(json.status, 1);
     const parsed = JSON.parse(json.stdout) as { status: string; strength: string };
     assert.equal(parsed.status, "invalid");
@@ -228,12 +228,12 @@ test("issue then verify from the terminal, with all three exit codes", async () 
 test("renew rotates a key and keeps the DID", async () => {
   const dir = workspace();
   try {
-    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    assert.equal(seshat(["keygen", "--out", dir]).status, 0);
     const { draft } = writeDraft(dir);
     const passportPath = join(dir, "passport.json");
     const list = await publishedList(dir);
     assert.equal(
-      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", list.entry, "--out", passportPath]).status,
+      seshat(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", list.entry, "--out", passportPath]).status,
       0,
     );
 
@@ -241,7 +241,7 @@ test("renew rotates a key and keeps the DID", async () => {
     const beforeC1 = decodeLayerCredential(before.credentials.C1_core_identity as string).layer as { did: string };
 
     const renewedPath = join(dir, "passport.renewed.json");
-    const renewed = oap([
+    const renewed = seshat([
       "renew",
       "--keys",
       join(dir, "agent.keys.json"),
@@ -254,7 +254,7 @@ test("renew rotates a key and keeps the DID", async () => {
     ]);
     assert.equal(renewed.status, 0, renewed.stderr);
     assert.match(renewed.stdout, /rotated assertion key -> .*#assertion-2/);
-    assert.match(renewed.stdout, /did {6}did:pangea:[0-9a-f]{64} \(unchanged\)/);
+    assert.match(renewed.stdout, /did {6}did:seshat:[0-9a-f]{64} \(unchanged\)/);
 
     const after = JSON.parse(readFileSync(renewedPath, "utf8")) as PassportEnvelope;
     const afterC1 = decodeLayerCredential(after.credentials.C1_core_identity as string).layer as {
@@ -267,7 +267,7 @@ test("renew rotates a key and keeps the DID", async () => {
 
     const listPath = join(dir, "revocations.json");
     writeFileSync(listPath, JSON.stringify(emptyRevocationList(), null, 2));
-    const verified = oap(["verify", renewedPath, "--revocations", listPath]);
+    const verified = seshat(["verify", renewedPath, "--revocations", listPath]);
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     // The rotation retired assertion-1, so the update is authenticated by assertion-2.
     assert.match(verified.stdout, /PASS {2}update-proof .*assertion-2/);
@@ -279,7 +279,7 @@ test("renew rotates a key and keeps the DID", async () => {
 test("an invalid draft names the field and writes no passport", () => {
   const dir = workspace();
   try {
-    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    assert.equal(seshat(["keygen", "--out", dir]).status, 0);
     const bad = sampleC2(SAMPLE_SCRIBE);
     bad.credentials[0]!.proficiency_score = 4;
     const draftPath = join(dir, "draft.json");
@@ -294,11 +294,11 @@ test("an invalid draft names the field and writes no passport", () => {
     );
 
     const out = join(dir, "passport.json");
-    const run = oap([
+    const run = seshat([
       "issue",
       "--keys", join(dir, "agent.keys.json"),
       "--draft", draftPath,
-      "--status", "urn:oap:test:statuslist#1",
+      "--status", "urn:seshat:test:statuslist#1",
       "--out", out,
     ]);
     assert.equal(run.status, 1);
@@ -366,22 +366,22 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
   const attestation = join(dir, "attestation.jws");
   const updated = join(dir, "worker.updated.json");
 
-  const workerSigns = oap(["work", "agree", "--terms", join(dir, "terms.json"), "--keys", join(dir, "worker.keys.json"), "--out", agreement], dir);
+  const workerSigns = seshat(["work", "agree", "--terms", join(dir, "terms.json"), "--keys", join(dir, "worker.keys.json"), "--out", agreement], dir);
   assert.equal(workerSigns.status, 0, workerSigns.stderr);
   assert.match(workerSigns.stdout, /parties 1\/2 signed/);
 
-  const clientSigns = oap(["work", "agree", "--keys", join(dir, "client.keys.json"), "--out", agreement], dir);
+  const clientSigns = seshat(["work", "agree", "--keys", join(dir, "client.keys.json"), "--out", agreement], dir);
   assert.equal(clientSigns.status, 0, clientSigns.stderr);
   assert.match(clientSigns.stdout, /parties 2\/2 signed/);
 
-  const attest = oap(
+  const attest = seshat(
     ["work", "attest", "--agreement", agreement, "--keys", join(dir, "client.keys.json"), "--out", attestation],
     dir,
   );
   assert.equal(attest.status, 0, attest.stderr);
   assert.match(attest.stdout, /task-cli-1/);
 
-  const attach = oap(
+  const attach = seshat(
     [
       "work", "attach",
       "--passport", join(dir, "worker.passport.json"),
@@ -394,7 +394,7 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
   assert.equal(attach.status, 0, attach.stderr);
   assert.match(attach.stdout, /1 completion attestation/);
 
-  const verifyWork = oap(
+  const verifyWork = seshat(
     ["work", "verify", "--attestation", attestation, "--worker", updated, "--client", join(dir, "client.passport.json")],
     dir,
   );
@@ -402,13 +402,13 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
   assert.match(verifyWork.stdout, /VALID completion attestation/);
   assert.match(verifyWork.stdout, /peer-attested/);
 
-  const verifyPassport = oap(["verify", updated], dir);
+  const verifyPassport = seshat(["verify", updated], dir);
   assert.equal(verifyPassport.status, 2, verifyPassport.stdout);
   assert.match(verifyPassport.stdout, /WORK RECORD  1\/1/);
   assert.match(verifyPassport.stdout, /verified client completion/);
 
   // The worker's own key cannot produce a valid attestation, and the CLI says so.
-  const selfAttest = oap(
+  const selfAttest = seshat(
     ["work", "attest", "--agreement", agreement, "--keys", join(dir, "worker.keys.json"), "--out", join(dir, "bad.jws")],
     dir,
   );
@@ -421,15 +421,15 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
 test("renew --status puts a status entry into C1, which is what makes a DID revocable", () => {
   const dir = workspace();
   try {
-    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    assert.equal(seshat(["keygen", "--out", dir]).status, 0);
     const { draft } = writeDraft(dir);
     const passportPath = join(dir, "passport.json");
     assert.equal(
-      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", "urn:oap:first:list#1", "--out", passportPath]).status,
+      seshat(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", "urn:seshat:first:list#1", "--out", passportPath]).status,
       0,
     );
 
-    const renewed = oap([
+    const renewed = seshat([
       "renew",
       "--keys", join(dir, "agent.keys.json"),
       "--passport", passportPath,
@@ -448,7 +448,7 @@ test("renew --status puts a status entry into C1, which is what makes a DID revo
     assert.equal(c1.credentialStatus?.statusPurpose, "revocation");
 
     // A passport that declares a list the verifier cannot reach is not a clean passport.
-    const unreachable = oap(["verify", passportPath]);
+    const unreachable = seshat(["verify", passportPath]);
     assert.equal(unreachable.status, 1, "an unreachable declared list fails closed");
     assert.match(unreachable.stdout, /INVALID/);
   } finally {
@@ -459,20 +459,20 @@ test("renew --status puts a status entry into C1, which is what makes a DID revo
 test("verify --max-status-list-age refuses a value it cannot read, instead of ignoring it", () => {
   const dir = workspace();
   try {
-    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    assert.equal(seshat(["keygen", "--out", dir]).status, 0);
     const { draft } = writeDraft(dir);
     const passportPath = join(dir, "passport.json");
     assert.equal(
-      oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", "urn:oap:test:list#1", "--out", passportPath]).status,
+      seshat(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", "urn:seshat:test:list#1", "--out", passportPath]).status,
       0,
     );
 
-    const bad = oap(["verify", passportPath, "--max-status-list-age", "soon"]);
+    const bad = seshat(["verify", passportPath, "--max-status-list-age", "soon"]);
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /must be a number of seconds or a duration such as 30m or 2h/);
 
     // A duration a person would actually type is accepted.
-    const good = oap(["verify", passportPath, "--max-status-list-age", "10m", "--allow-unchecked-revocation"]);
+    const good = seshat(["verify", passportPath, "--max-status-list-age", "10m", "--allow-unchecked-revocation"]);
     assert.equal(good.status, 2, good.stdout + good.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -482,19 +482,19 @@ test("verify --max-status-list-age refuses a value it cannot read, instead of ig
 test("issue refuses to guess about revocation, and --no-status says so out loud", async () => {
   const dir = workspace();
   try {
-    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    assert.equal(seshat(["keygen", "--out", dir]).status, 0);
     const { draft } = writeDraft(dir);
     const passportPath = join(dir, "passport.json");
 
     // No --status and no --no-status: a passport with no status entry cannot be revoked, so
     // the tool will not produce one by accident.
-    const missing = oap(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--out", passportPath]);
+    const missing = seshat(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--out", passportPath]);
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /issue needs --status/);
     assert.match(missing.stderr, /--no-status/);
 
     // Asked for explicitly, it says what it produced.
-    const explicit = oap([
+    const explicit = seshat([
       "issue",
       "--keys",
       join(dir, "agent.keys.json"),
@@ -513,7 +513,7 @@ test("issue refuses to guess about revocation, and --no-status says so out loud"
     assert.equal(decodeLayerCredential(passport.credentials.C1_core_identity as string).credentialStatus, undefined);
 
     // Offline it is valid, and the exit code says revocation was not checked.
-    const verified = oap(["verify", passportPath]);
+    const verified = seshat(["verify", passportPath]);
     assert.equal(verified.status, 2, verified.stdout);
     assert.match(verified.stdout, /status-lists\s+no layer credential declares a status list/);
   } finally {
@@ -524,18 +524,18 @@ test("issue refuses to guess about revocation, and --no-status says so out loud"
 test("issue names the home registry the status file came from", async () => {
   const dir = workspace();
   try {
-    assert.equal(oap(["keygen", "--out", dir]).status, 0);
+    assert.equal(seshat(["keygen", "--out", dir]).status, 0);
     const { draft } = writeDraft(dir);
     const list = await publishedList(dir);
-    // The shape `oap registry status-entry --out` writes: the entry plus the registry DID.
+    // The shape `seshat registry status-entry --out` writes: the entry plus the registry DID.
     const home = generateAgentIdentity().did;
     const statusPath = join(dir, "status.json");
     writeFileSync(
       statusPath,
-      JSON.stringify({ registry_did: home, status_entry: { statusListCredential: "urn:oap:test:statuslist", statusListIndex: "1" } }, null, 2),
+      JSON.stringify({ registry_did: home, status_entry: { statusListCredential: "urn:seshat:test:statuslist", statusListIndex: "1" } }, null, 2),
     );
     const passportPath = join(dir, "passport.json");
-    const run = oap([
+    const run = seshat([
       "issue",
       "--keys",
       join(dir, "agent.keys.json"),
@@ -551,13 +551,13 @@ test("issue names the home registry the status file came from", async () => {
 
     const passport = JSON.parse(readFileSync(passportPath, "utf8")) as PassportEnvelope;
     assert.equal(passport.passport_meta.issuing_registry, home);
-    assert.equal(decodeLayerCredential(passport.credentials.C1_core_identity as string).oap.home_registry, home);
+    assert.equal(decodeLayerCredential(passport.credentials.C1_core_identity as string).seshat.home_registry, home);
     assert.ok(list.card);
 
     // The claim is inside what C1 signs, so editing the metadata breaks verification.
     const tampered = { ...passport, passport_meta: { ...passport.passport_meta, issuing_registry: generateAgentIdentity().did } };
     writeFileSync(passportPath, JSON.stringify(tampered, null, 2));
-    const verified = oap(["verify", passportPath, "--status-lists", list.listDir]);
+    const verified = seshat(["verify", passportPath, "--status-lists", list.listDir]);
     assert.equal(verified.status, 1, verified.stdout);
     assert.match(verified.stdout, /registry-binding/);
   } finally {
@@ -588,7 +588,7 @@ test("a thin verification prints what it rested on, in counts an operator can re
     const passportPath = join(dir, "thin.json");
     writeFileSync(passportPath, JSON.stringify(passport, null, 2));
 
-    const run = oap(["verify", passportPath, "--allow-unchecked-revocation"]);
+    const run = seshat(["verify", passportPath, "--allow-unchecked-revocation"]);
     assert.equal(run.status, 2, run.stdout + run.stderr);
     assert.match(run.stdout, /VERDICT {2}VALID \(revocation unchecked\) — weak identity/);
     assert.match(run.stdout, /^ANCHOR {6}none$/m);

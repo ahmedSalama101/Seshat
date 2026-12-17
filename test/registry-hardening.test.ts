@@ -32,7 +32,7 @@ async function withRegistry<T>(
   body: (registry: RunningRegistry, dir: string) => Promise<T>,
   options: { rateLimit?: { windowMs: number; max: number } | false } = {},
 ): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-hardening-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-hardening-"));
   const registry = await startRegistryServer({
     dir,
     port: 0,

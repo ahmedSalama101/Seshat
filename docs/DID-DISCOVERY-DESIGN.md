@@ -6,16 +6,16 @@ Status: implemented as an explicit lookup. No wire change or new public endpoint
 
 A verifier that already knows a registry's DID can locate that registry through its configured
 anchors and their signed trust lists (SPEC §16). A resolver that already knows an endpoint can ask
-it for a DID document (`DID-METHOD-PANGEA.md` §5). Neither operation starts with just a subject DID
+it for a DID document (`DID-METHOD-SESHAT.md` §5). Neither operation starts with just a subject DID
 and tells the caller which of its registries holds the subject's home record.
 
-A `did:pangea` identifier commits to entropy, not to a key or an origin. It cannot bootstrap its own
+A `did:seshat` identifier commits to entropy, not to a key or an origin. It cannot bootstrap its own
 trust. Discovery should answer "where does a registry I already trust say this DID lives?" It
 cannot answer "where does this DID live anywhere?" or make a self-signed card proof of ownership.
 
 ## A separate, bounded lookup
 
-Start with a named command, `oap did discover <did> --registry <did@url>[,…]`, and a corresponding
+Start with a named command, `seshat did discover <did> --registry <did@url>[,…]`, and a corresponding
 library call. Make the anchors mandatory. Do not turn discovery on inside normal passport
 verification or direct DID resolution. If a signed passport already names its home, use the
 existing verification path; searching for a different home on a failure would hide the failure.
@@ -69,7 +69,7 @@ number of registries and requests checked, and what was not checked. Make the ca
 
 A home can report a revoked or deactivated subject. Keep that status visible and never present the
 record as usable. Do not choose between competing homes based on which one reports the DID active.
-An ambiguous lookup does not revoke anything and never emits an `OAPEquivocationProof` by itself.
+An ambiguous lookup does not revoke anything and never emits an `SeshatEquivocationProof` by itself.
 That proof still requires evidence from trusted registries and both registrations authorized by
 the DID's independently held key, as in SPEC §16.4. Gossip does not change that rule.
 

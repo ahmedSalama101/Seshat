@@ -20,7 +20,7 @@ two registries and only as trustworthy as the least trustworthy registry on the 
 (16.4, 16.5); rotation is a race the honest holder has no advantage in, so the practical response
 to a suspected compromise is deactivate and re-register under a new DID, and any future recovery
 route must be one the DID's own keys exercise rather than one a registry can exercise (11); and
-`oap.commitment_version` is a report rather than a check, because checking it needs the client's DID
+`seshat.commitment_version` is a report rather than a check, because checking it needs the client's DID
 (13).
 
 ## The file-level timeout, and what closed it

@@ -134,7 +134,7 @@ function attestationPayload(
   agreement: WorkAgreement,
   issuer: string,
   subject: string,
-  overrides: Partial<CompletionAttestationPayload["oap"]> = {},
+  overrides: Partial<CompletionAttestationPayload["seshat"]> = {},
 ): CompletionAttestationPayload {
   return {
     iss: issuer,
@@ -143,8 +143,8 @@ function attestationPayload(
     nbf: Math.floor(NOW.getTime() / 1000),
     iat: Math.floor(NOW.getTime() / 1000),
     exp: Math.floor(NOW.getTime() / 1000) + 365 * DAY,
-    oap: {
-      type: ["VerifiableCredential", "OAPCompletionAttestation"],
+    seshat: {
+      type: ["VerifiableCredential", "SeshatCompletionAttestation"],
       context: ["https://www.w3.org/2018/credentials/v1"],
       agreement_id: agreement.agreement_id,
       agreement_hash: agreement.terms_hash,
@@ -173,7 +173,7 @@ test("both parties sign the same canonical terms", async () => {
   assert.equal(verdict.valid, true, verdict.errors.join("\n"));
   assert.deepEqual(verdict.signedBy.sort(), [p.client.did, p.worker.did].sort());
   assert.equal(agreement.agreement_id, agreementIdFor(hashOf(agreement.terms)));
-  assert.ok(agreement.agreement_id.startsWith("urn:oap:agreement:"));
+  assert.ok(agreement.agreement_id.startsWith("urn:seshat:agreement:"));
 });
 
 test("one signature is not enough", async () => {
@@ -385,7 +385,7 @@ test("an attestation with edited terms no longer verifies", async () => {
   });
   const parts = attestation.split(".");
   const payload = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8")) as CompletionAttestationPayload;
-  payload.oap.agreement.terms.price.amount = "1.00";
+  payload.seshat.agreement.terms.price.amount = "1.00";
   const edited = [parts[0], Buffer.from(JSON.stringify(payload)).toString("base64url"), parts[2]].join(".");
   const verdict = await verifyCompletionAttestation({ attestation: edited, ctx: { cards: p.cards }, now: NOW });
   assert.equal(verdict.valid, false);

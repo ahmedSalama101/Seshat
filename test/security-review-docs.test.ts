@@ -29,7 +29,7 @@ import {
   issueTierCredential,
   keyIdFor,
   MemoryDidSource,
-  PangeaResolver,
+  SeshatResolver,
   rotateKey,
   SAMPLE_SCRIBE,
   sampleC1,
@@ -275,24 +275,24 @@ test("poc: a layer signed before its issuer rotated the key stops verifying afte
 // ---------------------------------------------------------------------------
 
 /**
- * SPEC 11: "The document carries `oap.retired_keys`, signed like the rest of it, and a verifier
+ * SPEC 11: "The document carries `seshat.retired_keys`, signed like the rest of it, and a verifier
  * refuses a document that lists a retired key under `authentication`, `assertionMethod` or
  * `keyAgreement`."
  *
  * Correct behaviour: a document signed by a retired assertion key, with that key back in
  * `assertionMethod`, is refused whether or not the document volunteers the list of retired keys.
  *
- * What happens instead: the retired-key check reads `document.oap.retired_keys`, which the
+ * What happens instead: the retired-key check reads `document.seshat.retired_keys`, which the
  * document's own signer writes. A holder of a retired assertion key (a thief, after the honest
- * holder rotated it away) omits `oap` and the document verifies and resolves.
+ * holder rotated it away) omits `seshat` and the document verifies and resolves.
  */
 // Closed by #37 (1979f93): retirement comes from a key record the verifier holds, never from the document.
-test("poc: a document that omits oap.retired_keys puts a retired key back into assertionMethod", async () => {
+test("poc: a document that omits seshat.retired_keys puts a retired key back into assertionMethod", async () => {
   const agent = generateAgentIdentity();
   const c1 = sampleC1(agent, SAMPLE_SCRIBE, NOW);
   const rotated = rotateKey({ c1, role: "assertion", assertionKey: agent.keys.assertion, now: ROTATION });
   const honest = await didDocumentFromC1({ c1: rotated.c1, assertionKey: rotated.newKey, now: ROTATION });
-  assert.deepEqual(honest.oap?.retired_keys, ["assertion-1"]);
+  assert.deepEqual(honest.seshat?.retired_keys, ["assertion-1"]);
 
   const forged = {
     "@context": [...(honest["@context"] as string[])],
@@ -314,7 +314,7 @@ test("poc: a document that omits oap.retired_keys puts a retired key back into a
     .setProtectedHeader({ alg: "EdDSA", typ: "did-document", kid: keyIdFor(agent.did, "assertion-1") })
     .sign(await signingKey(agent.keys.assertion));
 
-  // Closed by the retirement-provenance fix (#37). The document's own `oap.retired_keys` grants and
+  // Closed by the retirement-provenance fix (#37). The document's own `seshat.retired_keys` grants and
   // denies nothing, because the document is signed by the party the rule constrains; the verdict
   // says the check could not be made rather than implying it passed.
   const verdict = await verifyDidDocument(forged);
@@ -332,7 +332,7 @@ test("poc: a document that omits oap.retired_keys puts a retired key back into a
 
   // Resolution alone has no record to compare against, so it reports the same limit rather than
   // pretending the document settled the question.
-  const resolver = new PangeaResolver({ sources: [new MemoryDidSource({ [agent.did]: forged })] });
+  const resolver = new SeshatResolver({ sources: [new MemoryDidSource({ [agent.did]: forged })] });
   const resolved = await resolver.resolve(agent.did);
   assert.equal(resolved.didDocument?.assertionMethod[0], `${agent.did}#assertion-1`);
 });
@@ -343,7 +343,7 @@ test("poc: a document that omits oap.retired_keys puts a retired key back into a
 
 /**
  * SPEC 3 says a passport that supersedes another carries "a JWS by the subject's assertion key
- * over `{prev, next, iat, typ: "oap-update-proof"}`".
+ * over `{prev, next, iat, typ: "seshat-update-proof"}`".
  *
  * Closed in the document: SPEC 3 now carries `exp` in the payload and check 9 refuses a proof
  * without one, with the reason. The code was right and the specification was incomplete: a proof
@@ -370,7 +370,7 @@ test("an update proof without exp is refused, and SPEC 3 now requires one", asyn
 
   const payload = {
     iss: agent.did,
-    typ: "oap-update-proof",
+    typ: "seshat-update-proof",
     prev: first.passport_meta.passport_hash,
     next: second.passport_meta.passport_hash,
     iat: Math.floor(LATER.getTime() / 1000),
@@ -623,7 +623,7 @@ test("poc: a declared status list that was explicitly skipped still reports vali
  *   - SPEC 3 / SPEC 6: C1 "MUST carry three keys with distinct roles". `validateLayerPayload`
  *     checks the three field names and their types, and never compares the key material, so one
  *     key can hold every role and R-033's separation is gone.
- *   - DID-METHOD 3 requirement 7: "`oap.home_registry`, when present, MUST be a `did:pangea`
+ *   - DID-METHOD 3 requirement 7: "`seshat.home_registry`, when present, MUST be a `did:seshat`
  *     identifier". Neither `didDocumentFromC1` nor `verifyDidDocument` looks at it.
  *   - DID-METHOD 3 requirement 4: "`authentication` and `assertionMethod` MUST each contain
  *     exactly one entry". `verifyDidDocument` accepts any number of current entries.
@@ -656,9 +656,9 @@ test("the C1 and DID-document MUSTs are enforced, not merely stated", async () =
     now: NOW,
     homeRegistry: "https://somewhere.example/registry",
   });
-  assert.equal(document.oap?.home_registry, "https://somewhere.example/registry");
+  assert.equal(document.seshat?.home_registry, "https://somewhere.example/registry");
   assert.equal((await verifyDidDocument(document)).valid, true, "the document itself still verifies");
-  // A home registry that is not a did:pangea identifier is refused by passport verification, which
+  // A home registry that is not a did:seshat identifier is refused by passport verification, which
   // is where the claim is read: the document has no opinion about it.
 
   const twoAssertions = {

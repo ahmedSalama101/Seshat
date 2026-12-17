@@ -308,7 +308,7 @@ function checkInvariants(options: {
 /** Run one seeded sequence against one live registry, and stop at the first invariant broken. */
 export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult> {
   const now = options.now ?? new Date();
-  const dir = options.dir ?? mkdtempSync(join(tmpdir(), "oap-fuzz-"));
+  const dir = options.dir ?? mkdtempSync(join(tmpdir(), "seshat-fuzz-"));
   const owns = options.dir === undefined;
   // Reassignable, because the restore op stops the registry, restores over its directory and starts
   // a new one: every op has to read the server that is live now, not the one live when the run began.
@@ -707,7 +707,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
             homeRegistry: registry.registryDid,
           });
           const document = await didDocumentForRegistration(passport, identity, now);
-          const { oap_possession: _carried, ...plain } = document as typeof document & { oap_possession?: string };
+          const { seshat_possession: _carried, ...plain } = document as typeof document & { seshat_possession?: string };
           const result = await client.register({
             passport,
             didDocument: document,
@@ -775,8 +775,8 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
           if (passport === null) return "duplicate-key (passport refused by the schema)";
           const document = await didDocumentForRegistration(passport, current.identity, now).catch(() => null);
           if (document === null) return "duplicate-key (document refused)";
-          const { oap_possession: _carriedTwin, ...plainTwin } = document as typeof document & {
-            oap_possession?: string;
+          const { seshat_possession: _carriedTwin, ...plainTwin } = document as typeof document & {
+            seshat_possession?: string;
           };
           const result = await client.register({
             passport,
@@ -818,8 +818,8 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
           if (passport === null) return `rewrite-card ${mutation} (passport refused)`;
           const document = await didDocumentForRegistration(passport, current.identity, now).catch(() => null);
           if (document === null) return `rewrite-card ${mutation} (document refused)`;
-          const { oap_possession: _carriedRewrite, ...plainRewrite } = document as typeof document & {
-            oap_possession?: string;
+          const { seshat_possession: _carriedRewrite, ...plainRewrite } = document as typeof document & {
+            seshat_possession?: string;
           };
           const result = await client.register({
             passport,
