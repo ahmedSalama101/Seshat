@@ -14,6 +14,14 @@
 
 export * from "./types.js";
 export {
+  signThresholdShare,
+  thresholdStatement,
+  verifyThresholdQuorum,
+  type ThresholdPolicy,
+  type ThresholdShare,
+  type ThresholdVerdict,
+} from "./threshold.js";
+export {
   presentPassport,
   verifyPresentation,
   PRESENTATION_VERSION,
