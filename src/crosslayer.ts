@@ -147,7 +147,7 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
     for (const reference of didReferences(layer, payload)) {
       if (!isDid(reference.value)) {
         problems.push(
-          `${reference.path} is ${JSON.stringify(reference.value)} rather than a DID: the layers name each other by DID`,
+          `${reference.path} is ${JSON.stringify(reference.value)} rather than a DID: this field requires a bare DID, not a DID URL`,
         );
       }
     }
