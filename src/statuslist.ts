@@ -648,6 +648,12 @@ export interface CheckStatusOptions {
    * can revoke a DID homed there, so a list from anywhere else is not the answer.
    */
   homeRegistry?: string | null;
+  /**
+   * The DID that issued the credential being checked. A third-party layer's list has to be
+   * published by that issuer, or by the party its own status entry names: otherwise whoever can
+   * serve the list URL can revoke, or un-revoke, a credential they never issued.
+   */
+  issuerDid?: string;
   now?: Date;
   clockSkewSeconds?: number;
   /** This verifier's freshness policy, in seconds; see `verifyStatusListCredential`. */
@@ -799,6 +805,24 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
       index,
       detail: `this DID declares no home registry, so the list at ${listId} is one the presenter chose: a status is checked where the verifier looks, not where the presenter points`,
     };
+  }
+  if (
+    options.subjectCredential !== true &&
+    typeof options.issuerDid === "string" &&
+    verdict.list.issuer !== options.issuerDid
+  ) {
+    // A layer another party signed declares that party's list. The one exception is a list the
+    // credential itself names by DID: the issuer wrote that name into its own signed entry, so the
+    // publisher is one it chose. Anyone else serving that URL is not a party to this credential.
+    const named = listId.split("#")[0] as string;
+    if (verdict.list.issuer !== named) {
+      return {
+        state: "invalid",
+        listId,
+        index,
+        detail: `${listId} is served by ${verdict.list.issuer}, which is neither the issuer of this credential (${options.issuerDid}) nor the party its status entry names (${named}): a list from anyone else can revoke a credential they never issued`,
+      };
+    }
   }
   if (options.homeRegistry && verdict.list.issuer !== options.homeRegistry) {
     return {

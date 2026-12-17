@@ -596,7 +596,7 @@ may take this credential out of circulation. That is decided per credential, not
 | --- | --- | --- |
 | The subject's own credential (`iss == sub`), and C1 names a home registry | that home registry | `invalid`: only the home registry's list can take this DID out of circulation |
 | The subject's own credential, with no home registry named | a registry the verifier was configured with (`knownRegistries`) | `invalid` by default: the presenter chose the only authority that could revoke it. `allowUnboundStatusList` turns this into `skipped`, never into `pass` |
-| A layer another party signed (`iss != sub`) | any party whose card the verifier can resolve | checked, not refused: the requirement is that the list verifies under the key of the DID that signed it. The protocol does not demand that the layer's own issuer signed its list, so a verifier that needs that says so in its policy. A list the subject signed is still refused |
+| A layer another party signed (`iss != sub`) | the layer's issuer, or the party its own status entry names in `statusListCredential` | `invalid`: a list served by anyone else can revoke, or un-revoke, a credential they never issued, so it is refused rather than reported unchecked. The entry's own list identifier is the issuer's signed choice of publisher, which is why that one is allowed |
 | Any credential whose list is signed by the DID the credential is about | nobody | `invalid`: a subject can always publish a list that clears its own bit |
 
 **What a verdict reports when the entries disagree.** Every declared entry is checked on its own and
