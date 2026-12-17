@@ -441,7 +441,7 @@ to look. Only its issuer can add the entry, by reissuing it.
 
 | KRS-006 | v0.4 | Why |
 | --- | --- | --- |
-| `passport_signature` as a 3-of-5 threshold signature | one Ed25519 signature per layer credential | No threshold signer implemented; per-layer signatures replace a single envelope signature. |
+| `passport_signature` as a 3-of-5 threshold signature | a quorum of ordinary Ed25519 signatures over the passport's statement (§20) | Not a threshold signature, and not called one: one artifact any three of five parties can produce together needs group arithmetic (FROST over Ed25519) and a cryptography library this implementation does not carry. What is here gives the property - no single party vouches for a passport, any three of five can - at the cost of three signatures instead of one. |
 | The identifier is written `did:kemet:{sha3-256(agent_entropy)}` | `did:pangea:{sha3-256(agent_entropy)}` | Same derivation, different namespace: Pangea is the project name that stays. Nothing else about the identifier changes. |
 | A published DID method with a DID document and a resolution path | method specified in `DID-METHOD-PANGEA.md`, documents built and signed, resolver implemented for file and HTTPS sources, and a registry that serves the document at `GET /did/pangea/<id>` | The method is written and runs. It is not registered with the W3C DID Extensions registry — that submission is handled separately from this repository — it is not self-certifying, and no DID Core conformance is claimed. |
 | `did_document_url` published to IPFS (R-005) | field carried, always null | No IPFS publishing yet. |
@@ -840,6 +840,11 @@ hide.
 So the mechanism is a commitment plus an authority that already knows the answer. It buys the
 same verifier experience with primitives already present — and it costs what it looks like it
 costs, which the next section states.
+
+**One thing in this section is now out of date, and deliberately left visible.** §19 adds SD-JWT, so
+the sentence above that "no SD-JWT" is available no longer holds. The argument itself still does: an
+SD-JWT keeps the issuer in the clear, so it cannot hide which client vouched. The tier credential is
+still the mechanism for that question, and §19 is the mechanism for every other one.
 
 ### 13.3 What it does not protect
 
@@ -1801,3 +1806,69 @@ A passport must carry every disclosure of a layer it presents; a claim kept back
 * **Anything about the hidden values.** Selective disclosure is not zero knowledge. A disclosed value
   is plaintext to every verifier that receives it and cannot be taken back, and a digest is only as
   safe as its salt.
+
+## 20. The quorum signature (KRS-006 `passport_signature`)
+
+KRS-006 asks for a 3-of-5 threshold signature over the passport. This section is what the
+implementation does instead, and why it is not called a threshold signature.
+
+A threshold signature is one artifact that any k of n parties can produce together and that none of
+them can produce alone. Doing that for Ed25519 means FROST: a distributed key generation, and
+elliptic-curve scalar arithmetic that Node does not expose. The only practical route is a cryptography
+library, and a reference implementation whose claim is that a reader can check all of it is a poor
+place for one - the same argument §13.2 makes against BBS+.
+
+So the mechanism is a **quorum of ordinary signatures**. Each declared signer signs the same statement
+with its own Ed25519 key, and a verifier counts distinct declared signers. It gives the property the
+paper is after: no single party can vouch for a passport, and any three of five can. It costs what it
+costs: three signatures instead of one, up to n verifications, and no unlinkability between shares.
+
+### 20.1 The statement
+
+Every share signs the same bytes, and nothing else:
+
+```
+base64url(canonical JSON of { oap_version, passport_hash, valid_until })
+```
+
+That is a statement about the *assembly* - this set of layer credentials, at this hash, at this
+version, valid until this date - and not about the agent. The agent's own keys never count toward the
+quorum: a quorum the agent is part of would let the agent plus two friends vouch for anything, and the
+point of the requirement is that a passport is not the agent's word alone.
+
+### 20.2 The set
+
+`passport_meta.threshold` declares the signers: `{ k, n, signers }`, with `n` equal to the number of
+signers named and `k` at least 1 and at most `n`. The passport declares who may vouch for it; a
+relying party decides whether it trusts that set, the same way it decides whether to trust a registry.
+
+### 20.3 What the verifier counts
+
+| Check | What it holds |
+| --- | --- |
+| `threshold-quorum` | at least `k` distinct declared signers signed this passport's statement |
+
+A share counts once per signer. A second share from a signer already counted is rejected and named,
+because otherwise one party could fill a 3-of-5 quorum alone. A share from a DID the passport did not
+declare is rejected and named: naming a DID is not what makes a share count. A share whose signature
+does not verify under the key its card names is rejected. Shares that cover a different statement are
+a **failure**, not a shortfall: they attest some other passport, and that is a different thing from
+having too few.
+
+### 20.4 Fewer than k, and none at all
+
+A passport without a quorum signature is not invalid. It is attested per layer, which is what every
+passport before this section was, and `threshold-quorum` is recorded as `skipped` saying so.
+
+A passport with fewer than `k` shares is the same case: `skipped`, with the count in the detail -
+`2 of 3 required signature(s): the quorum is not met`. It is not a pass, because nothing was assured,
+and it is not a failure, because nothing was contradicted.
+
+The strength of a passport is never lifted by a partial quorum. A relying party that requires the
+stronger statement asks for it with the policy rule `requireThresholdQuorum`, which refuses a passport
+whose `threshold-quorum` is not `pass`. That is the same shape as `requireRevocationChecked`: the
+verdict records what happened, the policy decides whether it is enough.
+
+No version bump accompanies this section. The members are additive, and an older verifier ignoring
+them is safe in a way that an older verifier ignoring a hidden claim is not: it misses an extra
+assurance rather than accepting a claim it could not see.

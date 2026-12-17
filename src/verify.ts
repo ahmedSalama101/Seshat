@@ -5,6 +5,7 @@ import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
 import { crossLayerProblems } from "./crosslayer.js";
+import { verifyThresholdQuorum } from "./threshold.js";
 import { layerPayloadForHash, materializeSdLayer } from "./sdjwt-layer.js";
 import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
@@ -985,6 +986,25 @@ async function verifyPassportUnguarded(
       "cross-layer",
       `${result.layers.filter((l) => l.present).length} layer(s) agree with C1 on when this identity existed, and name each other by DID`,
     );
+  }
+
+  // --- the quorum signature (KRS-006 passport_signature) --------------------
+  // A quorum of ordinary signatures, not a threshold signature (SPEC 20). A passport without one is
+  // not invalid: it is attested per layer only, which is what every passport before this was, and a
+  // relying party that wants the stronger statement asks for it with `requireThresholdQuorum`.
+  if (doc.passport_meta.threshold === undefined && doc.passport_signature === undefined) {
+    skip("threshold-quorum", "no quorum signature: this passport is attested per layer only");
+  } else {
+    const quorum = await verifyThresholdQuorum(doc);
+    if (quorum.met) {
+      pass("threshold-quorum", `${quorum.counted.length} of ${quorum.k} required signature(s), all from declared signers`);
+    } else if (quorum.problems.some((problem) => !/quorum is not met|no shares/.test(problem))) {
+      fail("threshold-quorum", quorum.problems.join("; "));
+    } else {
+      // Fewer than k is not a failure of the passport: it is the absence of an assurance, recorded
+      // as skipped so a policy can refuse it and a reader can see it was not met.
+      skip("threshold-quorum", `${quorum.counted.length} of ${quorum.k} required signature(s): the quorum is not met`);
+    }
   }
 
   // --- the home registry claim (federation) --------------------------------
