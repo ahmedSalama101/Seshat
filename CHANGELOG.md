@@ -15,6 +15,12 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Fixed: verify the replicated status list and refuse serial rollback
+
+Replicas verify the nested credential against the pinned registry key at checkpoint time. A lower
+serial cannot replace the installed list, even after an epoch change, and an equal serial must carry
+identical signed bytes. Relying parties still check expiry and freshness at read time.
+
 ### Fixed: sign consistent registry checkpoints
 
 The primary captures one detached snapshot under the JSON store lock or a SQLite transaction.

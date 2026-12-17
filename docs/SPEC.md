@@ -1923,9 +1923,10 @@ A replica verifies a candidate completely, and installs nothing that fails:
 3. the checkpoint signature verifies under that key;
 4. the root is recomputed from the carried entries and equals `root`, the entry count equals
    `tree_size`, and the signed `tree_head` covers the same tree;
-5. the status list's issuer, serial and bits agree with the records: every revoked or deactivated
-   record has its bit set, every live record does not, and no bit is set for an index no record in
-   this checkpoint holds.
+5. the carried status-list credential verifies with the pinned registry key at the time of the
+   checkpoint. Its identifier and positive serial must be valid, the serial must match the outer
+   checkpoint, and its bits must agree with the carried records: only revoked or deactivated records
+   have a set bit. A relying party reading the credential applies its own freshness rules.
 
 ### 21.4 Stale, repeat, fork
 
@@ -1933,7 +1934,10 @@ Comparing a verified candidate with the installed checkpoint:
 
 - a **lower epoch**, a **lower revision in the same epoch**, or a **smaller tree** is stale, whatever
   its revision says;
-- the same epoch, revision, root and tree size is a repeat, and installing it changes nothing;
+- the status-list serial cannot decrease, even across epochs. Equal serials must carry the exact same
+  signed status-list bytes; a conflict at one serial must not replace the installed checkpoint;
+- the same epoch, revision, root and tree size is a repeat after the status-list checks, and
+  installing it changes nothing;
 - the same epoch and revision with a different root is a fork: two checkpoints cannot both be true at
   one position;
 - otherwise the candidate's first `tree_size` leaves have to reproduce the installed root. If they do,

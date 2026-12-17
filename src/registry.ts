@@ -1422,7 +1422,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   const clock = options.now ?? (() => new Date());
   let publicBaseUrl = options.publicBaseUrl ?? "";
 
-  const listId = (): string => `${publicBaseUrl.replace(/\/+$/, "")}/statuslist`;
+  const listId = (): string => replicaStore?.installedCheckpoint()?.statusListId ??
+    `${publicBaseUrl.replace(/\/+$/, "")}/statuslist`;
   /**
    * The size of the list this registry publishes: whole blocks, large enough for the highest index
    * it has ever handed out. It only grows, so a verifier that read the list once is never shown a
