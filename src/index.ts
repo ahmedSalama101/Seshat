@@ -427,3 +427,12 @@ export {
   type VouchRecord,
   type VouchVerdict,
 } from "./vouch.js";
+
+export {
+  GOSSIP_HEAD_REPORT_TYPE,
+  signGossipHeadReport,
+  verifyGossipHeadReport,
+  type GossipHeadReport,
+  type GossipHeadVerdict,
+  type GossipPeerKey,
+} from "./gossip.js";
