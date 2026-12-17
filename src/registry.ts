@@ -726,6 +726,8 @@ export interface RegistryServerOptions {
   /** Defaults to the JSON-file store. Pass a SqliteRegistryStore for the database backend. */
   store?: RegistryBackend;
   port?: number;
+  /** Opt into a separate admin listener, always bound to 127.0.0.1. Zero selects a free port. */
+  adminPort?: number;
   host?: string;
   /** Base URL the registry publishes in its identifiers. Derived from the port when omitted. */
   publicBaseUrl?: string;
@@ -828,6 +830,8 @@ export interface RegistryServerOptions {
 
 export interface RunningRegistry {
   url: string;
+  /** Loopback admin endpoint when listener separation is enabled. */
+  adminUrl?: string;
   registryDid: string;
   listId: string;
   trustListId: string;
@@ -1266,7 +1270,16 @@ export function readServeLock(dir: string): { pid: number; alive: boolean } | nu
   return { pid, alive };
 }
 
+const ADMIN_PATHS = new Set(["/revoke", "/deactivate", "/status/release", "/vouch/anchor"]);
+
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
+  const { adminPort } = options;
+  if (adminPort !== undefined && (!Number.isInteger(adminPort) || adminPort < 0 || adminPort > 65_535)) {
+    throw new PassportError("adminPort must be an integer between 0 and 65535");
+  }
+  if (adminPort !== undefined && options.requireHttps && !options.tls) {
+    throw new PassportError("a separate admin listener with requireHttps needs TLS configured on the registry itself");
+  }
   const store: RegistryBackend = options.store ?? new RegistryStore({ dir: options.dir });
 
   // One number for "how many DIDs can this registry hold": the list is published at the same
@@ -1677,7 +1690,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     return path;
   };
 
-  const handler = (request: IncomingMessage, response: ServerResponse): void => {
+  let listenersReady = false;
+  const adminLimiter = limiter === null || adminPort === undefined ? null : new RateLimiter({
+    ...(options.rateLimit || DEFAULT_RATE_LIMIT),
+    trustedProxies: [],
+  });
+  const handler = (request: IncomingMessage, response: ServerResponse, admin: boolean): void => {
     // The request id is taken from the caller when it sent one, so a proxy's id and this
     // registry's records line up; otherwise it is minted here and returned in the response.
     const supplied = request.headers["x-request-id"];
@@ -1714,15 +1732,25 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     response.setHeader("x-request-id", requestId);
     void (async () => {
       try {
+        const url = new URL(request.url ?? "/", publicBaseUrl || "http://localhost");
+        const path = url.pathname;
+        const method = request.method ?? "GET";
+        // The accepting socket, not a request header, determines which routes it can serve.
+        if ((admin && (method !== "POST" || !ADMIN_PATHS.has(path))) ||
+            (!admin && adminPort !== undefined && ADMIN_PATHS.has(path))) {
+          return json(response, { status: 404, body: { error: "route not found on this listener" } });
+        }
+        if (admin && !listenersReady) {
+          return json(response, { status: 503, body: { error: "registry is starting" } });
+        }
         // `--require-https` was parsed, validated and passed along, and then never consulted: a
         // registry started with it served plain HTTP and the admin token travelled in cleartext
         // while three documents promised otherwise (SECURITY-REVIEW-OPS 2). The probes stay open so
         // a container healthcheck works without a certificate; nothing else does.
         if (options.requireHttps) {
-          const path = (request.url ?? "/").split("?")[0] ?? "/";
           const tls = (request.socket as { encrypted?: boolean }).encrypted === true;
           const forwarded = request.headers["x-forwarded-proto"];
-          const viaProxy = typeof forwarded === "string" && forwarded.split(",")[0]?.trim() === "https";
+          const viaProxy = !admin && typeof forwarded === "string" && forwarded.split(",")[0]?.trim() === "https";
           if (!tls && !viaProxy && path !== "/health" && path !== "/ready") {
             json(response, {
               status: 403,
@@ -1734,13 +1762,14 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             return;
           }
         }
-        if (limiter) {
+        const requestLimiter = admin ? adminLimiter : limiter;
+        if (requestLimiter) {
           // Wall-clock time, not the registry's data clock: this is about how fast someone is
           // knocking, and a frozen clock would freeze the window with it.
-          const client = limiter.keyFor(request.socket.remoteAddress, request.headers["x-forwarded-for"]);
+          const client = requestLimiter.keyFor(request.socket.remoteAddress, request.headers["x-forwarded-for"]);
           const wallClock =
             options.rateLimit !== false && options.rateLimit?.nowMs ? options.rateLimit.nowMs() : Date.now();
-          const wait = limiter.check(client, wallClock);
+          const wait = requestLimiter.check(client, wallClock);
           if (wait !== null) {
             const limit = (options.rateLimit === false ? DEFAULT_RATE_LIMIT : options.rateLimit ?? DEFAULT_RATE_LIMIT).max;
             response.writeHead(429, {
@@ -1752,10 +1781,6 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             return;
           }
         }
-        const url = new URL(request.url ?? "/", publicBaseUrl || "http://localhost");
-        const path = url.pathname;
-        const method = request.method ?? "GET";
-
         // `/health` says the process is alive; `/ready` says it can take work. They are different
         // questions, and a load balancer needs the second one: during a drain the process is
         // healthy and must stop receiving traffic.
@@ -2552,10 +2577,17 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           });
         }
 
-        if (method === "POST" && path === "/revoke") {
+        if (method === "POST" && (path === "/revoke" || path === "/revoke/self")) {
           const body = (await readBody(request)) as { did?: string; reason?: string } | null;
           if (!body?.did) return json(response, { status: 400, body: { error: "did is required" } });
-          const caller = await callerOf("POST /revoke", request, url, body.did, body);
+          const self = path === "/revoke/self";
+          if (self && !isDidPangea(body.did)) {
+            return json(response, { status: 400, body: { error: "did must be a did:pangea identifier" } });
+          }
+          if (self && signedRequestFrom(request.headers.authorization) === null) {
+            return json(response, { status: 401, body: { error: "self-revocation needs the subject's signed request" } });
+          }
+          const caller = await callerOf(`POST ${path}`, request, url, body.did, body);
           if (!caller.ok) {
             return json(response, {
               status: 401,
@@ -2855,14 +2887,51 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     // A read-only directory is the store's problem to report, not this file's.
   }
 
-  const server: HttpServer | HttpsServer = options.tls
-    ? createHttpsServer({ cert: options.tls.cert, key: options.tls.key }, handler)
-    : createServer(handler);
-
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(options.port ?? 8080, options.host ?? "127.0.0.1", () => resolve());
-  });
+  const releaseServeLock = (): void => {
+    try {
+      if (readFileSync(serveLock, "utf8").trim() === `${process.pid}:${serveToken}`) rmSync(serveLock, { force: true });
+    } catch {
+      // A missing lock or a filesystem error must not prevent shutdown.
+    }
+  };
+  const makeServer = (admin: boolean): HttpServer | HttpsServer => {
+    const onRequest = (request: IncomingMessage, response: ServerResponse) => handler(request, response, admin);
+    return options.tls
+      ? createHttpsServer({ cert: options.tls.cert, key: options.tls.key }, onRequest)
+      : createServer(onRequest);
+  };
+  const listen = (server: HttpServer | HttpsServer, port: number, host: string): Promise<void> =>
+    new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, host, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+  const stopListening = (server: HttpServer | HttpsServer): Promise<void> => {
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeIdleConnections?.();
+    return closed;
+  };
+  let draining = false;
+  let adminServer: HttpServer | HttpsServer | undefined;
+  let server: HttpServer | HttpsServer;
+  try {
+    server = makeServer(false);
+    if (adminPort !== undefined) {
+      adminServer = makeServer(true);
+      await listen(adminServer, adminPort, "127.0.0.1");
+    }
+    await listen(server, options.port ?? 8080, options.host ?? "127.0.0.1");
+  } catch (error) {
+    if (adminServer?.listening) await stopListening(adminServer);
+    releaseServeLock();
+    throw error;
+  }
+  const adminAddress = adminServer?.address();
+  const adminUrl = adminAddress && typeof adminAddress === "object"
+    ? `${options.tls ? "https" : "http"}://127.0.0.1:${adminAddress.port}`
+    : undefined;
 
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : (options.port ?? 8080);
@@ -2870,11 +2939,11 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     publicBaseUrl = options.publicBaseUrl ?? `${options.tls ? "https" : "http"}://127.0.0.1:${port}`;
   }
   publicBaseUrl = publicBaseUrl.replace(/\/+$/, "");
-
-  let draining = false;
+  listenersReady = true;
 
   return {
     url: publicBaseUrl,
+    ...(adminUrl !== undefined ? { adminUrl } : {}),
     registryDid: store.registryDid,
     listId: listId(),
     trustListId: trustListId(),
@@ -2883,14 +2952,6 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       return draining;
     },
     close: async (closeOptions?: { timeoutMs?: number; delayMs?: number }) => {
-      try {
-        // Only if it is still ours: a second registry that took over a stale lock must not have its
-        // lock deleted by the process it replaced (INTEROP review 3, F6).
-        const contents = readFileSync(serveLock, "utf8").trim();
-        if (contents === `${process.pid}:${serveToken}`) rmSync(serveLock, { force: true });
-      } catch {
-        // Closing must not fail because a lock file could not be removed.
-      }
       // Draining is announced before the listener closes, and the delay is what makes the
       // announcement usable: for that window the port still answers, so a load balancer polling
       // `/ready` sees 503 and stops routing here. Without it the socket is gone the instant the
@@ -2898,10 +2959,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       draining = true;
       const delayMs = closeOptions?.delayMs ?? 0;
       if (delayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs).unref());
-      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-      // Idle keep-alive sockets would hold the server open until they time out; end them now so a
-      // rolling restart is quick. Requests in flight are not touched.
-      server.closeIdleConnections?.();
+      const closed = Promise.all([stopListening(server), ...(adminServer ? [stopListening(adminServer)] : [])])
+        .then(() => releaseServeLock());
       const timeoutMs = closeOptions?.timeoutMs;
       if (timeoutMs === undefined) {
         await closed;

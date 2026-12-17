@@ -15,12 +15,6 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
-
-
-
-
-
-
 ### Changed — signed reservations are the default
 
 `requireSignedReservations` now defaults to **on**: `POST /status/reserve` must carry a self-signed
@@ -33,12 +27,18 @@ bare reservations turns the requirement off explicitly with `requireSignedReserv
 The fixtures that reserve with a bare DID - backup and restore, the capacity and squatting tests, the
 production smoke test - opt out in the code that made them, with the reason next to it. The unsigned path remains an explicit opt-out.
 
+### Added: an opt-in loopback listener for registry administration
+
+`registry serve --admin-port <port>` binds admin routes to `127.0.0.1` and removes them from the
+public listener. It does not remove authorization checks. Without the flag, the existing shared
+listener still exposes admin routes to anyone who can reach it, subject to those checks. Subjects
+can revoke themselves through `POST /revoke/self` on the public listener using a signed request.
+
 ### Changed — a reservation can be signed, and the bound on an open one is proved
 
 `requireSignedReservations` makes `POST /status/reserve` carry a self-signed C1 and a signed
-request from the key that C1 names (`src/registry.ts`, `test/registry-reserve-bound.test.ts`). It is
-off by default: a reservation happens before a passport exists, so a client would have to carry a
-self-signed C1, and not every client does yet.
+request from the key that C1 names (`src/registry.ts`, `test/registry-reserve-bound.test.ts`). This was initially opt-in because a reservation happens before a passport exists. The default now
+requires signing, as described above.
 
 While it is off, what bounds a reservation is the reservation cap and the per-client rate limit, and
 both are now tested rather than asserted: a burst past the cap gets 507 and only the cap is handed out,
