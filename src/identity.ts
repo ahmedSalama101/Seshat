@@ -91,7 +91,10 @@ export function keyRefusal(
   // much as its upper ones, or a key that only starts in December can vouch for a November instant.
   if (record.active_from !== null && record.active_from !== undefined) {
     const activeFrom = Date.parse(record.active_from);
-    if (!Number.isNaN(activeFrom) && activeFrom > at) {
+    // `at` is a NumericDate in whole seconds, and `active_from` carries milliseconds. A key created
+    // at 11:00:00.412 is active for the instant a signature records as 11:00:00, so the comparison
+    // runs to the end of the second `at` names rather than to its first millisecond.
+    if (!Number.isNaN(activeFrom) && activeFrom > at + 999) {
       return { reason: "not-yet-active", at: record.active_from };
     }
   }
