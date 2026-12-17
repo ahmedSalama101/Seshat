@@ -16,6 +16,7 @@ import {
   assemblePassport,
   evaluateAcceptancePolicy,
   generateAgentIdentity,
+  parseAcceptancePolicy,
   sampleC1,
   sampleC2,
   SAMPLE_SCRIBE,
@@ -221,4 +222,17 @@ test("the relying party checks its own allowed signers, even when the verifier c
   assert.match(decision.violations[0]?.detail ?? "", /2 of 3 required signers are on the relying party's list/);
   const matchingPolicy = { ...restrictedPolicy, trustedQuorumSigners: signers.slice(0, 3).map((signer) => signer.did) };
   assert.equal(evaluateAcceptancePolicy(verdict, matchingPolicy).decision, "accept");
+});
+
+test("JSON quorum policy accepts only booleans and counts the enabled rule", async () => {
+  const { passport, signers } = await fixture();
+  passport.passport_signature = { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 3)) };
+  const verdict = await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const strict = parseAcceptancePolicy({ requireThresholdQuorum: true });
+  assert.equal(evaluateAcceptancePolicy(verdict, strict).decision, "accept");
+  assert.equal(evaluateAcceptancePolicy(verdict, { requireThresholdQuorum: true }).rules_checked, 2);
+  const disabled = parseAcceptancePolicy({ requireThresholdQuorum: false });
+  assert.equal(disabled.requireThresholdQuorum, false);
+  assert.equal(evaluateAcceptancePolicy(verdict, disabled).rules_checked, 1);
+  assert.throws(() => parseAcceptancePolicy({ requireThresholdQuorum: "true" }), /requireThresholdQuorum must be true or false/);
 });
