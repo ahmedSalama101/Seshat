@@ -20,6 +20,7 @@
  *    a decision nobody can act on.
  */
 
+import { isDidPangea } from "./didpangea.js";
 import { TRUST_RANK } from "./layers.js";
 import { LAYER_KEYS } from "./types.js";
 import type { IssuerRole, LayerKey, TrustLevel } from "./types.js";
@@ -76,6 +77,8 @@ export interface AcceptancePolicy {
    * invalidity, it is the absence of an assurance this relying party asked for.
    */
   requireThresholdQuorum?: boolean;
+  /** If set, at least k independently authenticated signers must be on this relying-party list. */
+  trustedQuorumSigners?: string[];
 }
 
 /** The three words a verdict can carry, weakest first. */
@@ -200,10 +203,17 @@ export function evaluateAcceptancePolicy(
     }
   }
 
-  if (policy.requireThresholdQuorum === true) {
-    const quorum = verdict.checks.find((check) => check.id === "threshold-quorum");
-    if (quorum === undefined || quorum.status !== "pass") {
-      reject("requireThresholdQuorum", `the quorum signature is not met: ${quorum?.detail ?? "no threshold-quorum check ran"}`);
+  if (policy.requireThresholdQuorum === true || policy.trustedQuorumSigners !== undefined) {
+    const check = verdict.checks.find((entry) => entry.id === "threshold-quorum");
+    const quorum = verdict.quorum;
+    if (check?.status !== "pass" || quorum?.met !== true) {
+      reject("requireThresholdQuorum", `the independently authenticated quorum is not met: ${check?.detail ?? "no quorum was verified"}`);
+    } else if (policy.trustedQuorumSigners !== undefined) {
+      const allowed = new Set(policy.trustedQuorumSigners);
+      const trusted = quorum.counted.filter((did) => allowed.has(did)).length;
+      if (trusted < quorum.k) {
+        reject("trustedQuorumSigners", `${trusted} of ${quorum.k} required signers are on the relying party's list`);
+      }
     }
   }
   if (policy.requireIndependence === true) {
@@ -318,6 +328,7 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
     "maxStatusListAgeSeconds",
     "requireRevocationChecked",
     "requireIndependence",
+    "trustedQuorumSigners",
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) fail(`unknown field ${JSON.stringify(key)}; known fields are ${[...allowed].join(", ")}`);
@@ -347,6 +358,16 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
   if (raw.requireIndependence !== undefined) {
     if (typeof raw.requireIndependence !== "boolean") fail("requireIndependence must be true or false");
     policy.requireIndependence = raw.requireIndependence;
+  }
+
+  if (raw.trustedQuorumSigners !== undefined) {
+    const signers = raw.trustedQuorumSigners;
+    if (!Array.isArray(signers) || signers.length === 0 || signers.some((did) => !isDidPangea(did))) {
+      fail("trustedQuorumSigners must be a non-empty array of did:pangea identifiers");
+    }
+    const unique = new Set(signers as string[]);
+    if (unique.size !== (signers as string[]).length) fail("trustedQuorumSigners cannot name a signer twice");
+    policy.trustedQuorumSigners = [...unique];
   }
 
   if (raw.layers !== undefined) {
