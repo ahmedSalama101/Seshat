@@ -313,6 +313,7 @@ export {
   type LogRegistry,
   type MonitoredRegistry,
   type MonitorOptions,
+  type MonitorObservation,
   type MonitorResult,
   type TreeHeadPayload,
   type TreeHeadVerdict,

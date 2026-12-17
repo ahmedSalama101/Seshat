@@ -184,8 +184,12 @@ test("a DID registered at two registries is caught by a monitor, and the proof v
     const atA = await registerHere(a, identity);
     const atB = await registerHere(b, identity);
     assert.notEqual(atA.passport_meta.issuing_registry, atB.passport_meta.issuing_registry);
+    const unanchored = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW });
+    assert.equal(unanchored.findings.length, 0, "signed logs alone cannot prove subject authorization");
+    assert.deepEqual(unanchored.observations.map((entry) => entry.did), [identity.did]);
 
-    const monitor = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW });
+    const monitor = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW,
+      didCards: { [identity.did]: atA.credentials.C1_core_identity! } });
     assert.deepEqual(monitor.errors, []);
     assert.equal(monitor.findings.length, 1);
     const proof = monitor.findings[0] as EquivocationProof;
@@ -243,11 +247,12 @@ test("evidence about another DID does not refuse this one, and a forged proof is
     const a = await fed.start();
     const b = await fed.start();
     const doubled = generateAgentIdentity();
-    await registerHere(a, doubled);
+    const atA = await registerHere(a, doubled);
     await registerHere(b, doubled);
     const innocent = await registerHere(a);
 
-    const monitor = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW });
+    const monitor = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW,
+      didCards: { [doubled.did]: atA.credentials.C1_core_identity! } });
     const proof = monitor.findings[0] as EquivocationProof;
 
     const other = await verifyFederatedPassport(innocent, {
@@ -397,7 +402,8 @@ test("the registry itself refuses a passport whose DID has two homes", async () 
     const atA = await registerHere(a, identity);
     await registerHere(b, identity);
 
-    const monitor = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW });
+    const monitor = await monitorRegistries({ registries: [endpointOf(a), endpointOf(b)], now: NOW,
+      didCards: { [identity.did]: atA.credentials.C1_core_identity! } });
     const proof = monitor.findings[0] as EquivocationProof;
 
     // Without the evidence the registry hosting it says yes.
@@ -459,33 +465,22 @@ test("a registry's fabricated registration of a DID does not refuse that DID's p
     assert.equal(squatted.status, 201, JSON.stringify(squatted.body));
 
     // The monitor still reports the disagreement: two logs, two homes.
-    const monitor = await monitorRegistries({ registries: [endpointOf(home), endpointOf(hostile)], now: NOW });
+    const monitor = await monitorRegistries({ registries: [endpointOf(home), endpointOf(hostile)], now: NOW, didCards: { [victim.did]: genuine.credentials.C1_core_identity! } });
     assert.deepEqual(monitor.errors, []);
-    assert.equal(monitor.findings.length, 1, "the monitor sees two registrations of one DID");
-    const proof = monitor.findings[0] as EquivocationProof;
-
-    // But it refuses nothing: the hostile registration was not authorised by a key the DID holds.
+    assert.equal(monitor.findings.length, 0, "an unauthorized registration is only an observation");
+    assert.deepEqual(monitor.observations.map((entry) => entry.did), [victim.did]);
+    assert.match(monitor.observations[0]?.reason ?? "", /could not be verified as authorized/);
     const verdict = await verifyFederatedPassport(genuine, {
-      anchors: [endpointOf(home), endpointOf(hostile)],
-      equivocationProofs: [proof],
-      now: NOW,
+      anchors: [endpointOf(home), endpointOf(hostile)], equivocationProofs: monitor.findings, now: NOW,
     });
-    assert.equal(
-      verdict.valid,
-      true,
-      `a hostile registry must not be able to refuse an honest DID: ${verdict.errors.join("; ")}`,
-    );
-    const check = verdict.checks.find((entry) => entry.id === "equivocation");
-    assert.equal(check?.status, "skipped");
-    // The wording is deliberate: the DID's own registration here *is* authorised, and it is the
-    // hostile registry's claim that is not, which is what the detail now says (eleventh pass).
-    assert.match(String(check?.detail), /not signed by a key this DID holds for the registry making it/);
+    assert.equal(verdict.valid, true, verdict.errors.join("; "));
 
     // And the DID's own two registrations still are evidence: same rule, the other way round.
     const otherHome = await fed.start();
     await registerHere(otherHome, victim);
     const realProof = (await monitorRegistries({
       registries: [endpointOf(home), endpointOf(otherHome)],
+      didCards: { [victim.did]: genuine.credentials.C1_core_identity! },
       now: NOW,
     })).findings[0] as EquivocationProof;
     const refused = await verifyFederatedPassport(genuine, {
