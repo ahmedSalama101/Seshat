@@ -3,6 +3,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { CompactSign } from "jose";
+import { signingKey } from "../src/keys.js";
 import { discoveryViewProblem, verifyDiscoveryClaim } from "../src/did-discovery.js";
 import { issueTrustListCredential, RegistryDirectory, registryEndpoint, type RegistryEndpoint } from "../src/federation.js";
 import {
@@ -109,6 +111,32 @@ test("conflicting endpoints are refused, and a rolled-back list cannot extend th
   assert.ok(!result.paths.some((path) => path.at(-1)?.did === c.identity.did));
   assert.ok(!calls.some(([url]) => url === c.endpoint.url || url === conflicting.url));
 });
+
+for (const scenario of ["assertion role", "duplicate payload member", "duplicate protected header"] as const) {
+  test(`the scope adds no edge from a trust list with ${scenario}`, async () => {
+    const [anchor, peer] = await Promise.all([registry("anchor"), registry("peer")]);
+    const valid = await list(anchor, [peer.endpoint]);
+    const [, payload] = valid.split(".");
+    const json = Buffer.from(payload!, "base64url").toString("utf8");
+    const key = scenario === "assertion role" ? anchor.identity.keys.assertion : anchor.identity.keys.verification;
+    // This signed in-memory conformance fixture varies only the role or JSON shape. The child
+    // endpoint is a mock; adding its edge would show that an invalid list was accepted.
+    const jws = new CompactSign(new TextEncoder().encode(scenario === "duplicate payload member"
+      ? json.replace('"serial":1', '"serial":1,"serial":1') : json))
+      .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: `${anchor.identity.did}#${key.keyId}` });
+    let credential = await jws.sign(await signingKey(key));
+    if (scenario === "duplicate protected header") {
+      const [header, body, signature] = credential.split(".");
+      const text = Buffer.from(header!, "base64url").toString("utf8").replace('"typ":"JWT"', '"typ":"JWT","typ":"JWT"');
+      credential = `${Buffer.from(text).toString("base64url")}.${body}.${signature}`;
+    }
+    const { read, calls } = reader([anchor, peer], new Map([[anchor.endpoint.did, credential]]));
+    const result = await new RegistryDirectory({ anchors: [anchor.endpoint], now: () => NOW }).walkScope(read, 8);
+    assert.deepEqual(result.paths.map((path) => path.at(-1)?.did), [anchor.endpoint.did]);
+    assert.ok(!calls.some(([url]) => url === peer.endpoint.url));
+    assert.match(result.errors.join(" "), scenario === "assertion role" ? /verification key/ : /duplicate JSON member/);
+  });
+}
 
 test("a registry limit leaves an unchecked path, rather than consuming its card", async () => {
   const [a, b] = await Promise.all([registry("a"), registry("b")]);
