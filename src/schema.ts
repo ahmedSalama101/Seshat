@@ -185,7 +185,7 @@ function checkC1(c: Checker, value: unknown, path: string): void {
 
   // R-006: the passport must be bound to the professional accountable for the agent.
   if (typeof layer.creator_did !== "string" || !isDid(layer.creator_did)) {
-    c.fail(`${path}.creator_did`, "must be a DID naming the professional accountable for this agent");
+    c.fail(`${path}.creator_did`, "must be a bare DID, not a DID URL, naming the professional accountable for this agent");
   }
 
   const keys = c.obj(layer.cryptographic_keys, `${path}.cryptographic_keys`);

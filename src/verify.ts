@@ -1042,7 +1042,7 @@ async function verifyPassportUnguarded(
 
   // --- creator binding (R-006) ---------------------------------------------
   if (typeof subjectC1.creator_did !== "string" || !isDid(subjectC1.creator_did)) {
-    fail("creator-binding", "C1 names no creator DID");
+    fail("creator-binding", "C1.creator_did must be a bare DID, not a DID URL");
   } else if (doc.creator_attestation) {
     try {
       const payload = decodeLayerCredential(doc.creator_attestation);
