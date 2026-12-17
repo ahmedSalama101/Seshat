@@ -30,6 +30,8 @@ import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./did
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { findKey, instantOf } from "./identity.js";
+import { hashOf } from "./canonical.js";
+import { observationsForLegacySerials } from "./trust-list-memory.js";
 import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type CredentialStatus } from "./types.js";
 import { compactVerify } from "jose";
 import { readFileSync } from "node:fs";
@@ -258,6 +260,11 @@ export interface StatusListVerdict {
   valid: boolean;
   errors: string[];
   list: DecodedStatusList | null;
+  /**
+   * SHA3-256 over the canonical signed payload, present only for a verified list. A serial alone
+   * cannot tell a republication from a rollback at the same serial; the digest is what can.
+   */
+  digest?: string;
 }
 
 /**
@@ -271,6 +278,8 @@ export async function verifyStatusListCredential(options: {
   clockSkewSeconds?: number;
   maxAgeSeconds?: number;
   lastSeenSerial?: number;
+  /** The digest this verifier holds for `lastSeenSerial`, so an equal serial with other content is refused. */
+  lastSeenDigest?: string;
 }): Promise<StatusListVerdict> {
   try {
     return await verifyStatusListCredentialUnguarded(options);
@@ -303,6 +312,8 @@ async function verifyStatusListCredentialUnguarded(options: {
    * replayed over a newer one.
    */
   lastSeenSerial?: number;
+  /** The digest this verifier holds for `lastSeenSerial`, so an equal serial with other content is refused. */
+  lastSeenDigest?: string;
 }): Promise<StatusListVerdict> {
   const errors: string[] = [];
   const now = options.now ?? new Date();
@@ -429,6 +440,19 @@ async function verifyStatusListCredentialUnguarded(options: {
       `the status list serial ${serial} is older than the ${options.lastSeenSerial} this verifier already saw from ${payload.iss}: a replayed status list is refused`,
     );
   }
+  // Same serial, different signed content: one of the two is a rollback or a forked list, and a
+  // verifier that kept only the number would accept whichever arrived second.
+  const digest = hashOf(payload);
+  if (
+    serial !== null &&
+    serial === options.lastSeenSerial &&
+    options.lastSeenDigest !== undefined &&
+    options.lastSeenDigest !== digest
+  ) {
+    errors.push(
+      `the status list at serial ${serial} has different signed content from the list this verifier already read from ${payload.iss}: one serial is one list`,
+    );
+  }
 
   let bits: Uint8Array | null = null;
   if (errors.length > 0) {
@@ -460,6 +484,7 @@ async function verifyStatusListCredentialUnguarded(options: {
       expiresAt: isoText(payload.exp),
       ageSeconds: Number.isFinite(ageSeconds) ? ageSeconds : 0,
     },
+    digest,
   };
 }
 
@@ -796,6 +821,14 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
     })();
     const lastSeenSerial =
       issuerOf !== null ? options.seenListSerials?.get(issuerOf) : undefined;
+    // The digest this verifier holds for that serial, kept beside the number so a republication at
+    // the same serial is not read as a rollback and a rollback is not read as a republication.
+    const lastSeenDigest =
+      issuerOf !== null && lastSeenSerial !== undefined
+        ? options.seenListSerials
+          ? observationsForLegacySerials(options.seenListSerials).get(issuerOf)?.digest ?? undefined
+          : undefined
+        : undefined;
     verdict = await verifyStatusListCredential({
       credential,
       ctx,
@@ -803,6 +836,7 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
       ...(options.clockSkewSeconds !== undefined ? { clockSkewSeconds: options.clockSkewSeconds } : {}),
       ...(options.maxAgeSeconds !== undefined ? { maxAgeSeconds: options.maxAgeSeconds } : {}),
       ...(lastSeenSerial !== undefined ? { lastSeenSerial } : {}),
+      ...(lastSeenDigest !== undefined ? { lastSeenDigest } : {}),
     });
     options.cache?.set(listId, verdict);
   }
@@ -914,6 +948,13 @@ export async function checkStatusEntry(options: CheckStatusOptions): Promise<Sta
     if (issuer === null) return;
     const held = seen.get(issuer);
     if (held === undefined || serial > held) seen.set(issuer, serial);
+    // The number is what a legacy caller shares; the digest is what makes it a list rather than a
+    // count. Kept for the highest serial only, which is the one a later check compares against.
+    const observations = observationsForLegacySerials(seen);
+    const known = observations.get(issuer);
+    if (known === undefined || serial > known.serial) {
+      observations.set(issuer, { serial, digest: verdict.digest ?? null });
+    }
   };
   try {
     const revoked = bitAt(verdict.list.bits, index);
