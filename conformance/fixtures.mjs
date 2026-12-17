@@ -46,6 +46,21 @@ export function fixedIdentity(impl, label) {
   });
 }
 
+/**
+ * A UUID-shaped credential id derived from what the credential says, and a salt derived the same way,
+ * so regenerating the vectors produces the same bytes. `issueLayerCredential` otherwise mints a fresh
+ * UUID and a fresh salt per credential, which made "regenerate and diff" useless as a check.
+ */
+export function stableCredentialId(...parts) {
+  const hex = createHash("sha256").update(parts.join("\u0000")).digest("hex");
+  return `urn:uuid:${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** The salt for one disclosure, derived from the claim and the layer it belongs to. */
+export function stableSalt(layer, claim) {
+  return createHash("sha256").update(`seshat conformance salt ${layer} ${claim}`).digest().subarray(0, 16).toString("base64url");
+}
+
 /** An identity's own card: the C1 credential it signs about itself. */
 export async function cardOf(impl, identity, now) {
   return await impl.issueLayerCredential({
@@ -56,6 +71,7 @@ export async function cardOf(impl, identity, now) {
     issuerRole: "agent",
     issuerKey: identity.keys.verification,
     now,
+    credentialId: stableCredentialId("card", identity.did, now.toISOString()),
   });
 }
 
@@ -77,6 +93,7 @@ export async function fullPassport(impl, { now, issuerCards = true, selective = 
     issuerDid: subject.did,
     issuerRole: "agent",
     issuerKey: subject.keys.verification,
+    credentialId: stableCredentialId("layer", "C1_core_identity", subject.did, now.toISOString()),
   }];
   const cards = {};
   for (const [layer, role, sample] of ROLES) {
@@ -88,7 +105,13 @@ export async function fullPassport(impl, { now, issuerCards = true, selective = 
       issuerDid: issuer.did,
       issuerRole: role,
       issuerKey: issuer.keys.verification,
-      ...(selective && selective.layer === layer ? { selective: selective.claims } : {}),
+      credentialId: stableCredentialId("layer", layer, issuer.did, now.toISOString()),
+      ...(selective && selective.layer === layer
+        ? {
+            selective: selective.claims,
+            salts: Object.fromEntries(selective.claims.map((claim) => [claim, stableSalt(layer, claim)])),
+          }
+        : {}),
     });
   }
   const passport = await impl.assemblePassport({
@@ -158,7 +181,16 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
   const rotator = fixedIdentity(impl, "rotator");
   const c1 = impl.sampleC1(rotator, impl.SAMPLE_SCRIBE, now);
   const rotationInstant = new Date("2026-03-11T00:00:00.000Z");
-  const rotated = impl.rotateKey({ c1, role: "assertion", assertionKey: rotator.keys.assertion, now: rotationInstant });
+  // The successor key comes from a seed rather than from the generator's randomness, so the document
+  // and its proof are the same bytes every time the vectors are written.
+  const successor = fixedIdentity(impl, "rotator-successor").keys.assertion;
+  const rotated = impl.rotateKey({
+    c1,
+    role: "assertion",
+    assertionKey: rotator.keys.assertion,
+    now: rotationInstant,
+    newKey: { ...successor, keyId: "assertion-2" },
+  });
   const document = await impl.didDocumentFromC1({ c1: rotated.c1, assertionKey: rotated.newKey, now: rotationInstant });
   write("did-document-post-rotation.json", {
     kind: "did-document-rotation",
@@ -238,6 +270,7 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
       issuerDid: holder.did,
       issuerRole: "agent",
       issuerKey: holder.keys.verification,
+      credentialId: stableCredentialId("layer", "C1_core_identity", holder.did, now.toISOString()),
     }, {
       layer: "C2_technical_qualifications",
       payload: impl.sampleC2(impl.SAMPLE_SCRIBE, now),
@@ -246,6 +279,11 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
       issuerKey: holder.keys.verification,
       selective: ["declared_capabilities", "base_model_disclosure"],
       required: ["declared_capabilities"],
+      credentialId: stableCredentialId("layer", "C2_technical_qualifications", holder.did, now.toISOString()),
+      salts: {
+        declared_capabilities: stableSalt("C2_technical_qualifications", "declared_capabilities"),
+        base_model_disclosure: stableSalt("C2_technical_qualifications", "base_model_disclosure"),
+      },
     }],
   });
   const verifier = "did:seshat:conformance-verifier";
@@ -299,6 +337,7 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
       issuerDid: quorumSubject.did,
       issuerRole: "agent",
       issuerKey: quorumSubject.keys.verification,
+      credentialId: stableCredentialId("layer", "C1_core_identity", quorumSubject.did, now.toISOString()),
     }],
   });
   const declared = {

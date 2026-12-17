@@ -66,6 +66,11 @@ export interface IssueLayerOptions {
   selective?: string[];
   /** The claims a verifier must be shown for this credential to count. Written into `seshat.required`. */
   required?: string[];
+  /**
+   * Salts for the disclosures, by claim name. Omitted means a fresh random salt per claim; a generator
+   * that has to reproduce its own output passes them.
+   */
+  salts?: Record<string, string>;
 }
 
 /**
@@ -142,7 +147,7 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
       if (!Object.prototype.hasOwnProperty.call(layerRecord, name)) {
         throw new PassportError(`${options.layer} has no claim ${JSON.stringify(name)} to make disclosable`);
       }
-      const disclosure = makeDisclosure(name, layerRecord[name]);
+      const disclosure = makeDisclosure(name, layerRecord[name], options.salts?.[name]);
       disclosures.push(disclosure.disclosure);
       digests.push(disclosureDigest(disclosure.disclosure));
       delete layerRecord[name];
@@ -176,6 +181,10 @@ export interface LayerInput {
   homeRegistry?: string | null;
   selective?: string[];
   required?: string[];
+  /** The credential's `jti`, for a generator that must reproduce its own output. */
+  credentialId?: string;
+  /** Salts for this layer's disclosures, by claim name, for a generator that must be reproducible. */
+  salts?: Record<string, string>;
 }
 
 export interface AssembleOptions {
@@ -289,6 +298,8 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
       validForSeconds: input.validForSeconds ?? validity,
       ...(input.derivedFrom ? { derivedFrom: input.derivedFrom } : {}),
       ...(input.credentialStatus ? { credentialStatus: input.credentialStatus } : {}),
+      ...(input.credentialId ? { credentialId: input.credentialId } : {}),
+      ...(input.salts ? { salts: input.salts } : {}),
       ...(input.selective ? { selective: input.selective } : {}),
       ...(input.required ? { required: input.required } : {}),
       ...(input.layer === "C1_core_identity" && options.homeRegistry
