@@ -20,6 +20,7 @@
  */
 
 import { hashOf } from "./canonical.js";
+import { credentialsHash } from "./issue.js";
 import { isDidSeshat } from "./didseshat.js";
 import { passportHashFrom } from "./issue.js";
 import { validateEnvelopeShell } from "./schema.js";
@@ -35,6 +36,8 @@ export interface ChainVersion {
   previousHash: string | null;
   subject: string | null;
   issuedAt: string | null;
+  /** SHA3-256 over the credential JWTs as supplied; changes when the envelope or status entry does. */
+  credentialsHash: string;
 }
 
 export interface ChainVerdict {
@@ -52,6 +55,13 @@ export interface ChainVerdict {
    * collapses them and says so, rather than inventing a way to tell two identical versions apart.
    */
   duplicates: string[];
+  /**
+   * Hashes whose supplied files shared a `passport_hash` but not a `credentials_hash`, each listed
+   * once: the same claims reissued under a new credential set, which is a revision rather than a
+   * duplicate file. Reported separately because collapsing a revision into "counted once" would
+   * hide the one thing that changed.
+   */
+  revisions: string[];
   problems: string[];
 }
 
@@ -126,7 +136,7 @@ export function versionHash(passport: PassportEnvelope): { hash: string; subject
 export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict {
   const problems: string[] = [];
   if (passports.length === 0) {
-    return { valid: false, versions: [], subject: null, root: null, duplicates: [], problems: ["no passport versions were supplied"] };
+    return { valid: false, versions: [], subject: null, root: null, duplicates: [], revisions: [], problems: ["no passport versions were supplied"] };
   }
 
   const versions: ChainVersion[] = passports.flatMap((passport, index) => {
@@ -147,6 +157,7 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
     const previous = passport.passport_meta?.previous_version_hash;
     return {
       passportHash: computed.hash,
+      credentialsHash: credentialsHash(passport),
       declaredHash,
       previousHash: typeof previous === "string" ? previous : null,
       subject: computed.subject,
@@ -155,20 +166,27 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
   });
 
   if (versions.length !== passports.length) {
-    return { valid: false, versions: [], subject: null, root: null, duplicates: [], problems };
+    return { valid: false, versions: [], subject: null, root: null, duplicates: [], revisions: [], problems };
   }
 
   // Two files that hash the same are one version, so the walk below runs over the distinct ones and
   // the verdict says how many files it collapsed.
   const distinct: ChainVersion[] = [];
   const duplicates: string[] = [];
-  const seenHashes = new Set<string>();
+  const revisions: string[] = [];
+  const seenHashes = new Map<string, string>();
   for (const version of versions) {
-    if (seenHashes.has(version.passportHash)) {
+    const heldCredentials = seenHashes.get(version.passportHash);
+    if (heldCredentials !== undefined) {
       if (!duplicates.includes(version.passportHash)) duplicates.push(version.passportHash);
+      // One payload hash, two credential sets: the claims are the same version and the bytes are
+      // not. That is a revision, and saying only "counted once" would hide it.
+      if (heldCredentials !== version.credentialsHash && !revisions.includes(version.passportHash)) {
+        revisions.push(version.passportHash);
+      }
       continue;
     }
-    seenHashes.add(version.passportHash);
+    seenHashes.set(version.passportHash, version.credentialsHash);
     distinct.push(version);
   }
 
@@ -210,7 +228,7 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
   const subject = subjects.size === 1 ? [...subjects][0] as string : null;
 
   const root = ordered.length > 0 ? chainMerkleRoot(ordered.map((version) => version.passportHash)) : null;
-  return { valid: problems.length === 0, versions: ordered, subject, root, duplicates, problems };
+  return { valid: problems.length === 0, versions: ordered, subject, root, duplicates, revisions, problems };
 }
 
 /** One step of an audit path: the sibling to fold in, and the side it sits on. */
