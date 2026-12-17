@@ -76,20 +76,29 @@ it with its own certificate and let the proxy pass through. Either way, name the
 set `X-Forwarded-For` with `--trusted-proxy`; a rate limiter that reads that header from anyone is
 a rate limiter anyone can bypass.
 
+Credentialed requests must reach the registry over TLS or over a connection whose local and remote
+addresses are both loopback. Never forward public plaintext requests with credentials through a local
+proxy. A reverse proxy on another host must use HTTPS to the registry; `X-Forwarded-Proto` does not
+make its internal socket secure.
+
 ## A replica
 
-One primary writes; any number of replicas serve reads for the same DID. The primary needs a token
-and nothing else:
+One primary writes; any number of replicas serve reads for the same DID. Configure TLS and give
+each replica the primary's dedicated replication token. The HTTP client refuses credentialed requests
+without HTTPS except to literal loopback addresses such as `127.0.0.1` and `[::1]`. It also refuses
+credentialed redirects that change origin (scheme, host or port). For a private CA, pass its
+certificate to the replica with `--replica-ca`.
 
 ```bash
-node dist/src/cli.js registry serve --dir /data --port 8443 --public-url https://registry.example.org \
-  --replication-token "$(head -c 32 /dev/urandom | base64)"
+node dist/src/cli.js registry serve --dir /data --port 8443 --host 0.0.0.0 \
+  --tls-cert /tls/fullchain.pem --tls-key /tls/privkey.pem \
+  --public-url https://registry.example.org:8443 \
+  --replication-token "$REPLICATION_TOKEN"
 
-node dist/src/cli.js registry serve --dir /replica --port 8444 --public-url https://replica.example.org \
-  --replica-of https://registry.example.org \
-  --replica-did did:pangea:<the primary's id> \
-  --replica-key <the primary's verification key, multibase> \
-  --replica-token <the same token>
+node dist/src/cli.js registry serve --dir /replica --port 8444 \
+  --replica-of https://registry.example.org:8443 \
+  --replica-did "$REGISTRY_DID" --replica-key "$REGISTRY_VERIFICATION_KEY" \
+  --replica-token "$REPLICATION_TOKEN"
 ```
 
 The key comes from the primary's `/card`, and pinning it is not optional: a checkpoint carries the
@@ -113,7 +122,9 @@ To promote a replica after the old primary is gone:
 # 1. fence or shut down the old primary first: an epoch cannot reach a node that cannot be reached
 cp /data/registry.keys.json /replica/registry.keys.json
 node dist/src/cli.js registry promote --dir /replica
-node dist/src/cli.js registry serve --dir /replica --port 8443 --replication-token ...
+node dist/src/cli.js registry serve --dir /replica --port 8443 --host 0.0.0.0 \
+  --tls-cert /tls/fullchain.pem --tls-key /tls/privkey.pem \
+  --public-url https://registry.example.org:8443 --replication-token "$REPLICATION_TOKEN"
 ```
 
 `promote` verifies the saved checkpoint against the DID and verification key from the separately

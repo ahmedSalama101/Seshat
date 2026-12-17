@@ -15,6 +15,12 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Fixed: keep HTTP credentials on their intended origin
+
+The shared client refuses credentialed requests on cleartext HTTP except to literal loopback, and
+stops before following credentialed redirects to a different origin. The registry also rejects
+credential-bearing requests on cleartext connections that are not local loopback.
+
 ### Fixed: verify saved checkpoints on replica startup and promotion
 
 Replica startup verifies the saved checkpoint against its configured DID and key before it fetches

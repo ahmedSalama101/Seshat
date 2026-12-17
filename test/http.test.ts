@@ -43,3 +43,69 @@ test("a redirect is counted as the second request it is", async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("credentialed requests refuse a changed origin before dispatching the redirected request", async (t) => {
+  const { createServer } = await import("node:http");
+  const destination = createServer((_request, response) => response.end());
+  await new Promise<void>((resolve) => destination.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => destination.close(() => resolve())));
+  const target = destination.address() as { port: number };
+  const source = createServer((_request, response) => {
+    response.writeHead(302, { location: `http://127.0.0.1:${target.port}/second` }).end();
+  });
+  await new Promise<void>((resolve) => source.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => source.close(() => resolve())));
+  const origin = source.address() as { port: number };
+  let hops = 0;
+  await assert.rejects(httpRequest(`http://127.0.0.1:${origin.port}/first`, {
+    headers: { Authorization: "Bearer fixture-not-a-credential" },
+    onRequest() {
+      if (++hops > 1) throw new Error("the client attempted to dispatch a second request");
+    },
+  }), /credentialed request cannot redirect to a different origin/);
+  assert.equal(hops, 1);
+});
+
+test("credentialed HTTP is refused before dispatch unless the host is a literal loopback address", async () => {
+  for (const host of ["localhost", "example.invalid", "127.1", "2130706433"]) {
+    let dispatched = false;
+    await assert.rejects(httpRequest(`http://${host}/`, {
+      headers: { authorization: "Bearer fixture-not-a-credential" },
+      onRequest() {
+        dispatched = true;
+        throw new Error("the client attempted to dispatch a request");
+      },
+    }), /credentialed requests require HTTPS except on literal loopback/);
+    assert.equal(dispatched, false, host);
+  }
+});
+
+test("credentialed same-origin redirects and unauthenticated cross-origin redirects still work", async (t) => {
+  const { createServer } = await import("node:http");
+  const received: string[] = [];
+  const destination = createServer((request, response) => {
+    received.push(request.url ?? "");
+    response.end("public");
+  });
+  await new Promise<void>((resolve) => destination.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => destination.close(() => resolve())));
+  const target = destination.address() as { port: number };
+  const source = createServer((request, response) => {
+    if (request.url === "/external") {
+      response.writeHead(302, { location: `http://127.0.0.1:${target.port}/public` }).end();
+    } else if (request.url === "/internal") {
+      response.writeHead(302, { location: "/same" }).end();
+    } else {
+      response.end(request.headers.authorization === "Bearer fixture-not-a-credential" ? "authenticated" : "missing");
+    }
+  });
+  await new Promise<void>((resolve) => source.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => source.close(() => resolve())));
+  const origin = source.address() as { port: number };
+  const base = `http://127.0.0.1:${origin.port}`;
+  assert.equal((await httpRequest(`${base}/internal`, {
+    headers: { Authorization: "Bearer fixture-not-a-credential" },
+  })).body, "authenticated");
+  assert.equal((await httpRequest(`${base}/external`)).body, "public");
+  assert.deepEqual(received, ["/public"]);
+});
