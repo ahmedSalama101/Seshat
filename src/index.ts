@@ -264,6 +264,24 @@ export {
   type RunningRegistry,
 } from "./registry.js";
 export { SqliteRegistryStore } from "./registry-db.js";
+export {
+  CHECKPOINT_TYPE,
+  CHECKPOINT_FILE,
+  ReplicaStore,
+  bumpReplicationRevision,
+  compareCheckpoints,
+  createRegistryCheckpoint,
+  fetchCheckpoint,
+  installCheckpoint,
+  loadInstalledCheckpoint,
+  promoteReplicaDirectory,
+  readReplicationCounters,
+  verifyRegistryCheckpoint,
+  type CheckpointPayload,
+  type CheckpointVerdict,
+  type ReplicationState,
+  type VerifiedCheckpoint,
+} from "./replication.js";
 export { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
 export {
   registrationPossession,

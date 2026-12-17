@@ -26,7 +26,7 @@
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { authorizeRequest, reservationBindingC1, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import * as net from "node:net";
 import {
   chmodSync,
@@ -78,6 +78,16 @@ import {
   type RegistryEndpoint,
 } from "./federation.js";
 import { generateAgentIdentity, identityFromFile, keyFileFromIdentity, type AgentKeyFile } from "./keys.js";
+import {
+  bumpReplicationRevision,
+  compareCheckpoints,
+  createRegistryCheckpoint,
+  fetchCheckpoint,
+  installCheckpoint,
+  ReplicaStore,
+  verifyRegistryCheckpoint,
+  type ReplicationState,
+} from "./replication.js";
 import { STRONG_LAYERS } from "./layers.js";
 import { validateEnvelopeShell } from "./schema.js";
 import { issueIssuerVouch, levelOf, verifyIssuerVouch, vouchBook, type IssuerLevel } from "./vouch.js";
@@ -285,6 +295,14 @@ export interface RegistryBackend {
    * world, and reusing an index would resurrect that credential (ninth pass, finding 5).
    */
   reservedIndexes(): number[];
+  /**
+   * The reservations this store holds, with their times. A checkpoint carries them because a
+   * reservation is state the public log does not describe, and a promoted replica has to know which
+   * bits are spoken for.
+   */
+  reservations(): { did: string; index: number; reserved_at: string | null }[];
+  /** The next index this registry would hand out: the allocation high-water mark. */
+  nextIndex(): number;
   /**
    * Drop reservations older than `cutoff` that never became a record, and say how many. A
    * reservation has to be open (the bit must exist before the passport that names it) and it must
@@ -544,6 +562,17 @@ export class RegistryStore implements RegistryBackend {
     return [...indexes];
   }
 
+  reservations(): { did: string; index: number; reserved_at: string | null }[] {
+    const times = this.state.reservation_times ?? {};
+    return Object.entries(this.state.reservations)
+      .map(([did, index]) => ({ did, index, reserved_at: times[did] ?? null }))
+      .sort((left, right) => left.index - right.index);
+  }
+
+  nextIndex(): number {
+    return this.state.next_index;
+  }
+
   reserve(did: string, now?: Date): number {
     return this.withLock(() => this.reserveLocked(did, now));
   }
@@ -695,6 +724,20 @@ function adminTokenFrom(request: { headers: { authorization?: string } }): strin
 }
 
 /** True only when the request presents the registry's admin token, and there is one to present. */
+/**
+ * Compare a presented token with the expected one without leaking where they differ.
+ *
+ * Hashing first is what makes the comparison fixed-length: `timingSafeEqual` refuses buffers of
+ * different lengths, and the length of a token is not the secret.
+ */
+function tokenMatches(presented: string | null, expected: string): boolean {
+  if (presented === null) return false;
+  return timingSafeEqual(
+    createHash("sha256").update(presented).digest(),
+    createHash("sha256").update(expected).digest(),
+  );
+}
+
 function isAdmin(store: { adminToken: string }, request: { headers: { authorization?: string } }): boolean {
   const presented = adminTokenFrom(request);
   const expected = store.adminToken;
@@ -702,8 +745,54 @@ function isAdmin(store: { adminToken: string }, request: { headers: { authorizat
   return presented === expected;
 }
 
+export interface ReplicationOptions {
+  /**
+   * The bearer token a replica presents to `GET /replication/checkpoint`.
+   *
+   * A separate token, not the admin token: a replica reads state and does nothing else, and the
+   * admin token buys revocation and deactivation. Unset means the route does not exist, so a registry
+   * that never replicates exposes nothing new.
+   */
+  token?: string;
+  /** Serve this registry as a read-only replica of another one. */
+  replica?: {
+    /** The primary's base URL, the one its replicas reach. */
+    primaryUrl: string;
+    /** The registry DID this replica follows, stated by the operator. */
+    primaryDid: string;
+    /**
+     * The primary's verification key, multibase, pinned by the operator.
+     *
+     * This is the whole trust anchor. A checkpoint carries the registry's card, and a card is
+     * self-signed: without a pin a replica would believe whatever key the checkpoint it just fetched
+     * named, which is no check at all.
+     */
+    primaryKey: string;
+    /** The replication token the primary issued for this replica. */
+    token: string;
+    /** Certificate authorities to trust for the primary's TLS. */
+    ca?: string | string[];
+    /** How often to fetch. Default 15 seconds. */
+    pollSeconds?: number;
+    /** How long the primary may go unanswered before `/ready` fails. Default 60 seconds. */
+    maxStaleSeconds?: number;
+    /** How old the served checkpoint may be before `/ready` fails. Default 120 seconds. */
+    maxLagSeconds?: number;
+    /** Per-fetch timeout. Default 5 seconds. */
+    timeoutMs?: number;
+  };
+}
+
 export interface RegistryServerOptions {
   dir: string;
+  /**
+   * Replication, off unless an operator asks for it (docs/REGISTRY-REPLICATION-DESIGN.md).
+   *
+   * A primary sets `token` and serves signed checkpoints to whoever holds it; a replica sets
+   * `replica` and serves reads from the last checkpoint it verified. Neither is on by default: a
+   * registry that replicates nothing exposes no checkpoint route and needs no pinned key.
+   */
+  replication?: ReplicationOptions;
   /**
    * DIDs that may act as this registry's operator, and DIDs it recognises as guards. A signed
    * request from one of these carries the authority the shared admin token used to carry on its own,
@@ -1280,7 +1369,16 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   if (adminPort !== undefined && options.requireHttps && !options.tls) {
     throw new PassportError("a separate admin listener with requireHttps needs TLS configured on the registry itself");
   }
-  const store: RegistryBackend = options.store ?? new RegistryStore({ dir: options.dir });
+  const replicaConfig = options.replication?.replica;
+  if (replicaConfig !== undefined && options.store !== undefined) {
+    throw new PassportError("a replica does not write: its state comes from its primary, so it takes no store");
+  }
+  const store: RegistryBackend =
+    options.store ??
+    (replicaConfig !== undefined
+      ? new ReplicaStore({ dir: options.dir, registryDid: replicaConfig.primaryDid })
+      : new RegistryStore({ dir: options.dir }));
+  const replicaStore: ReplicaStore | null = replicaConfig !== undefined ? (store as ReplicaStore) : null;
 
   // One number for "how many DIDs can this registry hold": the list is published at the same
   // size reservations are bounded by, so an assigned index always has a bit.
@@ -1297,7 +1395,16 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   }
 
   const limiter = options.rateLimit === false ? null : new RateLimiter(options.rateLimit ?? DEFAULT_RATE_LIMIT);
-  const identity = store.identity;
+  /**
+   * The key this registry signs with. A replica holds none: it serves the primary's signed bytes, so
+   * a path that reaches for a signing identity on one is a bug and says so instead of inventing one.
+   */
+  const signingIdentity = (): AgentIdentity => {
+    if (replicaStore !== null) {
+      throw new PassportError("this registry is a read-only replica: it signs nothing and issues nothing");
+    }
+    return store.identity;
+  };
   const clock = options.now ?? (() => new Date());
   let publicBaseUrl = options.publicBaseUrl ?? "";
 
@@ -1323,15 +1430,28 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
 
   // The registry's own C1 credential, so a verifier can resolve the key that signs its
   // status list. It is published, not secret: it is the registry's public identity.
-  const registryCard = await issueLayerCredential({
-    layer: "C1_core_identity",
-    payload: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Pangea Registry", version: "0.4.0" }, clock()),
-    subjectDid: identity.did,
-    issuerDid: identity.did,
-    issuerRole: "agent",
-    issuerKey: identity.keys.verification,
-    now: clock(),
-  });
+  let registryCard: string | undefined;
+  if (replicaStore === null) {
+    registryCard = await issueLayerCredential({
+      layer: "C1_core_identity",
+      payload: sampleC1(signingIdentity(), { ...SAMPLE_SCRIBE, name: "Pangea Registry", version: "0.4.0" }, clock()),
+      subjectDid: signingIdentity().did,
+      issuerDid: signingIdentity().did,
+      issuerRole: "agent",
+      issuerKey: signingIdentity().keys.verification,
+      now: clock(),
+    });
+  }
+  /**
+   * The registry's own card, as the routes serve it. On a replica it arrives inside the checkpoint:
+   * the replica holds no key, and a card it minted would describe a different registry.
+   */
+  const registryCardFor = (): string => {
+    if (registryCard === undefined) {
+      throw new PassportError("this replica has no checkpoint yet, so it has no registry card to publish");
+    }
+    return registryCard;
+  };
 
   // The list is re-signed when its contents change or when the copy in hand is older than
   // this. Re-signing on every request would make `iat` mean nothing — every answer would be
@@ -1413,6 +1533,15 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   const listFingerprint = (): string => `${listBits()}:${revokedIndexes().join(",")}`;
 
   const statusListCredential = async (): Promise<string> => {
+    if (replicaStore !== null) {
+      const installed = replicaStore.installedCheckpoint();
+      if (installed === null) {
+        throw new PassportError("this replica has no checkpoint yet, so it has no status list to serve");
+      }
+      // The exact bytes the primary signed. A replica that re-signed would publish a list under a
+      // key it does not hold, with a serial no verifier has seen.
+      return installed.payload.state.status_list;
+    }
     // One bit per DID, set for a revoked or a deactivated record: both mean "do not rely on
     // this credential", and the list is the only way a verifier that holds no registry
     // connection learns it.
@@ -1430,8 +1559,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       let serial = store.bumpStatusListSerial();
       while (serial <= highestListSerial) serial = store.bumpStatusListSerial();
       const credential = await issueStatusListCredential({
-        issuerDid: identity.did,
-        issuerKey: identity.keys.verification,
+        issuerDid: signingIdentity().did,
+        issuerKey: signingIdentity().keys.verification,
         id: listId(),
         size: listBits(),
         revoked: revokedIndexes(),
@@ -1588,8 +1717,8 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     let serial = store.bumpTrustListSerial();
     while (serial <= highestTrustListSerial) serial = store.bumpTrustListSerial();
     const credential = await issueTrustListCredential({
-      issuerDid: identity.did,
-      issuerKey: identity.keys.verification,
+      issuerDid: signingIdentity().did,
+      issuerKey: signingIdentity().keys.verification,
       id: trustListId(),
       serial,
       registries: trustedRegistries,
@@ -1634,6 +1763,20 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     return leafHashes;
   };
   const treeHead = async (): Promise<{ treeSize: number; root: string; head: string; leafHashes: string[] }> => {
+    if (replicaStore !== null) {
+      const installed = replicaStore.installedCheckpoint();
+      if (installed === null) {
+        throw new PassportError("this replica has no checkpoint yet, so it has no log to describe");
+      }
+      // The head the primary signed, not a new one: a replica cannot sign, and a head it made up
+      // would be a statement about a log nobody attested to.
+      return {
+        treeSize: installed.payload.tree_size,
+        root: installed.payload.root,
+        head: installed.payload.tree_head,
+        leafHashes: leafHashesFor(store.logEntries()),
+      };
+    }
     const entries = store.logEntries();
     const leafHashes = leafHashesFor(entries);
     const root = merkleRoot(leafHashes);
@@ -1641,14 +1784,61 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       return { ...cachedHead, leafHashes };
     }
     const head = await signTreeHead({
-      registryDid: identity.did,
-      key: identity.keys.verification,
+      registryDid: signingIdentity().did,
+      key: signingIdentity().keys.verification,
       treeSize: entries.length,
       root,
       now: clock(),
     });
     cachedHead = { treeSize: entries.length, root, head };
     return { treeSize: entries.length, root, head, leafHashes };
+  };
+
+  const replicationToken = options.replication?.token ?? null;
+
+  /**
+   * Build the checkpoint a replica installs.
+   *
+   * The tree head is signed here rather than reused from the cache so that the head, the root and
+   * the entries it covers are one reading of the log: a write landing between two reads would
+   * otherwise produce a checkpoint whose head covers a log it does not carry, which a replica
+   * refuses. The status list is signed before the records are read, so a revocation that lands
+   * between the two makes one checkpoint a replica refuses and the next one consistent - the
+   * alternative, holding the write lock across an Ed25519 signing and a JSON encode, stops the
+   * registry to make a copy of itself.
+   */
+  const checkpointForReplication = async (): Promise<{ checkpoint: string; epoch: number; revision: number }> => {
+    const entries = store.logEntries();
+    const root = merkleRoot(entries.map((entry) => leafHash(entry)));
+    const head = await signTreeHead({
+      registryDid: signingIdentity().did,
+      key: signingIdentity().keys.verification,
+      treeSize: entries.length,
+      root,
+      now: clock(),
+    });
+    const credential = await statusListCredential();
+    const serial = cachedList?.serial ?? null;
+    if (serial === null) throw new PassportError("the status list was signed without a serial");
+    const counters = bumpReplicationRevision(options.dir);
+    const state: ReplicationState = {
+      registry_did: store.registryDid,
+      registry_card: registryCardFor(),
+      next_index: store.nextIndex(),
+      records: store.all(),
+      reservations: store.reservations(),
+      status_list_serial: serial,
+      status_list: credential,
+      log: entries,
+    };
+    const checkpoint = await createRegistryCheckpoint({
+      identity: signingIdentity(),
+      counters,
+      state,
+      treeHead: head,
+      now: clock(),
+    });
+    return { checkpoint, epoch: counters.epoch, revision: counters.revision };
   };
 
   const fetcher: StatusListFetcher = {
@@ -1735,6 +1925,19 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         const url = new URL(request.url ?? "/", publicBaseUrl || "http://localhost");
         const path = url.pathname;
         const method = request.method ?? "GET";
+        // A replica labels every answer with the checkpoint it is serving, so a caller can see which
+        // state it read and how far behind it may be. Silence about the state is the thing a reader
+        // of a replica cannot afford.
+        if (replicaStore !== null) {
+          const installed = replicaStore.installedCheckpoint();
+          if (installed !== null) {
+            response.setHeader("x-registry-epoch", String(installed.payload.epoch));
+            response.setHeader("x-registry-revision", String(installed.payload.revision));
+            response.setHeader("x-log-tree-size", String(installed.payload.tree_size));
+            response.setHeader("x-log-root", installed.payload.root);
+            response.setHeader("x-checkpoint-iat", String(installed.payload.iat));
+          }
+        }
         // The accepting socket, not a request header, determines which routes it can serve.
         if ((admin && (method !== "POST" || !ADMIN_PATHS.has(path))) ||
             (!admin && adminPort !== undefined && ADMIN_PATHS.has(path))) {
@@ -1742,6 +1945,25 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
         if (admin && !listenersReady) {
           return json(response, { status: 503, body: { error: "registry is starting" } });
+        }
+        // A replica writes nothing. `/verify` is a POST that computes a verdict and stores nothing, so
+        // it stays; everything else that would mutate is refused by name rather than by a store that
+        // happens to throw.
+        if (
+          replicaStore !== null &&
+          method !== "GET" &&
+          method !== "HEAD" &&
+          path !== "/verify" &&
+          path !== "/ui/verify"
+        ) {
+          return json(response, {
+            status: 403,
+            body: {
+              error: "readOnly",
+              reason: "this registry is a read-only replica: writes belong to the primary it replicates",
+              path,
+            },
+          });
         }
         // `--require-https` was parsed, validated and passed along, and then never consulted: a
         // registry started with it served plain HTTP and the admin token travelled in cleartext
@@ -1791,6 +2013,27 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               body: {
                 ready: false,
                 reason: "draining: this registry is finishing in-flight requests and taking no new ones",
+              },
+            });
+          }
+          if (replicaStore !== null && replicaConfig !== undefined) {
+            const verdict = replicaStore.readiness({
+              // Wall clock, like the rate limiter: a readiness deadline is about elapsed real time,
+              // and the registry's data clock can be frozen in a test.
+              now: Date.now(),
+              maxStaleSeconds: replicaConfig.maxStaleSeconds ?? 60,
+              maxLagSeconds: replicaConfig.maxLagSeconds ?? 120,
+            });
+            return json(response, {
+              status: verdict.ready ? 200 : 503,
+              body: {
+                ready: verdict.ready,
+                ...(verdict.reason !== undefined ? { reason: verdict.reason } : {}),
+                registry_did: store.registryDid,
+                replica_of: replicaConfig.primaryUrl,
+                serving: verdict.served,
+                last_contact_seconds_ago: verdict.last_contact_seconds_ago,
+                last_refusal: verdict.last_refusal,
               },
             });
           }
@@ -1913,8 +2156,15 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             });
           }
 
+          const replicaHead = replicaStore?.installedCheckpoint() ?? null;
+          if (replicaStore !== null && replicaHead === null) {
+            return json(response, {
+              status: 503,
+              body: { error: "this replica has no checkpoint yet, so it has no status list to serve" },
+            });
+          }
           let credential = await statusListCredential();
-          if (since !== null && wait > 0 && (cachedList?.serial ?? 0) <= since) {
+          if (replicaStore === null && since !== null && wait > 0 && (cachedList?.serial ?? 0) <= since) {
             await new Promise<void>((resolve) => {
               const wake = (): void => {
                 clearTimeout(timer);
@@ -1929,7 +2179,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             });
             credential = await statusListCredential();
           }
-          const serial = cachedList?.serial ?? null;
+          const serial = replicaHead !== null ? replicaHead.payload.state.status_list_serial : (cachedList?.serial ?? null);
           if (since !== null && serial !== null && serial <= since) {
             response.writeHead(304, { "cache-control": "no-store", ...(serial === null ? {} : { "x-status-list-serial": String(serial) }) });
             return response.end();
@@ -1946,6 +2196,15 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         // the key its card publishes. Served as the JWS itself, like the status list, because a
         // fetcher has to verify the bytes and a quoted JWT is not a JWS.
         if (method === "GET" && path === "/trustlist") {
+          if (replicaStore !== null) {
+            return json(response, {
+              status: 503,
+              body: {
+                error:
+                  "a read-only replica cannot publish a trust list: a trust list is a signed statement by the registry, and this process holds no key of its own",
+              },
+            });
+          }
           response.writeHead(200, {
             "content-type": "application/vc+jwt; charset=utf-8",
             "cache-control": "no-store",
@@ -1960,6 +2219,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           // Paged, because the log is append-only and a whole-log answer is a bandwidth amplifier:
           // 100 000 entries is a 60 MiB body for a 20-byte request, and the monitor reads it all
           // into memory (SECURITY-REVIEW-PRIVACY-DOS 3). `?from=<i>&count=<n>` walks it.
+          if (replicaStore !== null && replicaStore.installedCheckpoint() === null) {
+            return json(response, {
+              status: 503,
+              body: { error: "this replica has no checkpoint yet, so there is no log to serve", ready: false },
+            });
+          }
           const from = Math.max(0, Number(url.searchParams.get("from") ?? 0) || 0);
           const count = Math.min(
             LOG_PAGE_MAX,
@@ -1984,6 +2249,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "GET" && path === "/log/head") {
+          if (replicaStore !== null && replicaStore.installedCheckpoint() === null) {
+            return json(response, {
+              status: 503,
+              body: { error: "this replica has no checkpoint yet, so there is no log to serve", ready: false },
+            });
+          }
           const { treeSize, root, head } = await treeHead();
           return json(response, {
             status: 200,
@@ -1992,6 +2263,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "GET" && path.startsWith("/log/entry/")) {
+          if (replicaStore !== null && replicaStore.installedCheckpoint() === null) {
+            return json(response, {
+              status: 503,
+              body: { error: "this replica has no checkpoint yet, so there is no log to serve", ready: false },
+            });
+          }
           const raw = path.slice("/log/entry/".length);
           if (!/^[0-9]+$/.test(raw)) {
             return json(response, {
@@ -2018,6 +2295,30 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
               audit_path: auditPath(index, leafHashes),
             },
           });
+        }
+
+        // What a replica fetches. One complete signed checkpoint per request: the records, the
+        // high-water mark, the exact signed status list, the log and a signed tree head over it. A
+        // registry that sets no replication token has no such route, and the answer to a caller
+        // without the token is the same 401 whatever it asked for.
+        if (method === "GET" && path === "/replication/checkpoint") {
+          if (replicationToken === null || replicaStore !== null) {
+            return json(response, { status: 404, body: { error: "route not found on this listener" } });
+          }
+          if (!tokenMatches(adminTokenFrom(request), replicationToken)) {
+            return json(response, {
+              status: 401,
+              body: { error: "a checkpoint needs the replication token in Authorization: Bearer <token>" },
+            });
+          }
+          const issued = await checkpointForReplication();
+          response.writeHead(200, {
+            "content-type": "application/vc+jwt; charset=utf-8",
+            "cache-control": "no-store",
+            "x-registry-epoch": String(issued.epoch),
+            "x-registry-revision": String(issued.revision),
+          });
+          return response.end(issued.checkpoint);
         }
 
         // A passport must declare its status entry when it is issued, and the bit is assigned
@@ -2134,6 +2435,12 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
         }
 
         if (method === "GET" && path === "/card") {
+          if (registryCard === undefined) {
+            return json(response, {
+              status: 503,
+              body: { error: "this replica has no checkpoint yet, so it has no registry card to publish" },
+            });
+          }
           return json(response, {
             status: 200,
             body: { did: store.registryDid, c1_credential: registryCard, status_list: listId() },
@@ -2526,7 +2833,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
           }
           const vouch = await issueIssuerVouch({
             voucher: store.identity,
-            voucherCard: registryCard,
+            voucherCard: registryCardFor(),
             subjectDid: subject.did,
             role: typeof body?.role === "string" ? body.role : null,
             now: clock(),
@@ -2870,6 +3177,56 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     rmSync(writerLock, { force: true });
   }
 
+  // A replica fetches, verifies and installs, in that order, and serves nothing it has not verified.
+  // The first attempt runs before the listener opens, so a replica that can reach its primary is
+  // ready when it starts answering and one that cannot says so through /ready instead of guessing.
+  let replicaTimer: NodeJS.Timeout | null = null;
+  if (replicaStore !== null && replicaConfig !== undefined) {
+    const config = replicaConfig;
+    const refresh = async (): Promise<void> => {
+      try {
+        const candidate = await fetchCheckpoint({
+          primaryUrl: config.primaryUrl,
+          token: config.token,
+          timeoutMs: config.timeoutMs ?? 5000,
+          ...(config.ca !== undefined ? { ca: config.ca } : {}),
+        });
+        replicaStore.markContact();
+        const verdict = await verifyRegistryCheckpoint({
+          checkpoint: candidate,
+          expectedIssuer: config.primaryDid,
+          pinnedKey: config.primaryKey,
+        });
+        if (!verdict.valid || verdict.checkpoint === null) {
+          replicaStore.recordRefusal("invalid", verdict.errors);
+          return;
+        }
+        const installed = replicaStore.installedCheckpoint();
+        const comparison =
+          installed === null
+            ? { verdict: "new" as const, reasons: [] as string[] }
+            : compareCheckpoints(installed.payload, verdict.checkpoint.payload);
+        if (comparison.verdict === "stale" || comparison.verdict === "fork") {
+          // Nothing is written. A fork is kept as evidence in the refusal, not installed over the
+          // checkpoint it contradicts.
+          replicaStore.recordRefusal(comparison.verdict, comparison.reasons);
+          return;
+        }
+        if (comparison.verdict === "new") {
+          installCheckpoint(options.dir, verdict.checkpoint.checkpoint);
+          replicaStore.adopt(verdict.checkpoint);
+          registryCard = verdict.checkpoint.payload.state.registry_card;
+        }
+      } catch (error) {
+        replicaStore.recordRefusal("unreachable", [error instanceof Error ? error.message : "?"]);
+      }
+    };
+    await refresh();
+    const pollMs = Math.max(1000, (config.pollSeconds ?? 15) * 1000);
+    replicaTimer = setInterval(() => void refresh(), pollMs);
+    replicaTimer.unref();
+  }
+
   const serveLock = join(options.dir, REGISTRY_SERVE_LOCK);
   // One registry per directory, and the lock says whose. A lock whose process is gone is stale and
   // taken over; a lock whose process is alive is another registry serving this directory, which is
@@ -2957,6 +3314,10 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       // `/ready` sees 503 and stops routing here. Without it the socket is gone the instant the
       // signal lands and nobody can read the refusal.
       draining = true;
+      if (replicaTimer !== null) {
+        clearInterval(replicaTimer);
+        replicaTimer = null;
+      }
       const delayMs = closeOptions?.delayMs ?? 0;
       if (delayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs).unref());
       const closed = Promise.all([stopListening(server), ...(adminServer ? [stopListening(adminServer)] : [])])

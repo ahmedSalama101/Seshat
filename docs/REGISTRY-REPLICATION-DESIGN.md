@@ -1,111 +1,83 @@
-# Multi-node registries: design
+# Multi-node registries: primary and read-only replicas
 
-Status: design for review, before code. Nothing in here is implemented.
+One operator runs a primary and one or more replicas for a registry DID. The primary is the only
+writer. Replicas serve records, status lists and log data from a single installed checkpoint. They
+do not allocate status indexes, regenerate credentials, or serve uncommitted state.
 
-## 1. The problem
+## What replicates
 
-One operator runs more than one node, and all of them serve the same DIDs. A verifier must not be able
-to get two different answers about the same DID depending on which node it asked, and an operator must
-be able to lose a node without losing a registration.
+The existing public Merkle log is evidence, not a write-ahead log. It does not contain reservation
+mutations, C1 credentials, DID documents or registration possession proofs. Status-list publication
+can also increase the serial without changing the public log. A replica cannot rebuild state from
+that log or use tree size as a status-list serial.
 
-Three things have to stay consistent: the **records** (registration, revocation, deactivation), the
-**status lists** (which are derived from records and reservations), and the **log** (the append-only
-history that makes the first two checkable). All three already exist, and two of them already carry the
-machinery this design needs: the log has Merkle tree heads, inclusion proofs and equivocation proofs,
-and a status list carries a serial that moves with its contents.
+For the first implementation use a complete signed checkpoint, fetched over an authenticated
+channel from the configured primary. It includes records (with C1, DID document and possession
+proof), current reservations and their times, the allocation high-water mark, the original signed
+status-list bytes and serial, and the public log entries with a signed tree head. The checkpoint
+signature uses the registry's verification key, pinned by the replica. A checkpoint also carries
+a fencing epoch and a strictly increasing checkpoint revision within that epoch. The revision is
+independent of tree size and status-list serial. Keep admin tokens, private keys and operator
+configuration out of the replicated state. This first format ships the entire log to simplify
+verification; an authenticated range protocol can shrink that later.
 
-## 2. What makes this tractable
+## Verify before installing
 
-**A DID has one writer.** The single-home rule already says a DID is registered at exactly one
-registry, and the registry refuses a second home. So there are no cross-node write conflicts to
-resolve: a record for a DID is written by one node and copied to the others. This is replication, not
-consensus, and pretending otherwise would add a consensus protocol this problem does not have.
+Check the pinned identity and checkpoint signature, the status list's issuer, ID and serial, and
+agreement between status bits and live records. Verify the signed tree head and recompute its root
+from the fetched entries. At the previously installed tree size, recompute the prefix root from
+those same entries and compare it with the previous signed head. An inclusion proof for an
+ordinary leaf does not establish that one tree extends another.
 
-**The log is the replication stream.** A registration, a revocation, a deactivation and a reservation
-are already log entries. A replica that has every log entry has every record, and can rebuild the
-status lists from them. Nothing needs a second protocol or a separate change feed.
+A lower epoch or revision in the same epoch is stale. A smaller tree or a nonmatching prefix is
+refused even after an epoch change. The status-list serial may not decrease; equal serials must
+carry the identical credential bytes. An exact repeat is idempotent. Reject invalid candidates
+without touching the live state. Install the verified candidate atomically, so a request can never
+see records from one checkpoint with status-list bytes from another.
 
-## 3. The model
+## Readiness and partition
 
-Per operator: **one primary, n replicas.**
+A replica serves its last verified checkpoint and labels responses with its epoch, revision, tree
+size and root. Readiness fails before the first checkpoint, when the last verified contact is too
+old, when observed lag exceeds the configured bound, or when a fork is detected. If the primary
+cannot be reached, the replica cannot know the missing entry count. It can report the age of its
+last verified contact without claiming it is current. Serving stale state is not a freshness
+guarantee; verifiers still enforce status-list expiry and their own maximum age. The primary keeps
+writing while isolated. A write it acknowledges before replication can be lost if that primary
+is permanently lost; this design does not promise synchronous durability or write availability.
 
-* Writes go to the primary. A replica refuses every state-changing request with a redirect to the
-  primary's URL, which it learns from its own configuration, not from the request.
-* Replicas tail the log: `GET /log?since=<size>` plus an inclusion proof of their own root in the
-  primary's tree. Applying an entry is idempotent, so a replica can re-apply a range without harm.
-* Reads are served by any node, and every response carries the node's head:
-  `x-log-size` and `x-log-root`.
+## Manual promotion and fencing
 
-A status list is a function of the records and reservations at a given log size, so a replica at size
-N produces the same list, with the same serial, as the primary at size N. The serial already moves with
-the contents; the design adds that it is derived from the log size, so two nodes at the same head
-cannot disagree about it.
+A disconnected old primary must be fenced or shut down before promotion. A higher epoch in a new
+checkpoint cannot tell a disconnected node to stop writing. The operator selects a replica with
+the latest confirmed state, accounts for any writes that did not replicate, fences the old writer,
+and advances the epoch for the new primary. The epoch identifies the new generation but does not
+replace the external fence. Do not auto-promote on loss of contact.
 
-## 4. Partition
+Forks are detectable evidence, not prevented. Keep conflicting signed heads/checkpoints for
+review if a prefix fails; do not replace one branch with the other automatically. This is not
+consensus and does not change the rules for equivocation evidence between different operators.
 
-**A replica that cannot reach the primary keeps serving reads** and says how far behind it is:
-`/ready` returns 503 once lag exceeds a configured number of entries or seconds, with the numbers in
-the body. Readiness already means "able to answer correctly", so a stale node reporting itself unready
-is the existing contract, not a new one.
+## As built
 
-**The primary keeps serving alone.** It is the writer for its operator's DIDs and does not need a
-quorum to accept a write; that is the consequence of single-writer and it is worth stating plainly: an
-operator's availability is one node's availability for writes, and replicas buy read capacity and
-durability, not write availability.
-
-**Losing the primary is a manual promotion.** `oap registry promote --from <node>` on a replica: it
-takes the highest head it has seen, refuses if it cannot prove that head is an ancestor of what it
-holds, and increments a **fencing epoch** that every subsequent log entry carries. The old primary,
-if it comes back, sees an epoch higher than its own and refuses writes: that is what stops two nodes
-writing for the same DIDs after a partition.
-
-**Two nodes claiming the same head with different contents** is exactly what the existing equivocation
-proof detects, and it is a publishable proof rather than a guess. That is the honest failure mode of
-this design: it does not prevent a split brain, it makes one provable.
-
-## 5. How a node knows it is behind
-
-Ask the primary: `GET /log/head` returns `{size, root, epoch}`. A node compares:
-
-* **Behind** - its own root is in the primary's tree at its own size (an inclusion proof proves it), so
-  it is missing `primary.size - own.size` entries and can catch up by range.
-* **Ahead** - it holds entries the primary does not: either it was promoted and the other is stale, or
-  one of them has diverged. The epoch decides which; equal epochs and different roots is a divergence
-  and both nodes refuse to serve until an operator looks.
-* **Diverged** - neither root is an ancestor of the other. Nothing automatic resolves this: the log is
-  a hash chain, and a chain that forked cannot be merged by policy.
-
-## 6. What replicates, and what does not
-
-| Thing | How |
-| --- | --- |
-| Records | log entries, applied idempotently |
-| Status lists | derived from records and reservations at a log size; serial derived from the size |
-| Trust list / vouches | log entries, as today |
-| The log | range fetch by size, verified by hash chain and inclusion proofs |
-| Operator keys and `authority.json` | **not replicated**: configuration, per node, by the operator |
-| The fencing epoch | replicated as part of the log entry that carries it |
-
-## 7. What this does not do
-
-* **It is not consensus.** One writer per DID, chosen by the operator's configuration, is the whole
-  safety argument. Two primaries are a configuration error that the epoch and the equivocation proof
-  make visible, not impossible.
-* **It does not replicate across operators.** That is gossip, and it is the next design: different
-  operators do not share a log, and the honest answer there is exchange of signed records and tree
-  heads, with divergence provable rather than prevented.
-* **It does not make writes highly available.** A partition that strands the primary strands writes for
-  its DIDs until an operator promotes a replica.
-* **It does not replicate the operator's secrets.** Admin keys and the authority table stay per node,
-  because a replicated admin key is a larger blast radius for the same convenience.
-
-## 8. Decisions I need
-
-1. **Primary/replica with manual promotion**, or automatic leader election. My recommendation: manual.
-   Automatic election needs a consensus protocol, and with single-writer per DID it buys availability
-   the model does not otherwise claim.
-2. **Whether a lagging replica may serve reads at all.** My recommendation: yes, always with its head in
-   the response, and `/ready` 503 past a configured lag. Refusing reads turns a partition into an
-   outage for readers who would rather have a stale answer labelled stale.
-3. **Where the fencing epoch lives.** My recommendation: in the log entry, so a replica that has the
-   entry has the fence, and no separate operator record can drift from the log.
+- `src/replication.ts` holds the checkpoint, its verification, the comparison, the atomic install, the
+  fetch, the replica's read side and promotion. `src/registry.ts` wires it: the primary route, the
+  replica's read-only guard, labelled headers, `/ready` rules and the poll loop.
+- The primary serves `GET /replication/checkpoint` only when `--replication-token` is set, and only to
+  a caller presenting it. It is a separate token from the admin token, so a replica cannot revoke.
+- A replica is configured with the primary's URL, its DID and the multibase key it pins. The pin is
+  required: a checkpoint carries the registry's own self-signed card, and without a pin the replica
+  would believe whatever key the checkpoint it fetched named.
+- The checkpoint also carries the registry's signed tree head over the same log, so a replica's
+  `/log/head` is a real signed statement rather than a new one the replica cannot make.
+- A replica serves the primary's exact status-list bytes. It does not re-sign, and it refuses
+  `/trustlist`: both would be a claim by a key it does not hold.
+- Readiness: no checkpoint, a stale contact, a checkpoint older than the lag bound, an unverifiable
+  candidate, or a fork. A primary that serves something merely older leaves the replica ready, with
+  the refusal reported as `last_refusal`, because the replica's state is the newer one.
+- `oap registry promote --dir <dir>` writes the replicated state into a store, advances the epoch from
+  the checkpoint's epoch, and removes the checkpoint. It refuses a directory without the registry's
+  `registry.keys.json`, because the signing key is not replicated on purpose.
+- A write landing between the status-list signing and the record read makes one checkpoint a replica
+  refuses; the next poll produces a consistent one. Holding the write lock across a signing and a JSON
+  encode would stop the registry to make a copy of itself.
