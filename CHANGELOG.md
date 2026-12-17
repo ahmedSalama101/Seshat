@@ -15,6 +15,22 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — presentations: showing some of a passport, and checking what was shown
+
+`presentPassport` makes one SD-JWT+KB per layer the holder chooses, with the claims it chooses opened;
+`verifyPresentation` checks it (`src/presentation.ts`, `test/presentation.test.ts`, 6 tests). `oap
+present --keys <identity> --passport <p> --aud <did> --disclose C2:claim,claim` makes one and `oap
+present --presentation <file> --aud <did>` checks one (`test/presentation-cli.test.ts`, 2 tests).
+
+The verifier checks what only a presentation has, on top of the layer checks it already ran: a key
+binding per layer signed by the key C1 names, naming this verifier, over exactly the disclosures that
+arrived; and the required claims - the issuer's `oap.required` and the verifier's own per-layer
+minimum - actually visible. A layer that keeps back a claim the verifier needs fails by name.
+
+Two checks become `skipped` rather than passing or failing, with the reason recorded: `passport-hash`,
+because a subset of layers cannot reproduce it, and the layer `schema` check for a layer with claims
+kept back, because the missing members are missing by construction.
+
 ### Added — selective layers at issuance, and the passport version that carries them
 
 A layer can now be issued with claims made selectively disclosable: `selective: [...]` on the layer

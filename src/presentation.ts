@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Presentations: showing some of a passport, and checking what was shown.
+ *
+ * A presentation is one SD-JWT+KB per layer the holder chose to show. The issuer's signature is
+ * untouched - it covers the issuer's JWT, and the disclosures sit outside it - so the verifier reads
+ * the same credential with fewer claims opened. The key binding is what makes the presentation the
+ * holder's: it is signed by the key C1 names, it names this verifier, and its `sd_hash` covers
+ * exactly the disclosures that arrived.
+ *
+ * What a presentation cannot carry is the passport's integrity. `passport_hash` covers every layer
+ * payload; a subset cannot reproduce it. So the verdict records `passport-hash: skipped` with that
+ * reason rather than computing something and calling it the passport's hash.
+ */
+
+import { publicJwkFromMultibase } from "./didpangea.js";
+import { passportHashFrom } from "./issue.js";
+import { makeKeyBindingJwt, parseDisclosure, parseSdJwt, serializeSdJwt, verifyKeyBindingJwt } from "./sdjwt.js";
+import { materializeSdLayer } from "./sdjwt-layer.js";
+import {
+  OAP_SCHEMA_ID,
+  OAP_VERSION_SELECTIVE,
+  PASSPORT_FILE_VERSION,
+  type AgentKeyPair,
+  type Jwk,
+  type LayerKey,
+  type PassportEnvelope,
+} from "./types.js";
+import { verifyPassport, type CheckResult, type VerifyOptions, type VerifyResult } from "./verify.js";
+
+export const PRESENTATION_VERSION = "1";
+
+/**
+ * What a verifier must be shown for a layer to mean anything, on top of what the issuer marked
+ * required. An issuer that marks nothing required, or a holder who opens nothing, still cannot
+ * present a reputation layer with the score missing.
+ */
+export const REQUIRED_CLAIMS: Partial<Record<LayerKey, string[]>> = {
+  C1_core_identity: ["did", "agent_name", "cryptographic_keys"],
+  C2_technical_qualifications: ["declared_capabilities"],
+  C3_security_record: ["gratis_score_current", "guard_score_current"],
+  C4_economic_reputation: ["mizan_reputation_score", "reputation_tier"],
+};
+
+export interface PresentationDocument {
+  oap_presentation_version: typeof PRESENTATION_VERSION;
+  /** The subject the presentation is about, as C1 names it. */
+  subject: string;
+  /** The verifier this presentation was made for. */
+  aud: string;
+  created_at: string;
+  /** The key the key bindings verify under: the subject's verification key, as C1 carries it. */
+  holder_key: Jwk;
+  /** One SD-JWT+KB per layer presented. C1 is always one of them. */
+  layers: Partial<Record<LayerKey, string>>;
+}
+
+export interface PresentOptions {
+  passport: PassportEnvelope;
+  /** Per layer, the claims to open. A layer named here is presented; one left out is not. */
+  disclose: Partial<Record<LayerKey, string[]>>;
+  /** The subject's verification key pair, which signs the key bindings. */
+  holderKey: AgentKeyPair;
+  /** The verifier this presentation is for. */
+  aud: string;
+  nonce?: string;
+  now?: Date;
+}
+
+/**
+ * Make a presentation.
+ *
+ * C1 is always presented: it names the subject, the holder key and the home registry, and a
+ * presentation without it would be a set of credentials about nobody in particular.
+ */
+export async function presentPassport(options: PresentOptions): Promise<PresentationDocument> {
+  const now = options.now ?? new Date();
+  const c1 = options.passport.credentials.C1_core_identity;
+  if (typeof c1 !== "string") throw new Error("a passport with no C1 cannot be presented");
+  const c1Layer = materializeSdLayer(c1);
+  const verificationKey = (
+    c1Layer.payload.layer as unknown as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } }
+  ).cryptographic_keys?.verification_key;
+  if (!verificationKey?.public_key_multibase) {
+    throw new Error("C1 names no verification key, so no key binding can be made");
+  }
+  // The holder key is the subject's verification key, read out of C1 rather than taken from the
+  // caller: a presentation bound to a key the credential does not name proves nothing.
+  const holder = publicJwkFromMultibase(verificationKey.public_key_multibase);
+
+  const layers: Partial<Record<LayerKey, string>> = {};
+  const disclose = { ...options.disclose, C1_core_identity: options.disclose.C1_core_identity ?? [] };
+  for (const [key, requested] of Object.entries(disclose) as [LayerKey, string[]][]) {
+    const credential = options.passport.credentials[key];
+    if (typeof credential !== "string") throw new Error(`the passport carries no ${key} to present`);
+    const parsed = credential.includes("~") ? parseSdJwt(credential) : null;
+    const wanted = new Set(requested);
+    const selected = (parsed?.disclosures ?? []).filter((disclosure) => {
+      const name = parseDisclosure(disclosure).name;
+      return name !== null && wanted.has(name);
+    });
+    const issuerJwt = parsed?.issuerJwt ?? credential;
+    const keyBindingJwt = await makeKeyBindingJwt({
+      issuerJwt,
+      disclosures: selected,
+      holderKey: options.holderKey.privateKeyJwk,
+      aud: options.aud,
+      ...(options.nonce !== undefined ? { nonce: options.nonce } : {}),
+      now,
+    });
+    layers[key] = serializeSdJwt({ issuerJwt, disclosures: selected, keyBindingJwt });
+  }
+
+  return {
+    oap_presentation_version: PRESENTATION_VERSION,
+    subject: c1Layer.payload.sub,
+    aud: options.aud,
+    created_at: now.toISOString(),
+    holder_key: holder,
+    layers,
+  };
+}
+
+export interface PresentationResult extends VerifyResult {
+  /** What the presentation added on top of the passport verdict: key bindings and required claims. */
+  presentationChecks: CheckResult[];
+}
+
+/**
+ * Check a presentation.
+ *
+ * The layer credentials are checked by the same code that checks a passport, with two differences
+ * recorded rather than assumed: a layer may arrive with claims kept back, and the passport hash and
+ * meta dates are skipped because a subset cannot reproduce them. On top of that, this checks what
+ * only a presentation has: a key binding per layer, for this verifier, over these disclosures, and
+ * the required claims each layer must show.
+ */
+export async function verifyPresentation(
+  document: PresentationDocument,
+  options: VerifyOptions & { nonce?: string; aud?: string } = {},
+): Promise<PresentationResult> {
+  const now = options.now ?? new Date();
+  const problems: string[] = [];
+  const presentationChecks: CheckResult[] = [];
+  const add = (id: string, ok: boolean, detail: string) => {
+    presentationChecks.push({ id, status: ok ? "pass" : "fail", detail });
+  };
+
+  if (document?.oap_presentation_version !== PRESENTATION_VERSION) {
+    throw new Error(`not a presentation: oap_presentation_version is ${JSON.stringify(document?.oap_presentation_version)}`);
+  }
+  const c1 = document.layers?.C1_core_identity;
+  if (typeof c1 !== "string") throw new Error("a presentation must carry C1: it names the subject and the holder key");
+  // The binding has to verify under the key C1 names, not under a key the presentation brought with
+  // it: otherwise the holder key is the presenter's word and the binding proves possession of nothing.
+  const c1VerificationKey = (
+    materializeSdLayer(c1).payload.layer as unknown as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } }
+  ).cryptographic_keys?.verification_key?.public_key_multibase;
+  const namedHolder = c1VerificationKey ? publicJwkFromMultibase(c1VerificationKey) : null;
+  const holderMatches = namedHolder !== null && (namedHolder as { x?: string }).x === (document.holder_key as { x?: string }).x;
+  add("holder-key", holderMatches, holderMatches ? "the binding key is the one C1 names" : "the presentation's holder key is not the key C1 names");
+  if (document.aud !== options.aud && options.aud !== undefined) {
+    problems.push(`the presentation was made for ${JSON.stringify(document.aud)}, not for this verifier`);
+  }
+
+  // Materialise every layer, keeping the disclosures for the key binding check and dropping the
+  // binding itself from what the passport path sees: the binding is not part of the credential.
+  const credentials: Partial<Record<LayerKey, string>> = {};
+  const layerHashes: Partial<Record<LayerKey, string>> = {};
+  const issued: number[] = [];
+  const expiries: number[] = [];
+  for (const [key, compact] of Object.entries(document.layers ?? {}) as [LayerKey, string][]) {
+    const parsed = parseSdJwt(compact);
+    const materialized = materializeSdLayer(serializeSdJwt({ issuerJwt: parsed.issuerJwt, disclosures: parsed.disclosures }));
+    credentials[key] = serializeSdJwt({ issuerJwt: parsed.issuerJwt, disclosures: parsed.disclosures });
+    layerHashes[key] = materialized.payload.oap.layer_hash;
+    issued.push(materialized.payload.iat * 1000);
+    expiries.push(materialized.payload.exp * 1000);
+
+    if (parsed.keyBindingJwt === null) {
+      add(`kb-jwt:${key}`, false, "the layer carries no key binding, so nothing says the holder made this presentation");
+      continue;
+    }
+    const binding = await verifyKeyBindingJwt({
+      keyBindingJwt: parsed.keyBindingJwt,
+      issuerJwt: parsed.issuerJwt,
+      disclosures: parsed.disclosures,
+      holderKey: document.holder_key,
+      aud: options.aud ?? document.aud,
+      ...(options.nonce !== undefined ? { nonce: options.nonce } : {}),
+      now,
+    });
+    add(`kb-jwt:${key}`, binding.ok, binding.ok ? "signed by the holder key, for this verifier, over these disclosures" : binding.problems.join("; "));
+
+    // Required claims: the issuer's list and this verifier's own, both of which must be visible.
+    const cleartext = materialized.payload.layer as unknown as Record<string, unknown>;
+    const disclosed = new Set(
+      parsed.disclosures.map((disclosure) => parseDisclosure(disclosure).name).filter((name): name is string => name !== null),
+    );
+    const required = new Set([...(materialized.payload.oap.required ?? []), ...(REQUIRED_CLAIMS[key] ?? [])]);
+    const missing = [...required].filter((name) => !disclosed.has(name) && !(name in cleartext));
+    add(
+      `sd-required:${key}`,
+      missing.length === 0,
+      missing.length === 0
+        ? `${required.size} required claim(s) visible`
+        : `${key} hides ${missing.map((name) => JSON.stringify(name)).join(", ")}, which this layer cannot be checked without`,
+    );
+  }
+
+  const envelope: PassportEnvelope = {
+    oap_passport_version: PASSPORT_FILE_VERSION,
+    passport_meta: {
+      oap_version: OAP_VERSION_SELECTIVE,
+      schema_did: OAP_SCHEMA_ID,
+      issued_at: new Date(Math.min(...issued)).toISOString(),
+      last_updated: new Date(Math.max(...issued)).toISOString(),
+      valid_until: new Date(Math.min(...expiries)).toISOString(),
+      issuing_registry: null,
+      // Not the passport's hash and never reported as one: the verdict records `passport-hash:
+      // skipped`, and this value exists only so the envelope shape validates.
+      passport_hash: passportHashFrom(layerHashes),
+      previous_version_hash: null,
+      revocation_status: "active",
+      revocation_registry: null,
+    },
+    credentials,
+    issuers: {},
+    update_proof: null,
+    creator_attestation: null,
+  };
+
+  const base = await verifyPassport(envelope, { ...options, presentation: true, allowPartialDisclosure: true });
+  const failed = presentationChecks.filter((check) => check.status === "fail");
+  const result: PresentationResult = {
+    ...base,
+    valid: base.valid && failed.length === 0,
+    errors: [...base.errors, ...failed.map((check) => `${check.id}: ${check.detail}`), ...problems],
+    presentationChecks,
+  };
+  if (!result.valid && result.status === "valid") result.status = "invalid";
+  if (!result.valid) {
+    result.headline = "INVALID";
+    result.strength = "weak";
+  }
+  return result;
+}
