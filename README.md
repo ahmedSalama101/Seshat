@@ -478,10 +478,13 @@ it would take.
   agree, and only the registries on the walk are consulted.
 * **Revocation has no push and no minimum policy.** A verifier that sets no maximum age accepts a
   list until it expires, and a credential that declares no status entry cannot be revoked by anyone.
-* **No zero-knowledge proofs, no BBS+, no SD-JWT.** Disclosure is at layer granularity, plus the
-  tier credential, which hides one field: which client.
-* **No threshold signature.** KRS-006 asks for a 3-of-5 signature over the passport; each layer is
-  signed separately here and there is no envelope signature at all.
+* **No zero-knowledge proofs, and no BBS+.** Disclosure is SD-JWT (RFC 9901) at claim level within a
+  layer (SPEC §19), plus the tier credential, which hides one field: which client. SD-JWT hides claims
+  from the verifier, not the issuer or the subject, and it is not zero knowledge.
+* **No threshold signature.** KRS-006 asks for a 3-of-5 signature over the passport. What is here is a
+  quorum of ordinary Ed25519 signatures: three of five declared signers sign the same statement, and a
+  verifier counts distinct signers (SPEC §20). It is not one artifact any three of five can produce
+  together, which is what a threshold signature means, and it is not described as one.
 * **No money in the work loop.** The agreement records a price; nothing pays it, holds it or settles
   it. There is no escrow and no payment rail.
 * **A completion attestation is one party's word**, and an unattested worker is not marked down:
@@ -489,9 +492,7 @@ it would take.
 * **No global resolvability.** A `did:pangea` identifier cannot be resolved from the identifier
   alone; a resolver needs a document source, and the only source that exists is the registry you
   run. There is no version chain, so a replayed older document looks current.
-* **No cross-layer consistency check (R-023) and no Merkle version chain (R-035).**
-  `previous_version_hash` chains passports; nothing walks the chain. `ported_reputation` is carried
-  as data, with no calibration or transfer.
+* **`ported_reputation` is carried as data**, with no calibration or transfer.
 * **No policy layer.** Verification returns facts, not a decision: there is no "require C3 from
   these issuers, reject older than X" API, which is what a relying party actually needs.
 * **No live monitoring feed.** C7 is a credential like any other, normally self-issued.

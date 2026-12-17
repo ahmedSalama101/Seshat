@@ -137,6 +137,13 @@ export interface PassportMeta {
   previous_version_hash: Sha3Hash | null;
   revocation_status: RevocationStatus;
   revocation_registry: string | null;
+  /**
+   * Who may jointly attest this passport, and how many of them must.
+   *
+   * This is a quorum of ordinary Ed25519 signatures over one statement, not a threshold signature:
+   * see SPEC §20. Absent on a passport that carries no quorum signature.
+   */
+  threshold?: { k: number; n: number; signers: string[] } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -479,6 +486,12 @@ export interface PassportEnvelope {
   update_proof: string | null;
   /** Optional attestation from the creator that this agent is theirs (R-006). */
   creator_attestation: string | null;
+  /**
+   * A quorum of signatures over the passport's own statement (SPEC §20). A quorum of ordinary
+   * signatures, not a threshold signature: each share is one signer's Ed25519 signature, and the
+   * verifier counts distinct declared signers.
+   */
+  passport_signature?: { statement: string; shares: { kid: string; jws: string }[] } | null;
 }
 
 export interface AgentKeyPair {

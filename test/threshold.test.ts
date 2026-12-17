@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The quorum signature (KRS-006 `passport_signature`), SPEC §20.
+ *
+ * A quorum of ordinary Ed25519 signatures, not a threshold signature. What these tests hold is the
+ * counting: a share counts once per declared signer, an undeclared or unverifiable share never
+ * counts, a quorum that is not met is recorded as skipped rather than passing or failing, and the
+ * strength of the passport is not lifted by a partial quorum.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  assemblePassport,
+  evaluateAcceptancePolicy,
+  generateAgentIdentity,
+  sampleC1,
+  sampleC2,
+  SAMPLE_SCRIBE,
+  signThresholdShare,
+  thresholdStatement,
+  verifyPassport,
+  type AgentIdentity,
+  type PassportEnvelope,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+async function cardFor(identity: AgentIdentity): Promise<string> {
+  const card = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+  return card.credentials.C1_core_identity as string;
+}
+
+interface Fixture {
+  passport: PassportEnvelope;
+  signers: AgentIdentity[];
+  outsiders: AgentIdentity;
+}
+
+/** A passport and five signers, each with a card the passport ships so shares check offline. */
+async function fixture(): Promise<Fixture> {
+  const identity = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "guild",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+  const signers = [generateAgentIdentity(), generateAgentIdentity(), generateAgentIdentity(), generateAgentIdentity(), generateAgentIdentity()];
+  const issuers: Record<string, string> = {};
+  for (const signer of signers) issuers[signer.did] = await cardFor(signer);
+  const outsider = generateAgentIdentity();
+  issuers[outsider.did] = await cardFor(outsider);
+  return {
+    passport: {
+      ...passport,
+      issuers,
+      passport_meta: {
+        ...passport.passport_meta,
+        threshold: { k: 3, n: 5, signers: signers.map((signer) => signer.did) },
+      },
+    },
+    signers,
+    outsiders: outsider,
+  };
+}
+
+async function sharesFor(passport: PassportEnvelope, signers: AgentIdentity[]): Promise<{ kid: string; jws: string }[]> {
+  const statement = thresholdStatement(passport);
+  const shares = [];
+  for (const signer of signers) {
+    shares.push(await signThresholdShare({ statement, signerDid: signer.did, key: signer.keys.verification, now: NOW }));
+  }
+  return shares;
+}
+
+const OPTIONS = { now: NOW, allowUncheckedStatusList: true, allowUncheckedRevocation: true } as const;
+
+test("three of five declared signers meet the quorum", async () => {
+  const { passport, signers } = await fixture();
+  const signed: PassportEnvelope = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 3)) } };
+  const result = await verifyPassport(signed, OPTIONS);
+  const check = result.checks.find((entry) => entry.id === "threshold-quorum");
+  assert.equal(check?.status, "pass", check?.detail);
+  assert.match(check?.detail ?? "", /3 of 3 required/);
+});
+
+test("two of five is recorded as skipped, and a policy that asks for a quorum refuses it", async () => {
+  const { passport, signers } = await fixture();
+  const signed: PassportEnvelope = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 2)) } };
+  const result = await verifyPassport(signed, OPTIONS);
+  const check = result.checks.find((entry) => entry.id === "threshold-quorum");
+  assert.equal(check?.status, "skipped", "a missing assurance is not a failure of the passport");
+  assert.match(check?.detail ?? "", /2 of 3 required/);
+
+  const decision = evaluateAcceptancePolicy(result, { requireThresholdQuorum: true });
+  assert.equal(decision.decision, "reject");
+  assert.ok(decision.violations.some((violation) => violation.rule === "requireThresholdQuorum"), JSON.stringify(decision.violations));
+});
+
+test("a passport with no quorum signature at all is valid, and says it is attested per layer only", async () => {
+  const { passport } = await fixture();
+  const bare: PassportEnvelope = { ...passport, passport_meta: { ...passport.passport_meta, threshold: undefined } };
+  const result = await verifyPassport(bare, OPTIONS);
+  const check = result.checks.find((entry) => entry.id === "threshold-quorum");
+  assert.equal(check?.status, "skipped");
+  assert.match(check?.detail ?? "", /per layer only/);
+  assert.equal(result.valid, true);
+});
+
+test("a share from a DID the passport did not declare never counts", async () => {
+  const { passport, signers, outsiders } = await fixture();
+  const shares = await sharesFor(passport, signers.slice(0, 2));
+  const intruder = await signThresholdShare({
+    statement: thresholdStatement(passport),
+    signerDid: outsiders.did,
+    key: outsiders.keys.verification,
+    now: NOW,
+  });
+  const signed: PassportEnvelope = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares: [...shares, intruder] } };
+  const result = await verifyPassport(signed, OPTIONS);
+  const check = result.checks.find((entry) => entry.id === "threshold-quorum");
+  assert.equal(check?.status, "skipped", "the intruder does not make up the third share");
+  assert.match(check?.detail ?? "", /2 of 3 required/);
+});
+
+test("one signer cannot fill a quorum by signing twice", async () => {
+  const { passport, signers } = await fixture();
+  const first = signers[0] as AgentIdentity;
+  const share = await signThresholdShare({ statement: thresholdStatement(passport), signerDid: first.did, key: first.keys.verification, now: NOW });
+  const signed: PassportEnvelope = {
+    ...passport,
+    passport_signature: { statement: thresholdStatement(passport), shares: [share, share, share] },
+  };
+  const result = await verifyPassport(signed, OPTIONS);
+  const check = result.checks.find((entry) => entry.id === "threshold-quorum");
+  assert.equal(check?.status, "skipped");
+  assert.match(check?.detail ?? "", /1 of 3 required/);
+});
+
+test("shares over another passport's statement are a failure, not a shortfall", async () => {
+  const { passport, signers } = await fixture();
+  const other: PassportEnvelope = { ...passport, passport_meta: { ...passport.passport_meta, valid_until: "2027-01-01T00:00:00.000Z" } };
+  const signed: PassportEnvelope = {
+    ...passport,
+    passport_signature: { statement: thresholdStatement(other), shares: await sharesFor(other, signers.slice(0, 3)) },
+  };
+  const result = await verifyPassport(signed, OPTIONS);
+  const check = result.checks.find((entry) => entry.id === "threshold-quorum");
+  assert.equal(check?.status, "fail");
+  assert.match(check?.detail ?? "", /sign a different statement/);
+});
+
+test("a partial quorum does not lift the passport's strength", async () => {
+  const { passport, signers } = await fixture();
+  const withoutQuorum = await verifyPassport(passport, OPTIONS);
+  const withTwo: PassportEnvelope = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 2)) } };
+  const withPartial = await verifyPassport(withTwo, OPTIONS);
+  assert.equal(withPartial.strength, withoutQuorum.strength, "a quorum that is not met is not an assurance");
+});
