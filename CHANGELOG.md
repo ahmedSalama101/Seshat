@@ -15,6 +15,15 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Added — trusted issuer cards offline
+
+`oap verify --trusted-cards <file|dir>` supplies the issuer cards a verifier holds itself, which is
+what lets an offline run reach `role-attested` (SPEC §7.1). It reads a card file
+(`{ "did": ..., "c1_credential": ... }`) and a passport, from which only the subject's own C1 is
+taken: a passport's `issuers` map holds the presenter's copies of other parties' cards, and reading
+those would launder exactly the cards the flag exists to replace. It is refused with `--registry`,
+where the registries are the source.
+
 ### Added — a policy layer
 
 Verification answers what a passport is; it does not answer whether that is enough, and that is the
