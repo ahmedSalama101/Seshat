@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * A chain of passport versions, and the Merkle root over it (KRS-006 R-035).
+ *
+ * A passport that supersedes another carries `previous_version_hash`, and the update proof that
+ * authorises the supersession is checked by `oap verify` for that one passport (SPEC §8, check 9).
+ * What nothing checked is the history: that a set of versions is one DID's, in order, with no gap
+ * and nothing re-signed behind it.
+ *
+ * This does that, and answers with the one value a party can commit to or publish: the Merkle root
+ * over the ordered passport hashes. Any single version can then be proved to be in that history by
+ * the audit path for its leaf, without handing over the rest.
+ *
+ * What it deliberately does not do is re-check the signatures on each version. That is the job of
+ * `verifyPassport` for each one, and doing it twice would mean a chain verdict that can disagree
+ * with the passport verdicts it is built from. A chain verdict says: these files are an ordered,
+ * gap-free history of one subject, and this is the root over them.
+ */
+
+import { hashOf } from "./canonical.js";
+import { decodeLayerCredential } from "./issue.js";
+import { passportHashFrom } from "./issue.js";
+import type { LayerKey, PassportEnvelope } from "./types.js";
+
+export interface ChainVersion {
+  /** The hash this verifier computed from the version's own credentials. */
+  passportHash: string;
+  /** What the version's metadata claims, for comparison. */
+  declaredHash: string | null;
+  previousHash: string | null;
+  subject: string | null;
+  issuedAt: string | null;
+}
+
+export interface ChainVerdict {
+  valid: boolean;
+  /** The versions in chain order, root first. */
+  versions: ChainVersion[];
+  subject: string | null;
+  /** The Merkle root over the ordered passport hashes, or null when there is no chain to root. */
+  root: string | null;
+  problems: string[];
+}
+
+/** SHA3-256 over the concatenation of two 32-byte hashes, as hex. */
+function hashPair(left: string, right: string): string {
+  return hashOf({ left, right, domain: "oap:version-chain:v1" });
+}
+
+/**
+ * The Merkle root over an ordered list of hex hashes.
+ *
+ * A lone leaf is promoted unchanged at each level, which is the usual rule and keeps a chain of one
+ * version honest: its root is its own hash rather than a hash of itself.
+ */
+export function chainMerkleRoot(hashes: string[]): string | null {
+  if (hashes.length === 0) return null;
+  let level = [...hashes];
+  while (level.length > 1) {
+    const next: string[] = [];
+    for (let index = 0; index < level.length; index += 2) {
+      const left = level[index] as string;
+      const right = level[index + 1];
+      next.push(right === undefined ? left : hashPair(left, right));
+    }
+    level = next;
+  }
+  return level[0] as string;
+}
+
+/** The hash a version's own bytes produce, independent of what its metadata claims. */
+export function versionHash(passport: PassportEnvelope): { hash: string; subject: string | null; issuedAt: string | null } {
+  const hashes: Partial<Record<LayerKey, string>> = {};
+  for (const [key, credential] of Object.entries(passport.credentials ?? {})) {
+    if (typeof credential !== "string") continue;
+    const payload = decodeLayerCredential(credential);
+    const layerHash = payload.oap?.layer_hash;
+    if (typeof layerHash === "string") hashes[key as LayerKey] = layerHash;
+  }
+  const hash = passportHashFrom(hashes);
+  const c1 = passport.credentials?.C1_core_identity;
+  let subject: string | null = null;
+  let issuedAt: string | null = null;
+  if (typeof c1 === "string") {
+    const payload = decodeLayerCredential(c1);
+    subject = typeof payload.sub === "string" ? payload.sub : null;
+    issuedAt = typeof payload.iat === "number" ? new Date(payload.iat * 1000).toISOString() : null;
+  }
+  return { hash, subject, issuedAt };
+}
+
+/**
+ * Order a set of versions into one history, and root it.
+ *
+ * The order is read from the versions themselves: the root is the one that supersedes nothing, and
+ * each next version is the one whose `previous_version_hash` is the hash just placed. A set that
+ * does not form a single walk from one root is refused with the reason, rather than being sorted
+ * into a plausible-looking order.
+ */
+export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict {
+  const problems: string[] = [];
+  if (passports.length === 0) {
+    return { valid: false, versions: [], subject: null, root: null, problems: ["no passport versions were supplied"] };
+  }
+
+  const versions: ChainVersion[] = passports.map((passport, index) => {
+    let computed: { hash: string; subject: string | null; issuedAt: string | null };
+    try {
+      computed = versionHash(passport);
+    } catch (error) {
+      throw new Error(
+        `version ${index} cannot be read: ${error instanceof Error ? error.message : "?"}`,
+      );
+    }
+    const declared = passport.passport_meta?.passport_hash;
+    const declaredHash = typeof declared === "string" ? declared : null;
+    if (declaredHash !== null && declaredHash !== computed.hash) {
+      problems.push(
+        `version ${index} claims passport_hash ${declaredHash.slice(0, 16)}… and its credentials produce ${computed.hash.slice(0, 16)}…`,
+      );
+    }
+    const previous = passport.passport_meta?.previous_version_hash;
+    return {
+      passportHash: computed.hash,
+      declaredHash,
+      previousHash: typeof previous === "string" ? previous : null,
+      subject: computed.subject,
+      issuedAt: computed.issuedAt,
+    };
+  });
+
+  const roots = versions.filter((version) => version.previousHash === null);
+  if (roots.length === 0) {
+    problems.push("no version in the set supersedes nothing, so there is no start of a chain");
+  } else if (roots.length > 1) {
+    problems.push(`${roots.length} versions each supersede nothing: a chain has one start`);
+  }
+
+  const byHash = new Map<string, ChainVersion>();
+  for (const version of versions) {
+    if (byHash.has(version.passportHash)) {
+      problems.push(
+        `two versions have the same passport_hash (${version.passportHash.slice(0, 16)}…): either the same file was supplied twice, or a renewal changed no layer payload, and a chain cannot tell those apart`,
+      );
+    }
+    byHash.set(version.passportHash, version);
+  }
+
+  const ordered: ChainVersion[] = [];
+  if (roots.length === 1) {
+    let current: ChainVersion | undefined = roots[0];
+    const seen = new Set<string>();
+    while (current !== undefined) {
+      if (seen.has(current.passportHash)) {
+        problems.push("the chain loops back on itself");
+        break;
+      }
+      seen.add(current.passportHash);
+      ordered.push(current);
+      const next: ChainVersion | undefined = versions.find((version) => version.previousHash === current?.passportHash);
+      current = next;
+    }
+    if (ordered.length !== versions.length) {
+      const orphans = versions.filter((version) => !seen.has(version.passportHash));
+      problems.push(
+        `${orphans.length} version(s) do not link into this chain: ${orphans
+          .map((version) => version.passportHash.slice(0, 16) + "…")
+          .join(", ")}`,
+      );
+    }
+  }
+
+  const subjects = new Set(versions.map((version) => version.subject).filter((subject): subject is string => subject !== null));
+  if (subjects.size > 1) {
+    problems.push(`the versions name ${subjects.size} different subjects, and a chain is one DID's history`);
+  }
+  const subject = subjects.size === 1 ? [...subjects][0] as string : null;
+
+  const root = ordered.length > 0 ? chainMerkleRoot(ordered.map((version) => version.passportHash)) : null;
+  return { valid: problems.length === 0, versions: ordered, subject, root, problems };
+}
+
+/** One step of an audit path: the sibling to fold in, and the side it sits on. */
+export interface ChainStep {
+  hash: string;
+  /** Where the sibling sits relative to the node being proved: "left" means it is folded in first. */
+  side: "left" | "right";
+}
+
+/**
+ * The audit path for one version's leaf, so a holder of the root can be shown that this version is
+ * in the history without being handed the rest of it.
+ *
+ * Each step carries its side explicitly rather than being read off the leaf's index: a level with an
+ * odd number of nodes promotes its last node unchanged, which leaves the index parity out of step
+ * with the tree's shape, and a path that trusted the parity would fold a sibling in on the wrong side
+ * and recompute a root that never existed.
+ */
+export function chainAuditPath(verdict: ChainVerdict, passportHash: string): ChainStep[] | null {
+  let index = verdict.versions.findIndex((version) => version.passportHash === passportHash);
+  if (index < 0) return null;
+  const path: ChainStep[] = [];
+  let level = verdict.versions.map((version) => version.passportHash);
+  while (level.length > 1) {
+    const sibling = index % 2 === 0 ? index + 1 : index - 1;
+    if (sibling < level.length) {
+      path.push({ hash: level[sibling] as string, side: index % 2 === 0 ? "right" : "left" });
+    }
+    const next: string[] = [];
+    for (let cursor = 0; cursor < level.length; cursor += 2) {
+      const left = level[cursor] as string;
+      const right = level[cursor + 1];
+      next.push(right === undefined ? left : hashPair(left, right));
+    }
+    level = next;
+    index = Math.floor(index / 2);
+  }
+  return path;
+}
+
+/** Recompute a root from one leaf and its path, which is what a holder of the root does. */
+export function rootFromAuditPath(passportHash: string, path: ChainStep[]): string {
+  let current = passportHash;
+  for (const step of path) {
+    current = step.side === "left" ? hashPair(step.hash, current) : hashPair(current, step.hash);
+  }
+  return current;
+}

@@ -13,6 +13,17 @@
  */
 
 export * from "./types.js";
+export { crossLayerProblems } from "./crosslayer.js";
+export {
+  chainAuditPath,
+  chainMerkleRoot,
+  rootFromAuditPath,
+  verifyPassportChain,
+  versionHash,
+  type ChainVerdict,
+  type ChainStep,
+  type ChainVersion,
+} from "./chain.js";
 export {
   evaluateAcceptancePolicy,
   formatPolicyDecision,
