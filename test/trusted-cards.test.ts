@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * `oap verify --trusted-cards`: the issuer cards an offline verifier holds itself.
+ *
+ * The rule this flag has to keep is the one in SPEC §7.1: a card is evidence of who issued a layer
+ * only when the verifier got it from a source it chose. So the tests below are as much about what
+ * the flag refuses to do as about what it does, and the important one is the last: pointing it at
+ * the passport being verified must not launder the presenter's own copies.
+ */
+
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import {
+  assemblePassport,
+  generateAgentIdentity,
+  issueLayerCredential,
+  MANDATED_ROLES,
+  SAMPLE_SCRIBE,
+  sampleC1,
+  sampleC2,
+  sampleC3,
+  sampleC4,
+  type AgentIdentity,
+  type LayerInput,
+  type PassportEnvelope,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+function runCli(args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const cli = join(process.cwd(), "dist", "src", "cli.js");
+  return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", timeout: 30_000 });
+}
+
+interface Fixture {
+  passport: PassportEnvelope;
+  issuerPassports: Record<string, PassportEnvelope>;
+  guild: AgentIdentity;
+  guard: AgentIdentity;
+  registry: AgentIdentity;
+}
+
+/** An issuer's own passport, which is where a verifier's copy of that issuer's card comes from. */
+async function issuerPassport(identity: AgentIdentity, name: string): Promise<PassportEnvelope> {
+  const card = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: sampleC1(identity, { ...SAMPLE_SCRIBE, name, creatorDid: identity.did }, NOW),
+    subjectDid: identity.did,
+    issuerDid: identity.did,
+    issuerRole: "agent",
+    issuerKey: identity.keys.verification,
+    now: NOW,
+  });
+  return await assemblePassport({
+    subjectDid: identity.did,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, { ...SAMPLE_SCRIBE, name, creatorDid: identity.did }, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+    now: NOW,
+  }).then((passport) => ({ ...passport, credentials: { ...passport.credentials, C1_core_identity: card } }));
+}
+
+async function fixture(): Promise<Fixture> {
+  const subject = generateAgentIdentity();
+  const guild = generateAgentIdentity();
+  const guard = generateAgentIdentity();
+  const registry = generateAgentIdentity();
+
+  const issuerCards: Record<string, string> = {};
+  const cardFor = async (identity: AgentIdentity, name: string): Promise<string> => {
+    const card = await issueLayerCredential({
+      layer: "C1_core_identity",
+      payload: sampleC1(identity, { ...SAMPLE_SCRIBE, name, creatorDid: identity.did }, NOW),
+      subjectDid: identity.did,
+      issuerDid: identity.did,
+      issuerRole: "agent",
+      issuerKey: identity.keys.verification,
+      now: NOW,
+    });
+    issuerCards[identity.did] = card;
+    return card;
+  };
+  await cardFor(guild, "Guild");
+  await cardFor(guard, "GUARD");
+  await cardFor(registry, "MIZAN");
+
+  const layers: LayerInput[] = [
+    {
+      layer: "C1_core_identity",
+      payload: sampleC1(subject, SAMPLE_SCRIBE, NOW),
+      issuerDid: subject.did,
+      issuerRole: "agent",
+      issuerKey: subject.keys.verification,
+    },
+    {
+      layer: "C2_technical_qualifications",
+      payload: sampleC2(SAMPLE_SCRIBE, NOW),
+      issuerDid: guild.did,
+      issuerRole: MANDATED_ROLES.C2_technical_qualifications[0],
+      issuerKey: guild.keys.verification,
+    },
+    {
+      layer: "C3_security_record",
+      payload: sampleC3(NOW),
+      issuerDid: guard.did,
+      issuerRole: MANDATED_ROLES.C3_security_record[0],
+      issuerKey: guard.keys.verification,
+    },
+    {
+      layer: "C4_economic_reputation",
+      payload: sampleC4(),
+      issuerDid: registry.did,
+      issuerRole: MANDATED_ROLES.C4_economic_reputation[0],
+      issuerKey: registry.keys.verification,
+    },
+  ];
+  const passport = await assemblePassport({ subjectDid: subject.did, layers, issuerCards, now: NOW });
+
+  return {
+    passport,
+    issuerPassports: {
+      [guild.did]: await issuerPassport(guild, "Guild"),
+      [guard.did]: await issuerPassport(guard, "GUARD"),
+      [registry.did]: await issuerPassport(registry, "MIZAN"),
+    },
+    guild,
+    guard,
+    registry,
+  };
+}
+
+function scratch(): string {
+  return mkdtempSync(join(tmpdir(), "oap-cards-"));
+}
+
+test("offline, without the flag, a third-party layer is peer-attested", async () => {
+  const fx = await fixture();
+  const dir = scratch();
+  try {
+    const passportPath = join(dir, "passport.json");
+    writeFileSync(passportPath, JSON.stringify(fx.passport));
+    const run = runCli(["verify", passportPath]);
+    assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
+    assert.match(run.stdout, /C2_technical_qualifications\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+peer-attested \(guild\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--trusted-cards with the issuers' own passports reaches role-attested", async () => {
+  const fx = await fixture();
+  const dir = scratch();
+  try {
+    const passportPath = join(dir, "passport.json");
+    writeFileSync(passportPath, JSON.stringify(fx.passport));
+    const cardsDir = join(dir, "cards");
+    mkdirSync(cardsDir);
+    for (const [did, passport] of Object.entries(fx.issuerPassports)) {
+      writeFileSync(join(cardsDir, `${did.slice(-12)}.json`), JSON.stringify(passport));
+    }
+
+    const run = runCli(["verify", passportPath, "--trusted-cards", cardsDir]);
+    assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
+    assert.match(run.stdout, /C2_technical_qualifications\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+role-attested \(guild\)/);
+    assert.match(run.stdout, /C3_security_record\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+role-attested \(guard\)/);
+    assert.match(run.stdout, /CARDS\s+caller-asserted: own-list/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the flag is what turns a policy's role-attested requirement into an acceptance", async () => {
+  const fx = await fixture();
+  const dir = scratch();
+  try {
+    const passportPath = join(dir, "passport.json");
+    writeFileSync(passportPath, JSON.stringify(fx.passport));
+    const policyPath = join(dir, "policy.json");
+    writeFileSync(
+      policyPath,
+      JSON.stringify({ name: "guild-signed", layers: [{ layer: "C2_technical_qualifications", minTrust: "role-attested" }] }),
+    );
+    const cardsDir = join(dir, "cards");
+    mkdirSync(cardsDir);
+    writeFileSync(join(cardsDir, "guild.json"), JSON.stringify(fx.issuerPassports[fx.guild.did]));
+
+    const without = runCli(["verify", passportPath, "--policy", policyPath]);
+    assert.equal(without.status, 3, `${without.stdout}${without.stderr}`);
+    assert.match(without.stdout, /minTrust: C2_technical_qualifications is peer-attested/);
+
+    const withCards = runCli(["verify", passportPath, "--policy", policyPath, "--trusted-cards", cardsDir]);
+    assert.equal(withCards.status, 0, `${withCards.stdout}${withCards.stderr}`);
+    assert.match(withCards.stdout, /DECISION {2}ACCEPT guild-signed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a registry card file is read as one, and reaches role-attested on its own", async () => {
+  const fx = await fixture();
+  const dir = scratch();
+  try {
+    const passportPath = join(dir, "passport.json");
+    writeFileSync(passportPath, JSON.stringify(fx.passport));
+    const cardPath = join(dir, "card.json");
+    const card = fx.issuerPassports[fx.guild.did]?.credentials.C1_core_identity as string;
+    writeFileSync(cardPath, JSON.stringify({ did: fx.guild.did, c1_credential: card }));
+
+    const run = runCli(["verify", passportPath, "--trusted-cards", cardPath]);
+    assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
+    assert.match(run.stdout, /C2_technical_qualifications\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+role-attested \(guild\)/);
+    assert.match(run.stdout, /C3_security_record\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+peer-attested \(guard\)/, "only the card that was supplied counts");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pointing the flag at the passport being verified does not launder its own cards", async () => {
+  const fx = await fixture();
+  const dir = scratch();
+  try {
+    const passportPath = join(dir, "passport.json");
+    writeFileSync(passportPath, JSON.stringify(fx.passport));
+    // The passport carries the three issuer cards in its `issuers` map. A flag that read them would
+    // hand the presenter the source rule it exists to enforce.
+    const run = runCli(["verify", passportPath, "--trusted-cards", passportPath]);
+    assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
+    assert.match(run.stdout, /C2_technical_qualifications\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+peer-attested \(guild\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a directory with no cards in it is an error, not an empty source", async () => {
+  const fx = await fixture();
+  const dir = scratch();
+  try {
+    const passportPath = join(dir, "passport.json");
+    writeFileSync(passportPath, JSON.stringify(fx.passport));
+    const empty = join(dir, "empty");
+    mkdirSync(empty);
+    const run = runCli(["verify", passportPath, "--trusted-cards", empty]);
+    assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+    assert.match(run.stderr, /no card found/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--trusted-cards and --registry are refused together, since the registries are the source there", async () => {
+  const fx = await fixture();
+  const dir = scratch();
+  try {
+    const passportPath = join(dir, "passport.json");
+    writeFileSync(passportPath, JSON.stringify(fx.passport));
+    const cardsDir = join(dir, "cards");
+    mkdirSync(cardsDir);
+    writeFileSync(join(cardsDir, "guild.json"), JSON.stringify(fx.issuerPassports[fx.guild.did]));
+    const run = runCli([
+      "verify",
+      passportPath,
+      "--trusted-cards",
+      cardsDir,
+      "--registry",
+      `did:pangea:${"2".repeat(64)}@http://127.0.0.1:1`,
+    ]);
+    assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+    assert.match(run.stderr, /--trusted-cards is for offline verification/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
