@@ -8,13 +8,13 @@ import { join } from "node:path";
 import test from "node:test";
 import { readTrustListMemory, saveTrustListMemory } from "../src/trust-list-memory.js";
 
-const ONE = `did:pangea:${"1".repeat(64)}`;
-const TWO = `did:pangea:${"2".repeat(64)}`;
+const ONE = `did:seshat:${"1".repeat(64)}`;
+const TWO = `did:seshat:${"2".repeat(64)}`;
 const A = "a".repeat(64);
 const B = "b".repeat(64);
 
 test("saved trust-list memory migrates numeric entries and preserves newer or conflicting observations", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-list-memory-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-list-memory-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "seen.json");
   writeFileSync(file, JSON.stringify({ [ONE]: 2, [TWO]: 5 }));

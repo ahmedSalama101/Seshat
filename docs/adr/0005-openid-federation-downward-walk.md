@@ -33,7 +33,7 @@ only place a trusted URL comes from.
 - **eIDAS trusted lists.** Rejected: one publisher, the Commission, and every verifier follows that
   root (SPEC §16.2 has the full comparison).
 - **KERI / vLEI.** Rejected structurally: KERI's one-log rule needs an identifier derived from key
-  state, and `did:pangea` commits to entropy only. Its lesson is kept in a cheaper form: a Merkle
+  state, and `did:seshat` commits to entropy only. Its lesson is kept in a cheaper form: a Merkle
   log per registry with signed tree heads.
 - **Certificate Transparency as the model.** Rejected as the model and adopted as mechanics: CT
   records what was issued, it does not say who is authoritative for a name.
@@ -49,5 +49,5 @@ only place a trusted URL comes from.
 ## What would make us revisit
 
 - A registry ecosystem deep enough that a fixed depth becomes wrong. The number is a default.
-- A standard profile for OAP trust lists emerging elsewhere; adopting it would be better than
+- A standard profile for Seshat trust lists emerging elsewhere; adopting it would be better than
   diverging.

@@ -14,7 +14,7 @@ file mounts, brings the service up with `docker compose up -d --build`, waits fo
 healthcheck, reads `/health` through the mounted CA, and tears it down. So both container files are
 executed on every push, not just written.
 
-**The container reads its own TLS files, as its own user.** The image runs as `oap`, not as root, so
+**The container reads its own TLS files, as its own user.** The image runs as `seshat`, not as root, so
 a private key that only the operator can read is a key the registry cannot open: the first CI run
 that got this far failed with `EACCES: permission denied, open '/tls/privkey.pem'`. Give the mounted
 key to that user, or make it readable by it (`chown` it to the container's uid, or `chmod 0640` with
@@ -35,8 +35,8 @@ Everything the registry is, is in one directory:
 | `registry.keys.json` | the registry's own keys. **Losing this loses the DID** |
 | `admin.token` | the bearer token for `/revoke`, `/deactivate`, `/status/release`, `/vouch/anchor` |
 
-Back it up with `oap registry backup --dir /data --out backup.json`, which writes one JSON file with
-a SHA3-256 digest per file, and restore it with `oap registry restore --from backup.json --dir /data`.
+Back it up with `seshat registry backup --dir /data --out backup.json`, which writes one JSON file with
+a SHA3-256 digest per file, and restore it with `seshat registry restore --from backup.json --dir /data`.
 Restore refuses a directory that already holds a store unless you pass `--force`, and it writes
 nothing at all if a digest does not match.
 
@@ -156,13 +156,13 @@ wrote it and asserts it serves, writes, and keeps its DID.
 The upgrade itself:
 
 ```bash
-oap registry backup --dir /data --out pre-upgrade.json
+seshat registry backup --dir /data --out pre-upgrade.json
 # stop the old process (SIGTERM, wait for "closed")
 # start the new one on the same directory
 curl --cacert tls/fullchain.pem https://127.0.0.1:8443/ready
 ```
 
-If the new process refuses to start, the backup is the way back: `oap registry restore --from
+If the new process refuses to start, the backup is the way back: `seshat registry restore --from
 pre-upgrade.json --dir /data --force`.
 
 ## What this deployment does not give

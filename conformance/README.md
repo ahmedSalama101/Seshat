@@ -1,7 +1,7 @@
 # Conformance vectors
 
 Fourteen small files that say exactly what this protocol computes, with the inputs and the expected
-output side by side. An implementation of `did:pangea` in any language can be checked against them
+output side by side. An implementation of `did:seshat` in any language can be checked against them
 without reading this one.
 
 ```bash
@@ -27,18 +27,18 @@ node conformance/run.mjs # checks the vectors that are in the tree
 
 | File | What it pins down |
 | --- | --- |
-| `layer-hash.json` | `oap.layer_hash` is SHA3-256 over the canonical JSON of the layer payload |
+| `layer-hash.json` | `seshat.layer_hash` is SHA3-256 over the canonical JSON of the layer payload |
 | `passport-hash.json` | `passport_meta.passport_hash` is SHA3-256 over the canonical JSON of the layer-hash map |
 | `layer-signature.json` | a layer credential is a compact EdDSA JWS over the canonical credential payload |
 | `did-document.json` | a DID document's proof signs the canonical document with `proof` removed, and a document whose bytes differ is refused whatever its signature says |
 | `status-list-encoding.json` | index *n* is bit *n*: byte `n>>3`, mask `0x80>>(n&7)`; `encoded` is base64url(GZIP(bytes)) with no padding |
-| `tier-commitment-v2.json` | `sha3-256("oap:tier:v2:" + authority + ":" + tier + ":" + client + ":" + worker + ":" + nonce)`: the current derivation, which binds the authority so two authorities cannot be joined through one client |
-| `tier-commitment.json` | `sha3-256("oap:tier:" + client + ":" + worker + ":" + nonce)`. **Deprecated**: it does not bind the authority. Kept so a credential issued under it stays checkable |
+| `tier-commitment-v2.json` | `sha3-256("seshat:tier:v2:" + authority + ":" + tier + ":" + client + ":" + worker + ":" + nonce)`: the current derivation, which binds the authority so two authorities cannot be joined through one client |
+| `tier-commitment.json` | `sha3-256("seshat:tier:" + client + ":" + worker + ":" + nonce)`. **Deprecated**: it does not bind the authority. Kept so a credential issued under it stays checkable |
 | `trust-list.json` | a trust list is a signed payload with a `serial` that must increase on every republication |
 | `registration-possession.json` | a registration is authorised by a signed statement naming the passport it registers, the document, the kind and the role |
 | `credentials-hash.json` | `credentials_hash`, the value a registration is bound to, byte for byte |
 | `canonicalisation.json` | RFC 8785 where a language serialiser differs: `1.0`, `-0.0`, `1e-7`, `1e-6`, `1e+21`, a non-ASCII string, and a key order that only UTF-16 sorting produces |
-| `negative-tampered-layer.json` | a payload edited after signing must fail `layer-hash`. The reachable shape is an issuer that signed a credential whose `oap.layer_hash` was computed over a different object (the `1.0`-versus-`1` failure `canonicalisation.json` pins): presenting the tampered payload with the original JWS fails `signature` first, and the vector carries both payloads and both hashes so a runner can check which failure it reaches |
+| `negative-tampered-layer.json` | a payload edited after signing must fail `layer-hash`. The reachable shape is an issuer that signed a credential whose `seshat.layer_hash` was computed over a different object (the `1.0`-versus-`1` failure `canonicalisation.json` pins): presenting the tampered payload with the original JWS fails `signature` first, and the vector carries both payloads and both hashes so a runner can check which failure it reaches |
 | `negative-card-wrong-key.json` | a card signed by a key that is not in its own archive must be refused: a card proves only what the key inside it signed |
 | `negative-status-list-self-signed.json` | a status list whose issuer is the DID it is about must be refused as a revocation check |
 

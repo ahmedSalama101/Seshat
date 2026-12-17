@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * The did:pangea resolver: build a document from a passport's C1, publish it to a source,
+ * The did:seshat resolver: build a document from a passport's C1, publish it to a source,
  * resolve it back, and refuse every document that does not prove itself.
  */
 
@@ -22,7 +22,7 @@ import {
   HttpDidSource,
   MemoryDidSource,
   methodSpecificId,
-  PangeaResolver,
+  SeshatResolver,
   rotateKey,
   SAMPLE_SCRIBE,
   sampleC1,
@@ -67,7 +67,7 @@ test("a DID document carries every key, and marks only the current ones", async 
   assert.equal(document.authentication[0], `${identity.did}#verification-1`);
   assert.equal(document.assertionMethod[0], `${identity.did}#assertion-1`);
   assert.equal(document.keyAgreement[0], `${identity.did}#agreement-1`);
-  assert.equal(document.oap?.creator_did, SAMPLE_SCRIBE.creatorDid);
+  assert.equal(document.seshat?.creator_did, SAMPLE_SCRIBE.creatorDid);
   assert.equal(document.proof.proofPurpose, "assertionMethod");
   assert.equal(document.proof.verificationMethod, `${identity.did}#assertion-1`);
 });
@@ -109,7 +109,7 @@ test("a proof that names a key the document does not publish is rejected", async
 
 test("resolution finds a document in a memory source", async () => {
   const { identity, document } = await agent();
-  const resolver = new PangeaResolver({ sources: [new MemoryDidSource({ [identity.did]: document })] });
+  const resolver = new SeshatResolver({ sources: [new MemoryDidSource({ [identity.did]: document })] });
   const result = await resolver.resolve(identity.did);
   assert.equal(result.didResolutionMetadata.error, undefined);
   assert.equal(result.didDocument?.id, identity.did);
@@ -118,10 +118,10 @@ test("resolution finds a document in a memory source", async () => {
 
 test("resolution reads a document published to a directory", async () => {
   const { identity, document } = await agent();
-  const dir = mkdtempSync(join(tmpdir(), "oap-did-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-did-"));
   try {
     writeFileSync(join(dir, `${methodSpecificId(identity.did)}.json`), JSON.stringify(document));
-    const resolver = new PangeaResolver({ sources: [new FileDidSource(dir)] });
+    const resolver = new SeshatResolver({ sources: [new FileDidSource(dir)] });
     const result = await resolver.resolve(identity.did);
     assert.equal(result.didDocument?.id, identity.did);
     assert.equal(result.didResolutionMetadata.error, undefined);
@@ -133,7 +133,7 @@ test("resolution reads a document published to a directory", async () => {
 test("an unknown DID is notFound, and the resolver says so without inventing a document", async () => {
   const { document } = await agent();
   const stranger = generateAgentIdentity();
-  const resolver = new PangeaResolver({ sources: [new MemoryDidSource({ [stranger.did]: document })] });
+  const resolver = new SeshatResolver({ sources: [new MemoryDidSource({ [stranger.did]: document })] });
   const result = await resolver.resolve(stranger.did);
   assert.equal(result.didDocument, null);
   assert.equal(result.didResolutionMetadata.error, "invalidDocument");
@@ -142,7 +142,7 @@ test("an unknown DID is notFound, and the resolver says so without inventing a d
 test("no source holding the DID gives notFound", async () => {
   const { identity } = await agent();
   const stranger = generateAgentIdentity();
-  const resolver = new PangeaResolver({ sources: [new MemoryDidSource({ [identity.did]: {} })] });
+  const resolver = new SeshatResolver({ sources: [new MemoryDidSource({ [identity.did]: {} })] });
   const result = await resolver.resolve(stranger.did);
   assert.equal(result.didDocument, null);
   assert.equal(result.didResolutionMetadata.error, "notFound");
@@ -150,19 +150,19 @@ test("no source holding the DID gives notFound", async () => {
 
 test("another method and a malformed identifier are refused before any source is asked", async () => {
   const { identity, document } = await agent();
-  const resolver = new PangeaResolver({ sources: [new MemoryDidSource({ [identity.did]: document })] });
+  const resolver = new SeshatResolver({ sources: [new MemoryDidSource({ [identity.did]: document })] });
 
   const otherMethod = await resolver.resolve("did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK");
   assert.equal(otherMethod.didResolutionMetadata.error, "methodNotSupported");
 
-  const badId = await resolver.resolve("did:pangea:NOTHEX");
+  const badId = await resolver.resolve("did:seshat:NOTHEX");
   assert.equal(badId.didResolutionMetadata.error, "invalidDid");
 });
 
 test("a source returning someone else's document is rejected, not accepted", async () => {
   const { identity, document } = await agent();
   const stranger = generateAgentIdentity();
-  const resolver = new PangeaResolver({ sources: [new MemoryDidSource({ [stranger.did]: document })] });
+  const resolver = new SeshatResolver({ sources: [new MemoryDidSource({ [stranger.did]: document })] });
   const result = await resolver.resolve(stranger.did);
   assert.equal(result.didResolutionMetadata.error, "invalidDocument");
   assert.match(result.didResolutionMetadata.errorMessage ?? "", /returned a document for/);
@@ -172,9 +172,9 @@ test("a tampered document in a source fails resolution instead of falling throug
   const { identity, document } = await agent();
   const tampered: DidDocument = {
     ...document,
-    oap: { ...(document.oap as NonNullable<DidDocument["oap"]>), agent_name: "Somebody Else" },
+    seshat: { ...(document.seshat as NonNullable<DidDocument["seshat"]>), agent_name: "Somebody Else" },
   };
-  const resolver = new PangeaResolver({
+  const resolver = new SeshatResolver({
     sources: [new MemoryDidSource({ [identity.did]: tampered }), new MemoryDidSource({ [identity.did]: document })],
   });
   const result = await resolver.resolve(identity.did);
@@ -221,7 +221,7 @@ async function withServer<T>(status: number, body: string, run: (base: string) =
 
 test("the http source maps 404 to a miss, 500 to an error, and reads a document", async () => {
   const { identity, document } = await agent();
-  assert.equal(didDocumentUrl("https://example.test/", identity.did), `https://example.test/did/pangea/${methodSpecificId(identity.did)}`);
+  assert.equal(didDocumentUrl("https://example.test/", identity.did), `https://example.test/did/seshat/${methodSpecificId(identity.did)}`);
 
   const ok = await withServer(200, JSON.stringify(document), async (base) =>
     ((await new HttpDidSource(base).get(identity.did)) as DidDocument),
@@ -244,7 +244,7 @@ test("the http source maps 404 to a miss, 500 to an error, and reads a document"
 });
 
 test("a resolver with no sources is a programming error, not a silent notFound", () => {
-  assert.throws(() => new PangeaResolver({ sources: [] }), /at least one document source/);
+  assert.throws(() => new SeshatResolver({ sources: [] }), /at least one document source/);
 });
 
 test("retirement is taken from a key record the verifier holds, never from the document", async () => {

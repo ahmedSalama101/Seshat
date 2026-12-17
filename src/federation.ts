@@ -2,11 +2,11 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Federation (OAP v0.4, Phase 7): more than one registry, without two of them disagreeing.
+ * Federation (Seshat v0.4, Phase 7): more than one registry, without two of them disagreeing.
  *
  * A single registry is easy to trust and impossible to scale: whoever runs it decides
  * everything. Several registries are the obvious answer and the obvious problem — if two of
- * them hold a record for the same `did:pangea`, which one is right?
+ * them hold a record for the same `did:seshat`, which one is right?
  *
  * ## The model, and where it comes from
  *
@@ -19,7 +19,7 @@
  * what makes a verifier's decision local: no central authority is consulted, and the answer
  * is a proof it checked.
  *
- * Two things are borrowed from elsewhere and one thing is OAP's own:
+ * Two things are borrowed from elsewhere and one thing is Seshat's own:
  *
  *   - the **shape** of the statement is eIDAS's List of Trusted Lists: one signed document
  *     that points at the lists it trusts, rather than one statement per subordinate. (The
@@ -27,13 +27,13 @@
  *     verifier follows the same root. See docs/SPEC.md §18.2.)
  *   - the **serial number** is Certificate Transparency's lesson (RFC 9162): an append-only
  *     log makes misbehaviour detectable because a verifier can tell that it is being shown an
- *     older state. OAP has no log and no monitors, so it takes the cheap half — a monotonic
+ *     older state. Seshat has no log and no monitors, so it takes the cheap half — a monotonic
  *     `serial` on every trust list, so a registry that rolls its own trust list back to hide a
  *     newly trusted registry is caught by any verifier that remembers the last serial it saw.
- *   - the **single home** is OAP's, and it is the one property OpenID Federation deliberately
+ *   - the **single home** is Seshat's, and it is the one property OpenID Federation deliberately
  *     does not have: there, an entity may belong to several federations with several
  *     superiors, and two of them may hold different statements about it without either being
- *     wrong. OAP needs exactly one authority per DID, so a passport names its home registry in
+ *     wrong. Seshat needs exactly one authority per DID, so a passport names its home registry in
  *     its own signed C1 credential, a registry refuses to register a passport that names
  *     another registry, and a verifier refuses a document whose home differs from the
  *     passport's. That is what makes resolution deterministic.
@@ -47,15 +47,15 @@
  *     decision explicit and signed.
  *   - **A malicious home registry can lie about its own registrations.** It can serve a
  *     document, a record and a status list that are internally consistent and still false.
- *   - **A registry's identity rests on its own card.** A registry DID is a `did:pangea` like
+ *   - **A registry's identity rests on its own card.** A registry DID is a `did:seshat` like
  *     any other, so its card is self-signed; the chain binds a URL to that DID, and TLS to the
  *     host. There is no root above the anchors, because a root is the central authority this
  *     design exists to avoid.
  *   - **A DID's holder can equivocate.** Nothing stops one agent from signing two passports
  *     that name two different homes and registering each at its home. Each registry then holds
  *     a true record, and only a verifier that compares the two answers can see the fork. KERI
- *     solves this with one key-event log per identifier and duplicity evidence; `did:pangea`
- *     commits to entropy rather than to key state, so it has no log to be unique, and OAP has
+ *     solves this with one key-event log per identifier and duplicity evidence; `did:seshat`
+ *     commits to entropy rather than to key state, so it has no log to be unique, and Seshat has
  *     no monitors and no gossip. This is the honest residual, and it is the same gap
  *     Certificate Transparency closes with logs.
  *   - **Nothing is cached or gossiped.** A verifier reads the home registry live. An outage is
@@ -64,8 +64,8 @@
 
 import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { CompactSign, compactVerify } from "jose";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didpangea.js";
-import { HttpDidSource, PangeaResolver, type DidResolutionResult } from "./didresolver.js";
+import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
+import { HttpDidSource, SeshatResolver, type DidResolutionResult } from "./didresolver.js";
 import { findKey, instantOf } from "./identity.js";
 import { checkDiscoveryDeadline, DiscoveryDeadlineExceeded } from "./discovery-deadline.js";
 import { httpRequest } from "./http.js";
@@ -82,8 +82,8 @@ import { LAYER_KEYS, VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type Cr
 
 export { verifyRegistryCard, type RegistryCard };
 
-export const TRUST_LIST_TYPE = "OAPRegistryTrustListCredential";
-export const TRUST_LIST_SUBJECT_TYPE = "OAPRegistryTrustList";
+export const TRUST_LIST_TYPE = "SeshatRegistryTrustListCredential";
+export const TRUST_LIST_SUBJECT_TYPE = "SeshatRegistryTrustList";
 
 /** How long a published trust list stays valid. A stale trust list is a stale policy. */
 export const DEFAULT_TRUST_LIST_VALIDITY_SECONDS = 24 * 60 * 60;
@@ -107,8 +107,8 @@ export interface RegistryEndpoint {
 
 /** Build a registry endpoint, refusing anything that is not a DID plus an HTTP(S) URL. */
 export function registryEndpoint(did: string, url: string, maxPathLength?: number): RegistryEndpoint {
-  if (!isDidPangea(did)) {
-    throw new PassportError(`a registry endpoint needs a did:pangea identifier, got ${JSON.stringify(did)}`);
+  if (!isDidSeshat(did)) {
+    throw new PassportError(`a registry endpoint needs a did:seshat identifier, got ${JSON.stringify(did)}`);
   }
   if (typeof url !== "string" || !/^https?:\/\//.test(url)) {
     throw new PassportError(`registry ${did} needs an http(s) URL, got ${JSON.stringify(url)}`);
@@ -128,12 +128,12 @@ export function pathLengthAllowance(endpoint: RegistryEndpoint): number {
   return endpoint.max_path_length ?? 0;
 }
 
-/** `did:pangea:<id>@http://host:port` — the form the command line takes. */
+/** `did:seshat:<id>@http://host:port` — the form the command line takes. */
 export function parseRegistryEndpoint(spec: string): RegistryEndpoint {
   const at = spec.lastIndexOf("@");
   if (at <= 0) {
     throw new PassportError(
-      `a registry is written <did>@<url>, for example did:pangea:...@http://127.0.0.1:8080, got ${JSON.stringify(spec)}`,
+      `a registry is written <did>@<url>, for example did:seshat:...@http://127.0.0.1:8080, got ${JSON.stringify(spec)}`,
     );
   }
   return registryEndpoint(spec.slice(0, at).trim(), spec.slice(at + 1).trim());
@@ -165,7 +165,7 @@ export interface TrustListPayload {
   nbf: number;
   iat: number;
   exp: number;
-  oap: {
+  seshat: {
     type: string[];
     context: string[];
   };
@@ -208,8 +208,8 @@ export async function issueTrustListCredential(options: IssueTrustListOptions): 
   if (options.issuerKey.role !== "verification") {
     throw new PassportError(`a trust list must be signed with a verification key, got a ${options.issuerKey.role} key`);
   }
-  if (!isDidPangea(options.issuerDid)) {
-    throw new PassportError("a trust list issuer must be a did:pangea identifier");
+  if (!isDidSeshat(options.issuerDid)) {
+    throw new PassportError("a trust list issuer must be a did:seshat identifier");
   }
   if (!Number.isSafeInteger(options.serial) || options.serial < 1) {
     throw new PassportError(`a trust list serial must be a positive safe integer, got ${String(options.serial)}`);
@@ -232,7 +232,7 @@ export async function issueTrustListCredential(options: IssueTrustListOptions): 
     nbf: iat,
     iat,
     exp: iat + (options.validForSeconds ?? DEFAULT_TRUST_LIST_VALIDITY_SECONDS),
-    oap: {
+    seshat: {
       type: ["VerifiableCredential", TRUST_LIST_TYPE],
       context: [VC_CONTEXT],
     },
@@ -371,9 +371,9 @@ async function verifyTrustListCredentialUnguarded(options: {
   if (header.alg !== "EdDSA" || typeof header.kid !== "string") {
     errors.push("a trust list must be a compact JWS with alg=EdDSA and a kid");
   }
-  const types = Array.isArray(payload.oap?.type) ? payload.oap.type : [];
-  if (!types.includes(TRUST_LIST_TYPE)) errors.push(`oap.type must include ${TRUST_LIST_TYPE}`);
-  if (issuer === null || !isDidPangea(issuer)) errors.push("the trust list names no did:pangea issuer");
+  const types = Array.isArray(payload.seshat?.type) ? payload.seshat.type : [];
+  if (!types.includes(TRUST_LIST_TYPE)) errors.push(`seshat.type must include ${TRUST_LIST_TYPE}`);
+  if (issuer === null || !isDidSeshat(issuer)) errors.push("the trust list names no did:seshat issuer");
   if (options.expectedIssuer !== undefined && issuer !== options.expectedIssuer) {
     errors.push(`this trust list is issued by ${String(issuer)}, not ${options.expectedIssuer}`);
   }
@@ -429,7 +429,7 @@ async function verifyTrustListCredentialUnguarded(options: {
   if (errors.length === 0 && typeof header.kid === "string" && issuer !== null) {
     try {
       const card = decodeLayerCredential(options.issuerCard);
-      if (card.oap?.layer !== "C1_core_identity" || card.iss !== issuer || card.sub !== issuer) {
+      if (card.seshat?.layer !== "C1_core_identity" || card.iss !== issuer || card.sub !== issuer) {
         errors.push(`the card supplied for ${issuer} is not that DID's own C1 credential`);
       } else {
         const { did, fragment } = parseKeyId(header.kid);
@@ -659,7 +659,7 @@ export class RegistryDirectory {
     } catch {
       throw new PassportError(`${endpoint.url}/health did not answer with JSON`);
     }
-    if (typeof body.registry_did !== "string" || !isDidPangea(body.registry_did)) {
+    if (typeof body.registry_did !== "string" || !isDidSeshat(body.registry_did)) {
       throw new PassportError(`${endpoint.url}/health did not name a registry DID`);
     }
     return {
@@ -829,7 +829,7 @@ export class RegistryDirectory {
   /** Resolve a DID at one registry, through the same resolver every other caller uses. */
   async resolveAt(endpoint: RegistryEndpoint, did: string): Promise<DidResolutionResult> {
     this.checkTransport(endpoint);
-    const resolver = new PangeaResolver({
+    const resolver = new SeshatResolver({
       sources: [
         new HttpDidSource(endpoint.url, {
           ...(this.onRequest !== null ? { onRequest: () => this.onRequest?.("walk") } : {}),
@@ -1155,7 +1155,7 @@ export function signedHomeRegistry(passport: PassportEnvelope): string | null {
   if (typeof credential !== "string") return null;
   try {
     const decoded = decodeLayerCredential(credential);
-    const home = (decoded.oap as { home_registry?: unknown }).home_registry;
+    const home = (decoded.seshat as { home_registry?: unknown }).home_registry;
     return typeof home === "string" ? home : null;
   } catch {
     return null;
@@ -1232,8 +1232,8 @@ export async function verifyFederatedPassport(
       "home-registry",
       "the passport names no home registry, so no registry speaks for this DID: it is a single-registry passport and cannot be checked against a chain",
     );
-  } else if (!isDidPangea(declaredHome)) {
-    fail("home-registry", `the passport's home registry ${JSON.stringify(declaredHome)} is not a did:pangea identifier`);
+  } else if (!isDidSeshat(declaredHome)) {
+    fail("home-registry", `the passport's home registry ${JSON.stringify(declaredHome)} is not a did:seshat identifier`);
   } else if (signedHome !== declaredHome) {
     fail(
       "home-registry",
@@ -1311,10 +1311,10 @@ export async function verifyFederatedPassport(
           "home-resolution",
           `${shortDid(home)} does not host ${shortDid(subjectDid)}: ${resolved.didResolutionMetadata.error ?? "no document"} — ${resolved.didResolutionMetadata.errorMessage ?? ""}`.trim(),
         );
-      } else if (resolved.didDocument.oap?.home_registry !== home) {
+      } else if (resolved.didDocument.seshat?.home_registry !== home) {
         fail(
           "home-resolution",
-          `the document served at ${shortDid(home)} names ${resolved.didDocument.oap?.home_registry ?? "no home registry"}, not ${shortDid(home)}`,
+          `the document served at ${shortDid(home)} names ${resolved.didDocument.seshat?.home_registry ?? "no home registry"}, not ${shortDid(home)}`,
         );
       } else if (resolved.didDocumentMetadata.deactivated) {
         fail("home-resolution", `${shortDid(home)} reports ${shortDid(subjectDid)} as deactivated`);

@@ -67,7 +67,7 @@ echo "   request id $rid is in the log"
 echo "== 6. reserve a bit, so there is state that has to survive"
 reserved="$(curl -sS --cacert "$TLS/fullchain.pem" -X POST "https://127.0.0.1:$PORT/status/reserve" \
   -H 'content-type: application/json' \
-  -d '{"did":"did:pangea:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')"
+  -d '{"did":"did:seshat:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')"
 echo "$reserved" | grep -q '"status_list_index": 0' || { echo "reserve did not answer: $reserved"; exit 1; }
 echo "   reserved index 0"
 
@@ -88,7 +88,7 @@ DID_SECOND="$(grep "registry did" "$WORK/serve2.log" | awk '{print $3}')"
 [ "$DID_FIRST" = "$DID_SECOND" ] || { echo "the DID changed across the restart: $DID_FIRST -> $DID_SECOND"; exit 1; }
 again="$(curl -sS --cacert "$TLS/fullchain.pem" -X POST "https://127.0.0.1:$PORT/status/reserve" \
   -H 'content-type: application/json' \
-  -d '{"did":"did:pangea:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')"
+  -d '{"did":"did:seshat:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')"
 echo "$again" | grep -q '"status_list_index": 0' || { echo "the reservation did not survive: $again"; exit 1; }
 echo "   same DID $DID_SECOND, reservation intact"
 

@@ -78,11 +78,11 @@ async function boundPassportFor(
 }
 
 test("the sqlite store keeps records, indexes and revocations across a reopen", { skip: sqliteUnavailable }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-sqlite-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-sqlite-"));
   try {
     const first = new SqliteRegistryStore({ dir });
-    const didA = "did:pangea:" + "a".repeat(64);
-    const didB = "did:pangea:" + "b".repeat(64);
+    const didA = "did:seshat:" + "a".repeat(64);
+    const didB = "did:seshat:" + "b".repeat(64);
     const document = { id: didA } as never;
     first.register({ did: didA, kind: "agent", passportHash: "h1", credentialsHash: "ch1", c1Credential: "c1", didDocument: document, now: NOW });
     first.register({ did: didB, kind: "issuer", issuerRole: "guild", passportHash: "h2", credentialsHash: "ch2", c1Credential: "c1", didDocument: { id: didB } as never, now: NOW });
@@ -101,7 +101,7 @@ test("the sqlite store keeps records, indexes and revocations across a reopen", 
       const record = second.register({ did: didA, kind: "agent", passportHash: "h3", credentialsHash: "ch3", c1Credential: "c1", didDocument: document, now: NOW });
       assert.equal(record.revoked, true);
       assert.equal(record.status_list_index, second.get(didA)?.status_list_index);
-      assert.throws(() => second.revoke("did:pangea:" + "c".repeat(64), "nope"), /not registered/);
+      assert.throws(() => second.revoke("did:seshat:" + "c".repeat(64), "nope"), /not registered/);
     } finally {
       second.close();
     }
@@ -111,7 +111,7 @@ test("the sqlite store keeps records, indexes and revocations across a reopen", 
 });
 
 test("the server runs on the sqlite backend", { skip: sqliteUnavailable }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-sqlite-server-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-sqlite-server-"));
   const store = new SqliteRegistryStore({ dir });
   const registry = await startRegistryServer({ dir, store, port: 0, now: () => NOW });
   try {
@@ -132,7 +132,7 @@ test("the server runs on the sqlite backend", { skip: sqliteUnavailable }, async
 });
 
 test("the browser surface lists records, verifies a passport, and escapes what it is given", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-ui-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-ui-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const client = new RegistryClient(registry.url);
@@ -150,7 +150,7 @@ test("the browser surface lists records, verifies a passport, and escapes what i
     const index = await fetch(`${registry.url}/ui`);
     const indexHtml = await index.text();
     assert.equal(index.status, 200);
-    assert.match(indexHtml, /Pangea registry/);
+    assert.match(indexHtml, /Seshat registry/);
     assert.match(indexHtml, new RegExp(registry.registryDid));
     assert.match(indexHtml, /Verify a passport/);
 

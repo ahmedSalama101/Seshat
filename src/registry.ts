@@ -2,14 +2,14 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * The Pangea registry (OAP v0.4, Phase 5).
+ * The Seshat registry (Seshat v0.4, Phase 5).
  *
  * A small HTTP service that does four things, all of them things the previous phases said
  * were missing:
  *
  *   1. agents and issuers register, publishing a passport and a signed DID document;
- *   2. the registry serves those documents at `/did/pangea/<id>`, which is the HTTPS
- *      resolution profile from docs/DID-METHOD-PANGEA.md §5.2;
+ *   2. the registry serves those documents at `/did/seshat/<id>`, which is the HTTPS
+ *      resolution profile from docs/DID-METHOD-SESHAT.md §5.2;
  *   3. it publishes one status list, so revocation has a canonical home;
  *   4. it verifies a passport online, filling in issuer cards the presenter did not ship and
  *      checking its own records.
@@ -59,7 +59,7 @@ import {
 } from "./log.js";
 import { credentialsHash, decodeLayerCredential, issueLayerCredential, PassportError } from "./issue.js";
 import { compactVerify } from "jose";
-import { isDidPangea, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didpangea.js";
+import { isDidSeshat, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
 import { findKey } from "./identity.js";
 import { SAMPLE_SCRIBE, sampleC1 } from "./sample.js";
 import {
@@ -1102,7 +1102,7 @@ function html(response: ServerResponse, status: number, title: string, body: str
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)} — Pangea registry</title>
+<title>${escapeHtml(title)} — Seshat registry</title>
 <style>
   :root { color-scheme: light dark; }
   body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
@@ -1358,7 +1358,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
   if (replicaStore === null) {
     primaryCard = await issueLayerCredential({
       layer: "C1_core_identity",
-      payload: sampleC1(signingIdentity(), { ...SAMPLE_SCRIBE, name: "Pangea Registry", version: "0.4.0" }, clock()),
+      payload: sampleC1(signingIdentity(), { ...SAMPLE_SCRIBE, name: "Seshat Registry", version: "0.4.0" }, clock()),
       subjectDid: signingIdentity().did,
       issuerDid: signingIdentity().did,
       issuerRole: "agent",
@@ -1526,7 +1526,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     if (record.deactivated) throw new PassportError(`${did} is deactivated and cannot authorize requests`);
     try {
       const payload = decodeLayerCredential(record.c1_credential);
-      if (payload.sub !== did || payload.iss !== did || payload.oap?.layer !== "C1_core_identity") return null;
+      if (payload.sub !== did || payload.iss !== did || payload.seshat?.layer !== "C1_core_identity") return null;
       const key = findKey(payload.layer as C1CoreIdentity, fragment, { at: signedAt });
       return key?.role === "verification" && Date.parse(key.active_from) <= signedAt.getTime() ? key.public_key_multibase : null;
     } catch {
@@ -1559,7 +1559,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
       const payload = decodeLayerCredential(c1);
       if (payload.sub !== did) return { ok: false, problems: [`the C1 is about ${payload.sub}, not ${did}`] };
       if (payload.iss !== did) return { ok: false, problems: [`the C1 is issued by ${payload.iss}: a reservation needs the subject's own`] };
-      if (payload.oap?.layer !== "C1_core_identity") return { ok: false, problems: ["the credential is not a C1"] };
+      if (payload.seshat?.layer !== "C1_core_identity") return { ok: false, problems: ["the credential is not a C1"] };
       const multibase = (payload.layer as C1CoreIdentity)?.cryptographic_keys?.verification_key?.public_key_multibase;
       if (typeof multibase !== "string") return { ok: false, problems: ["the C1 names no verification key"] };
       const verified = await compactVerify(c1, publicJwkFromMultibase(multibase), { algorithms: ["EdDSA"] });
@@ -1792,7 +1792,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
   const routeKey = (path: string): string => {
     if (path.startsWith("/registry/")) return "/registry/<did>";
     if (path.startsWith("/card/")) return "/card/<did>";
-    if (path.startsWith("/did/pangea/")) return "/did/pangea/<id>";
+    if (path.startsWith("/did/seshat/")) return "/did/seshat/<id>";
     if (path.startsWith("/log/entry/")) return "/log/entry/<i>";
     if (path.startsWith("/vouches/")) return "/vouches/<did>";
     if (path.startsWith("/ui/agent/")) return "/ui/agent/<did>";
@@ -2004,14 +2004,14 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           };
           if (String(request.headers.accept ?? "").includes("text/plain")) {
             const lines: string[] = [];
-            for (const [key, value] of Object.entries(counters.by_status)) lines.push(`oap_requests_status{status="${key}"} ${value}`);
-            for (const [key, value] of Object.entries(counters.by_route)) lines.push(`oap_requests_route{route="${key}"} ${value}`);
-            lines.push(`oap_requests_total ${counters.requests}`);
-            lines.push(`oap_requests_in_flight ${counters.in_flight}`);
-            lines.push(`oap_rate_limited_total ${counters.rate_limited}`);
-            lines.push(`oap_store_records ${records.length}`);
-            lines.push(`oap_store_revoked ${body.store.revoked}`);
-            lines.push(`oap_log_entries ${body.store.log_entries}`);
+            for (const [key, value] of Object.entries(counters.by_status)) lines.push(`seshat_requests_status{status="${key}"} ${value}`);
+            for (const [key, value] of Object.entries(counters.by_route)) lines.push(`seshat_requests_route{route="${key}"} ${value}`);
+            lines.push(`seshat_requests_total ${counters.requests}`);
+            lines.push(`seshat_requests_in_flight ${counters.in_flight}`);
+            lines.push(`seshat_rate_limited_total ${counters.rate_limited}`);
+            lines.push(`seshat_store_records ${records.length}`);
+            lines.push(`seshat_store_revoked ${body.store.revoked}`);
+            lines.push(`seshat_log_entries ${body.store.log_entries}`);
             response.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
             return response.end(`${lines.join("\n")}\n`);
           }
@@ -2034,16 +2034,16 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           });
         }
 
-        // DID resolution, HTTPS well-known profile (docs/DID-METHOD-PANGEA.md §5.2).
+        // DID resolution, HTTPS well-known profile (docs/DID-METHOD-SESHAT.md §5.2).
         //
         // The document is served as the subject signed it, never rewritten: a deactivation
         // recorded here belongs to the registry, and injecting it into a signed document
         // would break its proof. A caller that asks for a resolution result gets the
         // standard shape instead, with `didDocumentMetadata.deactivated` beside it.
-        if (method === "GET" && path.startsWith("/did/pangea/")) {
-          const id = path.slice("/did/pangea/".length);
-          const record = store.get(`did:pangea:${id}`);
-          if (!record) return json(response, { status: 404, body: { error: "notFound", did: `did:pangea:${id}` } });
+        if (method === "GET" && path.startsWith("/did/seshat/")) {
+          const id = path.slice("/did/seshat/".length);
+          const record = store.get(`did:seshat:${id}`);
+          if (!record) return json(response, { status: 404, body: { error: "notFound", did: `did:seshat:${id}` } });
           const wantsResolution = (request.headers.accept ?? "").includes("application/did-resolution+json");
           if (wantsResolution) {
             return json(response, {
@@ -2254,8 +2254,8 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         if (method === "POST" && path === "/status/reserve") {
           const body = (await readBody(request)) as { did?: string; c1?: string } | null;
           const did = body?.did;
-          if (typeof did !== "string" || !isDidPangea(did)) {
-            return json(response, { status: 400, body: { error: "did must be a did:pangea identifier" } });
+          if (typeof did !== "string" || !isDidSeshat(did)) {
+            return json(response, { status: 400, body: { error: "did must be a did:seshat identifier" } });
           }
           // By default the caller proves possession of the key named in its supplied C1.
           // Matching DID labels do not establish ownership of an unregistered DID.
@@ -2451,7 +2451,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           try {
             const decoded = decodeLayerCredential(c1);
             c1Payload = decoded.layer as C1CoreIdentity;
-            const home = (decoded.oap as { home_registry?: unknown }).home_registry;
+            const home = (decoded.seshat as { home_registry?: unknown }).home_registry;
             signedHome = typeof home === "string" ? home : null;
             // The status entry sits beside `layer` in the credential, not inside it: it is a
             // property of the credential, not of the claims the layer makes.
@@ -2463,8 +2463,8 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             });
           }
           const subject = c1Payload.did;
-          if (typeof subject !== "string" || !isDidPangea(subject)) {
-            return json(response, { status: 422, body: { error: "C1 does not name a did:pangea subject" } });
+          if (typeof subject !== "string" || !isDidSeshat(subject)) {
+            return json(response, { status: 422, body: { error: "C1 does not name a did:seshat subject" } });
           }
           if (body.did_document.id !== subject) {
             return json(response, {
@@ -2499,7 +2499,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               status: 422,
               body: {
                 error:
-                  "registration needs a proof of possession: sign the registration with the DID's verification key and send it as `possession` (`oap registry register` and RegistryClient.register do this from the identity's key file)",
+                  "registration needs a proof of possession: sign the registration with the DID's verification key and send it as `possession` (`seshat registry register` and RegistryClient.register do this from the identity's key file)",
               },
             });
           }
@@ -2577,7 +2577,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               },
             });
           }
-          const documentHome = body.did_document.oap?.home_registry ?? null;
+          const documentHome = body.did_document.seshat?.home_registry ?? null;
           if (documentHome !== declaredHome) {
             return json(response, {
               status: 422,
@@ -2678,7 +2678,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               status_list_index: record.status_list_index,
               status_entry: statusEntry(listId(), record.status_list_index),
               credentials_hash: record.credentials_hash,
-              document_url: `${publicBaseUrl}/did/pangea/${record.did.slice("did:pangea:".length)}`,
+              document_url: `${publicBaseUrl}/did/seshat/${record.did.slice("did:seshat:".length)}`,
             },
           });
         }
@@ -2816,8 +2816,8 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           const body = (await readBody(request)) as { did?: string; reason?: string } | null;
           if (!body?.did) return json(response, { status: 400, body: { error: "did is required" } });
           const self = path === "/revoke/self";
-          if (self && !isDidPangea(body.did)) {
-            return json(response, { status: 400, body: { error: "did must be a did:pangea identifier" } });
+          if (self && !isDidSeshat(body.did)) {
+            return json(response, { status: 400, body: { error: "did must be a did:seshat identifier" } });
           }
           if (self && signedRequestFrom(request.headers.authorization) === null) {
             return json(response, { status: 401, body: { error: "self-revocation needs the subject's signed request" } });
@@ -2864,7 +2864,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
                 status_list_index: record.status_list_index,
                 status_entry: statusEntry(listId(), record.status_list_index),
                 status_list: listId(),
-                document_url: `${publicBaseUrl}/did/pangea/${record.did.slice("did:pangea:".length)}`,
+                document_url: `${publicBaseUrl}/did/seshat/${record.did.slice("did:seshat:".length)}`,
               },
             });
           } catch (error) {
@@ -2949,8 +2949,8 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           return html(
             response,
             200,
-            "Pangea registry",
-            `<h1>Pangea registry</h1>
+            "Seshat registry",
+            `<h1>Seshat registry</h1>
       <p class="meta">${escapeHtml(store.registryDid)}</p>
       <p>${records.length} record(s): ${records.filter((record) => record.kind === "agent").length} agent(s),
          ${records.filter((record) => record.kind === "issuer").length} issuer(s),
@@ -3058,7 +3058,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
          home registry ${escapeHtml(record.home_registry)}</p>
       <h2>DID document</h2>
       <pre>${escapeHtml(JSON.stringify(record.did_document, null, 2))}</pre>
-      <p><a href="/did/pangea/${escapeHtml(record.did.slice("did:pangea:".length))}">raw document</a> · <a href="/ui">back</a></p>`,
+      <p><a href="/did/seshat/${escapeHtml(record.did.slice("did:seshat:".length))}">raw document</a> · <a href="/ui">back</a></p>`,
           );
         }
 
@@ -3646,7 +3646,7 @@ export class RegistryClient {
             headers: {
               ...(body === undefined ? {} : { "content-type": "application/json" }),
               // A signed request carries its own scheme; the admin token is a bearer token.
-              authorization: token.startsWith("OAP-Sig ") ? token : `Bearer ${token}`,
+              authorization: token.startsWith("Seshat-Sig ") ? token : `Bearer ${token}`,
             },
           }
         : {}),
@@ -3683,8 +3683,8 @@ export class RegistryClient {
       throw new PassportError(`the registry at ${this.baseUrl} served no card, so its DID cannot be read`);
     }
     const payload = decodeLayerCredential(c1).layer as C1CoreIdentity;
-    if (typeof payload.did !== "string" || !isDidPangea(payload.did)) {
-      throw new PassportError(`the card at ${this.baseUrl} names ${String(payload.did)}, which is not a did:pangea identifier`);
+    if (typeof payload.did !== "string" || !isDidSeshat(payload.did)) {
+      throw new PassportError(`the card at ${this.baseUrl} names ${String(payload.did)}, which is not a did:seshat identifier`);
     }
     this.cachedRegistryDid = payload.did;
     return payload.did;
@@ -3706,9 +3706,9 @@ export class RegistryClient {
     identity?: AgentIdentity;
     possession?: string;
   }): Promise<{ status: number; body: Record<string, unknown> }> {
-    const carried = (input.didDocument as { oap_possession?: unknown }).oap_possession;
-    const { oap_possession: _carriedProof, ...document } = input.didDocument as DidDocument & {
-      oap_possession?: string;
+    const carried = (input.didDocument as { seshat_possession?: unknown }).seshat_possession;
+    const { seshat_possession: _carriedProof, ...document } = input.didDocument as DidDocument & {
+      seshat_possession?: string;
     };
     void _carriedProof;
     // The proof that came with the document was signed when the document was built, so it is the
@@ -3855,8 +3855,8 @@ export class RegistryClient {
   }
 
   async document(did: string): Promise<DidDocument | null> {
-    const id = did.slice("did:pangea:".length);
-    const result = await this.call("GET", `/did/pangea/${id}`);
+    const id = did.slice("did:seshat:".length);
+    const result = await this.call("GET", `/did/seshat/${id}`);
     return result.status === 200 ? (result.body as DidDocument) : null;
   }
 }
@@ -3899,7 +3899,7 @@ export async function didDocumentForRegistration(
   // disagreeing, and a verifier refuses a document that would resolve the DID somewhere else.
   const signedHome = (() => {
     try {
-      const home = (decodeLayerCredential(passport.credentials.C1_core_identity as string).oap as {
+      const home = (decodeLayerCredential(passport.credentials.C1_core_identity as string).seshat as {
         home_registry?: unknown;
       }).home_registry;
       return typeof home === "string" ? home : null;
@@ -3926,7 +3926,7 @@ export async function didDocumentForRegistration(
     homeRegistry: signedHome,
     now,
   });
-  return { ...document, oap_possession: possession } as DidDocument & { oap_possession: string };
+  return { ...document, seshat_possession: possession } as DidDocument & { seshat_possession: string };
 }
 
 /**

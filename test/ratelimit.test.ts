@@ -38,7 +38,7 @@ async function withLimits<T>(
   options: { max: number; windowMs?: number; trustedProxies?: string[] },
   body: (fixture: Fixture) => Promise<T>,
 ): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-rate-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-rate-"));
   let clock = 0;
   const registry = await startRegistryServer({
     dir,
@@ -137,7 +137,7 @@ test("a proxy list that does not match the peer is not a licence to believe the 
 });
 
 test("a trusted proxy entry that is not an address is refused when the server starts", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-rate-bad-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-rate-bad-"));
   try {
     await assert.rejects(
       () =>

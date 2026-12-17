@@ -16,8 +16,8 @@ import {
   generateAgentIdentity,
   issueLayerCredential,
   materializeSdLayer,
-  OAP_VERSION,
-  OAP_VERSION_SELECTIVE,
+  SESHAT_VERSION,
+  SESHAT_VERSION_SELECTIVE,
   SAMPLE_SCRIBE,
   sampleC1,
   sampleC2,
@@ -57,7 +57,7 @@ async function selectivePassport(): Promise<PassportEnvelope> {
 
 test("a passport with a selective layer is written as v0.4, and the layer carries its disclosures", async () => {
   const passport = await selectivePassport();
-  assert.equal(passport.passport_meta.oap_version, OAP_VERSION_SELECTIVE);
+  assert.equal(passport.passport_meta.seshat_version, SESHAT_VERSION_SELECTIVE);
   const credential = passport.credentials.C2_technical_qualifications as string;
   assert.ok(credential.includes("~"), "the credential is an SD-JWT");
   const parsed = parseSdJwt(credential);
@@ -75,8 +75,8 @@ test("the disclosures put back reconstruct the layer the issuer hashed", async (
   assert.ok(payload.declared_capabilities, "the disclosed claim is back");
   assert.ok(payload.base_model_disclosure);
   assert.ok(payload.credentials, "the claims that were never selective are untouched");
-  assert.equal(materialized.payload.oap.sd_version, "1");
-  assert.deepEqual(materialized.payload.oap.required, ["declared_capabilities"]);
+  assert.equal(materialized.payload.seshat.sd_version, "1");
+  assert.deepEqual(materialized.payload.seshat.required, ["declared_capabilities"]);
 });
 
 test("a passport with a selective layer verifies, and says the disclosures resolved", async () => {
@@ -124,7 +124,7 @@ test("a selective layer inside a v0.3 passport is refused, so an old reader cann
   const passport = await selectivePassport();
   const doctored: PassportEnvelope = {
     ...passport,
-    passport_meta: { ...passport.passport_meta, oap_version: OAP_VERSION },
+    passport_meta: { ...passport.passport_meta, seshat_version: SESHAT_VERSION },
   };
   const result = await verifyPassport(doctored, {
     now: NOW,

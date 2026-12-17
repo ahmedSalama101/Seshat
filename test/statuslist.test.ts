@@ -484,7 +484,7 @@ test("file and http fetchers behave: a file round-trips, 404 is a miss, 500 is a
     size: 64,
     now: NOW,
   });
-  const dir = mkdtempSync(join(tmpdir(), "oap-status-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-status-"));
   try {
     writeFileSync(join(dir, statusListFileName(listId)), list);
     const file = new FileStatusListFetcher(dir);

@@ -18,7 +18,7 @@ test("discovery arguments keep exact DIDs and configured anchors, and reject an 
   const registry = generateAgentIdentity().did;
   const https = `${registry}@https://registry.example`;
   const local = `${registry}@http://127.0.0.1:8080/prefix`;
-  assert.throws(() => parseDiscoveryCommand(args(`${did}#key`, [["registry", https]])), /exact did:pangea/);
+  assert.throws(() => parseDiscoveryCommand(args(`${did}#key`, [["registry", https]])), /exact did:seshat/);
   assert.throws(() => parseDiscoveryCommand(args(did, [])), /requires --registry/);
   assert.throws(() => parseDiscoveryCommand(args(did, [["registry", local]])), /requires HTTPS/);
   assert.throws(() => parseDiscoveryCommand(args(did, [["registry", https], ["allow-local", "http://127.0.0.1:8080"]])), /already configured/);

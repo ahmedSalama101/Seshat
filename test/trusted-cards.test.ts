@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * `oap verify --trusted-cards`: the issuer cards an offline verifier holds itself.
+ * `seshat verify --trusted-cards`: the issuer cards an offline verifier holds itself.
  *
  * The rule this flag has to keep is the one in SPEC §7.1: a card is evidence of who issued a layer
  * only when the verifier got it from a source it chose. So the tests below are as much about what
@@ -142,7 +142,7 @@ async function fixture(): Promise<Fixture> {
 }
 
 function scratch(): string {
-  return mkdtempSync(join(tmpdir(), "oap-cards-"));
+  return mkdtempSync(join(tmpdir(), "seshat-cards-"));
 }
 
 test("offline, without the flag, a third-party layer is peer-attested", async () => {
@@ -153,7 +153,7 @@ test("offline, without the flag, a third-party layer is peer-attested", async ()
     writeFileSync(passportPath, JSON.stringify(fx.passport));
     const run = runCli(["verify", passportPath]);
     assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
-    assert.match(run.stdout, /C2_technical_qualifications\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+peer-attested \(guild\)/);
+    assert.match(run.stdout, /C2_technical_qualifications\s+did:seshat:[0-9a-f]+…[0-9a-f]+\s+peer-attested \(guild\)/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -173,8 +173,8 @@ test("--trusted-cards with the issuers' own passports reaches role-attested", as
 
     const run = runCli(["verify", passportPath, "--trusted-cards", cardsDir]);
     assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
-    assert.match(run.stdout, /C2_technical_qualifications\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+role-attested \(guild\)/);
-    assert.match(run.stdout, /C3_security_record\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+role-attested \(guard\)/);
+    assert.match(run.stdout, /C2_technical_qualifications\s+did:seshat:[0-9a-f]+…[0-9a-f]+\s+role-attested \(guild\)/);
+    assert.match(run.stdout, /C3_security_record\s+did:seshat:[0-9a-f]+…[0-9a-f]+\s+role-attested \(guard\)/);
     assert.match(run.stdout, /CARDS\s+caller-asserted: own-list/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -220,8 +220,8 @@ test("a registry card file is read as one, and reaches role-attested on its own"
 
     const run = runCli(["verify", passportPath, "--trusted-cards", cardPath]);
     assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
-    assert.match(run.stdout, /C2_technical_qualifications\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+role-attested \(guild\)/);
-    assert.match(run.stdout, /C3_security_record\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+peer-attested \(guard\)/, "only the card that was supplied counts");
+    assert.match(run.stdout, /C2_technical_qualifications\s+did:seshat:[0-9a-f]+…[0-9a-f]+\s+role-attested \(guild\)/);
+    assert.match(run.stdout, /C3_security_record\s+did:seshat:[0-9a-f]+…[0-9a-f]+\s+peer-attested \(guard\)/, "only the card that was supplied counts");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -237,7 +237,7 @@ test("pointing the flag at the passport being verified does not launder its own 
     // hand the presenter the source rule it exists to enforce.
     const run = runCli(["verify", passportPath, "--trusted-cards", passportPath]);
     assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
-    assert.match(run.stdout, /C2_technical_qualifications\s+did:pangea:[0-9a-f]+…[0-9a-f]+\s+peer-attested \(guild\)/);
+    assert.match(run.stdout, /C2_technical_qualifications\s+did:seshat:[0-9a-f]+…[0-9a-f]+\s+peer-attested \(guild\)/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -274,7 +274,7 @@ test("--trusted-cards and --registry are refused together, since the registries 
       "--trusted-cards",
       cardsDir,
       "--registry",
-      `did:pangea:${"2".repeat(64)}@http://127.0.0.1:1`,
+      `did:seshat:${"2".repeat(64)}@http://127.0.0.1:1`,
     ]);
     assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
     assert.match(run.stderr, /--trusted-cards is for offline verification/);

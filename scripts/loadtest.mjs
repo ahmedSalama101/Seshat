@@ -6,7 +6,7 @@
  *
  * It builds a registry in this process, registers `--agents` passports, then runs a closed-loop
  * load for `--seconds` at `--concurrency` against the routes a deployment actually serves:
- * `/health` (what a probe asks), `/statuslist` (what every verifier fetches), `/did/pangea/<id>`
+ * `/health` (what a probe asks), `/statuslist` (what every verifier fetches), `/did/seshat/<id>`
  * (resolution) and `/verify` (the expensive one: signature checks, a status list, the log).
  *
  *   node scripts/loadtest.mjs --seconds 20 --concurrency 16 --agents 50
@@ -40,7 +40,7 @@ const concurrency = Number(args.get("concurrency") ?? 8);
 const agentCount = Number(args.get("agents") ?? 20);
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
-const dir = mkdtempSync(join(tmpdir(), "oap-load-"));
+const dir = mkdtempSync(join(tmpdir(), "seshat-load-"));
 const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, rateLimit: false });
 const client = new RegistryClient(registry.url);
 
@@ -76,10 +76,10 @@ const legs = [
   { name: "GET /health", run: async () => await fetch(`${registry.url}/health`) },
   { name: "GET /statuslist", run: async () => await fetch(`${registry.url}/statuslist`) },
   {
-    name: "GET /did/pangea/<id>",
+    name: "GET /did/seshat/<id>",
     // The route takes the method-specific id, not the whole DID.
     run: async (index) =>
-      await fetch(`${registry.url}/did/pangea/${passports[index % passports.length].did.slice("did:pangea:".length)}`),
+      await fetch(`${registry.url}/did/seshat/${passports[index % passports.length].did.slice("did:seshat:".length)}`),
   },
   {
     name: "POST /verify",

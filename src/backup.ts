@@ -34,7 +34,7 @@ import { sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
 import { readServeLock, STALE_LOCK_MS, withRegistryDirectoryLock } from "./registry.js";
 
-export const BACKUP_FORMAT = "oap-registry-backup-v1";
+export const BACKUP_FORMAT = "seshat-registry-backup-v1";
 
 /** Files a registry directory holds that are state, and files that are a lock or a scratch copy. */
 const SKIP = new Set(["registry.lock", "registry.serve.lock"]);
@@ -153,7 +153,7 @@ async function readStoreDid(file: RegistryBackup["files"][number]): Promise<stri
   if (file.name !== "registry.sqlite") return null;
   const sqlite = await import("node:sqlite").catch(() => null);
   if (sqlite === null) return null;
-  const temp = join(tmpdir(), `oap-restore-check-${randomUUID()}.sqlite`);
+  const temp = join(tmpdir(), `seshat-restore-check-${randomUUID()}.sqlite`);
   try {
     writeFileSync(temp, bytes, { mode: 0o600 });
     const db = new sqlite.DatabaseSync(temp, { readOnly: true });
@@ -224,7 +224,7 @@ export async function restoreRegistryBackup(
       "this backup holds both registry.json and registry.sqlite: one directory is one backend, and a restore cannot guess which of the two the registry was serving",
     );
   }
-  if (typeof backup.registry_did !== "string" || !backup.registry_did.startsWith("did:pangea:")) {
+  if (typeof backup.registry_did !== "string" || !backup.registry_did.startsWith("did:seshat:")) {
     throw new PassportError(`this backup does not name the registry's DID (${JSON.stringify(backup.registry_did)})`);
   }
   // The store and the keys have to describe the same registry. A backup that pairs A's records with

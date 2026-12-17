@@ -20,7 +20,7 @@ marked `deprecated` (kept, because credentials issued under it must stay checkab
 saying what the change costs.
 
 The rule is applied literally. When the tier commitment gained the authority and the tier
-(`oap-tier-v2`), the v1 vector stayed in the suite with a deprecation note, the new vector was
+(`seshat-tier-v2`), the v1 vector stayed in the suite with a deprecation note, the new vector was
 added, and the runner checks the implementation's own `tierCommitment` against it - not only that
 the hash of the stated input matches, which any implementation could satisfy by hashing a string
 it was handed.

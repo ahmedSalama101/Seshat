@@ -22,7 +22,7 @@ import { generateAgentIdentity, RegistryClient } from "../src/index.js";
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
 test("by default the registry refuses an unsigned reservation and accepts a signed one", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-reserve-signed-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-reserve-signed-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const client = new RegistryClient(registry.url);
@@ -54,7 +54,7 @@ test("reservation card labels must match both the request DID and the verified k
 });
 
 test("an unsigned burst is bounded by the reservation cap, not by politeness", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-reserve-cap-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-reserve-cap-"));
   const registry = await startRegistryServer({
     dir,
     port: 0,
@@ -83,7 +83,7 @@ test("an unsigned burst is bounded by the reservation cap, not by politeness", a
 });
 
 test("the per-client rate limit refuses a burst before the cap is reached", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-reserve-rate-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-reserve-rate-"));
   const registry = await startRegistryServer({
     dir,
     port: 0,

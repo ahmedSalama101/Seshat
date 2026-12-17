@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Seshat — data model for the OAP v0.3 wire format.
+ * Seshat — data model for the Seshat v0.3 wire format.
  *
  * Field names for the layer payloads follow KRS-006 §4.1 verbatim (snake_case). The
  * credential envelope is new in v0.2 and unchanged in v0.3: each layer is its own credential, issued by the
@@ -20,7 +20,7 @@
  */
 
 /** Version of the passport envelope and layer credential shapes. */
-export const OAP_VERSION = "0.3";
+export const SESHAT_VERSION = "1.0";
 /**
  * The version a passport is written as when one of its layers is an SD-JWT.
  *
@@ -28,16 +28,16 @@ export const OAP_VERSION = "0.3";
  * is the fail-closed property selective disclosure needs: an old verifier must not read a layer whose
  * disclosable claims it cannot see and call it verified.
  */
-export const OAP_VERSION_SELECTIVE = "0.4";
+export const SESHAT_VERSION_SELECTIVE = "1.1";
 
 /** Opaque schema label. Verifiers MUST NOT dereference it. */
-export const OAP_SCHEMA_ID = "urn:oap:schema:passport:v0.3";
+export const SESHAT_SCHEMA_ID = "urn:seshat:schema:passport:v1.0";
 
 export const VC_CONTEXT = "https://www.w3.org/2018/credentials/v1";
-export const CREDENTIAL_TYPE = "OpenAgentPassportLayerCredential";
+export const CREDENTIAL_TYPE = "SeshatLayerCredential";
 
 /** Version of the on-disk passport file. */
-export const PASSPORT_FILE_VERSION = "0.3";
+export const PASSPORT_FILE_VERSION = "1.0";
 
 export const LAYER_KEYS = [
   "C1_core_identity",
@@ -58,7 +58,7 @@ export type IsoDateTime = string;
 export type Sha3Hash = string;
 
 // ---------------------------------------------------------------------------
-// Identity: did:pangea and keys
+// Identity: did:seshat and keys
 // ---------------------------------------------------------------------------
 
 /** The three key roles KRS-006 §4.1 requires C1 to carry separately. */
@@ -123,7 +123,7 @@ export type RevocationStatus = "active" | "revoked" | "suspended";
  * evidence; this block is what a reader skims.
  */
 export interface PassportMeta {
-  oap_version: string;
+  seshat_version: string;
   schema_did: string;
   /** Earliest issue time among the layer credentials. */
   issued_at: IsoDateTime;
@@ -173,7 +173,7 @@ export interface KeyRotation {
 }
 
 export interface C1CoreIdentity {
-  /** `did:pangea:` + sha3-256(agent_entropy). Fixed for the agent's life. */
+  /** `did:seshat:` + sha3-256(agent_entropy). Fixed for the agent's life. */
   did: string;
   did_document_url: string | null;
   agent_name: string;
@@ -431,7 +431,7 @@ export interface LayerCredentialPayload {
   exp: number;
   /** Absent when the credential is not revocable through a status list. */
   credentialStatus?: CredentialStatus | null;
-  oap: {
+  seshat: {
     layer: LayerKey;
     issuer_role: IssuerRole;
     /** SHA3-256 of the canonical layer payload this credential carries. */
@@ -470,7 +470,7 @@ export interface LayerCredentialPayload {
 
 /** The passport file the agent holds and hands over. */
 export interface PassportEnvelope {
-  oap_passport_version: string;
+  seshat_passport_version: string;
   passport_meta: PassportMeta;
   /** Layer -> compact JWS of that layer's credential. */
   credentials: Partial<Record<LayerKey, string>>;

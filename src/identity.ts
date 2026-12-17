@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
-import { keyTypeFor, roleOfFragment } from "./didpangea.js";
+import { keyTypeFor, roleOfFragment } from "./didseshat.js";
 import { newKeyPair } from "./keys.js";
 import { PassportError } from "./issue.js";
 import type { AgentKeyPair, C1CoreIdentity, KeyRecord, KeyRole } from "./types.js";

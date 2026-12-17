@@ -332,11 +332,11 @@ test("the issued nonce proves the commitment the credential carries", async () =
     now: NOW,
   });
   const payload = decodeTierCredential(issued.credential);
-  assert.equal(payload.oap.client_commitment, issued.commitment);
-  assert.equal(payload.oap.commitment_version, TIER_COMMITMENT_VERSION);
+  assert.equal(payload.seshat.client_commitment, issued.commitment);
+  assert.equal(payload.seshat.commitment_version, TIER_COMMITMENT_VERSION);
   assert.equal(
     verifyTierCommitment({
-      commitment: payload.oap.client_commitment,
+      commitment: payload.seshat.client_commitment,
       authorityDid: w.authority.did,
       tier: "gold",
       clientDid: w.client.did,
@@ -361,7 +361,7 @@ test("a tampered tier credential fails its signature", async () => {
   const payload = decodeTierCredential(issued.credential);
   const upgraded = [
     parts[0],
-    Buffer.from(JSON.stringify({ ...payload, oap: { ...payload.oap, tier: "platinum" } })).toString("base64url"),
+    Buffer.from(JSON.stringify({ ...payload, seshat: { ...payload.seshat, tier: "platinum" } })).toString("base64url"),
     parts[2],
   ].join(".");
   const verdict = await verifyTierCredential({ credential: upgraded, ctx: { cards: w.cards }, now: NOW });

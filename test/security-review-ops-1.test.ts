@@ -32,10 +32,10 @@ const NOW = new Date("2026-12-14T09:00:00.000Z");
 function request(url: string, init: RequestInit = {}): Promise<Response> {
   return fetch(url, init);
 }
-const DID = `did:pangea:${"a".repeat(64)}`;
+const DID = `did:seshat:${"a".repeat(64)}`;
 
 test("a registry with an empty admin token refuses to start", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-empty-token-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-empty-token-"));
   writeFileSync(join(dir, REGISTRY_ADMIN_FILE), "   \n", { mode: 0o600 });
   // A server that starts is a server that must be closed, or a failing assertion here would leave
   // the test process hanging on an open handle instead of reporting the failure.
@@ -56,7 +56,7 @@ test("a registry with an empty admin token refuses to start", async () => {
 });
 
 test("no Authorization header is not the admin token, even when the file holds only whitespace", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-admin-token-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-admin-token-"));
   const running = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     // A normal token: no header is refused, as it always was.
@@ -80,7 +80,7 @@ test("no Authorization header is not the admin token, even when the file holds o
 });
 
 test("--require-https refuses plain HTTP for everything but the probes", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-require-https-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-require-https-"));
   const running = await startRegistryServer({ dir, port: 0, now: () => NOW, requireHttps: true });
   try {
     // The probes stay open, so a container healthcheck needs no certificate.
@@ -100,7 +100,7 @@ test("--require-https refuses plain HTTP for everything but the probes", async (
   }
   // Without the flag the same registry serves plain HTTP, so the refusal is the flag and not the
   // absence of a certificate.
-  const open = await startRegistryServer({ dir: mkdtempSync(join(tmpdir(), "oap-open-http-")), port: 0, now: () => NOW });
+  const open = await startRegistryServer({ dir: mkdtempSync(join(tmpdir(), "seshat-open-http-")), port: 0, now: () => NOW });
   try {
     assert.equal((await request(`${open.url}/statuslist`)).status, 200);
   } finally {
@@ -111,7 +111,7 @@ test("--require-https refuses plain HTTP for everything but the probes", async (
 test("an unknown flag is refused and named, instead of being ignored", async () => {
 
   const cli = join(process.cwd(), "dist", "src", "cli.js");
-  const dir = mkdtempSync(join(tmpdir(), "oap-unknown-flag-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-unknown-flag-"));
   // A typo in a security flag used to start the process with the flag silently ignored.
   const typo = spawnSync(process.execPath, [cli, "registry", "serve", "--dir", dir, "--require-htps"], {
     encoding: "utf8",
@@ -147,7 +147,7 @@ test("the flag table cannot drift from the flags the code reads", async () => {
 test("the startup banner lists every route the server answers", async () => {
 
   const cli = join(process.cwd(), "dist", "src", "cli.js");
-  const dir = mkdtempSync(join(tmpdir(), "oap-banner-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-banner-"));
   const child = spawn(process.execPath, [cli, "registry", "serve", "--dir", dir, "--port", "0"], {
     stdio: ["ignore", "pipe", "pipe"],
   });

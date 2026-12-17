@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Replication: one writer, several read-only copies (OAP v0.4).
+ * Replication: one writer, several read-only copies (Seshat v0.4).
  *
  * The public log is evidence, not a write-ahead log. It does not carry C1 cards, DID documents,
  * possession proofs or reservation mutations, and status-list publication moves the serial without
@@ -26,7 +26,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CompactSign, compactVerify } from "jose";
-import { keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { HttpError, httpRequest } from "./http.js";
 import { findKey, instantOf } from "./identity.js";
 import { decodeCredentialHeader, PassportError } from "./issue.js";
@@ -39,7 +39,7 @@ import { isDateSeconds } from "./time.js";
 import type { AgentIdentity } from "./types.js";
 import type { RegistryBackend, RegistryRecord } from "./registry.js";
 
-export const CHECKPOINT_TYPE = "oap-registry-checkpoint";
+export const CHECKPOINT_TYPE = "seshat-registry-checkpoint";
 /** Where an installed checkpoint lives inside a replica's directory. */
 export const CHECKPOINT_FILE = "checkpoint.jwt";
 const FORK_LATCH_FILE = "replication-fork.json";

@@ -11,4 +11,4 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout localhost-key.pem -out localho
 The private key is published here on purpose, because the test has to hand it to a server it
 starts. **It is a test fixture and nothing else**: it is not a secret, it must never be used for
 anything that matters, and a deployment uses its own certificate and key with
-`oap registry serve --tls-cert --tls-key`.
+`seshat registry serve --tls-cert --tls-key`.

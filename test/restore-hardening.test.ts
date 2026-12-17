@@ -34,10 +34,10 @@ const sqliteUnavailable = (() => {
 })();
 
 const NOW = new Date("2026-12-14T09:00:00.000Z");
-const DID = `did:pangea:${"a".repeat(64)}`;
+const DID = `did:seshat:${"a".repeat(64)}`;
 
 function backupOf(files: Record<string, string>): RegistryBackup {
-  const dir = mkdtempSync(join(tmpdir(), "oap-restore-src-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-restore-src-"));
   for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
   const backup = backupRegistryDirectory(dir);
   rmSync(dir, { recursive: true, force: true });
@@ -46,7 +46,7 @@ function backupOf(files: Record<string, string>): RegistryBackup {
 
 test("a backup with no registry keys is refused, because restoring it would mint a new identity", async () => {
   const backup = backupOf({ "registry.json": JSON.stringify({ registry_did: DID, records: {} }) });
-  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-nokeys-"))),
+  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "seshat-restore-nokeys-"))),
     /holds no registry\.keys\.json/,
   );
 });
@@ -57,14 +57,14 @@ test("a backup holding both stores is refused, because a directory is one backen
     "registry.sqlite": "not really a database",
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
-  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-both-"))),
+  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "seshat-restore-both-"))),
     /both registry\.json and registry\.sqlite/,
   );
 });
 
 test("a restore under a running registry is refused", async () => {
-  const live = await startRegistryServer({ dir: mkdtempSync(join(tmpdir(), "oap-restore-live-")), port: 0, now: () => NOW });
-  const source = mkdtempSync(join(tmpdir(), "oap-restore-source-"));
+  const live = await startRegistryServer({ dir: mkdtempSync(join(tmpdir(), "seshat-restore-live-")), port: 0, now: () => NOW });
+  const source = mkdtempSync(join(tmpdir(), "seshat-restore-source-"));
   const second = await startRegistryServer({ dir: source, port: 0, now: () => NOW });
   try {
     const backup = backupRegistryDirectory(source);
@@ -78,15 +78,15 @@ test("a restore under a running registry is refused", async () => {
 });
 
 test("restoring one backend into a directory that holds the other leaves one store, and it serves", { skip: sqliteUnavailable }, async () => {
-  const source = mkdtempSync(join(tmpdir(), "oap-restore-sqlite-"));
+  const source = mkdtempSync(join(tmpdir(), "seshat-restore-sqlite-"));
   const from = await startRegistryServer({ dir: source, port: 0, now: () => NOW, store: new SqliteRegistryStore({ dir: source }) });
-  const target = mkdtempSync(join(tmpdir(), "oap-restore-mixed-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-restore-mixed-"));
   try {
     const backup = backupRegistryDirectory(source);
     const did = from.registryDid;
     // The target already holds a JSON store, which the SQLite-backed backup would leave in place:
     // the registry would start on registry.json and serve nothing.
-    writeFileSync(join(target, "registry.json"), JSON.stringify({ registry_did: `did:pangea:${"b".repeat(64)}`, records: {} }));
+    writeFileSync(join(target, "registry.json"), JSON.stringify({ registry_did: `did:seshat:${"b".repeat(64)}`, records: {} }));
     const result = await restoreRegistryBackup(backup, target, { force: true });
     assert.equal(result.registry_did, did);
     assert.throws(() => readFileSync(join(target, "registry.json")), "the other backend's store is moved out of the way");
@@ -98,14 +98,14 @@ test("restoring one backend into a directory that holds the other leaves one sto
 });
 
 test("a backup pairing one registry's store with another registry's keys is refused", async () => {
-  const didA = `did:pangea:${"a".repeat(64)}`;
-  const didB = `did:pangea:${"b".repeat(64)}`;
+  const didA = `did:seshat:${"a".repeat(64)}`;
+  const didB = `did:seshat:${"b".repeat(64)}`;
   // A's records, B's keys: restoring this serves A while signing as B.
   const backup = backupOf({
     "registry.json": JSON.stringify({ registry_did: didA, records: {} }),
     "registry.keys.json": JSON.stringify({ did: didB }),
   });
-  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-mixed-identity-")), { force: true }),
+  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "seshat-restore-mixed-identity-")), { force: true }),
     /pairs a store for .* with keys for/,
   );
 });
@@ -116,7 +116,7 @@ test("a backup that names the same file twice is refused", async () => {
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
   const doubled: RegistryBackup = { ...backup, files: [...backup.files, backup.files[0] as (typeof backup.files)[number]] };
-  await assert.rejects(async () => await restoreRegistryBackup(doubled, mkdtempSync(join(tmpdir(), "oap-restore-dupe-"))),
+  await assert.rejects(async () => await restoreRegistryBackup(doubled, mkdtempSync(join(tmpdir(), "seshat-restore-dupe-"))),
     /names the same file twice/,
   );
 });
@@ -126,24 +126,24 @@ test("a backup whose only store is a write-ahead log is refused", async () => {
     "registry.sqlite-wal": "a write-ahead log with no database behind it",
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
-  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "oap-restore-wal-"))),
+  await assert.rejects(async () => await restoreRegistryBackup(backup, mkdtempSync(join(tmpdir(), "seshat-restore-wal-"))),
     /holds no registry store/,
   );
 });
 
 test("--force does not overwrite another registry's identity", async () => {
-  const other = `did:pangea:${"c".repeat(64)}`;
+  const other = `did:seshat:${"c".repeat(64)}`;
   const backup = backupOf({
     "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
-  const target = mkdtempSync(join(tmpdir(), "oap-restore-other-identity-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-restore-other-identity-"));
   writeFileSync(join(target, "registry.keys.json"), JSON.stringify({ did: other }));
   await assert.rejects(async () => await restoreRegistryBackup(backup, target, { force: true }), /holds the keys of .* move that directory aside/);
 });
 
 test("a second registry on one directory is refused, and a stale lock is taken over", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-serve-lock-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-serve-lock-"));
   const first = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     await assert.rejects(
@@ -186,7 +186,7 @@ test("a backup whose claim matches its keys but not its store is refused", async
   // SECURITY-REVIEW-2 F5: the keys were compared to `backup.registry_did`, which is the backup's own
   // claim. Setting the claim to match the keys brought the defect back, because nothing read the DID
   // out of the store - and the store is what the restored registry serves.
-  const other = `did:pangea:${"b".repeat(64)}`;
+  const other = `did:seshat:${"b".repeat(64)}`;
   const honest = backupOf({
     "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
     "registry.keys.json": JSON.stringify({ did: DID }),
@@ -197,7 +197,7 @@ test("a backup whose claim matches its keys but not its store is refused", async
     (body) => body,
   );
   await assert.rejects(
-    async () => await restoreRegistryBackup(forged, mkdtempSync(join(tmpdir(), "oap-restore-claim-"))),
+    async () => await restoreRegistryBackup(forged, mkdtempSync(join(tmpdir(), "seshat-restore-claim-"))),
     /its store is .*: the claim and the store disagree/,
   );
 });
@@ -206,7 +206,7 @@ test("a serve lock held by another user's live process is not taken over", async
   // SECURITY-REVIEW-2 F6: process.kill(owner, 0) throws EPERM for a live process owned by somebody
   // else, and reading that as "not running" let a second registry take the directory. pid 1 is the
   // one process that is certainly alive and certainly not this user's.
-  const dir = mkdtempSync(join(tmpdir(), "oap-serve-lock-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-serve-lock-"));
   try {
     writeFileSync(join(dir, "registry.serve.lock"), "1:someone-else\n");
     // If it does start, close it before failing: a server this test did not expect would otherwise
@@ -228,7 +228,7 @@ test("a restore holds the directory lock, and leaves none behind", async () => {
     "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
-  const target = mkdtempSync(join(tmpdir(), "oap-restore-lock-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-restore-lock-"));
   try {
     writeFileSync(join(target, "registry.lock"), String(process.pid), { mode: 0o600 });
     await assert.rejects(async () => await restoreRegistryBackup(honest, target), /holds a registry lock/);
@@ -251,7 +251,7 @@ test("a restore says whether it could compare the store's own DID", async () => 
     "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
-  const target = mkdtempSync(join(tmpdir(), "oap-restore-checked-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-restore-checked-"));
   try {
     const result = await restoreRegistryBackup(honest, target);
     assert.equal(result.identity_checked_against_store, true, "a JSON store's DID is read and compared");
@@ -268,7 +268,7 @@ test("an abandoned lock does not refuse every restore for ever", async () => {
     "registry.json": JSON.stringify({ registry_did: DID, records: {} }),
     "registry.keys.json": JSON.stringify({ did: DID }),
   });
-  const target = mkdtempSync(join(tmpdir(), "oap-restore-stale-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-restore-stale-"));
   try {
     const lock = join(target, "registry.lock");
     writeFileSync(lock, "999999", { mode: 0o600 });
@@ -290,8 +290,8 @@ test("a registry cannot start while a restore holds the directory", async () => 
   // so instead of passing on a race it never observed.
 
   const { writeFileSync: write } = await import("node:fs");
-  const source = mkdtempSync(join(tmpdir(), "oap-race-src-"));
-  const target = mkdtempSync(join(tmpdir(), "oap-race-target-"));
+  const source = mkdtempSync(join(tmpdir(), "seshat-race-src-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-race-target-"));
   const backupPath = join(source, "backup.json");
   try {
     write(join(source, "registry.json"), JSON.stringify({ registry_did: DID, records: {} }));

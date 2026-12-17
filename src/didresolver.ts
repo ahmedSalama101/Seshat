@@ -2,13 +2,13 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * The did:pangea resolver (OAP v0.4).
+ * The did:seshat resolver (Seshat v0.4).
  *
  * A DID document says which keys belong to an identifier right now, and which ones belonged
- * to it before a rotation. docs/DID-METHOD-PANGEA.md is the normative method specification;
+ * to it before a rotation. docs/DID-METHOD-SESHAT.md is the normative method specification;
  * this module implements it.
  *
- * The one thing to understand before reading the code: a did:pangea identifier is derived
+ * The one thing to understand before reading the code: a did:seshat identifier is derived
  * from entropy, not from a public key, so **the document cannot be recomputed from the
  * identifier**. Resolution therefore needs a source: a file, an HTTPS well-known endpoint,
  * or the registry. What the source returns is not trusted on its own: every document must
@@ -21,14 +21,14 @@ import { CompactSign, compactVerify } from "jose";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalize } from "./canonical.js";
-import { isDidPangea, keyIdFor, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidSeshat, keyIdFor, publicJwkFromMultibase } from "./didseshat.js";
 import { archiveIndex, currentKey } from "./identity.js";
 import { signingKey } from "./keys.js";
 import { httpRequest, type HttpTransport } from "./http.js";
 import { PassportError } from "./issue.js";
 import type { AgentKeyPair, C1CoreIdentity, IsoDateTime, KeyRecord } from "./types.js";
 
-/** JSON-LD contexts a did:pangea document carries. Verifiers MUST NOT dereference them. */
+/** JSON-LD contexts a did:seshat document carries. Verifiers MUST NOT dereference them. */
 export const DID_CONTEXTS = [
   "https://www.w3.org/ns/did/v1",
   "https://w3id.org/security/suites/ed25519-2020/v1",
@@ -36,9 +36,9 @@ export const DID_CONTEXTS = [
 ] as const;
 
 /** The DID method name this module resolves. */
-export const DID_METHOD = "pangea";
+export const DID_METHOD = "seshat";
 
-/** A did:pangea identifier's method-specific part: 64 lowercase hex characters. */
+/** A did:seshat identifier's method-specific part: 64 lowercase hex characters. */
 export const METHOD_SPECIFIC_ID = /^[0-9a-f]{64}$/;
 
 export interface DidVerificationMethod {
@@ -76,8 +76,8 @@ export interface DidDocument {
   assertionMethod: string[];
   keyAgreement: string[];
   service?: DidService[];
-  /** OAP extension: what the passport says about this agent, for readers that want it. */
-  oap?: {
+  /** Seshat extension: what the passport says about this agent, for readers that want it. */
+  seshat?: {
     creator_did: string | null;
     agent_name?: string;
     agent_version?: string;
@@ -104,7 +104,7 @@ export interface DidDocument {
   proof: DidDocumentProof;
 }
 
-/** The method-specific id of a did:pangea identifier, or a thrown error. */
+/** The method-specific id of a did:seshat identifier, or a thrown error. */
 export function methodSpecificId(did: string): string {
   if (typeof did !== "string" || !did.startsWith(`did:${DID_METHOD}:`)) {
     throw new PassportError(`not a did:${DID_METHOD} identifier: ${JSON.stringify(did)}`);
@@ -130,7 +130,7 @@ export interface BuildDidDocumentOptions {
   assertionKey: AgentKeyPair;
   now?: Date;
   services?: DidService[];
-  /** Carried into `oap.deactivated` when the agent has been deactivated. */
+  /** Carried into `seshat.deactivated` when the agent has been deactivated. */
   deactivated?: boolean;
   /** Optional: the passport hash this document was built from. */
   passportHash?: string;
@@ -195,7 +195,7 @@ export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promi
     assertionMethod: [assertionMethod],
     ...(keyAgreement ? { keyAgreement: [keyAgreement] } : { keyAgreement: [] }),
     ...(options.services && options.services.length > 0 ? { service: options.services } : {}),
-    oap: {
+    seshat: {
       creator_did: c1.creator_did ?? null,
       ...(c1.agent_name ? { agent_name: c1.agent_name } : {}),
       ...(c1.agent_version ? { agent_version: c1.agent_version } : {}),
@@ -280,8 +280,8 @@ async function verifyDidDocumentUnguarded(
     return { valid: false, checks, errors: ["document is not a JSON object"] };
   }
   const document = value as DidDocument;
-  if (typeof document.id !== "string" || !isDidPangea(document.id)) {
-    return { valid: false, checks, errors: ["document id is not a did:pangea identifier"] };
+  if (typeof document.id !== "string" || !isDidSeshat(document.id)) {
+    return { valid: false, checks, errors: ["document id is not a did:seshat identifier"] };
   }
   if (!Array.isArray(document.verificationMethod) || document.verificationMethod.length === 0) {
     return { valid: false, checks, errors: ["document has no verificationMethod"] };
@@ -311,9 +311,9 @@ async function verifyDidDocumentUnguarded(
   // keyAgreement and a verifier that only checks the proof would believe it: the key archive in
   // the same document is what says which keys are current, and it is signed too.
   const archive = new Map(
-    (Array.isArray(document.oap?.key_archive) ? document.oap.key_archive : []).map((entry) => [entry, entry]),
+    (Array.isArray(document.seshat?.key_archive) ? document.seshat.key_archive : []).map((entry) => [entry, entry]),
   );
-  // Retirement is never taken from the document. `oap.retired_keys` is written by the same signer
+  // Retirement is never taken from the document. `seshat.retired_keys` is written by the same signer
   // the rule is meant to constrain: a subject that omits it puts a retired assertion key back into
   // assertionMethod and the document verifies and resolves. So the trusted archive, when the
   // verifier holds one, is the authority; when it holds none, the check is `skipped` and says so
@@ -446,7 +446,7 @@ export class FileDidSource implements DidSource {
   }
 }
 
-/** The URL a did:pangea document is published at under an HTTPS well-known base. */
+/** The URL a did:seshat document is published at under an HTTPS well-known base. */
 export function didDocumentUrl(baseUrl: string, did: string): string {
   const id = methodSpecificId(did);
   return `${baseUrl.replace(/\/+$/, "")}/did/${DID_METHOD}/${id}`;
@@ -464,7 +464,7 @@ export interface HttpDidSourceOptions extends HttpTransport {
 }
 
 /**
- * A source backed by an HTTPS endpoint that serves `{base}/did/pangea/{id}`.
+ * A source backed by an HTTPS endpoint that serves `{base}/did/seshat/{id}`.
  *
  * Transport failures are surfaced, never swallowed: a resolver that treats "the server was
  * down" as "no such DID" would let an outage turn into a false negative.
@@ -555,13 +555,13 @@ export interface ResolverOptions {
 }
 
 /**
- * Resolve did:pangea identifiers against an ordered list of sources.
+ * Resolve did:seshat identifiers against an ordered list of sources.
  *
  * Order matters and is the resolver's policy, not the method's: the first source that
  * answers wins, but an answer that fails verification is an error rather than a miss, so a
  * tampered document cannot be skipped in favour of a friendlier one further down the list.
  */
-export class PangeaResolver {
+export class SeshatResolver {
   private readonly sources: DidSource[];
   /**
    * The newest document this resolver has accepted, per DID, by the time its proof was created.
@@ -601,7 +601,7 @@ export class PangeaResolver {
         didDocumentMetadata: {},
       };
     }
-    if (!isDidPangea(did)) {
+    if (!isDidSeshat(did)) {
       return {
         didResolutionMetadata: {
           contentType: CONTENT_TYPE,
@@ -680,7 +680,7 @@ export class PangeaResolver {
       // The document's own member, or the metadata the source published beside it: a
       // registry-side deactivation arrives the second way, because only the subject can
       // sign a document that says it is deactivated.
-      if (document.oap?.deactivated || metadata.deactivated) resolvedMetadata.deactivated = true;
+      if (document.seshat?.deactivated || metadata.deactivated) resolvedMetadata.deactivated = true;
       return {
         didResolutionMetadata: { contentType: CONTENT_TYPE },
         didDocument: document,

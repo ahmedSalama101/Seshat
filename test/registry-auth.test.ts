@@ -29,7 +29,7 @@ import {
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
-const REGISTRY = `did:pangea:${"c".repeat(64)}`;
+const REGISTRY = `did:seshat:${"c".repeat(64)}`;
 const iat = Math.floor(NOW.getTime() / 1000);
 
 function fields(overrides: Partial<SignedRequestFields> = {}): SignedRequestFields {
@@ -37,7 +37,7 @@ function fields(overrides: Partial<SignedRequestFields> = {}): SignedRequestFiel
     method: "POST",
     path: "/revoke",
     query: "",
-    body: { did: "did:pangea:1", reason: "test" },
+    body: { did: "did:seshat:1", reason: "test" },
     registry: REGISTRY,
     iat,
     nonce: "nonce-1",
@@ -66,7 +66,7 @@ function verify(authorization: string, options: { body?: unknown; registry?: str
 test("a signed request verifies, and names the DID that signed it", async () => {
   const identity = generateAgentIdentity();
   const header = await signed(identity);
-  assert.match(header, /^OAP-Sig /);
+  assert.match(header, /^Seshat-Sig /);
   const verdict = await verifyRequestSignature({
     authorization: header,
     method: "POST",
@@ -89,7 +89,7 @@ test("changing the body after signing is refused", async () => {
     method: "POST",
     path: "/revoke",
     query: "",
-    body: { did: "did:pangea:1", reason: "a different reason" },
+    body: { did: "did:seshat:1", reason: "a different reason" },
     registry: REGISTRY,
     resolveKey: () => identity.keys.verification.publicKeyMultibase,
     now: NOW,
@@ -107,7 +107,7 @@ test("a signature for one registry does not authorise another", async () => {
     path: "/revoke",
     query: "",
     body: fields().body,
-    registry: `did:pangea:${"d".repeat(64)}`,
+    registry: `did:seshat:${"d".repeat(64)}`,
     resolveKey: () => identity.keys.verification.publicKeyMultibase,
     now: NOW,
   });
@@ -149,10 +149,10 @@ test("a nonce cannot be used twice, and a stale request is refused", async () =>
 });
 
 test("the authority table says who may do what", () => {
-  const subject = "did:pangea:subject";
-  const other = "did:pangea:other";
-  const operator = "did:pangea:operator";
-  const guard = "did:pangea:guard";
+  const subject = "did:seshat:subject";
+  const other = "did:seshat:other";
+  const operator = "did:seshat:operator";
+  const guard = "did:seshat:guard";
   const base = { operatorDids: [operator], guardDids: [guard] };
 
   assert.equal(authorizeRequest({ ...base, route: "POST /revoke", callerDid: subject, targetDid: subject }).ok, true);
@@ -184,7 +184,7 @@ test("the authority table says who may do what", () => {
 });
 
 test("against a running registry: the subject revokes itself, a stranger cannot, the operator deactivates", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-registry-auth-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-registry-auth-"));
   const operator = generateAgentIdentity();
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, operatorDids: [operator.did] });
   try {
@@ -264,7 +264,7 @@ async function c1For(identity: AgentIdentity): Promise<string> {
 }
 
 test("split listeners keep admin routes on loopback and preserve signed self-revocation", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-admin-loopback-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-admin-loopback-"));
   const registry = await startRegistryServer({ dir, port: 0, adminPort: 0, now: () => NOW });
   try {
     const admin = registry.adminUrl;
@@ -318,7 +318,7 @@ test("split listeners keep admin routes on loopback and preserve signed self-rev
 });
 
 test("a failed public bind closes the admin listener and releases the serve lock", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-admin-bind-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-admin-bind-"));
   const { createServer } = await import("node:net");
   const occupied = createServer();
   try {
@@ -352,7 +352,7 @@ test("a nonce stays spent through the signed request's inclusive acceptance dead
 });
 
 test("a registry restart does not forget an unexpired signed request nonce", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-registry-nonce-restart-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-registry-nonce-restart-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const subject = generateAgentIdentity();
   const restartOptions = { dir, port: 0, now: () => NOW };
@@ -380,7 +380,7 @@ test("a registry restart does not forget an unexpired signed request nonce", asy
 });
 
 test("registered signed requests resolve the exact verification key at the signed instant", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-registry-exact-key-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-registry-exact-key-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   t.after(async () => { await registry.close(); rmSync(dir, { recursive: true, force: true }); });
   const agent = generateAgentIdentity();
@@ -411,7 +411,7 @@ test("registered signed requests resolve the exact verification key at the signe
 });
 
 test("a deactivated guard cannot exercise a configured signed grant", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-registry-deactivated-guard-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-registry-deactivated-guard-"));
   const guard = generateAgentIdentity();
   const subject = generateAgentIdentity();
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, guardDids: [guard.did] });

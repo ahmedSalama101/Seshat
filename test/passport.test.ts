@@ -144,13 +144,13 @@ function rewriteLayer(passport: PassportEnvelope, layer: LayerKey, mutate: (payl
 test("the DID is sha3-256 of entropy, not of a key", () => {
   const entropy = new Uint8Array(32).fill(7);
   const did = didFromEntropy(entropy);
-  assert.match(did, /^did:pangea:[0-9a-f]{64}$/);
+  assert.match(did, /^did:seshat:[0-9a-f]{64}$/);
   assert.equal(did, didFromEntropy(entropy), "same entropy, same DID");
   assert.notEqual(did, didFromEntropy(new Uint8Array(32).fill(8)));
   assert.throws(() => didFromEntropy(new Uint8Array(31)), /at least 32 bytes/);
 
   const identity = generateAgentIdentity();
-  assert.match(identity.did, /^did:pangea:[0-9a-f]{64}$/);
+  assert.match(identity.did, /^did:seshat:[0-9a-f]{64}$/);
   assert.notEqual(identity.did, identity.keys.verification.publicKeyMultibase);
 });
 
@@ -440,15 +440,15 @@ test("a third-party attested layer outranks a self-asserted one, from the same p
 
 test("trust levels follow the issuer relationship, not the role string", async () => {
   assert.equal(
-    trustLevelFor({ layer: "C3_security_record", issuerDid: "did:pangea:a", subjectDid: "did:pangea:a", issuerRole: "guard" }),
+    trustLevelFor({ layer: "C3_security_record", issuerDid: "did:seshat:a", subjectDid: "did:seshat:a", issuerRole: "guard" }),
     "self-asserted",
   );
   assert.equal(
-    trustLevelFor({ layer: "C3_security_record", issuerDid: "did:pangea:b", subjectDid: "did:pangea:a", issuerRole: "guard" }),
+    trustLevelFor({ layer: "C3_security_record", issuerDid: "did:seshat:b", subjectDid: "did:seshat:a", issuerRole: "guard" }),
     "role-attested",
   );
   assert.equal(
-    trustLevelFor({ layer: "C3_security_record", issuerDid: "did:pangea:b", subjectDid: "did:pangea:a", issuerRole: "guild" }),
+    trustLevelFor({ layer: "C3_security_record", issuerDid: "did:seshat:b", subjectDid: "did:seshat:a", issuerRole: "guild" }),
     "peer-attested",
     "another party, but not in the role this layer requires",
   );
@@ -467,7 +467,7 @@ test("a layer re-signed by the agent over a guild credential is rejected", async
     issuerDid: subject.did,
     issuerRole: "guild",
     issuerKey: subject.keys.verification,
-    derivedFrom: { issuer: guildC2.iss, vc_id: guildC2.jti, layer_hash: guildC2.oap.layer_hash },
+    derivedFrom: { issuer: guildC2.iss, vc_id: guildC2.jti, layer_hash: guildC2.seshat.layer_hash },
     now: NOW,
   });
 
@@ -656,7 +656,7 @@ test("canonical JSON ignores key order", () => {
 });
 
 test("a malformed passport is rejected without throwing", async () => {
-  for (const bad of ["", "{}", "not json", JSON.stringify({ oap_passport_version: "0.2" })]) {
+  for (const bad of ["", "{}", "not json", JSON.stringify({ seshat_passport_version: "0.2" })]) {
     const result = await verifyPassport(bad, { now: NOW });
     assert.equal(result.status, "invalid");
     assert.ok(result.checks.length >= 1);
@@ -680,7 +680,7 @@ test("strong is bound to attested: a known issuer does not make a passport stron
   assert.equal(vouched.strength, "strong");
 });
 
-test("a home registry that is not a did:pangea identifier is refused", async () => {
+test("a home registry that is not a did:seshat identifier is refused", async () => {
   const { passport, subject } = await build();
   const c1 = decodeLayerCredential(passport.credentials.C1_core_identity as string).layer as ReturnType<typeof sampleC1>;
   // The issuer refuses to write one at all.
@@ -696,7 +696,7 @@ test("a home registry that is not a did:pangea identifier is refused", async () 
         now: NOW,
         homeRegistry: "https://somewhere.example/registry",
       }),
-    /home registry must be a did:pangea identifier/,
+    /home registry must be a did:seshat identifier/,
   );
   // And a credential that came from somewhere else carrying one is refused at verification: the
   // claim is read here, so it has to be checked here too.
@@ -704,9 +704,9 @@ test("a home registry that is not a did:pangea identifier is refused", async () 
   const { signingKey } = await import("../src/keys.js");
   const original = passport.credentials.C1_core_identity as string;
   const payload = JSON.parse(Buffer.from(original.split(".")[1] as string, "base64url").toString("utf8")) as {
-    oap: Record<string, unknown>;
+    seshat: Record<string, unknown>;
   };
-  payload.oap.home_registry = "https://somewhere.example/registry";
+  payload.seshat.home_registry = "https://somewhere.example/registry";
   const resigned = await new CompactSign(new TextEncoder().encode(canonicalize(payload)))
     .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: `${subject.did}#verification-1` })
     .sign(await signingKey(subject.keys.verification));
@@ -714,7 +714,7 @@ test("a home registry that is not a did:pangea identifier is refused", async () 
   const verdict = await verifyPassport(withHome, { revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(verdict.status, "invalid");
   assert.ok(
-    verdict.layers.some((layer) => layer.checks.some((check) => check.status === "fail" && /home_registry must be a did:pangea/.test(check.detail))),
+    verdict.layers.some((layer) => layer.checks.some((check) => check.status === "fail" && /home_registry must be a did:seshat/.test(check.detail))),
     JSON.stringify(verdict.layers.map((layer) => layer.checks)),
   );
 });

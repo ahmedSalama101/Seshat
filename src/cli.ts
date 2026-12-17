@@ -3,22 +3,22 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * oap — command line for Seshat.
+ * seshat — command line for Seshat.
  *
- *   oap keygen  --out <dir>                     create an agent: did:pangea plus three keys
- *   oap issue   --keys <f> --draft <f> --out <f> issue a passport from a draft
- *   oap renew   --keys <f> --passport <f>       re-issue C1, optionally rotating a key
- *   oap verify  <passport> [--revocations <f>]  verify offline, with a trust verdict
- *   oap inspect <passport>                      print what it claims, unverified
- *   oap revoke  --list <f> --id|--did <v>       add a static revocation entry
- *   oap demo                                    run the two-agent demo
- *   oap work agree|attest|attach|verify|demo     the two-party work loop
- *   oap did document|resolve                     did:pangea DID documents
- *   oap statuslist create|revoke|show            revocation status lists
- *   oap tier issue|verify                        selective disclosure of a client tier
- *   oap registry serve|register|revoke|verify    the running registry
-  oap registry backup --dir <dir> --out <f>     back up a registry directory (keys, records, log)
-  oap registry restore --from <f> --dir <dir> [--force]
+ *   seshat keygen  --out <dir>                     create an agent: did:seshat plus three keys
+ *   seshat issue   --keys <f> --draft <f> --out <f> issue a passport from a draft
+ *   seshat renew   --keys <f> --passport <f>       re-issue C1, optionally rotating a key
+ *   seshat verify  <passport> [--revocations <f>]  verify offline, with a trust verdict
+ *   seshat inspect <passport>                      print what it claims, unverified
+ *   seshat revoke  --list <f> --id|--did <v>       add a static revocation entry
+ *   seshat demo                                    run the two-agent demo
+ *   seshat work agree|attest|attach|verify|demo     the two-party work loop
+ *   seshat did document|resolve                     did:seshat DID documents
+ *   seshat statuslist create|revoke|show            revocation status lists
+ *   seshat tier issue|verify                        selective disclosure of a client tier
+ *   seshat registry serve|register|revoke|verify    the running registry
+  seshat registry backup --dir <dir> --out <f>     back up a registry directory (keys, records, log)
+  seshat registry restore --from <f> --dir <dir> [--force]
  */
 
 import { backupRegistryDirectory, restoreRegistryBackup, type RegistryBackup } from "./backup.js";
@@ -63,7 +63,7 @@ import {
   FileStatusListFetcher,
   HttpStatusListFetcher,
   issueStatusListCredential,
-  PangeaResolver,
+  SeshatResolver,
   revokedIndexes,
   revokeInList,
   verifyStatusListCredential,
@@ -132,22 +132,22 @@ const CLI_VERSION = (() => {
   }
 })();
 
-const USAGE = `oap — Seshat ${CLI_VERSION}
+const USAGE = `seshat — Seshat ${CLI_VERSION}
 
-  oap keygen  --out <dir>                          create an agent: did:pangea + three keys
-  oap issue   --keys <identity> --draft <draft>    issue a passport
+  seshat keygen  --out <dir>                          create an agent: did:seshat + three keys
+  seshat issue   --keys <identity> --draft <draft>    issue a passport
               --status <entry | <list-id>#<index>>  where this DID's status lives (required)
               [--home-registry <did>]              the registry that speaks for this DID;
                                                    read from the --status file when it is there
               [--no-status]                        declare no status entry at all: the passport
                                                    cannot be revoked, and no registry will take it
               --out <passport.json> [--days N]
-  oap renew   --keys <identity> --passport <p>     re-issue C1 (keeps other layers as signed)
+  seshat renew   --keys <identity> --passport <p>     re-issue C1 (keeps other layers as signed)
               --out <p2> [--rotate verification|assertion|agreement] [--out-keys <f>]
               [--status <entry.json | <list-id>#<index>>]  where this DID's status lives
               [--home-registry <did>]              keeps the one the previous C1 named unless
                                                    given
-  oap verify  <passport> [--revocations <file>]    verify with no network call
+  seshat verify  <passport> [--revocations <file>]    verify with no network call
               [--status-lists <dir> | --status-list-url <registry-url>]
               [--max-status-list-age <dur>]
               [--policy <file>]                    the relying party's own requirements, as
@@ -167,46 +167,46 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
               [--require-revocation-checked]       refuse a passport whose revocation was not
                                                    checked, instead of reporting valid-unchecked
               [--require-fresh-live] [--verbose] [--json]
-  oap inspect <passport>                           print the claims, unverified
-  oap revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
-  oap demo                                         run the two-agent demo
-  oap work agree  --terms <f> --keys <id> --out <agreement.json>
+  seshat inspect <passport>                           print the claims, unverified
+  seshat revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
+  seshat demo                                         run the two-agent demo
+  seshat work agree  --terms <f> --keys <id> --out <agreement.json>
                                                    sign the work agreement as one party
-  oap work attest --agreement <f> --keys <client> [--outcome completed|partial]
+  seshat work attest --agreement <f> --keys <client> [--outcome completed|partial]
                   [--quality 0.9] --out <attestation.jws>
                                                    the client attests the work was done
-  oap work attach --passport <p> --attestation <f> [--client <client passport>]
+  seshat work attach --passport <p> --attestation <f> [--client <client passport>]
                   --out <p2>                       put the attestation into the passport
-  oap work verify --attestation <f> [--worker <p>] [--client <p>]
+  seshat work verify --attestation <f> [--worker <p>] [--client <p>]
                                                    verify one attestation, offline
-  oap work demo                                    the whole loop, two identities
-  oap did document --passport <p> --keys <id> --out <doc.json>
+  seshat work demo                                    the whole loop, two identities
+  seshat did document --passport <p> --keys <id> --out <doc.json>
                                                    build and sign the DID document
-  oap did resolve <did> [--source <dir>] [--json]  resolve a DID to its document
-  oap did discover <did> --registry <did@url>[,...] [--json]
+  seshat did resolve <did> [--source <dir>] [--json]  resolve a DID to its document
+  seshat did discover <did> --registry <did@url>[,...] [--json]
                    [--max-chain-depth <n>] [--ca <pem>] [--allow-local <origin>[,...]]
                                                    look for a home within a configured trust scope
-  oap statuslist create --keys <issuer> --out <f> [--size N] [--revoke 1,2]
+  seshat statuslist create --keys <issuer> --out <f> [--size N] [--revoke 1,2]
                                                    publish a revocation status list
-  oap statuslist revoke --list <f> --index N --keys <issuer> --out <f>
+  seshat statuslist revoke --list <f> --index N --keys <issuer> --out <f>
                                                    revoke one index and re-sign the list
-  oap statuslist show --list <f>                   read a list without trusting it
-  oap present --keys <identity> --passport <p> --aud <did> [--disclose C2:claim,claim] (--nonce n | --allow-no-challenge)
+  seshat statuslist show --list <f>                   read a list without trusting it
+  seshat present --keys <identity> --passport <p> --aud <did> [--disclose C2:claim,claim] (--nonce n | --allow-no-challenge)
                                                    make a presentation: the layers you choose, with
                                                    the claims you choose opened (SD-JWT+KB)
-  oap present --presentation <file> --aud <did> (--nonce n | --allow-no-challenge)
-  oap chain verify <file...|dir> [--json]          a history of passport versions: ordered,
+  seshat present --presentation <file> --aud <did> (--nonce n | --allow-no-challenge)
+  seshat chain verify <file...|dir> [--json]          a history of passport versions: ordered,
                                                    gap-free, one DID, with its Merkle root
-  oap statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once] [--json]
+  seshat statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once] [--json]
                                                    wait for the registry to sign a newer list,
                                                    and print what changed; the notify path a
                                                    verifier uses instead of polling
-  oap tier issue --keys <authority> --worker <did> --client <did> --tier gold
+  seshat tier issue --keys <authority> --worker <did> --client <did> --tier gold
                  --out <credential> [--attestation <id>] [--nonce-out <f>]
                  [--status-list <list-id> --status-index <n>]
                                                    vouch for a client's tier without naming it;
                                                    with a status entry, the authority can revoke it
-  oap tier verify --credential <f> --authority <passport> [--worker <passport>]
+  seshat tier verify --credential <f> --authority <passport> [--worker <passport>]
                  [--trusted-authority <passport>] [--tier <tier>]
                  [--attestation <f>] [--nonce <nonce>]
                  [--status-lists <dir> | --status-list-url <url>]
@@ -219,7 +219,7 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
       --status-lists or --status-list-url says how to reach it, and fails when neither does:
       --allow-unchecked-revocation is the explicit way to accept one that was not checked.
                  [--tier gold]                     check a tier credential, offline
-  oap registry serve --dir <dir> [--port 8080] [--host <addr>] [--public-url <url>]
+  seshat registry serve --dir <dir> [--port 8080] [--host <addr>] [--public-url <url>]
                      [--admin-port <port>]  put admin routes on a separate loopback listener
                      [--replication-token <token>]  serve signed checkpoints at
                                                    /replication/checkpoint to a replica holding
@@ -248,31 +248,31 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
                                                    load balancer can see the stop coming
                                                    run the registry, with the browser surface
                                                    at /ui
-  oap gossip serve --dir <dir> --keys <key-file> --gossip-config <file>
+  seshat gossip serve --dir <dir> --keys <key-file> --gossip-config <file>
                    [--host <loopback>] [--port 8082] [--tls-cert <pem> --tls-key <pem>] [--ca <pem>]
-  oap gossip status --dir <dir> --keys <key-file> --gossip-config <file> [--json]
-  oap gossip publish --dir <dir> --keys <key-file> --gossip-config <file> [--ca <pem>]
+  seshat gossip status --dir <dir> --keys <key-file> --gossip-config <file> [--json]
+  seshat gossip publish --dir <dir> --keys <key-file> --gossip-config <file> [--ca <pem>]
                      --publish-conflict --peer <did> --registry <did> --tree-size <n>
-  oap monitor --registry <did@url>[,<did@url>]    compare the registries' signed logs and
+  seshat monitor --registry <did@url>[,<did@url>]    compare the registries' signed logs and
               [--out <proofs.json>] [--state <f>]  output proofs only with independent subject cards
               [--trusted-cards <path>] [--ca <pem>] [--json]
-  oap registry trustlist --url <u> [--ca <pem>] [--json]
+  seshat registry trustlist --url <u> [--ca <pem>] [--json]
                                                    print a registry's trust list, verified
                                                    against the registry's own card
-  (every oap registry command and oap verify accept --ca <pem> for a private TLS authority)
-  oap registry status-entry --url <u> (--did <did> | --keys <key file>) [--out <f>]
+  (every seshat registry command and seshat verify accept --ca <pem> for a private TLS authority)
+  seshat registry status-entry --url <u> (--did <did> | --keys <key file>) [--out <f>]
                                                    reserve this DID's bit, and print the status
                                                    entry a passport must declare
-  oap registry register --url <u> --passport <p> --keys <id> [--kind issuer] [--role guild]
+  seshat registry register --url <u> --passport <p> --keys <id> [--kind issuer] [--role guild]
               [--status-entry-out <f>]             register an agent or an issuer
-  oap registry revoke --url <u> --dir <dir> --did <did> [--reason <text>]
+  seshat registry revoke --url <u> --dir <dir> --did <did> [--reason <text>]
                                                    revoke a registered DID (admin token)
-  oap registry deactivate --url <u> --dir <dir> --did <did> [--reason <text>]
+  seshat registry deactivate --url <u> --dir <dir> --did <did> [--reason <text>]
                                                    take a DID out of circulation, for good
-  oap registry verify --url <u> --passport <p>     verify a passport against the registry
+  seshat registry verify --url <u> --passport <p>     verify a passport against the registry
 
 Draft format:
-  { "agent_name": "Scribe", "agent_version": "1.2.0", "creator_did": "did:pangea:...",
+  { "agent_name": "Scribe", "agent_version": "1.2.0", "creator_did": "did:seshat:...",
     "layers": {
       "C2_technical_qualifications": {
         "issuer_role": "guild",              // must be the role the paper mandates
@@ -454,11 +454,11 @@ function parseSeconds(value: string, flag: string): number {
 }
 
 /**
- * A status entry, from the file `oap registry status-entry --out` wrote, from the whole
+ * A status entry, from the file `seshat registry status-entry --out` wrote, from the whole
  * registration response, or inline as `<list-id>#<index>` — plus the registry that issued it,
  * when the file carries one.
  *
- * `oap registry status-entry --out` writes `{ registry_did, status_entry }`, so a passport
+ * `seshat registry status-entry --out` writes `{ registry_did, status_entry }`, so a passport
  * issued from that file names its home without the operator copying a DID by hand. A plain
  * entry file, or `<list-id>#<index>`, still works: a passport with no home is a
  * single-registry passport.
@@ -677,8 +677,8 @@ async function cmdIssue(args: Args): Promise<number> {
   const credentialStatus = parsed.entry;
   const homeFromStatus = parsed.homeRegistry;
   const homeRegistry = flagString(args, "home-registry") ?? homeFromStatus;
-  if (homeRegistry !== null && !/^did:pangea:[0-9a-f]{64}$/.test(homeRegistry)) {
-    throw new Error(`--home-registry must be a did:pangea identifier, got ${homeRegistry}`);
+  if (homeRegistry !== null && !/^did:seshat:[0-9a-f]{64}$/.test(homeRegistry)) {
+    throw new Error(`--home-registry must be a did:seshat identifier, got ${homeRegistry}`);
   }
   const draft = readJson(draftPath) as Draft;
   if (typeof draft.agent_name !== "string" || typeof draft.creator_did !== "string") {
@@ -1190,7 +1190,7 @@ async function cmdInspect(args: Args): Promise<number> {
     const credential = passport.credentials[layer];
     if (typeof credential !== "string") continue;
     const payload = decodeLayerCredential(credential);
-    out[layer] = { iss: payload.iss, sub: payload.sub, jti: payload.jti, oap: payload.oap, layer: payload.layer };
+    out[layer] = { iss: payload.iss, sub: payload.sub, jti: payload.jti, seshat: payload.seshat, layer: payload.layer };
   }
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
   process.stderr.write("\n(inspect does not verify anything: these are unverified claims)\n");
@@ -1363,9 +1363,9 @@ async function cmdDidDocument(args: Args): Promise<number> {
 
 async function cmdDidResolve(args: Args): Promise<number> {
   const did = args.positional[0];
-  if (!did) throw new Error("did resolve needs a did:pangea identifier");
+  if (!did) throw new Error("did resolve needs a did:seshat identifier");
   const dir = flagString(args, "source") ?? "did-documents";
-  const resolver = new PangeaResolver({ sources: [new FileDidSource(dir)] });
+  const resolver = new SeshatResolver({ sources: [new FileDidSource(dir)] });
   const result = await resolver.resolve(did);
   if (flagBool(args, "json")) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -1629,7 +1629,7 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   // Every route the server answers, because an operator reading this is deciding what to expose
   // (INTEROP review 3, F10). The probes and the metrics are what a proxy or a monitor needs first.
   process.stdout.write(
-    "routes: GET /health /ready /metrics /did/pangea/<id> /statuslist /trustlist /card /card/<did>\n",
+    "routes: GET /health /ready /metrics /did/seshat/<id> /statuslist /trustlist /card /card/<did>\n",
   );
   process.stdout.write(
     "             /registry /registry/<did> /log /log/head /log/entry/<i> /vouches/<did> /ui /ui/agent/<did>\n",
@@ -1774,7 +1774,7 @@ async function cmdRegistryStatusEntry(args: Args): Promise<number> {
     return 1;
   }
   const out = flagString(args, "out");
-  // The registry DID goes into the file with the entry, so `oap issue --status <file>` names
+  // The registry DID goes into the file with the entry, so `seshat issue --status <file>` names
   // the DID's home without the operator copying a DID by hand.
   if (out) {
     writeOut(
@@ -2149,7 +2149,7 @@ async function cmdStatuslistShow(args: Args): Promise<number> {
   const revoked = revokedIndexes({
     id: payload.jti,
     issuer: payload.iss,
-    purpose: payload.oap.statusPurpose,
+    purpose: payload.seshat.statusPurpose,
     serial: typeof payload.credentialSubject.serial === "number" ? payload.credentialSubject.serial : null,
     size: bits.length * 8,
     bits,
@@ -2200,7 +2200,7 @@ async function cmdStatuslistWatch(args: Args): Promise<number> {
     if (!update.changed) continue;
     const next = update.serial ?? serial + 1;
     // The bits, read without trusting the list: `watch` reports what moved, and a verifier that
-    // needs the signature checked runs `oap verify`, which checks it against the issuer's card.
+    // needs the signature checked runs `seshat verify`, which checks it against the issuer's card.
     const bits = update.credential === null ? null : decodeBitstring(decodeStatusListCredential(update.credential).credentialSubject.encodedList);
     const revoked = bits === null ? [] : revokedIndexes({ size: bits.length * 8, bits });
     serial = next;
@@ -2234,12 +2234,12 @@ async function cmdStatuslist(args: Args): Promise<number> {
 /**
  * A history of passport versions, and the root over it (KRS-006 R-035).
  *
- * Each version's own `update_proof` is checked by `oap verify` for that version; this answers the
+ * Each version's own `update_proof` is checked by `seshat verify` for that version; this answers the
  * question one version cannot: are these files one DID's history, in order, with no gap and nothing
  * re-signed behind them, and what is the single value a party can commit to?
  */
 /**
- * `oap present`: make a presentation, or check one.
+ * `seshat present`: make a presentation, or check one.
  *
  * Making one needs the subject's key file, because the key bindings are signed with its verification
  * key. Checking one needs nothing but the file and the audience this verifier answers to.
@@ -2470,7 +2470,7 @@ async function main(argv: string[]): Promise<number> {
   const unknown = [...args.flags.keys()].filter((flag) => !known.has(flag));
   if (unknown.length > 0) {
     process.stderr.write(
-      `unknown flag ${unknown.map((flag) => `--${flag}`).join(", ")}: nothing reads it, so it would have had no effect. \`oap help ${command}\` lists what this command takes\n`,
+      `unknown flag ${unknown.map((flag) => `--${flag}`).join(", ")}: nothing reads it, so it would have had no effect. \`seshat help ${command}\` lists what this command takes\n`,
     );
     return 2;
   }

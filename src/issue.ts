@@ -4,15 +4,15 @@
 import { CompactSign } from "jose";
 import { duplicateMemberName, hashOf } from "./canonical.js";
 import { disclosureDigest, makeDisclosure, serializeSdJwt, SD_ALG } from "./sdjwt.js";
-import { keyIdFor } from "./didpangea.js";
+import { keyIdFor } from "./didseshat.js";
 import { signingKey } from "./keys.js";
 import { validateLayers } from "./schema.js";
 import {
   CREDENTIAL_TYPE,
   LAYER_KEYS,
-  OAP_SCHEMA_ID,
-  OAP_VERSION,
-  OAP_VERSION_SELECTIVE,
+  SESHAT_SCHEMA_ID,
+  SESHAT_VERSION,
+  SESHAT_VERSION_SELECTIVE,
   PASSPORT_FILE_VERSION,
   VC_CONTEXT,
   type AgentIdentity,
@@ -64,7 +64,7 @@ export interface IssueLayerOptions {
   homeRegistry?: string | null;
   /** Claims of the layer to make selectively disclosable (RFC 9901). Empty means a plain credential. */
   selective?: string[];
-  /** The claims a verifier must be shown for this credential to count. Written into `oap.required`. */
+  /** The claims a verifier must be shown for this credential to count. Written into `seshat.required`. */
   required?: string[];
 }
 
@@ -98,8 +98,8 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
         `a home registry claim must be signed by the subject (${options.subjectDid}), not by ${options.issuerDid}`,
       );
     }
-    if (!/^did:pangea:[0-9a-f]{64}$/.test(options.homeRegistry)) {
-      throw new PassportError(`a home registry must be a did:pangea identifier, got ${JSON.stringify(options.homeRegistry)}`);
+    if (!/^did:seshat:[0-9a-f]{64}$/.test(options.homeRegistry)) {
+      throw new PassportError(`a home registry must be a did:seshat identifier, got ${JSON.stringify(options.homeRegistry)}`);
     }
   }
 
@@ -118,7 +118,7 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
     iat: Math.floor(iatMs / 1000),
     exp: Math.floor(expMs / 1000),
     ...(options.credentialStatus ? { credentialStatus: options.credentialStatus } : {}),
-    oap: {
+    seshat: {
       layer: options.layer,
       issuer_role: options.issuerRole,
       layer_hash: layerHash,
@@ -149,8 +149,8 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
     }
     (payload as unknown as Record<string, unknown>)._sd = digests;
     (payload as unknown as Record<string, unknown>)._sd_alg = SD_ALG;
-    payload.oap.sd_version = "1";
-    payload.oap.required = [...new Set(options.required ?? [])];
+    payload.seshat.sd_version = "1";
+    payload.seshat.required = [...new Set(options.required ?? [])];
   }
 
   const key = await signingKey(options.issuerKey);
@@ -232,7 +232,7 @@ export function credentialsHash(passport: PassportEnvelope): string {
 }
 
 /** The shape of `credentialsHash`. A record written under an older shape is not comparable. */
-export const BINDING_VERSION = "oap-passport-envelope-v1";
+export const BINDING_VERSION = "seshat-passport-envelope-v1";
 
 /** SHA3-256 over the map of layer -> layer hash: the passport's own fingerprint. */
 export function passportHashFrom(layerHashes: Partial<Record<LayerKey, Sha3Hash>>): Sha3Hash {
@@ -297,7 +297,7 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
     });
     credentials[input.layer] = credential;
     const decoded = decodeLayerCredential(credential);
-    layerHashes[input.layer] = decoded.oap.layer_hash;
+    layerHashes[input.layer] = decoded.seshat.layer_hash;
     issued.push(decoded.iat * 1000);
     expiries.push(decoded.exp * 1000);
   }
@@ -324,10 +324,10 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
   }
 
   const meta: PassportMeta = {
-    oap_version: Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
-      ? OAP_VERSION_SELECTIVE
-      : OAP_VERSION,
-    schema_did: OAP_SCHEMA_ID,
+    seshat_version: Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
+      ? SESHAT_VERSION_SELECTIVE
+      : SESHAT_VERSION,
+    schema_did: SESHAT_SCHEMA_ID,
     issued_at: new Date(Math.min(...issued)).toISOString(),
     last_updated: new Date(Math.max(...issued)).toISOString(),
     valid_until: new Date(Math.min(...expiries)).toISOString(),
@@ -339,7 +339,7 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
   };
 
   return {
-    oap_passport_version: PASSPORT_FILE_VERSION,
+    seshat_passport_version: PASSPORT_FILE_VERSION,
     passport_meta: meta,
     credentials,
     issuers: options.issuerCards ?? {},
@@ -372,7 +372,7 @@ export async function signUpdateProof(options: UpdateProofOptions): Promise<stri
   const iat = Math.floor(now.getTime() / 1000);
   const payload = {
     iss: options.subjectDid,
-    typ: "oap-update-proof",
+    typ: "seshat-update-proof",
     prev: options.previousHash,
     next: options.nextHash,
     iat,
@@ -409,7 +409,7 @@ export async function signCreatorAttestation(options: CreatorAttestationOptions)
   const payload = {
     iss: options.creatorDid,
     sub: options.agentDid,
-    typ: "oap-creator-attestation",
+    typ: "seshat-creator-attestation",
     role: options.role ?? "creator",
     iat: Math.floor(now.getTime() / 1000),
   };
@@ -512,7 +512,7 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     const credential = options.previous.credentials.C1_core_identity;
     if (typeof credential !== "string") return null;
     try {
-      const home = (decodeLayerCredential(credential).oap as { home_registry?: unknown }).home_registry;
+      const home = (decodeLayerCredential(credential).seshat as { home_registry?: unknown }).home_registry;
       return typeof home === "string" ? home : null;
     } catch {
       return null;
@@ -545,7 +545,7 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     const credential = credentials[layer];
     if (typeof credential !== "string") continue;
     const decoded = decodeLayerCredential(credential);
-    layerHashes[layer] = decoded.oap.layer_hash;
+    layerHashes[layer] = decoded.seshat.layer_hash;
     issued.push(decoded.iat * 1000);
     expiries.push(decoded.exp * 1000);
   }
@@ -560,12 +560,12 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
   });
 
   return {
-    oap_passport_version: PASSPORT_FILE_VERSION,
+    seshat_passport_version: PASSPORT_FILE_VERSION,
     passport_meta: {
-      oap_version: Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
-        ? OAP_VERSION_SELECTIVE
-        : OAP_VERSION,
-      schema_did: OAP_SCHEMA_ID,
+      seshat_version: Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
+        ? SESHAT_VERSION_SELECTIVE
+        : SESHAT_VERSION,
+      schema_did: SESHAT_SCHEMA_ID,
       issued_at: new Date(Math.min(...issued)).toISOString(),
       last_updated: new Date(Math.max(...issued)).toISOString(),
       valid_until: new Date(Math.min(...expiries)).toISOString(),

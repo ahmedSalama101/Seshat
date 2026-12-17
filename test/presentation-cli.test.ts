@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * `oap present` from the terminal: make one, then check it as the verifier it was made for.
+ * `seshat present` from the terminal: make one, then check it as the verifier it was made for.
  */
 
 import { spawnSyncForTest as spawnSync } from "./fixtures/io.js";
@@ -60,14 +60,14 @@ async function writeFixtures(dir: string): Promise<{ passport: PassportEnvelope;
 }
 
 test("present from the terminal, then check it as the verifier it was made for", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-present-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-present-"));
   try {
     const { keysPath } = await writeFixtures(dir);
     const made = run([
       "present",
       "--keys", keysPath,
       "--passport", join(dir, "passport.json"),
-      "--aud", "did:pangea:verifier", "--nonce", "test-challenge",
+      "--aud", "did:seshat:verifier", "--nonce", "test-challenge",
       "--disclose", "C1_core_identity:;C2_technical_qualifications:declared_capabilities",
       "--out", join(dir, "presentation.json"),
     ]);
@@ -77,11 +77,11 @@ test("present from the terminal, then check it as the verifier it was made for",
     const document = JSON.parse(readFileSync(join(dir, "presentation.json"), "utf8")) as { layers: Record<string, string> };
     assert.ok(document.layers.C2_technical_qualifications?.includes("~"), "the presented layer is an SD-JWT");
 
-    const checked = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:pangea:verifier", "--nonce", "test-challenge"]);
+    const checked = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:seshat:verifier", "--nonce", "test-challenge"]);
     assert.equal(checked.status, 0, `${checked.out}\n${checked.err}`);
     assert.match(checked.out, /PRESENTATION {2}valid/);
 
-    const wrongAudience = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:pangea:someone-else", "--nonce", "test-challenge"]);
+    const wrongAudience = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:seshat:someone-else", "--nonce", "test-challenge"]);
     assert.equal(wrongAudience.status, 1, "a presentation checked by a verifier it was not made for is refused");
     assert.match(wrongAudience.out, /rather than this verifier/);
   } finally {
@@ -90,7 +90,7 @@ test("present from the terminal, then check it as the verifier it was made for",
 });
 
 test("present refuses to make a binding that names nobody", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-present-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-present-"));
   try {
     const { keysPath } = await writeFixtures(dir);
     const run1 = run([

@@ -22,7 +22,7 @@ Two reasons, and the body says which.
 
 - `draining`: the process got SIGTERM and is finishing in-flight work. Nothing to do; it will exit.
 - `the store cannot be read`: the file is gone, corrupt, or the disk is full. Check the disk first.
-  If the store is damaged, restore the last backup: `oap registry restore --from backup.json --dir
+  If the store is damaged, restore the last backup: `seshat registry restore --from backup.json --dir
   /data --force`. You lose everything written since that backup, which is why the backup cadence is
   the thing that decides how much.
 
@@ -35,7 +35,7 @@ not a supported deployment; they will not corrupt each other, but they will seri
 
 ## Verification is slow, or p99 is climbing
 
-`GET /metrics` first: `by_route` tells you which route, and `oap_requests_in_flight` tells you
+`GET /metrics` first: `by_route` tells you which route, and `seshat_requests_in_flight` tells you
 whether requests are piling up. `/verify` is an order of magnitude more expensive than the cheap
 routes (see `docs/PERFORMANCE.md`), so a traffic mix that shifts towards it will show up here first.
 
@@ -53,7 +53,7 @@ list is full; you can also release one by hand:
 curl -X POST https://127.0.0.1:8443/status/release \
   -H "authorization: Bearer $(cat /data/admin.token)" \
   -H 'content-type: application/json' \
-  -d '{"did":"did:pangea:..."}'
+  -d '{"did":"did:seshat:..."}'
 ```
 
 If it keeps happening, the answer is a rate limit and a smaller `--max-registrations`, not a
@@ -65,7 +65,7 @@ policy.
 curl -X POST https://127.0.0.1:8443/revoke \
   -H "authorization: Bearer $(cat /data/admin.token)" \
   -H 'content-type: application/json' \
-  -d '{"did":"did:pangea:...","reason":"key compromise"}'
+  -d '{"did":"did:seshat:...","reason":"key compromise"}'
 ```
 
 The status list is republished on the next request for it. Verifiers that hold a cached copy learn
@@ -94,7 +94,7 @@ each voucher's strike count, so you can see the effect.
 
 ## Taking a backup
 
-`oap registry backup --dir /data --out backup.json` does not need the registry stopped: it takes the
+`seshat registry backup --dir /data --out backup.json` does not need the registry stopped: it takes the
 directory's write lock for the length of the copy, so the backup is a snapshot of a quiescent
 directory. If a writer holds the lock for five seconds the backup refuses and names
 `registry.lock`; run it again rather than stopping the registry.
@@ -102,7 +102,7 @@ directory. If a writer holds the lock for five seconds the backup refuses and na
 ## Restoring after a loss
 
 ```bash
-oap registry restore --from backup.json --dir /data --force
+seshat registry restore --from backup.json --dir /data --force
 ```
 
 A restore refuses a directory that a **live** registry is serving, and takes over the
