@@ -456,6 +456,27 @@ which side wins.
 | DID document proof | `now` at the verifier | The proof key must be in `assertionMethod` and must not be retired as of `now` according to the archive the verifier trusts. With no trusted archive the retirement check is `skipped`, with its reason | Yes: a document signed by a key that has since been retired fails once the verifier holds that archive |
 | DID document ordering (`proof.created`) | The resolver's memory | A document whose `proof.created` is earlier than the newest one this resolver accepted for that DID is refused. Equal instants are indistinguishable, and a fresh resolver has no memory | Not applicable |
 
+**The update proof's window.** A proof is judged at the instant it was made, `iat`, so a key retired
+after signing still authorised what it signed. The verifier owns four bounds on that:
+
+* `iat` must not be in the future. A proof cannot authorise an update before it exists.
+* `exp` must be after `iat`, and the window between them must not exceed the verifier's maximum,
+  366 days. The issuer's default of 90 days sits well inside it; a proof with no bound would
+  authorise a supersession for ever.
+* The `kid` in the protected header is a DID and a fragment, and the DID must be the passport
+  subject. A fragment alone is not a binding: the archive it is looked up in belongs to somebody.
+* The signing key must have been active at `iat`, not merely unretired. A key that only becomes
+  active later cannot have signed anything before then, and `active_from` is a bound like any other.
+  Because `iat` is whole seconds and `active_from` carries milliseconds, a key created at
+  11:00:00.412 is active for the instant a signature records as 11:00:00.
+
+**What the window does not do.** It does not tell a proof made at `iat` from one made later and
+backdated to an instant the key was active. `iat` is inside the signed payload, the verifier has only
+the new version and not the one it supersedes, and nothing in the file orders the two. So a holder of
+a key that was legitimately active can still date a proof into that key's life; what the window
+bounds is how long the authorisation is worth, not when it was written. Ordering versions is §18.1's
+job, and a chain is the artifact that answers it.
+
 **Revocation is not retrospective for signatures, and it is for credentials.** Those two sentences
 are not in tension: a signature is judged at the instant it was made, so revoking a key does not
 retract what it signed; a credential's current standing is judged at the instant it is read, so
