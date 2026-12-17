@@ -15,6 +15,12 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Fixed: sign consistent registry checkpoints
+
+The primary captures one detached snapshot under the JSON store lock or a SQLite transaction.
+Asynchronous signing uses that snapshot for the log and status list, even if a write lands in the
+meantime. Checkpoint issuance fails if the store cannot capture a consistent view.
+
 ### Fixed: keep HTTP credentials on their intended origin
 
 The shared client refuses credentialed requests on cleartext HTTP except to literal loopback, and

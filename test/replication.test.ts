@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -31,6 +32,7 @@ import {
   ReplicaStore,
   SAMPLE_SCRIBE,
   sampleC1,
+  SqliteRegistryStore,
   startRegistryServer,
   statusEntry,
   verifyRegistryCheckpoint,
@@ -631,3 +633,51 @@ test("a restarted replica serves a verified saved checkpoint without claiming ve
     await restarted.close();
   }
 });
+
+for (const backend of ["JSON", "SQLite"] as const) {
+  test(`a ${backend} checkpoint does not mix a newer revocation or reservation into its older log`, async (t) => {
+    if (backend === "SQLite") {
+      try { createRequire(import.meta.url)("node:sqlite"); }
+      catch { t.skip("requires node:sqlite"); return; }
+    }
+    const dir = mkdtempSync(join(tmpdir(), "oap-consistent-"));
+    let duringCheckpoint: (() => void) | undefined;
+    const primary = await startRegistryServer({
+      dir,
+      port: 0,
+      ...(backend === "SQLite" ? { store: new SqliteRegistryStore({ dir }) } : {}),
+      now: () => {
+        const write = duringCheckpoint;
+        duringCheckpoint = undefined;
+        write?.();
+        return NOW;
+      },
+      replication: { token: TOKEN },
+    });
+    t.after(async () => {
+      await primary.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const subject = generateAgentIdentity();
+    const pending = generateAgentIdentity();
+    await register(primary, subject);
+    const initialNext = primary.store.nextIndex();
+    duringCheckpoint = () => {
+      primary.store.revoke(subject.did, "administrative test fixture", NOW);
+      primary.store.reserve(pending.did, NOW);
+    };
+    const captured = payloadOf(await checkpointFrom(primary));
+    assert.equal(primary.store.get(subject.did)?.revoked, true, "the write ran while taking the checkpoint");
+    assert.equal(primary.store.nextIndex(), initialNext + 1);
+    const record = captured.state.records.find(({ did }) => did === subject.did)!;
+    const revokedInLog = captured.state.log.some((entry) => entry.type === "revocation" && entry.did === subject.did);
+    assert.equal(record.revoked, revokedInLog, "record and log agree");
+    assert.equal(captured.state.next_index, initialNext + Number(revokedInLog));
+    assert.equal(captured.state.reservations.some(({ did }) => did === pending.did), revokedInLog);
+    const bits = decodeBitstring(decodeStatusListCredential(captured.state.status_list).credentialSubject.encodedList);
+    assert.equal(bitAt(bits, record.status_list_index), record.revoked);
+    const newest = payloadOf(await checkpointFrom(primary));
+    assert.ok(newest.revision > captured.revision);
+    assert.equal(newest.state.records.find(({ did }) => did === subject.did)?.revoked, true);
+  });
+}

@@ -1907,7 +1907,9 @@ Its payload is `typ: "oap-registry-checkpoint"` and:
 `state` carries the records (with C1, DID document and possession proof), the reservations and their
 times, the allocation high-water mark, the exact signed status-list bytes with their serial, the log
 entries, and the registry's own card. It never carries private keys, the admin token or operator
-configuration.
+configuration. The primary MUST derive the records, reservations, allocation high-water mark,
+log and status-list bits from one consistent view. If it cannot capture such a view, it must not
+issue a checkpoint. A write after capture does not alter the checkpoint being signed.
 
 ### 21.3 Verify before installing
 
