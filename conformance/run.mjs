@@ -333,7 +333,11 @@ checks["passport-selective"] = async (vector) => {
   const credential = passport.credentials[vector.layer];
   if (typeof credential !== "string") return ["the selective layer is missing"];
   const parts = credential.split("~");
-  if (parts.length - 1 !== vector.expected.disclosure_count) problems.push("the disclosure count differs");
+  // A compact SD-JWT ends with a trailing `~`, so splitting leaves an empty last part: counting
+  // `parts.length - 1` counted that empty string as a disclosure and made a one-disclosure layer
+  // look like two, which is what the fixture's metadata then said.
+  const disclosed = parts.slice(1).filter((part) => part !== "").length;
+  if (disclosed !== vector.expected.disclosure_count) problems.push("the disclosure count differs");
   if (passport.passport_meta.seshat_version !== vector.expected.seshat_version) {
     problems.push(`the wire version is ${passport.passport_meta.seshat_version}, expected ${vector.expected.seshat_version}`);
   }

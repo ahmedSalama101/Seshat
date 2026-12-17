@@ -788,6 +788,9 @@ async function verifyPassportUnguarded(
     fail("passport-meta", `passport_meta is malformed:\n${formatIssues(metaCheck.issues)}`);
     return result;
   }
+  // A check that only speaks when it fails is invisible in a diagnostics list, and SPEC §8 lists
+  // `passport-meta` as check 2: a reader counting checks against the specification saw one missing.
+  pass("passport-meta", "passport_meta is structurally valid");
   // The version says what the file is, so it has to agree with what the file carries: a passport
   // with a selective layer is v0.4 (a v0.3 reader refuses the version rather than reading the layer
   // with its disclosable claims missing), and a passport with none is v0.3.
