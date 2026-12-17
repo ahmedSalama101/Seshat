@@ -70,6 +70,12 @@ export interface AcceptancePolicy {
    * relying party's judgement, which is why this is a policy rule and not a check that fails.
    */
   requireIndependence?: boolean;
+  /**
+   * Require the passport's quorum signature to be met (SPEC 20). A passport without one, or with
+   * fewer than k shares, is refused by this rule rather than by the verdict: lacking a quorum is not
+   * invalidity, it is the absence of an assurance this relying party asked for.
+   */
+  requireThresholdQuorum?: boolean;
 }
 
 /** The three words a verdict can carry, weakest first. */
@@ -194,6 +200,12 @@ export function evaluateAcceptancePolicy(
     }
   }
 
+  if (policy.requireThresholdQuorum === true) {
+    const quorum = verdict.checks.find((check) => check.id === "threshold-quorum");
+    if (quorum === undefined || quorum.status !== "pass") {
+      reject("requireThresholdQuorum", `the quorum signature is not met: ${quorum?.detail ?? "no threshold-quorum check ran"}`);
+    }
+  }
   if (policy.requireIndependence === true) {
     rules += 1;
     const independence = verdict.work.independence;

@@ -17,6 +17,27 @@ that report ranked it.
 
 
 
+
+### Added — a quorum of signatures over the passport
+
+`passport_meta.threshold` declares `{ k, n, signers }` and `passport_signature` carries one Ed25519
+share per signer over a single statement - the passport's hash, version and validity
+(`src/threshold.ts`, `test/threshold.test.ts`, 7 tests, SPEC §20). A verifier counts distinct declared
+signers; a second share from one signer, a share from an undeclared DID and a share that does not
+verify under its card's key are rejected and named.
+
+**It is a quorum of signatures, not a threshold signature.** KRS-006 asks for a 3-of-5 threshold
+signature; that needs group arithmetic (FROST over Ed25519) and a cryptography library this
+implementation does not carry, and the argument §13.2 makes against BBS+ applies to itself. A quorum
+gives the property the paper is after - no single party vouches, any three of five can - at the cost of
+three signatures instead of one.
+
+A passport without a quorum, or with fewer than k shares, is not invalid: `threshold-quorum` is
+recorded as `skipped` with the count, the strength is never lifted by a partial quorum, and a relying
+party asks for more with `requireThresholdQuorum`.
+
+The README's limitations list and SPEC §13.2 were also corrected: they still said there was no SD-JWT,
+no cross-layer check and no version chain.
 ### Fixed — the cross-layer check now reads a selective layer
 
 `crossLayerProblems` decoded each credential with `decodeLayerCredential`, which cannot read an
