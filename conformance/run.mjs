@@ -45,6 +45,118 @@ function verifyJws(jws, publicJwk) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// A JSON Schema check, small enough to carry here
+// ---------------------------------------------------------------------------
+
+/**
+ * Validate a value against the subset of JSON Schema 2020-12 the published schemas use: type,
+ * required, properties, additionalProperties, const, enum, items, minItems, pattern, minimum,
+ * allOf/anyOf/oneOf and local `$ref` into `$defs`. It exists so a vector can be checked against the
+ * schema file itself rather than against a copy of what someone thought the schema said.
+ */
+function schemaProblems(value, schema, root, path = "$") {
+  if (schema === true || schema === undefined) return [];
+  if (schema === false) return [`${path}: the schema forbids this value`];
+  if (typeof schema.$ref === "string") {
+    const target = schema.$ref.startsWith("#/$defs/")
+      ? root.$defs?.[schema.$ref.slice("#/$defs/".length)]
+      : undefined;
+    if (target === undefined) return [`${path}: unresolvable $ref ${schema.$ref}`];
+    return schemaProblems(value, target, root, path);
+  }
+  const problems = [];
+  if (schema.const !== undefined && JSON.stringify(value) !== JSON.stringify(schema.const)) {
+    problems.push(`${path}: must be ${JSON.stringify(schema.const)}, got ${JSON.stringify(value)}`);
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.some((option) => JSON.stringify(option) === JSON.stringify(value))) {
+    problems.push(`${path}: must be one of ${JSON.stringify(schema.enum)}`);
+  }
+  if (schema.type !== undefined) {
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+    const actual = value === null ? "null" : Array.isArray(value) ? "array" : Number.isInteger(value) ? "integer" : typeof value;
+    const matches = types.some((type) => type === actual || (type === "number" && actual === "integer"));
+    if (!matches) {
+      problems.push(`${path}: must be ${types.join(" or ")}, got ${actual}`);
+      return problems;
+    }
+  }
+  if (typeof value === "string") {
+    if (typeof schema.pattern === "string" && !new RegExp(schema.pattern).test(value)) {
+      problems.push(`${path}: ${JSON.stringify(value)} does not match ${schema.pattern}`);
+    }
+    if (typeof schema.minLength === "number" && value.length < schema.minLength) problems.push(`${path}: shorter than ${schema.minLength}`);
+  }
+  if (typeof value === "number" && typeof schema.minimum === "number" && value < schema.minimum) {
+    problems.push(`${path}: ${value} is below ${schema.minimum}`);
+  }
+  if (Array.isArray(value)) {
+    if (typeof schema.minItems === "number" && value.length < schema.minItems) problems.push(`${path}: fewer than ${schema.minItems} items`);
+    if (schema.items !== undefined) value.forEach((item, index) => problems.push(...schemaProblems(item, schema.items, root, `${path}[${index}]`)));
+  }
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    for (const name of schema.required ?? []) {
+      if (!Object.prototype.hasOwnProperty.call(value, name)) problems.push(`${path}.${name}: required and missing`);
+    }
+    for (const [name, sub] of Object.entries(schema.properties ?? {})) {
+      if (Object.prototype.hasOwnProperty.call(value, name)) problems.push(...schemaProblems(value[name], sub, root, `${path}.${name}`));
+    }
+    if (schema.additionalProperties !== undefined && schema.additionalProperties !== true) {
+      for (const name of Object.keys(value)) {
+        if (schema.properties?.[name] === undefined) problems.push(...schemaProblems(value[name], schema.additionalProperties, root, `${path}.${name}`));
+      }
+    }
+  }
+  for (const sub of schema.allOf ?? []) problems.push(...schemaProblems(value, sub, root, path));
+  if (Array.isArray(schema.anyOf)) {
+    const results = schema.anyOf.map((sub) => schemaProblems(value, sub, root, path));
+    if (results.every((result) => result.length > 0)) problems.push(`${path}: matches none of anyOf`);
+  }
+  if (Array.isArray(schema.oneOf)) {
+    const matching = schema.oneOf.filter((sub) => schemaProblems(value, sub, root, path).length === 0);
+    if (matching.length !== 1) problems.push(`${path}: matches ${matching.length} of oneOf, needs exactly one`);
+  }
+  return problems;
+}
+
+/** Every compact JWS in a document, decoded, so a check can look inside without knowing the shape. */
+function embeddedCredentials(value, found = []) {
+  if (typeof value === "string") {
+    if (value.split(".").length === 3 && value.length > 40) {
+      try {
+        found.push(JSON.parse(Buffer.from(value.split(".")[1], "base64url").toString("utf8")));
+      } catch {
+        // not a JWS payload
+      }
+    }
+    return found;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) embeddedCredentials(item, found);
+    return found;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const item of Object.values(value)) embeddedCredentials(item, found);
+  }
+  return found;
+}
+
+const C1_SCHEMA = JSON.parse(readFileSync(new URL("../docs/schemas/layer-payload/v1.0/C1_core_identity.schema.json", import.meta.url), "utf8"));
+
+/** Every C1 credential in a vector, whatever the vector's kind, checked against the published schema. */
+function checkEmbeddedC1(vector) {
+  const problems = [];
+  let seen = 0;
+  for (const payload of embeddedCredentials(vector)) {
+    if (payload?.seshat?.layer !== "C1_core_identity") continue;
+    seen += 1;
+    for (const problem of schemaProblems(payload.layer, C1_SCHEMA, C1_SCHEMA)) {
+      problems.push(`an embedded C1 does not meet the published schema: ${problem}`);
+    }
+  }
+  return { problems, seen };
+}
+
 const checks = {
   "layer-hash": (vector) => {
     const problems = [];
@@ -494,6 +606,11 @@ for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sor
     continue;
   }
   const problems = await check(vector);
+  // Every vector, whatever its kind, carries C1 credentials somewhere: a card, a passport layer, a
+  // trust list's issuer. Each one is checked against the published C1 schema, so a fixture that
+  // drifts from the shape the specification publishes fails here rather than in someone else's reader.
+  const embedded = checkEmbeddedC1(vector);
+  if (embedded.seen > 0) problems.push(...embedded.problems);
   if (problems.length === 0) {
     process.stdout.write(`PASS ${file} (${vector.kind})\n`);
   } else {
