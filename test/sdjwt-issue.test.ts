@@ -120,10 +120,13 @@ test("a disclosure the holder kept back is a failure, not an absent claim", asyn
   );
 });
 
-test("a selective layer inside a v0.3 passport is refused, so an old reader cannot pass it", async () => {
+test("a selective layer inside a 1.0 passport is refused, so an old reader cannot pass it", async () => {
   const passport = await selectivePassport();
+  // Both members, because they are one claim: leaving the outer one at 1.1 is the separate
+  // disagreement check, and this test is about the layer the version is supposed to describe.
   const doctored: PassportEnvelope = {
     ...passport,
+    seshat_passport_version: SESHAT_VERSION,
     passport_meta: { ...passport.passport_meta, seshat_version: SESHAT_VERSION },
   };
   const result = await verifyPassport(doctored, {
@@ -185,3 +188,53 @@ for (const outcome of ["success", "failure"] as const) {
     }
   });
 }
+
+/**
+ * The envelope member and the metadata are one claim written twice. A file that says 1.0 outside
+ * and 1.1 inside is read differently by a reader that stops at the outer member and one that
+ * parses the metadata, so both places have to agree and disagreement has to be refused.
+ */
+test("a selective passport says 1.1 in both places, and a disagreement is refused either way", async () => {
+  const passport = await selectivePassport();
+  assert.equal(passport.seshat_passport_version, SESHAT_VERSION_SELECTIVE, "the envelope member moves");
+  assert.equal(passport.passport_meta.seshat_version, SESHAT_VERSION_SELECTIVE, "and so does the metadata");
+  assert.equal((await verifyPassport(passport, { now: NOW })).valid, true);
+
+  const outerOld = { ...passport, seshat_passport_version: SESHAT_VERSION };
+  const outerVerdict = await verifyPassport(outerOld, { now: NOW });
+  assert.equal(outerVerdict.valid, false, "an envelope that says 1.0 around 1.1 metadata is refused");
+  assert.equal(
+    outerVerdict.checks.find((check) => check.id === "envelope-format")?.status,
+    "fail",
+  );
+
+  const outerNew = {
+    ...passport,
+    passport_meta: { ...passport.passport_meta, seshat_version: SESHAT_VERSION },
+    seshat_passport_version: SESHAT_VERSION_SELECTIVE,
+  };
+  const innerVerdict = await verifyPassport(outerNew, { now: NOW });
+  assert.equal(innerVerdict.valid, false, "and so is 1.1 around 1.0 metadata");
+  assert.equal(
+    innerVerdict.checks.find((check) => check.id === "envelope-format")?.status,
+    "fail",
+  );
+});
+
+test("a plain passport is 1.0 in both places", async () => {
+  const identity = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [{
+      layer: "C1_core_identity",
+      payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+      issuerDid: identity.did,
+      issuerRole: "agent",
+      issuerKey: identity.keys.verification,
+    }],
+  });
+  assert.equal(passport.seshat_passport_version, SESHAT_VERSION);
+  assert.equal(passport.passport_meta.seshat_version, SESHAT_VERSION);
+  assert.equal((await verifyPassport(passport, { now: NOW })).valid, true);
+});

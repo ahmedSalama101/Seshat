@@ -22,7 +22,6 @@ import { materializeSdLayer } from "./sdjwt-layer.js";
 import {
   SESHAT_SCHEMA_ID,
   SESHAT_VERSION_SELECTIVE,
-  PASSPORT_FILE_VERSION,
   type AgentKeyPair,
   type Jwk,
   type LayerKey,
@@ -255,7 +254,7 @@ async function checkPresentation(
   }
 
   const envelope: PassportEnvelope = {
-    seshat_passport_version: PASSPORT_FILE_VERSION,
+    seshat_passport_version: SESHAT_VERSION_SELECTIVE,
     passport_meta: {
       seshat_version: SESHAT_VERSION_SELECTIVE,
       schema_did: SESHAT_SCHEMA_ID,
