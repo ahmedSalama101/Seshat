@@ -838,11 +838,15 @@ test("the online verdict and the federated verdict agree about strength", async 
 test("a refused federated run does not open with a valid headline", async () => {
   const { spawnSync } = await import("node:child_process");
   const { writeFileSync: write } = await import("node:fs");
-  const fed = federation();
+  // The reader here is the CLI, which verifies at the real clock, so this test's registries run on
+  // the instant it started. On the frozen NOW the run was still refused, but for an expired trust
+  // list rather than the refusal the test is about, which is a test passing for the wrong reason.
+  const AT = new Date();
+  const fed = federation(() => AT);
   try {
     const b = await fed.start();
     const a = await fed.start([endpointOf(b)]);
-    const homed = await passportHomedAt(b);
+    const homed = await passportHomedAt(b, { now: AT });
     const registered = await registerAt(b, homed);
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     const file = join(mkdtempSync(join(tmpdir(), "oap-cli-federated-")), "passport.json");
