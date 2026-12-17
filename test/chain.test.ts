@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * A chain of passport versions (KRS-006 R-035): one DID's history, in order, and the root over it.
+ *
+ * `oap verify` checks one passport, including the update proof that authorises it to supersede
+ * another. Nothing checked the set: that the versions are one subject's, that each links to the one
+ * before it, that none is missing, and that the metadata each carries matches its own bytes. That is
+ * what these tests hold, plus the property that makes the root useful - a version can be proved to
+ * be in the history from its leaf and a path, without the rest.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import {
+  assemblePassport,
+  chainAuditPath,
+  chainMerkleRoot,
+  generateAgentIdentity,
+  renewPassport,
+  rootFromAuditPath,
+  SAMPLE_SCRIBE,
+  sampleC1,
+  sampleC2,
+  verifyPassportChain,
+  versionHash,
+  type AgentIdentity,
+  type PassportEnvelope,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+const HOUR = 3600 * 1000;
+
+async function firstVersion(identity: AgentIdentity): Promise<PassportEnvelope> {
+  return await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "guild",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+}
+
+/**
+ * Three versions of one identity, each superseding the one before it.
+ *
+ * Each renewal rotates a key, because that is what makes a new version a different passport:
+ * `passport_hash` covers the layer payloads, so a renewal that changes none of them produces the
+ * same hash, and a chain cannot tell those two apart. The test below that covers that case says so.
+ */
+async function chainOfThree(): Promise<{ identity: AgentIdentity; versions: PassportEnvelope[] }> {
+  const identity = generateAgentIdentity();
+  const first = await firstVersion(identity);
+  const second = await renewPassport({
+    previous: first,
+    c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Scribe 2.0" }, new Date(NOW.getTime() + HOUR)),
+    identity,
+    now: new Date(NOW.getTime() + HOUR),
+  });
+  const third = await renewPassport({
+    previous: second,
+    c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Scribe 3.0" }, new Date(NOW.getTime() + 2 * HOUR)),
+    identity,
+    now: new Date(NOW.getTime() + 2 * HOUR),
+  });
+  return { identity, versions: [first, second, third] };
+}
+
+function runCli(args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const cli = join(process.cwd(), "dist", "src", "cli.ts".replace(".ts", ".js"));
+  return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", timeout: 30_000 });
+}
+
+test("three versions of one identity form a chain, ordered from the version that supersedes nothing", async () => {
+  const { identity, versions } = await chainOfThree();
+  // Supplied out of order on purpose: the order comes from the versions, not from the caller.
+  const verdict = verifyPassportChain([versions[2] as PassportEnvelope, versions[0] as PassportEnvelope, versions[1] as PassportEnvelope]);
+  assert.equal(verdict.valid, true, verdict.problems.join("; "));
+  assert.equal(verdict.subject, identity.did);
+  assert.equal(verdict.versions.length, 3);
+  assert.deepEqual(
+    verdict.versions.map((version) => version.passportHash),
+    versions.map((version) => versionHash(version).hash),
+    "the chain order is the order the versions were issued in",
+  );
+  assert.ok(verdict.root !== null && /^[0-9a-f]{64}$/.test(verdict.root));
+});
+
+test("the root is a commitment to the history, and a version can be proved into it from its path", async () => {
+  const { versions } = await chainOfThree();
+  const verdict = verifyPassportChain(versions);
+  assert.equal(verdict.valid, true);
+  for (const [index, version] of verdict.versions.entries()) {
+    const path = chainAuditPath(verdict, version.passportHash);
+    assert.ok(path !== null, "every version in the chain has a path");
+    assert.equal(rootFromAuditPath(version.passportHash, path), verdict.root, "and the path recomputes the root");
+  }
+  // A version that is not in the history has no path at all.
+  assert.equal(chainAuditPath(verdict, "0".repeat(64)), null);
+});
+
+test("the root of one version is that version's hash, and of none is null", () => {
+  const hash = "a".repeat(64);
+  assert.equal(chainMerkleRoot([hash]), hash);
+  assert.equal(chainMerkleRoot([]), null);
+  assert.notEqual(chainMerkleRoot([hash, "b".repeat(64)]), chainMerkleRoot(["b".repeat(64), hash]), "order is part of the root");
+});
+
+test("a missing version is refused rather than sorted into a plausible order", async () => {
+  const { versions } = await chainOfThree();
+  const verdict = verifyPassportChain([versions[0] as PassportEnvelope, versions[2] as PassportEnvelope]);
+  assert.equal(verdict.valid, false);
+  assert.ok(
+    verdict.problems.some((problem) => /do not link into this chain/.test(problem)),
+    verdict.problems.join("; "),
+  );
+});
+
+test("a version whose metadata does not match its own bytes is refused", async () => {
+  const { versions } = await chainOfThree();
+  const tampered = {
+    ...versions[1],
+    passport_meta: { ...versions[1]?.passport_meta, passport_hash: "f".repeat(64) },
+  } as PassportEnvelope;
+  const verdict = verifyPassportChain([versions[0] as PassportEnvelope, tampered, versions[2] as PassportEnvelope]);
+  assert.equal(verdict.valid, false);
+  assert.ok(verdict.problems.some((problem) => /claims passport_hash/.test(problem)), verdict.problems.join("; "));
+});
+
+test("versions of two different identities are not one chain", async () => {
+  const one = await chainOfThree();
+  const other = await chainOfThree();
+  const verdict = verifyPassportChain([one.versions[0] as PassportEnvelope, other.versions[0] as PassportEnvelope]);
+  assert.equal(verdict.valid, false);
+  assert.equal(verdict.subject, null);
+  assert.ok(verdict.problems.some((problem) => /different subjects/.test(problem)), verdict.problems.join("; "));
+});
+
+test("a set with no start, or with two, is refused", async () => {
+  const { versions } = await chainOfThree();
+  const noStart = verifyPassportChain([versions[1] as PassportEnvelope, versions[2] as PassportEnvelope]);
+  assert.equal(noStart.valid, false);
+  assert.ok(noStart.problems.some((problem) => /no version in the set supersedes nothing/.test(problem)));
+
+  const one = await chainOfThree();
+  const twoStarts = verifyPassportChain([versions[0] as PassportEnvelope, one.versions[0] as PassportEnvelope]);
+  assert.equal(twoStarts.valid, false);
+  assert.ok(twoStarts.problems.some((problem) => /each supersede nothing|different subjects/.test(problem)));
+});
+
+test("the same version supplied twice is refused", async () => {
+  const { versions } = await chainOfThree();
+  const verdict = verifyPassportChain([versions[0] as PassportEnvelope, versions[0] as PassportEnvelope, versions[1] as PassportEnvelope]);
+  assert.equal(verdict.valid, false);
+  assert.ok(verdict.problems.some((problem) => /supplied twice/.test(problem)), verdict.problems.join("; "));
+});
+
+test("the CLI reads a directory of versions and prints the root", async () => {
+  const { identity, versions } = await chainOfThree();
+  const dir = mkdtempSync(join(tmpdir(), "oap-chain-"));
+  try {
+    versions.forEach((version, index) => writeFileSync(join(dir, `v${index}.json`), JSON.stringify(version)));
+    const run = runCli(["chain", "verify", dir]);
+    assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+    assert.match(run.stdout, /^CHAIN {5}ok$/m);
+    assert.match(run.stdout, new RegExp(`^SUBJECT {3}${identity.did}$`, "m"));
+    assert.match(run.stdout, /^VERSIONS {2}3 of 3 supplied$/m);
+    assert.match(run.stdout, /^ROOT {6}[0-9a-f]{64}$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the CLI refuses a set that is not a chain, and names the reason", async () => {
+  const { versions } = await chainOfThree();
+  const dir = mkdtempSync(join(tmpdir(), "oap-chain-"));
+  try {
+    writeFileSync(join(dir, "v0.json"), JSON.stringify(versions[0]));
+    writeFileSync(join(dir, "v2.json"), JSON.stringify(versions[2]));
+    const run = runCli(["chain", "verify", dir]);
+    assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+    assert.match(run.stdout, /^CHAIN {5}refused$/m);
+    assert.match(run.stdout, /^PROBLEM {3}1 version\(s\) do not link into this chain/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

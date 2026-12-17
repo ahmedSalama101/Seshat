@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Cross-layer consistency (KRS-006 R-023).
+ *
+ * Each layer is verified on its own. These tests hold the one check that compares the layers to
+ * each other: a field a layer uses to name another party by DID must carry a DID. The passport is
+ * otherwise honest in each case - assembled and signed by the library itself - so what the check
+ * reports is the only thing wrong with it.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  assemblePassport,
+  crossLayerProblems,
+  generateAgentIdentity,
+  SAMPLE_SCRIBE,
+  sampleC1,
+  sampleC2,
+  sampleC5,
+  verifyPassport,
+  type AgentIdentity,
+  type PassportEnvelope,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+async function passportWith(
+  identity: AgentIdentity,
+  c5: ReturnType<typeof sampleC5> = sampleC5(SAMPLE_SCRIBE, NOW),
+  c2: ReturnType<typeof sampleC2> = sampleC2(SAMPLE_SCRIBE, NOW),
+): Promise<PassportEnvelope> {
+  return await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: c2,
+        issuerDid: identity.did,
+        issuerRole: "guild",
+        issuerKey: identity.keys.verification,
+      },
+      {
+        layer: "C5_affiliations",
+        payload: c5,
+        issuerDid: identity.did,
+        issuerRole: "authorised-entity",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+}
+
+test("layers that name each other by DID are consistent, and the verdict says so", async () => {
+  const identity = generateAgentIdentity();
+  const passport = await passportWith(identity);
+  assert.deepEqual(crossLayerProblems(passport), []);
+
+  const result = await verifyPassport(passport, {
+    now: NOW,
+    allowUncheckedStatusList: true,
+    allowUncheckedRevocation: true,
+  });
+  const check = result.checks.find((entry) => entry.id === "cross-layer");
+  assert.ok(check, "the verdict carries a cross-layer check");
+  assert.equal(check.status, "pass", check.detail);
+});
+
+test("a guild named by something that is not a DID is refused, by path", async () => {
+  const identity = generateAgentIdentity();
+  const c5 = sampleC5(SAMPLE_SCRIBE, NOW);
+  c5.guild_memberships[0]!.guild_did = "guild-acme";
+  const passport = await passportWith(identity, c5);
+
+  const problems = crossLayerProblems(passport);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0]!, /C5\.guild_memberships\[0\]\.guild_did/);
+  assert.match(problems[0]!, /rather than a DID/);
+});
+
+test("the verdict fails cross-layer for it, and the passport is not valid", async () => {
+  const identity = generateAgentIdentity();
+  const c5 = sampleC5(SAMPLE_SCRIBE, NOW);
+  c5.peer_endorsements[0]!.endorser_did = "someone I know";
+  const passport = await passportWith(identity, c5);
+
+  const result = await verifyPassport(passport, {
+    now: NOW,
+    allowUncheckedStatusList: true,
+    allowUncheckedRevocation: true,
+  });
+  const check = result.checks.find((entry) => entry.id === "cross-layer");
+  assert.ok(check, "the verdict carries a cross-layer check");
+  assert.equal(check.status, "fail");
+  assert.match(check.detail, /C5\.peer_endorsements\[0\]\.endorser_did/);
+  assert.equal(result.valid, false, "a passport whose layers contradict each other is not valid");
+});
+
+test("C2's issuer is held to the same rule", async () => {
+  const identity = generateAgentIdentity();
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  c2.credentials[0]!.issuer_did = "the guild";
+  const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), c2);
+
+  const problems = crossLayerProblems(passport);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0]!, /C2\.credentials\[0\]\.issuer_did/);
+});
+
+test("a passport that carries only C1 has nothing to contradict", async () => {
+  const identity = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+  assert.deepEqual(crossLayerProblems(passport), []);
+});

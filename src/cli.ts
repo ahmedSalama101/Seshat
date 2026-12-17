@@ -34,6 +34,7 @@ import {
   registryEndpoint,
   verifyEquivocationProof,
   verifyFederatedPassport,
+  verifyPassportChain,
   verifyRegistryCard,
   verifyTrustListCredential,
   didDocumentForRegistration,
@@ -178,6 +179,8 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
   oap statuslist revoke --list <f> --index N --keys <issuer> --out <f>
                                                    revoke one index and re-sign the list
   oap statuslist show --list <f>                   read a list without trusting it
+  oap chain verify <file...|dir> [--json]          a history of passport versions: ordered,
+                                                   gap-free, one DID, with its Merkle root
   oap statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once] [--json]
                                                    wait for the registry to sign a newer list,
                                                    and print what changed; the notify path a
@@ -2040,6 +2043,54 @@ async function cmdStatuslist(args: Args): Promise<number> {
   }
 }
 
+/**
+ * A history of passport versions, and the root over it (KRS-006 R-035).
+ *
+ * Each version's own `update_proof` is checked by `oap verify` for that version; this answers the
+ * question one version cannot: are these files one DID's history, in order, with no gap and nothing
+ * re-signed behind them, and what is the single value a party can commit to?
+ */
+async function cmdChain(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  if (sub !== "verify") {
+    process.stderr.write(`unknown chain command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
+    return 1;
+  }
+  const inputs = rest.positional;
+  if (inputs.length === 0) throw new Error("chain verify needs at least one passport file or a directory of them");
+  const files: string[] = [];
+  for (const input of inputs) {
+    const target = resolve(input);
+    if (!existsSync(target)) throw new Error(`${input}: no such file or directory`);
+    if (statSync(target).isDirectory()) {
+      for (const entry of readdirSync(target).sort()) {
+        if (entry.endsWith(".json")) files.push(join(target, entry));
+      }
+    } else {
+      files.push(target);
+    }
+  }
+  if (files.length === 0) throw new Error("no passport files found");
+  const verdict = verifyPassportChain(files.map((file) => readPassport(file)));
+
+  if (flagBool(rest, "json")) {
+    process.stdout.write(`${JSON.stringify(verdict, null, 2)}\n`);
+  } else {
+    process.stdout.write(`CHAIN     ${verdict.valid ? "ok" : "refused"}\n`);
+    process.stdout.write(`SUBJECT   ${verdict.subject ?? "not one DID"}\n`);
+    process.stdout.write(`VERSIONS  ${verdict.versions.length} of ${files.length} supplied\n`);
+    process.stdout.write(`ROOT      ${verdict.root ?? "none"}\n`);
+    verdict.versions.forEach((version, index) => {
+      process.stdout.write(
+        `  ${String(index).padStart(2)}  ${version.passportHash.slice(0, 16)}…  issued ${version.issuedAt ?? "?"}\n`,
+      );
+    });
+    for (const problem of verdict.problems) process.stdout.write(`PROBLEM   ${problem}\n`);
+  }
+  return verdict.valid ? 0 : 1;
+}
+
 async function cmdDid(args: Args): Promise<number> {
   const sub = args.positional[0];
   const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
@@ -2136,6 +2187,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdDid(args);
     case "statuslist":
       return await cmdStatuslist(args);
+    case "chain":
+      return await cmdChain(args);
     case "tier":
       return await cmdTier(args);
     case "registry":
