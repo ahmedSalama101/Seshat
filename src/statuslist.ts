@@ -130,7 +130,11 @@ export function bitAt(bits: Uint8Array, index: number): boolean {
   if (byte >= bits.length) {
     throw new PassportError(`status list index ${index} is outside a list of ${bits.length * 8} bits`);
   }
-  return ((bits[byte] as number) & (1 << index % 8)) !== 0;
+  // Bit i is the most significant bit of byte floor(i/8): `0x80 >> (i % 8)`. SPEC §9.1 and
+  // conformance/vectors/status-list-encoding.json both pin that order, and this used to count from
+  // the least significant bit instead, which put a revoked credential's bit where a conforming
+  // verifier never looks: index 17 landed on 22.
+  return ((bits[byte] as number) & (0x80 >> (index % 8))) !== 0;
 }
 
 export function setBit(bits: Uint8Array, index: number, value: boolean): void {
@@ -138,7 +142,7 @@ export function setBit(bits: Uint8Array, index: number, value: boolean): void {
   if (byte >= bits.length) {
     throw new PassportError(`status list index ${index} is outside a list of ${bits.length * 8} bits`);
   }
-  const mask = 1 << index % 8;
+  const mask = 0x80 >> (index % 8);
   bits[byte] = value ? (bits[byte] as number) | mask : (bits[byte] as number) & ~mask;
 }
 

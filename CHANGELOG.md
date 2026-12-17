@@ -9,6 +9,17 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## 1.0.0
 
+### Fixed: a revoked credential was recorded at the wrong bit
+
+`setBit` and `bitAt` counted bit `i` from the least significant bit of byte `i/8`, while SPEC §9.1
+and `conformance/vectors/status-list-encoding.json` count from the most significant bit
+(`0x80 >> (i % 8)`). A credential revoked at index 17 therefore had its bit set at 22 by the
+specification's arithmetic, so any verifier following the specification read it as **clear**. That
+is a revocation bypass against every conforming verifier, and it existed in every 1.0.0 build
+before this entry. The code now follows the specification. Lists issued by an affected build have
+their bits in the old positions and should be reissued with a higher `serial`; a verifier cannot
+tell the two orders apart from the bytes alone.
+
 ### Migration: the protocol is named Seshat everywhere, including the wire
 
 Releases before 1.0.0 called the protocol `oap`: the schema namespace `urn:oap:...`, an `oap`
