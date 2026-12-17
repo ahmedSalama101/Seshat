@@ -1358,8 +1358,11 @@ requires the listing registry to have said so.
 
 The `serial` is Certificate Transparency's lesson in the cheap form: it is monotonic per
 registry, signed inside the list, and a verifier that remembers the last serial it saw refuses a
-lower one. `--seen-serials <file>` keeps that memory across runs of the command line. A repeated
-identical serial is not a rollback: it is the same policy, served twice.
+lower one. A remembered serial carries the digest of the signed payload; the same serial and
+payload may be read twice, but different signed content under one serial is refused. A verifier
+checks shared state again after signature verification before updating it. `--seen-serials <file>`
+keeps those observations across command-line runs. A legacy numeric entry detects a lower serial
+but has no digest until a list at that serial or higher is verified.
 
 ### 16.4 Proving equivocation: the log, the monitor, the proof
 
