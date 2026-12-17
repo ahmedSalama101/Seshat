@@ -84,7 +84,9 @@ import {
   createRegistryCheckpoint,
   fetchCheckpoint,
   installCheckpoint,
+  loadInstalledCheckpoint,
   ReplicaStore,
+  verifyInstalledCheckpoint,
   verifyRegistryCheckpoint,
   type ReplicationState,
 } from "./replication.js";
@@ -3177,56 +3179,6 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     rmSync(writerLock, { force: true });
   }
 
-  // A replica fetches, verifies and installs, in that order, and serves nothing it has not verified.
-  // The first attempt runs before the listener opens, so a replica that can reach its primary is
-  // ready when it starts answering and one that cannot says so through /ready instead of guessing.
-  let replicaTimer: NodeJS.Timeout | null = null;
-  if (replicaStore !== null && replicaConfig !== undefined) {
-    const config = replicaConfig;
-    const refresh = async (): Promise<void> => {
-      try {
-        const candidate = await fetchCheckpoint({
-          primaryUrl: config.primaryUrl,
-          token: config.token,
-          timeoutMs: config.timeoutMs ?? 5000,
-          ...(config.ca !== undefined ? { ca: config.ca } : {}),
-        });
-        replicaStore.markContact();
-        const verdict = await verifyRegistryCheckpoint({
-          checkpoint: candidate,
-          expectedIssuer: config.primaryDid,
-          pinnedKey: config.primaryKey,
-        });
-        if (!verdict.valid || verdict.checkpoint === null) {
-          replicaStore.recordRefusal("invalid", verdict.errors);
-          return;
-        }
-        const installed = replicaStore.installedCheckpoint();
-        const comparison =
-          installed === null
-            ? { verdict: "new" as const, reasons: [] as string[] }
-            : compareCheckpoints(installed.payload, verdict.checkpoint.payload);
-        if (comparison.verdict === "stale" || comparison.verdict === "fork") {
-          // Nothing is written. A fork is kept as evidence in the refusal, not installed over the
-          // checkpoint it contradicts.
-          replicaStore.recordRefusal(comparison.verdict, comparison.reasons);
-          return;
-        }
-        if (comparison.verdict === "new") {
-          installCheckpoint(options.dir, verdict.checkpoint.checkpoint);
-          replicaStore.adopt(verdict.checkpoint);
-          registryCard = verdict.checkpoint.payload.state.registry_card;
-        }
-      } catch (error) {
-        replicaStore.recordRefusal("unreachable", [error instanceof Error ? error.message : "?"]);
-      }
-    };
-    await refresh();
-    const pollMs = Math.max(1000, (config.pollSeconds ?? 15) * 1000);
-    replicaTimer = setInterval(() => void refresh(), pollMs);
-    replicaTimer.unref();
-  }
-
   const serveLock = join(options.dir, REGISTRY_SERVE_LOCK);
   // One registry per directory, and the lock says whose. A lock whose process is gone is stale and
   // taken over; a lock whose process is alive is another registry serving this directory, which is
@@ -3251,6 +3203,63 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
       // A missing lock or a filesystem error must not prevent shutdown.
     }
   };
+  // A replica fetches, verifies and installs, in that order, and serves nothing it has not verified.
+  // The first attempt runs before the listener opens, so a replica that can reach its primary is
+  // ready when it starts answering and one that cannot says so through /ready instead of guessing.
+  let replicaTimer: NodeJS.Timeout | null = null;
+  const startReplicaRefresh = async (): Promise<void> => {
+    if (replicaStore === null || replicaConfig === undefined) return;
+    const config = replicaConfig;
+    const pin = { expectedIssuer: config.primaryDid, pinnedKey: config.primaryKey };
+    const saved = loadInstalledCheckpoint(options.dir);
+    if (saved !== null) {
+      const verified = await verifyInstalledCheckpoint(saved, pin);
+      replicaStore.adopt(verified);
+      registryCard = verified.payload.state.registry_card;
+    }
+    const refresh = async (): Promise<void> => {
+      try {
+        const candidate = await fetchCheckpoint({
+          primaryUrl: config.primaryUrl,
+          token: config.token,
+          timeoutMs: config.timeoutMs ?? 5000,
+          ...(config.ca !== undefined ? { ca: config.ca } : {}),
+        });
+        const verdict = await verifyRegistryCheckpoint({
+          checkpoint: candidate,
+          ...pin,
+        });
+        if (!verdict.valid || verdict.checkpoint === null) {
+          replicaStore.recordRefusal("invalid", verdict.errors);
+          return;
+        }
+        const installed = replicaStore.installedCheckpoint();
+        const comparison =
+          installed === null
+            ? { verdict: "new" as const, reasons: [] as string[] }
+            : compareCheckpoints(installed.payload, verdict.checkpoint.payload);
+        if (comparison.verdict === "stale" || comparison.verdict === "fork") {
+          // Nothing is written. A fork is kept as evidence in the refusal, not installed over the
+          // checkpoint it contradicts.
+          replicaStore.recordRefusal(comparison.verdict, comparison.reasons);
+          return;
+        }
+        if (comparison.verdict === "new") {
+          installCheckpoint(options.dir, verdict.checkpoint.checkpoint);
+          replicaStore.adopt(verdict.checkpoint);
+          registryCard = verdict.checkpoint.payload.state.registry_card;
+        }
+        replicaStore.markContact();
+      } catch (error) {
+        replicaStore.recordRefusal("unreachable", [error instanceof Error ? error.message : "?"]);
+      }
+    };
+    await refresh();
+    const pollMs = Math.max(1000, (config.pollSeconds ?? 15) * 1000);
+    replicaTimer = setInterval(() => void refresh(), pollMs);
+    replicaTimer.unref();
+  };
+
   const makeServer = (admin: boolean): HttpServer | HttpsServer => {
     const onRequest = (request: IncomingMessage, response: ServerResponse) => handler(request, response, admin);
     return options.tls
@@ -3274,6 +3283,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
   let adminServer: HttpServer | HttpsServer | undefined;
   let server: HttpServer | HttpsServer;
   try {
+    await startReplicaRefresh();
     server = makeServer(false);
     if (adminPort !== undefined) {
       adminServer = makeServer(true);
@@ -3281,6 +3291,7 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
     }
     await listen(server, options.port ?? 8080, options.host ?? "127.0.0.1");
   } catch (error) {
+    if (replicaTimer !== null) clearInterval(replicaTimer);
     if (adminServer?.listening) await stopListening(adminServer);
     releaseServeLock();
     throw error;

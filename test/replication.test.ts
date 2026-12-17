@@ -18,6 +18,7 @@ import {
   assemblePassport,
   bitAt,
   compareCheckpoints,
+  createRegistryCheckpoint,
   decodeBitstring,
   decodeStatusListCredential,
   didDocumentForRegistration,
@@ -453,10 +454,10 @@ test("promotion needs the registry's own key, then advances the epoch and serves
 
   try {
     // No key here: the state is replicated, the ability to sign is not, and that is the point.
-    assert.throws(() => promoteReplicaDirectory({ dir: replicaDir }), /no registry\.keys\.json/);
+    await assert.rejects(promoteReplicaDirectory({ dir: replicaDir }), /no registry\.keys\.json/);
 
     copyFileSync(join(primaryDir, "registry.keys.json"), join(replicaDir, "registry.keys.json"));
-    const promoted = promoteReplicaDirectory({ dir: replicaDir });
+    const promoted = await promoteReplicaDirectory({ dir: replicaDir });
     assert.equal(promoted.epoch, epoch + 1);
     assert.equal(promoted.records, 1);
     assert.equal(readReplicationCounters(replicaDir).epoch, epoch + 1);
@@ -490,49 +491,41 @@ test("promotion needs the registry's own key, then advances the epoch and serves
   }
 });
 
-test("a promoted replica's store holds the replicated log, so its head is the same log", () => {
+test("promotion preserves verified log and allocation state and advances the checkpoint epoch", async (t) => {
+  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
   const dir = mkdtempSync(join(tmpdir(), "oap-promote-"));
-  try {
-    // A checkpoint whose log is one entry, written by hand, is enough to prove promotion carries it.
-    const entry: LogEntry = { type: "registration", registry: "did:pangea:x", did: "did:pangea:x", at: NOW.toISOString() };
-    const payload = {
-      iss: "did:pangea:x",
-      typ: "oap-registry-checkpoint",
-      epoch: 2,
-      revision: 7,
-      tree_size: 1,
-      root: leafHash(entry),
-      tree_head: "unused",
-      iat: 0,
-      state: {
-        registry_did: "did:pangea:x",
-        registry_card: "unused",
-        next_index: 3,
-        records: [],
-        reservations: [{ did: "did:pangea:r", index: 2, reserved_at: NOW.toISOString() }],
-        status_list_serial: 9,
-        status_list: "unused",
-        log: [entry],
-      },
-    };
-    writeFileSync(join(dir, "checkpoint.jwt"), `${["eyJhbGciOiJFZERTQSJ9", Buffer.from(JSON.stringify(payload)).toString("base64url"), "sig"].join(".")}\n`);
-    writeFileSync(join(dir, "registry.keys.json"), JSON.stringify({ did: "did:pangea:x" }));
-    const promoted = promoteReplicaDirectory({ dir });
-    assert.equal(promoted.treeSize, 1);
-    const state = JSON.parse(readFileSync(join(dir, "registry.json"), "utf8")) as {
-      log: LogEntry[];
-      next_index: number;
-      status_list_serial: number;
-      reservations: Record<string, number>;
-    };
-    assert.equal(state.log.length, 1);
-    assert.equal(state.next_index, 3);
-    assert.equal(state.status_list_serial, 9);
-    assert.equal(state.reservations["did:pangea:r"], 2);
-    assert.equal(readReplicationCounters(dir).epoch, 3);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const primary = await startRegistryServer({ dir: primaryDir, port: 0, now: () => NOW, replication: { token: TOKEN } });
+  t.after(async () => {
+    await primary.close();
+    rmSync(primaryDir, { recursive: true, force: true });
+  });
+  await register(primary, generateAgentIdentity());
+  const reservedDid = generateAgentIdentity().did;
+  const reservedIndex = primary.store.reserve(reservedDid, NOW);
+  const fixture = payloadOf(await checkpointFrom(primary));
+  const signed = await createRegistryCheckpoint({
+    identity: primary.store.identity,
+    counters: { epoch: 2, revision: 7 },
+    state: fixture.state,
+    treeHead: fixture.tree_head,
+    now: NOW,
+  });
+  writeFileSync(join(dir, "checkpoint.jwt"), signed);
+  copyFileSync(join(primaryDir, "registry.keys.json"), join(dir, "registry.keys.json"));
+  const promoted = await promoteReplicaDirectory({ dir });
+  assert.equal(promoted.treeSize, 1);
+  const state = JSON.parse(readFileSync(join(dir, "registry.json"), "utf8")) as {
+    log: LogEntry[];
+    next_index: number;
+    status_list_serial: number;
+    reservations: Record<string, number>;
+  };
+  assert.deepEqual(state.log, fixture.state.log);
+  assert.equal(state.next_index, reservedIndex + 1);
+  assert.equal(state.status_list_serial, fixture.state.status_list_serial);
+  assert.equal(state.reservations[reservedDid], reservedIndex);
+  assert.equal(readReplicationCounters(dir).epoch, 3);
 });
 
 test("the status list a checkpoint carries agrees with the records it carries", async () => {
@@ -565,5 +558,76 @@ test("the status list a checkpoint carries agrees with the records it carries", 
   } finally {
     await primary.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+for (const scenario of ["damaged signature", "checkpoint for a different registry"] as const) {
+  test(`startup and promotion refuse a saved ${scenario}`, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const startPrimary = async () => {
+      const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+      t.after(() => rmSync(primaryDir, { recursive: true, force: true }));
+      const primary = await startRegistryServer({ dir: primaryDir, port: 0, replication: { token: TOKEN } });
+      t.after(() => primary.close());
+      return primary;
+    };
+    const primary = await startPrimary();
+    const checkpoint = await checkpointFrom(primary);
+    const parts = checkpoint.split(".");
+    const replaced = scenario === "damaged signature"
+      ? `${parts[0]}.${parts[1]}.${parts[2]!.startsWith("A") ? "B" : "A"}${parts[2]!.slice(1)}`
+      : await checkpointFrom(await startPrimary());
+    const file = join(dir, "checkpoint.jwt");
+    writeFileSync(file, replaced);
+    await t.test("startup refuses before fetching and preserves the file", async () => {
+      await assert.rejects(async () => {
+        const started = await startRegistryServer({ dir, port: 0, replication: replicaOptions(primary) as never });
+        await started.close();
+      }, /installed checkpoint could not be verified/);
+      assert.equal(readFileSync(file, "utf8"), replaced);
+    });
+    await t.test("promotion refuses before writing primary state", async () => {
+      // Reset the fixture even when an earlier assertion failed.
+      writeFileSync(file, replaced);
+      copyFileSync(join(primary.store.dir, "registry.keys.json"), join(dir, "registry.keys.json"));
+      await assert.rejects(async () => promoteReplicaDirectory({ dir }), /installed checkpoint could not be verified/);
+      assert.equal(readFileSync(file, "utf8"), replaced);
+      assert.equal(existsSync(join(dir, "registry.json")), false);
+      assert.equal(existsSync(join(dir, "replication.json")), false);
+    });
+  });
+}
+
+test("a restarted replica serves a verified saved checkpoint without claiming verified contact", async (t) => {
+  const primaryDir = mkdtempSync(join(tmpdir(), "oap-primary-"));
+  const replicaDir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  t.after(() => rmSync(primaryDir, { recursive: true, force: true }));
+  t.after(() => rmSync(replicaDir, { recursive: true, force: true }));
+  const primary = await startRegistryServer({ dir: primaryDir, port: 0, replication: { token: TOKEN } });
+  const config = replicaOptions(primary, { timeoutMs: 500 });
+  let expected: CheckpointPayload;
+  try {
+    const replica = await startRegistryServer({ dir: replicaDir, port: 0, replication: config as never });
+    try {
+      expected = payloadOf(readFileSync(join(replicaDir, "checkpoint.jwt"), "utf8"));
+    } finally {
+      await replica.close();
+    }
+  } finally {
+    await primary.close();
+  }
+
+  const restarted = await startRegistryServer({ dir: replicaDir, port: 0, replication: config as never });
+  try {
+    const read = await fetch(`${restarted.url}/statuslist`);
+    assert.equal(read.status, 200);
+    assert.equal(read.headers.get("x-registry-revision"), String(expected.revision));
+    assert.equal(await read.text(), expected.state.status_list);
+    const readiness = await fetch(`${restarted.url}/ready`);
+    assert.equal(readiness.status, 503);
+    assert.equal((await readiness.json() as { last_contact_seconds_ago: number | null }).last_contact_seconds_ago, null);
+  } finally {
+    await restarted.close();
   }
 });
