@@ -15,6 +15,7 @@
  * lives in a tsconfig.
  */
 
+import { spawnSyncForTest as spawnSync, spawnForTest as spawn, withinTestDeadline, waitForChildForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -186,7 +187,7 @@ test("a registry that requires TLS does not publish a cleartext URL, and says wh
   // `--require-https`, so a registry could claim to require TLS while publishing cleartext status
   // and trust list identifiers; and the banner printed the published URL where a reader expects the
   // address it is listening on.
-  const { spawnSync } = await import("node:child_process");
+
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const cli = join(process.cwd(), "dist", "src", "cli.js");
@@ -200,31 +201,24 @@ test("a registry that requires TLS does not publish a cleartext URL, and says wh
   assert.match(refused.stderr, /is cleartext and --require-https refuses cleartext/);
 
   // And the banner separates the two: a bind address, and the published URL when there is one.
-  const { spawn } = await import("node:child_process");
+
   const child = spawn(
     process.execPath,
     [cli, "registry", "serve", "--dir", dir, "--port", "0", "--public-url", "https://registry.example.org"],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   child.on("error", () => undefined);
-  const banner = await new Promise<string>((resolve) => {
+  const banner = await withinTestDeadline("registry CLI banner", new Promise<string>((resolve, reject) => {
     let seen = "";
+    child.once("error", reject);
+    child.once("exit", () => reject(new Error(`registry exited before printing its banner: ${seen}`)));
     child.stdout.on("data", (chunk: Buffer) => {
       seen += chunk.toString("utf8");
-      if (seen.includes("(admin token)")) {
-        child.kill("SIGTERM");
-        resolve(seen);
-      }
+      if (seen.includes("(admin token)")) resolve(seen);
     });
-  });
-  await new Promise<void>((resolve) => {
-    if (child.exitCode !== null) return resolve();
-    const timer = setTimeout(() => resolve(), 5000);
-    child.once("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
+  }), { abort: () => child.kill("SIGKILL") });
+  child.kill("SIGTERM");
+  await waitForChildForTest(child);
   assert.match(banner, /^registry listening on http:\/\/127\.0\.0\.1:\d+/m, "the bind address, not the published URL");
   assert.match(banner, /^public url\s+https:\/\/registry\.example\.org$/m, "and the published URL on its own line");
 });
@@ -233,7 +227,7 @@ test("restore says whether it could check the store's DID, and can answer in JSO
   // Q3, fourth pass: the documented command printed a line identical to a run where the comparison
   // happened, even on Node 20 where it cannot. A restore now says which of the two it did, and
   // --json carries the same fact.
-  const { spawnSync } = await import("node:child_process");
+
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const cli = join(process.cwd(), "dist", "src", "cli.js");

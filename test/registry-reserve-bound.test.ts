@@ -10,12 +10,13 @@
  * rate limit, neither of which a caller can talk its way past.
  */
 
+import { startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { generateAgentIdentity, RegistryClient, startRegistryServer } from "../src/index.js";
+import { generateAgentIdentity, RegistryClient } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 

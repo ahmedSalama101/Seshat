@@ -10,6 +10,7 @@
  * restore under a running registry left it answering from a mix.
  */
 
+import { startRegistryForTest as startRegistryServer, spawnForTest as spawn, waitForChildForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +21,6 @@ import {
   backupRegistryDirectory,
   restoreRegistryBackup,
   SqliteRegistryStore,
-  startRegistryServer,
   type RegistryBackup,
 } from "../src/index.js";
 
@@ -288,7 +288,7 @@ test("a registry cannot start while a restore holds the directory", async () => 
   // registry starting on that directory in this one has to refuse. The backup carries enough files
   // that the restore is still running when the parent looks; if it ever finishes first, the test says
   // so instead of passing on a race it never observed.
-  const { spawn } = await import("node:child_process");
+
   const { writeFileSync: write } = await import("node:fs");
   const source = mkdtempSync(join(tmpdir(), "oap-race-src-"));
   const target = mkdtempSync(join(tmpdir(), "oap-race-target-"));
@@ -335,7 +335,7 @@ test("a registry cannot start while a restore holds the directory", async () => 
       started = await startRegistryServer({ dir: target, port: 0 });
     }, /registry lock|being served|already/i);
     if (started !== null) await (started as Awaited<ReturnType<typeof startRegistryServer>>).close();
-    await new Promise<void>((resolve) => (exited ? resolve() : child.once("exit", () => resolve())));
+    await waitForChildForTest(child);
     assert.equal(child.exitCode, 0, "and the restore itself finished cleanly");
   } finally {
     rmSync(source, { recursive: true, force: true });

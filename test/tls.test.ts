@@ -22,6 +22,7 @@
  * is published on purpose and is not a secret.
  */
 
+import { startRegistryForTest as startRegistryServer, listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,7 +36,6 @@ import {
   registryEndpoint,
   sampleC1,
   SAMPLE_SCRIBE,
-  startRegistryServer,
   statusEntry,
   verifyFederatedPassport,
   type PassportEnvelope,
@@ -218,18 +218,13 @@ test("a redirect that changes scheme is refused instead of downgrading TLS", asy
     response.writeHead(302, { location: "http://127.0.0.1:9/elsewhere" });
     response.end();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  await listenForTest(server);
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
   try {
     // Same scheme: followed (and here it lands nowhere, which is an error, not a silent pass).
     await assert.rejects(() => httpRequest(`http://127.0.0.1:${port}/start`), /could not|ECONNREFUSED|refused/i);
   } finally {
-    await new Promise<void>((resolve) => {
-      // Idle keep-alive sockets keep `close` from calling back, and on Node 20 that hung the whole
-      // file's cleanup: the tests passed and the process never exited.
-      server.closeAllConnections();
-      server.close(() => resolve());
-    });
+    await closeServerForTest(server);
   }
 });

@@ -11,11 +11,11 @@
  * be in the history from its leaf and a path, without the rest.
  */
 
+import { spawnSyncForTest as spawnSync } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
   assemblePassport,

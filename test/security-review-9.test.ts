@@ -9,6 +9,7 @@
  * concurrent requests in a loop, and the assertion is the property, not one interleaving of it.
  */
 
+import { fetchForTest as fetch, startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +27,6 @@ import {
   RegistryClient,
   SAMPLE_SCRIBE,
   sampleC1,
-  startRegistryServer,
   statusEntry,
   type RunningRegistry,
 } from "../src/index.js";
