@@ -248,7 +248,7 @@ export type RouteRule =
   | "subject-or-authority"
   /** The caller must be the DID the request names as the voucher. */
   | "voucher"
-  /** No signature needed: the route is a read, or it carries its own possession proof. */
+  /** The generic authority check allows the request; the route can require its own proof. */
   | "anyone";
 
 export const AUTHORITY: Record<string, { rule: RouteRule; description: string }> = {
@@ -256,7 +256,7 @@ export const AUTHORITY: Record<string, { rule: RouteRule; description: string }>
   "POST /status/reserve": {
     rule: "anyone",
     description:
-      "open for now: a passport must declare its status entry before it can be registered, so a client reserves before it has anything to prove itself with. Tightening it to the subject needs the client to sign the reservation, which is the next stage",
+      "signed by default: the reservation handler requires the request and its C1 to be signed by the same verification key. This proves key possession, not ownership of an unregistered DID. Unsigned reservations require an explicit operator opt-out",
   },
   "POST /status/release": { rule: "subject-or-authority", description: "the subject, or the operator" },
   "POST /revoke/self": { rule: "subject", description: "a signed request from the subject for its own DID" },
