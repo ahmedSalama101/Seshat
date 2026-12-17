@@ -2,14 +2,14 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Open Agent Passport — reference implementation (v0.3).
+ * Seshat — reference implementation of the OAP v0.3 wire format.
  *
  * A passport is a set of layer credentials: each of the seven identity layers is signed
  * by the party KRS-006 assigns to it, so a verifier can tell a claim the agent makes about
  * itself from a claim someone else attested. The subject is a `did:pangea` identifier
  * derived from entropy, which stays fixed while its three keys rotate.
  *
- *   import { generateAgentIdentity, assemblePassport, verifyPassport } from "open-agent-passport";
+ *   import { generateAgentIdentity, assemblePassport, verifyPassport } from "seshat";
  */
 
 export * from "./types.js";

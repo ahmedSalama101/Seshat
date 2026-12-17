@@ -1,10 +1,15 @@
-# Open Agent Passport — Specification v0.4
+# Seshat — Specification v0.4
 
 Status: implementation specification for the reference code in this repository.
 Derived from KRS-006 (Kemet Research Series, March 2026), §3 (identity model), §4.1
 (passport schema) and §8.2 (update protocol). Where this document and the code disagree,
 the code is a bug and this document is the intent. Where this document and KRS-006
 disagree, §10 says why.
+
+This specification was published as Open Agent Passport. The project is now Seshat; the wire
+identifiers (`urn:oap:schema:passport:v0.3`, the `oap` credential members) and the `oap` command
+keep the old name, because a passport signed before the rename has to keep verifying. `OAP` below
+means the wire format, never the project.
 
 Copyright 2026 Ahmed Salama. This specification is licensed under the Creative Commons
 Attribution 4.0 International License (CC BY 4.0):

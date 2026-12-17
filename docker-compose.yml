@@ -11,7 +11,7 @@
 services:
   registry:
     build: .
-    image: open-agent-passport-registry:0.4.0
+    image: seshat-registry:0.4.0
     restart: unless-stopped
     ports:
       - "8443:8443"
