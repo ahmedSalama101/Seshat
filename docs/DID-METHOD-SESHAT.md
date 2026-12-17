@@ -1,8 +1,8 @@
 # The `did:seshat` DID Method
 
 Version 0.1 — 14 December 2026
-Status: specified and implemented in this repository; not registered with the W3C DID
-Extensions registry.
+Status: specified and implemented in this repository; submitted for listing in the W3C DID
+Extensions registry as https://github.com/w3c/did-extensions/pull/788, not yet merged.
 Reference implementation: `src/didresolver.ts`, `src/didseshat.ts`.
 
 This document follows the W3C DID Method specification template. It is normative for this
@@ -367,7 +367,7 @@ that.
 | Deactivation (§6.4) | implemented: document member, status-list bit, resolution metadata, terminal in the registry |
 | Version chain, `versionId` (§5.3) | not implemented |
 | One home registry per identifier (§6.5) | implemented: signed in the document and in C1, enforced at registration and at verification |
-| W3C DID Extensions registry entry | not submitted |
+| W3C DID Extensions registry entry | submitted: [w3c/did-extensions#788](https://github.com/w3c/did-extensions/pull/788), not yet merged |
 
 No DID Core conformance is claimed. The document uses DID Core 1.0 member names, but a
 conforming consumer needs a resolution path it can reach, and this method has none until the
