@@ -1,4 +1,4 @@
-# Security review 3 of Open Agent Passport: key lifecycle, signatures, and state
+# Security review 3 of Seshat: key lifecycle, signatures, and state
 
 Reviewed commit: `b8160bf` (main: `86143e69a4bd` plus the two CI commits), on branch
 `security-review-crypto-state`.

@@ -1,4 +1,4 @@
-# Open Agent Passport (OAP) — v0.4
+# Seshat — v0.4
 
 A portable identity credential for autonomous agents, and the verifier that grades it with
 no server and no network call.
@@ -20,6 +20,19 @@ to prove the idea runs, not to be deployed. **v0.4 is not production software**;
   trust levels and the verification rules, precise enough to reimplement from.
 * One runtime dependency: [`jose`](https://github.com/panva/jose), for JWS. Node's
   `node:crypto` does the keys and the hashing, `node:test` runs the tests.
+
+## The name
+
+Seshat, after the Egyptian goddess of writing and records, is the name of this project. It was
+published as Open Agent Passport, and two things keep that name because they are on the wire rather
+than on the cover: the schema namespace `urn:oap:schema:passport:v0.3` and the `oap` command. A
+passport signed before the rename has to keep verifying, so the format did not change its name with
+the project. In this repository `OAP` means the wire format; `Seshat` means the implementation you
+are reading.
+
+The GitHub repository still answers to its old name, `open-agent-passport`. It is being renamed to
+`seshat`, and GitHub redirects the old URL to the new one, so the clone command below works either
+way.
 
 ## Five minutes, from a fresh clone
 
@@ -756,8 +769,8 @@ and nothing in it should be reused. `quickstart/` is a repository file, so the d
 ## Provenance
 
 Derived from **KRS-006 — Open Agent Passport** (Kemet Research Series, v1.0, March 2026),
-sections 3, 4.1, 8.2 and 8.3. Where v0.3 departs from the paper, `docs/SPEC.md` §10 says
-how and why.
+sections 3, 4.1, 8.2 and 8.3. The paper predates the rename and keeps its own title. Where v0.3
+departs from the paper, `docs/SPEC.md` §10 says how and why.
 
 The work loop in §12 is not in KRS-006: the paper records completed work in C4 and names the
 registry as its issuer, and nothing in this repository issues C4. The registry records DIDs, not

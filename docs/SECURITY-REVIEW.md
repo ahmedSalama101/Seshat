@@ -1,4 +1,4 @@
-# Security review of Open Agent Passport v0.3 (branch `feat/federation`)
+# Security review of Seshat v0.3 (branch `feat/federation`)
 
 Reviewed commit: `7d9bbe3` (head of `feat/federation`, on top of PR #1's `feat/deactivation-and-freshness`).
 Reviewed by: an independent agent whose only job was to break the protocol, not to improve it.

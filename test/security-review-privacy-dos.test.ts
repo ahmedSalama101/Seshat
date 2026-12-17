@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Security review 3 of Open Agent Passport v0.4: **privacy and resource exhaustion**.
+ * Security review 3 of Seshat v0.4: **privacy and resource exhaustion**.
  *
  * Written the way the first two reviews wrote theirs: each test **makes the attack succeed**, so
  * the suite stays green and every claim in `docs/SECURITY-REVIEW-PRIVACY-DOS.md` can be replayed

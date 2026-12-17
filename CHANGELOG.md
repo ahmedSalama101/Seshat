@@ -15,6 +15,17 @@ forbidden); it passed all twelve vectors and still could not be completed withou
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
 
+### Changed — the project is called Seshat
+
+Seshat, after the Egyptian goddess of writing and records. The package name, the README, the
+specification's title and every document that names the project say Seshat now.
+
+What did not change is what sits on the wire rather than on the cover: the schema namespace
+`urn:oap:schema:passport:v0.3`, the `oap` members inside a credential, the `oap` command and
+`did:pangea`. A passport signed before the rename keeps verifying, and the twelve conformance
+vectors are untouched. Nothing behaves differently; the one output that differs is the `--help`
+banner, which now reads `oap — Seshat 0.4.0`.
+
 ### Fixed — the specification
 
 * **The seven credential keys are written down** (§4). Only `C1_core_identity` and

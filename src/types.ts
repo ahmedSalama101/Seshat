@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Open Agent Passport — data model (OAP v0.3).
+ * Seshat — data model for the OAP v0.3 wire format.
  *
  * Field names for the layer payloads follow KRS-006 §4.1 verbatim (snake_case). The
  * credential envelope is new in v0.2 and unchanged in v0.3: each layer is its own credential, issued by the
