@@ -152,6 +152,8 @@ test("the authority table says who may do what", () => {
   const base = { operatorDids: [operator], guardDids: [guard] };
 
   assert.equal(authorizeRequest({ ...base, route: "POST /revoke", callerDid: subject, targetDid: subject }).ok, true);
+  assert.equal(authorizeRequest({ ...base, route: "POST /revoke/self", callerDid: subject, targetDid: subject }).ok, true);
+  assert.equal(authorizeRequest({ ...base, route: "POST /revoke/self", callerDid: operator, targetDid: subject }).ok, false);
   assert.equal(
     authorizeRequest({ ...base, route: "POST /revoke", callerDid: other, targetDid: subject }).ok,
     false,
@@ -256,3 +258,77 @@ async function c1For(identity: AgentIdentity): Promise<string> {
   });
   return passport.credentials.C1_core_identity as string;
 }
+
+test("split listeners keep admin routes on loopback and preserve signed self-revocation", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-admin-loopback-"));
+  const registry = await startRegistryServer({ dir, port: 0, adminPort: 0, now: () => NOW });
+  try {
+    const admin = registry.adminUrl;
+    assert.ok(admin);
+    assert.equal(new URL(admin).hostname, "127.0.0.1");
+    assert.notEqual(new URL(admin).port, new URL(registry.url).port);
+
+    const subject = generateAgentIdentity();
+    registry.store.register({
+      did: subject.did,
+      kind: "agent",
+      passportHash: "a".repeat(64),
+      credentialsHash: "b".repeat(64),
+      c1Credential: await c1For(subject),
+      didDocument: { id: subject.did, verificationMethod: [], authentication: [], assertionMethod: [], keyAgreement: [], service: [] } as never,
+      now: NOW,
+    });
+    const body = { did: subject.did, reason: "requested by subject" };
+    const token = `Bearer ${registry.store.adminToken}`;
+    const post = async (base: string, path: string, authorization?: string): Promise<number> => {
+      const response = await fetch(`${base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(5000),
+      });
+      await response.text();
+      return response.status;
+    };
+    for (const path of ["/revoke", "/deactivate", "/status/release", "/vouch/anchor"]) {
+      assert.equal(await post(registry.url, path, token), 404, `${path} is not on the public listener`);
+    }
+    assert.equal(await post(admin, "/status/reserve", token), 404);
+    assert.equal(await post(admin, "/revoke", undefined), 401, "loopback still requires authorization");
+    assert.equal(await post(registry.url, "/revoke/self", token), 401, "the bearer token is not a subject signature");
+    assert.equal(registry.store.get(subject.did)?.revoked, false);
+
+    const authorization = await signRequest({
+      method: "POST", path: "/revoke/self", query: "", body, registry: registry.registryDid,
+      iat, nonce: "self-revoke-test", signerDid: subject.did, key: subject.keys.verification,
+    });
+    assert.equal(await post(registry.url, "/revoke/self", authorization), 200);
+    assert.equal(registry.store.get(subject.did)?.revoked, true);
+    assert.equal(await post(admin, "/deactivate", token), 200, "the authorized admin route still works");
+    assert.equal(registry.store.get(subject.did)?.deactivated, true);
+  } finally {
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  await assert.rejects(fetch(`${registry.adminUrl}/health`, { signal: AbortSignal.timeout(5000) }), TypeError);
+});
+
+test("a failed public bind closes the admin listener and releases the serve lock", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-admin-bind-"));
+  const { createServer } = await import("node:net");
+  const occupied = createServer();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      occupied.once("error", reject);
+      occupied.listen(0, "127.0.0.1", resolve);
+    });
+    const address = occupied.address();
+    assert.ok(address && typeof address === "object");
+    await assert.rejects(startRegistryServer({ dir, port: address.port, adminPort: 0 }), { code: "EADDRINUSE" });
+    const restarted = await startRegistryServer({ dir, port: 0, adminPort: 0 });
+    await restarted.close();
+  } finally {
+    await new Promise<void>((resolve) => occupied.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
