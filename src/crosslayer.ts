@@ -24,7 +24,7 @@
  * trusted issuers are for.
  */
 
-import { isDid } from "./didpangea.js";
+import { isDid } from "./didseshat.js";
 import { materializeSdLayer } from "./sdjwt-layer.js";
 import type { LayerKey, PassportEnvelope } from "./types.js";
 

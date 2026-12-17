@@ -1,9 +1,9 @@
-# The `did:pangea` DID Method
+# The `did:seshat` DID Method
 
 Version 0.1 — 14 December 2026
 Status: specified and implemented in this repository; not registered with the W3C DID
 Extensions registry.
-Reference implementation: `src/didresolver.ts`, `src/didpangea.ts`.
+Reference implementation: `src/didresolver.ts`, `src/didseshat.ts`.
 
 This document follows the W3C DID Method specification template. It is normative for this
 repository: where the code and this document disagree, the code is a bug.
@@ -12,21 +12,21 @@ repository: where the code and this document disagree, the code is a bug.
 
 ## 1. Method name
 
-The method name is `pangea`, so every identifier begins `did:pangea:`.
+The method name is `seshat`, so every identifier begins `did:seshat:`.
 
 ## 2. Method-specific identifier
 
-A `did:pangea` identifier is:
+A `did:seshat` identifier is:
 
 ```
-did:pangea:<method-specific-id>
+did:seshat:<method-specific-id>
 ```
 
 where `<method-specific-id>` is the lowercase hexadecimal SHA3-256 digest of 32 bytes of
 agent entropy:
 
 ```abnf
-pangea-did       = "did:pangea:" method-specific-id
+seshat-did       = "did:seshat:" method-specific-id
 method-specific-id = 64HEXDIGLC      ; sha3-256 of the agent's 32 bytes of entropy
 HEXDIGLC         = "0" / "1" / "2" / "3" / "4" / "5" / "6" / "7"
                  / "8" / "9" / "a" / "b" / "c" / "d" / "e" / "f"
@@ -35,7 +35,7 @@ HEXDIGLC         = "0" / "1" / "2" / "3" / "4" / "5" / "6" / "7"
 Rules:
 
 * The identifier MUST be exactly 64 lowercase hex characters after the method prefix.
-  Uppercase hex is not a valid `did:pangea` identifier, and a resolver MUST return
+  Uppercase hex is not a valid `did:seshat` identifier, and a resolver MUST return
   `invalidDid` rather than normalise it.
 * The entropy MUST be 32 bytes from a cryptographically secure random source, generated once
   by the agent (or its creator) and kept private.
@@ -50,13 +50,13 @@ The identifier commits to entropy only. It does **not** commit to a public key, 
 be able to rotate while the identifier stays the same, and an agent has no DNS name.
 
 The consequence is stated plainly because it is the method's main limitation: **a
-`did:pangea` identifier is not self-certifying.** Given only the identifier, nobody can
+`did:seshat` identifier is not self-certifying.** Given only the identifier, nobody can
 compute the keys that should answer for it, or check that a document is the right one. That
 is what resolution sources and, later, the registry are for (§5, §6).
 
 ## 3. DID document
 
-A `did:pangea` DID document is JSON:
+A `did:seshat` DID document is JSON:
 
 ```json
 {
@@ -65,43 +65,43 @@ A `did:pangea` DID document is JSON:
     "https://w3id.org/security/suites/ed25519-2020/v1",
     "https://w3id.org/security/suites/x25519-2020/v1"
   ],
-  "id": "did:pangea:8f14e45fceea167a5a36dedd4bea2543…",
-  "controller": ["did:pangea:8f14e45fceea167a5a36dedd4bea2543…"],
+  "id": "did:seshat:8f14e45fceea167a5a36dedd4bea2543…",
+  "controller": ["did:seshat:8f14e45fceea167a5a36dedd4bea2543…"],
   "verificationMethod": [
     {
-      "id": "did:pangea:8f14…c67#verification-1",
+      "id": "did:seshat:8f14…c67#verification-1",
       "type": "Ed25519VerificationKey2020",
-      "controller": "did:pangea:8f14…c67",
+      "controller": "did:seshat:8f14…c67",
       "publicKeyMultibase": "z6Mk…"
     },
     {
-      "id": "did:pangea:8f14…c67#assertion-1",
+      "id": "did:seshat:8f14…c67#assertion-1",
       "type": "Ed25519VerificationKey2020",
-      "controller": "did:pangea:8f14…c67",
+      "controller": "did:seshat:8f14…c67",
       "publicKeyMultibase": "z6Mk…"
     },
     {
-      "id": "did:pangea:8f14…c67#agreement-1",
+      "id": "did:seshat:8f14…c67#agreement-1",
       "type": "X25519KeyAgreementKey2020",
-      "controller": "did:pangea:8f14…c67",
+      "controller": "did:seshat:8f14…c67",
       "publicKeyMultibase": "z6LS…"
     }
   ],
-  "authentication": ["did:pangea:8f14…c67#verification-1"],
-  "assertionMethod": ["did:pangea:8f14…c67#assertion-1"],
-  "keyAgreement": ["did:pangea:8f14…c67#agreement-1"],
-  "oap": {
-    "creator_did": "did:pangea:2b…",
+  "authentication": ["did:seshat:8f14…c67#verification-1"],
+  "assertionMethod": ["did:seshat:8f14…c67#assertion-1"],
+  "keyAgreement": ["did:seshat:8f14…c67#agreement-1"],
+  "seshat": {
+    "creator_did": "did:seshat:2b…",
     "agent_name": "Scribe",
     "agent_version": "1.2.0",
     "key_archive": ["verification-1", "assertion-1", "agreement-1"],
-    "home_registry": "did:pangea:2b…"
+    "home_registry": "did:seshat:2b…"
   },
   "proof": {
     "type": "JsonWebSignature2020",
     "created": "2026-12-14T10:00:00.000Z",
     "proofPurpose": "assertionMethod",
-    "verificationMethod": "did:pangea:8f14…c67#assertion-1",
+    "verificationMethod": "did:seshat:8f14…c67#assertion-1",
     "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6ImRpZC1kb2N1bWVudCIsImtpZCI6…"
   }
 }
@@ -118,9 +118,9 @@ Requirements:
 4. `keyAgreement` MAY be absent if the agent published no agreement key; `authentication` and
    `assertionMethod` MUST each contain exactly one entry.
 5. The document MUST carry a `proof` (§4).
-6. `oap` is an extension member. A DID Core consumer that does not understand it MUST ignore
+6. `seshat` is an extension member. A DID Core consumer that does not understand it MUST ignore
    it; nothing in this method depends on a consumer reading it.
-7. `oap.home_registry`, when present, MUST be a `did:pangea` identifier: the registry that speaks
+7. `seshat.home_registry`, when present, MUST be a `did:seshat` identifier: the registry that speaks
    for this identifier (§6.5). Only its subject can write it, because only its subject can sign
    the document.
 
@@ -161,10 +161,10 @@ credentials the agent issues to others.
 ### 4.1 What the proof establishes, and what it does not
 
 The proof establishes that the document was produced by the holder of the key it lists, and
-that the key list, the service endpoints and the `oap` block have not been altered since.
+that the key list, the service endpoints and the `seshat` block have not been altered since.
 
 It does **not** establish that the key belongs to the identifier. Nothing in a
-`did:pangea` identifier ties it to a key; the binding comes from the source that published
+`did:seshat` identifier ties it to a key; the binding comes from the source that published
 the document, and from the registry once one exists (§6). A resolver that trusts an
 unauthenticated source is trusting that source, not the cryptography.
 
@@ -187,7 +187,7 @@ Error values this method uses:
 
 | `error` | Meaning |
 | --- | --- |
-| `invalidDid` | not a DID, or not 64 lowercase hex characters after `did:pangea:` |
+| `invalidDid` | not a DID, or not 64 lowercase hex characters after `did:seshat:` |
 | `methodNotSupported` | a DID of another method |
 | `notFound` | every configured source answered "I do not have it" |
 | `invalidDocument` | a source returned something, and it failed §4 or named another `id` |
@@ -208,13 +208,13 @@ records. Trust: the filesystem.
 **Profile B — HTTPS well-known path.** A server publishes documents at
 
 ```
-{base}/did/pangea/{method-specific-id}
+{base}/did/seshat/{method-specific-id}
 ```
 
 with `Content-Type: application/did+json`. `404` means "not held here"; any other non-2xx is
 an error, never a miss. Trust: TLS to the host, and the host's own integrity.
 
-**Profile C — the Pangea registry** (§6, Phase 5 of the roadmap). Trust: the registry, which
+**Profile C — the Seshat registry** (§6, Phase 5 of the roadmap). Trust: the registry, which
 is expected to check issuer and agent identity at registration.
 
 A resolver MUST try its sources in configured order and MUST stop at the first document that
@@ -228,10 +228,10 @@ one: a tampered answer is an error, not a miss.
   hostile source is indistinguishable from the current one unless the caller pins a document
   or the registry answers.
 * **No global resolvability.** Two implementations resolve the same DID only if they share a
-  source. `did:pangea` is not resolvable "from the identifier alone" the way `did:web` is
+  source. `did:seshat` is not resolvable "from the identifier alone" the way `did:web` is
   from DNS.
 * **Deactivation is reported, not signed by the method.** A document may carry
-  `oap.deactivated: true`, and only its subject can sign that. A registry-side deactivation
+  `seshat.deactivated: true`, and only its subject can sign that. A registry-side deactivation
   therefore travels beside the document, in `didDocumentMetadata.deactivated` (§6.4), which
   a resolver reads only if the source publishes a resolution result. A source that serves a
   bare document cannot report a deactivation at all.
@@ -241,7 +241,7 @@ one: a tampered answer is an error, not a miss.
 ### 6.1 Create
 
 1. Generate 32 bytes of entropy from a CSPRNG.
-2. Derive `did = "did:pangea:" + sha3_256(entropy)` in lowercase hex.
+2. Derive `did = "did:seshat:" + sha3_256(entropy)` in lowercase hex.
 3. Generate three key pairs: Ed25519 verification, Ed25519 assertion, X25519 agreement.
 4. Build C1 with the keys and the archive, and issue it as a layer credential.
 5. Build the DID document from C1 and sign it with the assertion key (§4).
@@ -277,7 +277,7 @@ The identifier does not change. Implemented in `rotateKey` and `didDocumentFromC
 
 Deactivation is expressed twice, and it is terminal.
 
-1. **In the document.** A subject may publish a document carrying `oap.deactivated: true`,
+1. **In the document.** A subject may publish a document carrying `seshat.deactivated: true`,
    signed like any other. Only the subject can write that member, because only the subject
    can sign the document.
 2. **In the status list.** The identifier's bit in the revocation status list is set, so any
@@ -296,10 +296,10 @@ is final, and a registry that accepts the identifier again has undone it.
 
 ### 6.5 One home per identifier
 
-A `did:pangea` identifier has no parent, so nothing in a name hierarchy says who is authoritative
+A `did:seshat` identifier has no parent, so nothing in a name hierarchy says who is authoritative
 about it. This method says it explicitly instead: an identifier has **one home registry**, the
 registry that holds its record, and it is named in two places that its own keys sign —
-`oap.home_registry` in the DID document (§3) and `oap.home_registry` in the `C1_core_identity`
+`seshat.home_registry` in the DID document (§3) and `seshat.home_registry` in the `C1_core_identity`
 credential of its passport. A registry that accepts the registration MUST refuse a document
 whose home differs from the passport's, and verification MUST refuse a document, served at the
 DID's home, that names another home.
@@ -336,7 +336,7 @@ means losing the ability to prove the identifier is yours — the keys still sig
 re-derives the identifier. Store the key file, which holds both.
 
 **Correlation.** The identifier is a stable pseudonym: everything an agent does under one
-`did:pangea` is linkable. The method does not support pairwise identifiers. An agent that
+`did:seshat` is linkable. The method does not support pairwise identifiers. An agent that
 needs unlinkability must hold several identifiers, and nothing in this repository manages
 that.
 
@@ -361,7 +361,7 @@ that.
 | Document proof, signing and verification (§4) | implemented |
 | Profile A, local document store (§5.2) | implemented |
 | Profile B, HTTPS well-known path (§5.2) | implemented for reading; no server shipped |
-| Profile C, registry source (§5.2) | implemented: `GET /did/pangea/<id>` on the registry, read by `HttpDidSource` |
+| Profile C, registry source (§5.2) | implemented: `GET /did/seshat/<id>` on the registry, read by `HttpDidSource` |
 | Resolution error semantics (§5.1) | implemented |
 | Update and rotation (§6.3) | implemented |
 | Deactivation (§6.4) | implemented: document member, status-list bit, resolution metadata, terminal in the registry |

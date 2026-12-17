@@ -1,16 +1,48 @@
 # Changelog
 
-The release version is not the wire version. `0.4.0` here is the package version; the passport
-schema it writes is still `urn:oap:schema:passport:v0.3`, because the document shape did not
-change. `VERSIONING.md` says which version means what.
+The release version is not the wire version. `1.0.0` here is the package version; the passport
+schema it writes is `urn:seshat:schema:passport:v1.0`, and a passport with a selective layer says
+wire `1.1`. `VERSIONING.md` says which version means what.
 
 Releases before 0.4.0 were not tagged. Their record is the repository history and the reviews in
 `docs/`.
 
+## 1.0.0
+
+### Migration: the protocol is named Seshat everywhere, including the wire
+
+Releases before 1.0.0 called the protocol `oap`: the schema namespace `urn:oap:...`, an `oap`
+member inside every layer credential and DID document, the `oap_*` passport members, `oap-*`
+signature types, the `oap` command, and the `did:pangea` method. 1.0.0 renames all of it to
+`seshat`, `urn:seshat:...` and `did:seshat`. Nothing outside this repository used the old names, so
+no third party is left holding an artifact that cannot be read; the break is deliberate, and it is
+the reason the major version moved.
+
+What a caller has to change:
+
+| Before 1.0.0 | From 1.0.0 |
+| --- | --- |
+| `urn:oap:schema:passport:v0.3` | `urn:seshat:schema:passport:v1.0` |
+| `oap_passport_version` `"0.3"` / `"0.4"` | `seshat_passport_version` `"1.0"` / `"1.1"` |
+| `passport_meta.oap_version` | `passport_meta.seshat_version` |
+| the `oap` member of a credential or DID document | the `seshat` member |
+| `oap-update-proof`, `oap-creator-attestation`, `oap-registration-possession`, `oap-issuer-vouch`, `oap-tier-v1`, `oap-tier-v2`, `oap-tiers-v1`, `oap-threshold+jws`, and the other `oap-*` type strings | the same strings with `seshat-` |
+| `urn:oap:agreement:`, `urn:oap:revocation:list`, `oap:version-chain:v1`, `oap:tier:v2:` | `urn:seshat:...` and `seshat:...` |
+| `oap` command | `seshat` command, with no alias |
+| `did:pangea:<hex>` | `did:seshat:<hex>` |
+| `docs/DID-METHOD-PANGEA.md` | `docs/DID-METHOD-SESHAT.md` |
+| `OAP_HEALTHCHECK_URL` | `SESHAT_HEALTHCHECK_URL` |
+
+Every conformance vector was regenerated from the renamed code, with the same coverage: the
+canonicalisation, hash, signature, passport-hash, credentials-hash, DID-document,
+registration-possession, disclosure, status-list-encoding, tier-commitment and trust-list vectors,
+and the four negative vectors. The signatures and keys differ from the 0.x vectors because the
+signed bytes differ; that is the point of regenerating rather than editing them.
+
 ## Unreleased
 
 The written protocol did not carry enough to build from. An independent implementation was built
-from `docs/SPEC.md`, `docs/DID-METHOD-PANGEA.md` and the vectors alone (`src/` and `test/`
+from `docs/SPEC.md`, `docs/DID-METHOD-SESHAT.md` and the vectors alone (`src/` and `test/`
 forbidden); it passed all twelve vectors and still could not be completed without guessing, because
 the document disagreed with itself and with its own vectors. This entry is the repair, in the order
 that report ranked it.
@@ -62,7 +94,7 @@ checkpoint and labelled with `x-registry-epoch`, `x-registry-revision`, `x-log-t
 `x-log-root` and `x-checkpoint-iat`; `/ready` fails before the first checkpoint, on a stale contact,
 on a checkpoint older than the lag bound, and on a detected fork.
 
-`oap registry promote --dir <dir>` writes the replicated state into a store and advances the epoch. It
+`seshat registry promote --dir <dir>` writes the replicated state into a store and advances the epoch. It
 needs the registry's signing key, which is deliberately not replicated, and it does not fence anything:
 a disconnected old primary must be fenced or shut down before promotion, in those words, because an
 epoch cannot reach a node that cannot be reached. Forks are detectable, not prevented.
@@ -102,7 +134,7 @@ rather than against the list's integrity - is in `docs/REGISTRY-CLIENT-AUTH-DESI
 
 State-changing registry routes now accept a **signed request**: a detached JWS over the method, path,
 query, SHA3-256 of the body's canonical form, the registry's own DID, an instant and a nonce, sent as
-`Authorization: OAP-Sig` and signed by the caller's verification key (`src/registry-auth.ts`,
+`Authorization: Seshat-Sig` and signed by the caller's verification key (`src/registry-auth.ts`,
 `test/registry-auth.test.ts`, SPEC pending, `docs/REGISTRY-CLIENT-AUTH-DESIGN.md`).
 
 Authority becomes a table rather than a path check: the subject may revoke itself and never another,
@@ -165,13 +197,13 @@ the runner from Node's own crypto rather than through the library; 15 of 15 vect
 ### Added — presentations: showing some of a passport, and checking what was shown
 
 `presentPassport` makes one SD-JWT+KB per layer the holder chooses, with the claims it chooses opened;
-`verifyPresentation` checks it (`src/presentation.ts`, `test/presentation.test.ts`, 6 tests). `oap
-present --keys <identity> --passport <p> --aud <did> --disclose C2:claim,claim` makes one and `oap
+`verifyPresentation` checks it (`src/presentation.ts`, `test/presentation.test.ts`, 6 tests). `seshat
+present --keys <identity> --passport <p> --aud <did> --disclose C2:claim,claim` makes one and `seshat
 present --presentation <file> --aud <did>` checks one (`test/presentation-cli.test.ts`, 2 tests).
 
 The verifier checks what only a presentation has, on top of the layer checks it already ran: a key
 binding per layer signed by the key C1 names, naming this verifier, over exactly the disclosures that
-arrived; and the required claims - the issuer's `oap.required` and the verifier's own per-layer
+arrived; and the required claims - the issuer's `seshat.required` and the verifier's own per-layer
 minimum - actually visible. A layer that keeps back a claim the verifier needs fails by name.
 
 Two checks become `skipped` rather than passing or failing, with the reason recorded: `passport-hash`,
@@ -209,7 +241,7 @@ what makes it unreadable. `docs/SD-JWT-DESIGN.md` is the design this follows.
 
 ### Added — a history for a passport, and a check that its layers agree with each other
 
-`oap chain verify <file|dir>...` orders a set of passport versions into one DID's history, refuses a
+`seshat chain verify <file|dir>...` orders a set of passport versions into one DID's history, refuses a
 gap or a second start instead of sorting the set into a plausible order, and roots the ordered
 `passport_hash` values in a Merkle tree so one version can later be proved into the root from an
 audit path (`src/chain.ts`, `test/chain.test.ts`, SPEC §18.1). The leaf is `passport_hash`, so a
@@ -226,7 +258,7 @@ certification February while C1 put the identity's creation in March - so the sa
 back from `now` instead of naming fixed month indices, which also removes a year-boundary bug where
 the identity could be created after its own credentials.
 
-Two files with the same `passport_hash` are the same version, and `oap chain verify` collapses them
+Two files with the same `passport_hash` are the same version, and `seshat chain verify` collapses them
 and says how many it collapsed instead of refusing the chain. The leaf stays `passport_hash`: a
 timestamp or counter in the leaf would commit the root to something the passport does not say.
 
@@ -234,7 +266,7 @@ timestamp or counter in the leaf would commit the root to something the passport
 
 The work record now carries `independence: { checked, loops, reason }` beside `circular`, and the
 `independence` check row reports the same fact in the same words, so a person reading the checks and
-a policy reading the verdict cannot disagree. `oap verify --counterparty-attestations <file|dir>`
+a policy reading the verdict cannot disagree. `seshat verify --counterparty-attestations <file|dir>`
 supplies the other side's attestations (a raw JWS, a JSON string, an array of them, or their own
 passport, which carries the card that makes their signatures checkable), which is the only way a
 loop can be seen from one passport. The wording says what was examined and what would examine it
@@ -252,7 +284,7 @@ revocation wakes those waiters as soon as it is recorded, so a verifier learns a
 registry's own latency instead of at whatever interval it happened to poll on. The wait is bounded
 at 30 seconds and a longer one is refused rather than shortened. The library side is
 `HttpStatusListFetcher.fetchSince`, and the command line is
-`oap statuslist watch --url <registry> [--once]`.
+`seshat statuslist watch --url <registry> [--once]`.
 
 `requireRevocationChecked` (`--require-revocation-checked`) is the other half: a relying party that
 will not accept `valid-unchecked` can now refuse it at verification time, with a named
@@ -260,7 +292,7 @@ will not accept `valid-unchecked` can now refuse it at verification time, with a
 
 ### Added — trusted issuer cards offline
 
-`oap verify --trusted-cards <file|dir>` supplies the issuer cards a verifier holds itself, which is
+`seshat verify --trusted-cards <file|dir>` supplies the issuer cards a verifier holds itself, which is
 what lets an offline run reach `role-attested` (SPEC §7.1). It reads a card file
 (`{ "did": ..., "c1_credential": ... }`) and a passport, from which only the subject's own C1 is
 taken: a passport's `issuers` map holds the presenter's copies of other parties' cards, and reading
@@ -277,7 +309,7 @@ decision says which rule failed and with what value, and carries how many rules 
 so "accepted" and "nothing was asked" are different answers.
 
 A policy can only narrow: it is evaluated against a verdict that was already reached, so an invalid
-passport is refused before any rule is read. `oap verify --policy <file>` prints the decision under
+passport is refused before any rule is read. `seshat verify --policy <file>` prints the decision under
 the report and exits `3` when the policy refuses a passport that verified, which is neither `1`
 (invalid) nor `0` (accepted). A policy's freshness requirement is also handed to the verifier, so a
 stale list fails the check that reads it. `docs/SPEC.md` §17 is the specification.
@@ -288,10 +320,10 @@ Seshat, after the Egyptian goddess of writing and records. The package name, the
 specification's title and every document that names the project say Seshat now.
 
 What did not change is what sits on the wire rather than on the cover: the schema namespace
-`urn:oap:schema:passport:v0.3`, the `oap` members inside a credential, the `oap` command and
-`did:pangea`. A passport signed before the rename keeps verifying, and the twelve conformance
+`urn:seshat:schema:passport:v0.3`, the `seshat` members inside a credential, the `seshat` command and
+`did:seshat`. A passport signed before the rename keeps verifying, and the twelve conformance
 vectors are untouched. Nothing behaves differently; the one output that differs is the `--help`
-banner, which now reads `oap — Seshat 0.4.0`.
+banner, which now reads `seshat — Seshat 0.4.0`.
 
 ### Fixed — the specification
 
@@ -316,7 +348,7 @@ banner, which now reads `oap — Seshat 0.4.0`.
   cannot be canonicalised is refused at `schema`. A vector carries `1.0`, `-0.0`, `1e-7`, `1e-6`,
   `1e+21`, a non-ASCII string and an astral key.
 * **Absent is not null** (§4.1), and an issuer omits a member it has no value for. The vectors
-  disagreed with each other on the shape of `oap.derived_from`, which meant the same claims could
+  disagreed with each other on the shape of `seshat.derived_from`, which meant the same claims could
   hash two ways.
 * **A layer credential must carry `nbf`, `iat` and `exp`** (§4.1), so `valid_until` is a minimum
   over a finite set and never `null`.
@@ -411,9 +443,9 @@ breaks or a monitor goes quiet.
 
 ### Changed — contract
 
-* **The tier commitment is `oap-tier-v2`** (from `oap-tier-v1`). v2 binds the authority and the
+* **The tier commitment is `seshat-tier-v2`** (from `seshat-tier-v1`). v2 binds the authority and the
   tier as well as the client, the worker and the nonce, so two authorities can no longer join the
-  same client and worker. Credentials without `oap.commitment_version` are still read as v1, still
+  same client and worker. Credentials without `seshat.commitment_version` are still read as v1, still
   verified, and reported as v1 in the verdict; v1 is deprecated and its derivation stays documented
   in `docs/SPEC.md` §13. What is lost: the same client and worker are no longer recognisable across
   two authorities, so cross-authority repeat counting is gone. The conformance suite carries a
@@ -435,7 +467,7 @@ breaks or a monitor goes quiet.
   environment they were written in, and they say so.
 * **Measured performance** (`docs/PERFORMANCE.md`): one CPU, Node 22.24.0, in-process, no TLS,
   rate limit off, 32 concurrent clients. `/health` 7 919 req/s, `/statuslist` 8 749 req/s,
-  `/did/pangea/<id>` 8 267 req/s, `/verify` 1 066 req/s (p50 25.3 ms, p99 68.8 ms), 390 216
+  `/did/seshat/<id>` 8 267 req/s, `/verify` 1 066 req/s (p50 25.3 ms, p99 68.8 ms), 390 216
   requests with no errors.
 * **Six architecture decision records** in `docs/adr/`, and `docs/ARCHITECTURE-RECONCILIATION.md`,
   which records where the implementation sits against the platform map and which parts of that map
@@ -445,7 +477,7 @@ breaks or a monitor goes quiet.
 
 Everything in the README's "What this version does not do yet" and in `docs/SPEC.md` §10 still
 applies. The short list: no threshold signature, no zero-knowledge proofs, no money in the work
-loop, no push revocation, no replication, no policy layer, and `did:pangea` is still not
+loop, no push revocation, no replication, no policy layer, and `did:seshat` is still not
 resolvable from the identifier alone.
 
 ## 0.3.0 — untagged

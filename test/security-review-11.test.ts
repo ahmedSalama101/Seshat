@@ -62,7 +62,7 @@ function federation(): Fed {
   const registries: RunningRegistry[] = [];
   return {
     async start(trust: RegistryEndpoint[] = []): Promise<RunningRegistry> {
-      const dir = mkdtempSync(join(tmpdir(), "oap-review-11-"));
+      const dir = mkdtempSync(join(tmpdir(), "seshat-review-11-"));
       dirs.push(dir);
       const registry = await startRegistryServer({
         dir,
@@ -243,7 +243,7 @@ test("a card cannot move a retirement later and reopen the window the record clo
   // Eleventh pass, finding 3: `archiveNotAnExtension` refused a card that un-retires a key, but not
   // one that moves the instant. The record retires verification-1 at 11:00; a card claiming 13:00
   // was accepted, and a passport signed at 12:00 by the retired key then reported signature pass.
-  const dir = mkdtempSync(join(tmpdir(), "oap-reopen-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-reopen-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const victim = generateAgentIdentity();
@@ -291,8 +291,8 @@ test("a card cannot move a retirement later and reopen the window the record clo
       homeRegistry: registry.registryDid,
     });
     const rotatedDocument = await didDocumentForRegistration(rotatedPassport, rotatedIdentity, NOW);
-    const { oap_possession: _carried, ...plainRotated } = rotatedDocument as typeof rotatedDocument & {
-      oap_possession?: string;
+    const { seshat_possession: _carried, ...plainRotated } = rotatedDocument as typeof rotatedDocument & {
+      seshat_possession?: string;
     };
     const reported = await new RegistryClient(registry.url).register({
       passport: rotatedPassport,
@@ -326,8 +326,8 @@ test("a card cannot move a retirement later and reopen the window the record clo
       homeRegistry: registry.registryDid,
     });
     const reopenedDocument = await didDocumentForRegistration(reopenedPassport, rotatedIdentity, NOW);
-    const { oap_possession: _reopenedCarried, ...plainReopened } = reopenedDocument as typeof reopenedDocument & {
-      oap_possession?: string;
+    const { seshat_possession: _reopenedCarried, ...plainReopened } = reopenedDocument as typeof reopenedDocument & {
+      seshat_possession?: string;
     };
     const result = await new RegistryClient(registry.url).register({
       passport: reopenedPassport,
@@ -384,8 +384,8 @@ test("a registration refuses a proof signed for another registry, and takes the 
       ],
     });
     const document = await didDocumentForRegistration(passport, victim, NOW);
-    const { oap_possession: _carried, ...plainDocument } = document as typeof document & {
-      oap_possession?: string;
+    const { seshat_possession: _carried, ...plainDocument } = document as typeof document & {
+      seshat_possession?: string;
     };
 
     const signedFor = (homeRegistry: string) =>
@@ -426,7 +426,7 @@ test("a backup taken while a writer holds the lock refuses instead of copying a 
   // file at its own instant and returned. For the JSON store that is one file replaced by rename, so
   // a copy is a whole version; for the SQLite store it is three files (the database, its WAL and its
   // shared memory), and three instants can describe a database that never existed.
-  const dir = mkdtempSync(join(tmpdir(), "oap-backup-lock-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-backup-lock-"));
   try {
     writeFileSync(join(dir, "registry.keys.json"), "{}");
     writeFileSync(join(dir, "registry.json"), "{}");

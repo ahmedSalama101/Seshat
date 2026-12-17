@@ -5,7 +5,7 @@ Reviewed commit: `b8160bf` (main, after reviews 1 and 2 and the conformance suit
 Reviewed by: an independent agent whose only job was to break the protocol, not to improve it.
 Date: 2026-12-14.
 
-**Scope.** All of `src/`, `test/`, `conformance/`, `docs/SPEC.md`, `docs/DID-METHOD-PANGEA.md` and
+**Scope.** All of `src/`, `test/`, `conformance/`, `docs/SPEC.md`, `docs/DID-METHOD-SESHAT.md` and
 the README. `docs/SECURITY-REVIEW.md` (branch `security-review`) and `docs/SECURITY-REVIEW-2.md`
 (branch `security-review-2`) are read as prior art: their findings are not repeated, and where an
 earlier fix turns out to be inert or incomplete that is stated as a new finding.
@@ -37,10 +37,10 @@ is hiding.
 | # | Severity | Finding | PoC |
 |---|---|---|---|
 | 1 | **High** | A passport makes a verifier decompress an arbitrary GZIP buffer. A 1.77 MiB credential expands to 1 GiB and the process is `SIGKILL`ed in 2.1 s with no verdict: `gunzipSync` is called without `maxOutputLength` and the decoded bitstring has no ceiling. | 1, 2, 3 |
-| 2 | **High** | The status-list origin allow-list that review 1 §7 added is inert on the federated path. `statusListOrigins` is filled in by the chain walk and never handed to `HttpStatusListFetcher` as `allowOrigins`, and `oap verify --registry` passes neither, so the passport chooses the URL the verifier fetches. | 4, 5, 6 |
+| 2 | **High** | The status-list origin allow-list that review 1 §7 added is inert on the federated path. `statusListOrigins` is filled in by the chain walk and never handed to `HttpStatusListFetcher` as `allowOrigins`, and `seshat verify --registry` passes neither, so the passport chooses the URL the verifier fetches. | 4, 5, 6 |
 | 3 | **Medium** | Every `/log`, `/log/head` and `/log/entry/<i>` request rehashes the entire log: ~11 µs per entry, synchronously, per request, unauthenticated (1.1 s at 100 000 entries). `/log` returns the whole log in one body (60 MiB at 100 000 entries) and the monitor buffers it, because nothing caps a response. | 7, 10 |
 | 4 | **Medium** | Reserving a status bit is unauthenticated, permanent, and shares one counter with registration: a stranger fills the list and the registry can never register a DID again, while `/health` keeps saying `ok`. Each reservation also rewrites the whole state file, so filling the list is ~700 GiB of writes. | 8, 9 |
-| 5 | **Medium** | The tier credential's `oap.attestation_id` re-identifies the client the credential exists to hide: it names a public attestation whose `iss` is the client's DID, and `verifyPassport` reports that DID as `work.attestations[].issuer`. | 16 |
+| 5 | **Medium** | The tier credential's `seshat.attestation_id` re-identifies the client the credential exists to hide: it names a public attestation whose `iss` is the client's DID, and `verifyPassport` reports that DID as `work.attestations[].issuer`. | 16 |
 | 6 | **Medium** | The commitment's stated properties are false in both directions. Two credentials for the same (client, worker) never share a commitment (so repeat clients cannot be counted, as SPEC §13.3 says they are), and the commitment does not bind the authority or the tier, so the same nonce under two independent authorities yields the same identifier. | 12, 13 |
 | 7 | **Medium** | The commitment's hiding rests entirely on nonce entropy that the protocol does not require, the code does not check beyond `length >= 16`, and the credential does not attest. With a plausible nonce the commitment is a dictionary over the DIDs `GET /registry` publishes. | 14 |
 | 8 | **Medium** | Any DID can be a tier authority and the verifier has no way to say which authorities it accepts: `VerifyTierCredentialOptions` has no trusted-authority set, and the CLI reads the authority's card from a passport the presenter supplies. A worker self-issues `platinum` and every check passes. | 15 |
@@ -58,7 +58,7 @@ own (my identity, my self-signed C1, my key) whose only interesting field is
 checks a passport somebody emailed them:
 
 ```
-oap verify passport.json --registry did:pangea:<anchor>@http://127.0.0.1:<port>
+seshat verify passport.json --registry did:seshat:<anchor>@http://127.0.0.1:<port>
 ```
 
 **What happened.** `{"code":null,"signal":"SIGKILL"}` after 2 148 ms. No verdict, no error message,
@@ -86,7 +86,7 @@ inflate runs regardless, so an unsigned status list with a four-byte "signature"
 anyone asks who wrote it. Test: `poc: an unsigned status list is inflated before its signature is
 looked at` — it asserts on the error only a decoded 3-byte bitstring can produce.
 
-**What it lets an attacker do.** Kill any verifier process that will look at a passport: `oap verify
+**What it lets an attacker do.** Kill any verifier process that will look at a passport: `seshat verify
 --registry`, any service built on `verifyFederatedPassport`, and any registry that federates to a
 registry which serves such a list at its own origin (a registry on the trust chain, or a compromised
 one). One request, one credential, no keys of anybody's. On a long-running service this is a remote
@@ -107,7 +107,7 @@ with no options, once with `statusListOrigins` set to an origin that is *not* mi
 **What happened.** Both times my server was asked for the list. Test:
 `poc: a passport makes a federated verifier fetch a status list from an origin it never named`
 (asserts `hits === 1` then `hits === 2`). The CLI behaves the same way, measured end to end in
-`poc: oap verify --registry fetches the passport's status list from an origin it was not told to
+`poc: seshat verify --registry fetches the passport's status list from an origin it was not told to
 trust`.
 
 **Why it works.** Review 1 §7 added `allowOrigins` to `HttpStatusListFetcher` so that "a verifier
@@ -120,7 +120,7 @@ new HttpStatusListFetcher({ timeoutMs, ca })
 ```
 
 and never passes `allowOrigins`. The `statusListOrigins` option is a `Set` the chain walk *fills in*
-(line 858) and which nothing ever reads for a decision. `oap verify --registry` passes neither the
+(line 858) and which nothing ever reads for a decision. `seshat verify --registry` passes neither the
 option nor a fetcher. So the mitigation exists, is documented in the code comment above it, and is
 dead on both the library and the CLI path.
 
@@ -219,13 +219,13 @@ an operator route to clear one, and make the store append rather than rewrite.
 **What I did.** Ran the ordinary work loop: a client and a worker sign an agreement, the client
 attests completion, the attestation lands in the worker's passport, and a tier authority issues a
 gold tier credential for that pair with `attestationId` set to the attestation's `jti` (which is what
-the field is for, and what `oap tier issue --attestation` does). Then I looked at the worker's public
+the field is for, and what `seshat tier issue --attestation` does). Then I looked at the worker's public
 passport and the credential, with no keys and no access to either party.
 
 **What happened.** `verifyPassport(workerPassport).work.attestations[0].issuer` is the client's DID,
-and it is the attestation whose `credentialId` equals the tier credential's `oap.attestation_id`.
+and it is the attestation whose `credentialId` equals the tier credential's `seshat.attestation_id`.
 The credential alone does not contain the client DID (`tierCredentialLeaksClient` holds); the pair of
-public objects does. `formatVerifyReport` prints it as `client did:pangea:…` for every attestation.
+public objects does. `formatVerifyReport` prints it as `client did:seshat:…` for every attestation.
 Test: `poc: the tier credential's attestation_id names a public attestation that names the client`.
 
 **Why it works.** `CompletionAttestationPayload.iss` *is* the client's DID — that is the whole point
@@ -250,14 +250,14 @@ credential published next to the passport it belongs to names the client.
 ## 6. Medium — the commitment's stated properties are false in both directions
 
 **What I did.** Issued two tier credentials for the same client and the same worker through the
-library and through `oap tier issue`, then issued one credential from a second, independent authority
+library and through `seshat tier issue`, then issued one credential from a second, independent authority
 with the same nonce.
 
 **What happened.** Two credentials for the same pair carry **different** commitments (fresh 32-byte
 nonce per call, `options.nonce ?? newCommitmentNonce()`), so nothing can count repeat clients and a
 verifier that treats distinct commitments as distinct clients over-counts. And the same nonce under
 two different authorities yields the **same** commitment, because the hash input is
-`"oap:tier:" + client + ":" + worker + ":" + nonce` and contains neither `iss` nor `tier` nor
+`"seshat:tier:" + client + ":" + worker + ":" + nonce` and contains neither `iss` nor `tier` nor
 anything else about the credential. Tests: `poc: two tier credentials for the same client and worker
 never share a commitment, so repeat clients cannot be counted`, `poc: the same nonce under two
 different authorities yields the same commitment, so two authorities can be joined`.
@@ -317,7 +317,7 @@ minimum and a `newCommitmentNonce()`-only issuance path is.
 
 **What I did.** Issued a `platinum` tier credential with `authorityDid = worker.did` and the
 worker's own verification key, then verified it with the worker's own card, which is what the CLI
-does (`oap tier verify --authority <passport>`, where the passport is whatever the caller was
+does (`seshat tier verify --authority <passport>`, where the passport is whatever the caller was
 handed).
 
 **What happened.** `valid: true`, `tier: platinum`, `authority === subject`, every check `pass`. The
@@ -351,7 +351,7 @@ express.
 ## 9. Low — a tier credential about a different worker verifies as valid
 
 **What I did.** Issued a gold credential about worker B and verified it with no `expectedSubject`,
-the way `oap tier verify --credential <f> --authority <passport>` does when `--worker` is omitted.
+the way `seshat tier verify --credential <f> --authority <passport>` does when `--worker` is omitted.
 
 **What happened.** `valid: true`, `subject` is B. Test: `poc: a tier credential about one worker
 verifies with no complaint when the caller forgets to bind the subject`.
@@ -448,7 +448,7 @@ To see §1 for yourself, outside the suite (it takes ~2 s and about 1 GiB of mem
 node /tmp/probe/crash2.mjs      # prints {"code":null,"signal":"SIGKILL"}
 ```
 
-which is `oap verify passport.json --registry <anchor>` against a passport whose status list is a
+which is `seshat verify passport.json --registry <anchor>` against a passport whose status list is a
 1.77 MiB GZIP of 1 GiB of zeros.
 
 ## Prose claims, checked one at a time

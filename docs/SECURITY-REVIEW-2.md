@@ -4,7 +4,7 @@ Reviewed commit: `b8160bf` (main, after the first review's fixes, the conformanc
 Reviewed by: an independent agent whose only job was to break the protocol, not to improve it.
 Date: 2026-12-14.
 
-**Scope.** All of `src/`, all of `test/`, `conformance/`, `docs/SPEC.md`, `docs/DID-METHOD-PANGEA.md`
+**Scope.** All of `src/`, all of `test/`, `conformance/`, `docs/SPEC.md`, `docs/DID-METHOD-SESHAT.md`
 and the README, at the commit above. The first review (`docs/SECURITY-REVIEW.md`, on the
 `security-review` branch) is read as prior art: its nine findings are re-tested, and the effort goes
 into the surface that did not exist when it ran.
@@ -35,7 +35,7 @@ question "and why should I believe the party who is telling me this".
 | 4 | Medium | The conformance suite cannot catch a change in this implementation: `npm run conformance` regenerates the vectors from the implementation before checking them, and 10 of the 11 vectors never touch `src` at all. A broken `hashOf` leaves it at 11/11. The `trust-list` vector also describes a trust list this implementation refuses. | 4 |
 | 5 | Medium | First registration wins for ever. A DID is public, so anybody can register somebody else's DID at any registry with their own keys, and the possession fix then makes the holder's own registration impossible. | 6 |
 | 6 | Low | Malformed requests answer `500`, not `4xx`: a malformed percent-escape in `/ui/agent/…`, a JSON body that does not parse, and a body over the 2 MB limit (which also drops the connection). A JSON body is accepted whatever its `content-type` says. | 5 |
-| 7 | Low | `httpRequest` has no limit on the size of a response, and `oap monitor` fetches whole logs: a hostile registry can make a verifier or a monitor buffer an arbitrary body. | — |
+| 7 | Low | `httpRequest` has no limit on the size of a response, and `seshat monitor` fetches whole logs: a hostile registry can make a verifier or a monitor buffer an arbitrary body. | — |
 | 8 | Low | `src/http.ts` says a supplied CA is trusted "in addition to the system store". In Node, `ca` replaces the default store for that request, so a registry started with `--ca` stops trusting public certificates. Fail-closed, so this is a wrong sentence rather than a hole. | — |
 | 9 | Low | `npm run conformance` rewrites the tracked files in `conformance/vectors`, so the working tree is dirty after any run and CI cannot tell a committed vector from a regenerated one. | — |
 
@@ -43,12 +43,12 @@ question "and why should I believe the party who is telling me this".
 
 ## 1. High — any stranger can manufacture an equivocation proof against any DID
 
-**What I did.** I generated one throwaway `did:pangea` identity, issued a C1 card for it (self-signed,
+**What I did.** I generated one throwaway `did:seshat` identity, issued a C1 card for it (self-signed,
 which is all a card ever is), wrote a single log entry saying that identity had registered the
 victim's DID as homed at itself, hashed it as a leaf, signed a tree head over a one-leaf tree, and
 served the card at `/card` on a loopback listener. I then fetched the victim's own registration entry
 from the victim's home registry, which is public at `GET /log/entry/<i>`, and put the two together as
-an `OAPEquivocationProof`.
+an `SeshatEquivocationProof`.
 
 **What happened.** `verifyEquivocationProof` returned `valid: true`. `POST /verify` on the victim's
 own home registry, given that proof in `equivocation_proofs`, answered `valid: false` with
@@ -57,12 +57,12 @@ passport stayed `true`. `verifyFederatedPassport` reported `equivocation: fail`.
 `poc: a throwaway registry's own log entry manufactures an equivocation proof for any DID`.
 
 **Why it works.** `verifyEquivocationProof` (src/log.ts) checks, for each claim, that the registry DID
-is a `did:pangea` identifier, that `claim.url` serves a card which verifies against its own signature,
+is a `did:seshat` identifier, that `claim.url` serves a card which verifies against its own signature,
 that the head is signed by that key, that the entry is in the tree with its audit path, that
 `entry.registry === claim.registry`, and that the two entries name different homes. Every one of those
 is satisfied by material the attacker generated, because:
 
-* a card is self-signed, so anybody can make a card for any DID (`did:pangea` commits to entropy,
+* a card is self-signed, so anybody can make a card for any DID (`did:seshat` commits to entropy,
   which is the premise of the whole design);
 * a registry's log is its own word: nothing ties an entry to a registration record, a passport, or a
   key the DID ever had;
@@ -93,11 +93,11 @@ also makes a log entry mean something on its own.
 
 **What I did.** Registered a DID at a registry the ordinary way, keeping the possession JWS the
 client sends (`possession` in the `POST /register` body, or carried inside the DID document as
-`oap_possession` by `didDocumentForRegistration`). Then, with none of the victim's keys, replayed that
+`seshat_possession` by `didDocumentForRegistration`). Then, with none of the victim's keys, replayed that
 exact JWS in a second registration: same passport, a DID document of my own making (the victim's DID,
 my assertion key, signed by me), `kind: "issuer"` and `issuer_role: "guild"`.
 
-**What happened.** `201`. `GET /did/pangea/<victim>` then served my document: the victim's key was gone
+**What happened.** `201`. `GET /did/seshat/<victim>` then served my document: the victim's key was gone
 from `verificationMethod` and `assertionMethod` named my key. `GET /registry/<victim>` said the DID was
 an issuer with role `guild`. The victim's own registration, with its own keys and its own document, is
 now a re-registration and is refused with `409`. Test:
@@ -139,7 +139,7 @@ nowhere, shipping that guild's self-made card in `issuers`, registered it at its
 verified it twice: once at the home (`POST /verify`) and once through a second registry whose trust
 list names the home.
 
-**What happened.** At home: `valid: false`, `unknown_issuers: ["did:pangea:<guild>"]`. Through the
+**What happened.** At home: `valid: false`, `unknown_issuers: ["did:seshat:<guild>"]`. Through the
 federation: `valid: true`, with the C2 layer worth `peer-attested`. Same passport, same registry, two
 answers. Test: `poc: a passport refused at its home for an unknown issuer is accepted through
 federation`.
@@ -191,12 +191,12 @@ because the generator wrote unsorted bytes and the runner sorted them. That is t
 disagreeing with the runner, not the suite checking the implementation.
 
 **(b) The `trust-list` vector is not the trust list this implementation issues or accepts.**
-`conformance/vectors/trust-list.json` carries `{iss, sub, iat, exp, oap: {type, serial}, entries}`
-with the type `"OpenAgentPassportTrustList"`. `issueTrustListCredential` (src/federation.ts) produces
-`{iss, jti, nbf, iat, exp, oap: {type, context}, credentialSubject: {id, type, serial, registries}}`
-with the type `"OAPRegistryTrustListCredential"` and the subject type `"OAPRegistryTrustList"`.
+`conformance/vectors/trust-list.json` carries `{iss, sub, iat, exp, seshat: {type, serial}, entries}`
+with the type `"SeshatTrustList"`. `issueTrustListCredential` (src/federation.ts) produces
+`{iss, jti, nbf, iat, exp, seshat: {type, context}, credentialSubject: {id, type, serial, registries}}`
+with the type `"SeshatRegistryTrustListCredential"` and the subject type `"SeshatRegistryTrustList"`.
 `verifyTrustListCredential` refuses the vector: no serial where it looks, no `registries` array, the
-wrong `oap.type`. Test:
+wrong `seshat.type`. Test:
 `poc: the conformance trust-list vector is not a trust list this implementation accepts`.
 
 A second implementer who builds to that vector will produce lists this implementation rejects, and
@@ -231,7 +231,7 @@ prove ownership of a DID it did not register first: `POST /register` refuses, `P
 `POST /deactivate` need the operator's token, and nothing in the protocol ties a DID to a key except
 the card that the squatter just wrote.
 
-A `did:pangea` identifier is a hash of entropy and it is public: it appears in every passport that DID
+A `did:seshat` identifier is a hash of entropy and it is public: it appears in every passport that DID
 signed, in every log entry, and in every verifier's output. So the attacker does not have to guess
 anything, and the cost is one passport and one reservation per DID.
 
@@ -274,7 +274,7 @@ failure and retry, which turns a malformed request into a retry loop.
 exposed: `HttpStatusListFetcher`, `HttpDidSource`, `/health`, `/card`, `/registry/<did>`, and above all
 `fetchLog`, which reads a registry's whole log into memory and JSON-parses it. A hostile registry on a
 chain, or one named in a trust list, can answer with a body of any size and a verifier or a monitor
-will buffer it. `oap monitor` makes this worse by design: it fetches every log in full, because there
+will buffer it. `seshat monitor` makes this worse by design: it fetches every log in full, because there
 is no compact consistency proof (§16.4).
 
 Fix: a byte cap per response (a few megabytes is generous for every route here) that fails the fetch

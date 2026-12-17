@@ -2,8 +2,8 @@
   "kind": "registration-possession",
   "note": "verify `jws` as a compact EdDSA JWS over the UTF-8 bytes of `signing_input`; the kid is `<did>#<key id>`. The statement names the passport it authorises (`passport_hash`, `credentials_hash`) and what the registration will say the DID is (`did_document_hash`, `kind`, `issuer_role`, `home_registry`), so a captured proof cannot be replayed with another document, another kind or another role. `iat` is seconds since epoch and a proof older than 300 s, or dated in the future by more than 60 s, authorises nothing",
   "statement": {
-    "typ": "oap-registration-possession",
-    "did": "did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "typ": "seshat-registration-possession",
+    "did": "did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
     "passport_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "credentials_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "did_document_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
@@ -12,11 +12,11 @@
     "home_registry": null,
     "iat": 1765706400
   },
-  "signing_input": "{\"credentials_hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"did\":\"did:pangea:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"did_document_hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"home_registry\":null,\"iat\":1765706400,\"issuer_role\":null,\"kind\":\"agent\",\"passport_hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"typ\":\"oap-registration-possession\"}",
-  "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpwYW5nZWE6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiN2ZXJpZmljYXRpb24tMSJ9.eyJjcmVkZW50aWFsc19oYXNoIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsImRpZCI6ImRpZDpwYW5nZWE6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiIsImRpZF9kb2N1bWVudF9oYXNoIjoiY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsImhvbWVfcmVnaXN0cnkiOm51bGwsImlhdCI6MTc2NTcwNjQwMCwiaXNzdWVyX3JvbGUiOm51bGwsImtpbmQiOiJhZ2VudCIsInBhc3Nwb3J0X2hhc2giOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwidHlwIjoib2FwLXJlZ2lzdHJhdGlvbi1wb3NzZXNzaW9uIn0.K4dJqpUG1bEHx1BIitjol0rxoIB_PG6A9_8tHuI0o9b2BuJYjuF9w_A2BgOY2TvWyeVqFmsHIvaf9FdDewLPDg",
+  "signing_input": "{\"credentials_hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"did\":\"did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"did_document_hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"home_registry\":null,\"iat\":1765706400,\"issuer_role\":null,\"kind\":\"agent\",\"passport_hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"typ\":\"seshat-registration-possession\"}",
+  "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpzZXNoYXQ6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiN2ZXJpZmljYXRpb24tMSJ9.eyJjcmVkZW50aWFsc19oYXNoIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsImRpZCI6ImRpZDpzZXNoYXQ6NmYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZiIsImRpZF9kb2N1bWVudF9oYXNoIjoiY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsImhvbWVfcmVnaXN0cnkiOm51bGwsImlhdCI6MTc2NTcwNjQwMCwiaXNzdWVyX3JvbGUiOm51bGwsImtpbmQiOiJhZ2VudCIsInBhc3Nwb3J0X2hhc2giOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwidHlwIjoic2VzaGF0LXJlZ2lzdHJhdGlvbi1wb3NzZXNzaW9uIn0.pSmhEusSRfVlpjEFMEAhaUcR2kaq1YrKRtPoNvzM42f_Z_-fx6IINJQfUCo7SrR89-4Cj5lVil_ykhwbKKHwBg",
   "public_key_jwk": {
     "crv": "Ed25519",
-    "x": "rBu9BRkybKPUMds4vqjYjsfmSevWT5IbKZLk7ToeoUI",
+    "x": "zb8vdUHqGnTX2ThNX_xP9caTYFfcFPbOmCgPSSvS6Pw",
     "kty": "OKP"
   }
 }

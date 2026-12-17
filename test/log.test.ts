@@ -65,7 +65,7 @@ function federation(): Fed {
   const registries: RunningRegistry[] = [];
   return {
     async start(trust: RegistryEndpoint[] = []): Promise<RunningRegistry> {
-      const dir = mkdtempSync(join(tmpdir(), "oap-log-"));
+      const dir = mkdtempSync(join(tmpdir(), "seshat-log-"));
       dirs.push(dir);
       const registry = await startRegistryServer({
         dir,
@@ -156,7 +156,7 @@ test("a registry's log hashes to the tree head it signs, and one entry can be pr
       verifyInclusion({
         index: single.index,
         size: single.tree_size,
-        leaf: leafHash({ type: "registration", registry: registry.registryDid, did: "did:pangea:" + "0".repeat(64), at: NOW.toISOString() }),
+        leaf: leafHash({ type: "registration", registry: registry.registryDid, did: "did:seshat:" + "0".repeat(64), at: NOW.toISOString() }),
         path: single.audit_path,
         root: single.root,
       }),
@@ -312,7 +312,7 @@ test("a monitor that remembers the last log catches an entry that was rewritten"
     const state = JSON.parse(await (await import("node:fs/promises")).readFile(statePath, "utf8")) as {
       log: { did: string }[];
     };
-    (state.log[0] as { did: string }).did = `did:pangea:${"1".repeat(64)}`;
+    (state.log[0] as { did: string }).did = `did:seshat:${"1".repeat(64)}`;
     await (await import("node:fs/promises")).writeFile(statePath, JSON.stringify(state, null, 2));
     await registry.close();
 
@@ -359,7 +359,7 @@ test("a log that does not hash to its own signed head is an error, not a finding
       entries: [
         {
           index: 0,
-          entry: { type: "registration", registry: registry.registryDid, did: `did:pangea:${"11".repeat(32)}`, at: NOW.toISOString() },
+          entry: { type: "registration", registry: registry.registryDid, did: `did:seshat:${"11".repeat(32)}`, at: NOW.toISOString() },
           leaf: "00".repeat(32),
         },
       ],

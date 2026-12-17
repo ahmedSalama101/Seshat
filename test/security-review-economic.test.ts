@@ -73,7 +73,7 @@ interface Harness {
 }
 
 async function harness(options: { maxRegistrations?: number; vouchBudget?: number } = {}): Promise<Harness> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-econ-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-econ-"));
   const registry = await startRegistryServer({
     // Bare reservations: the weaker path on purpose.
     requireSignedReservations: false,
@@ -93,7 +93,7 @@ async function harness(options: { maxRegistrations?: number; vouchBudget?: numbe
   };
 }
 
-/** A DID's own C1 credential: the only thing a `did:pangea` can prove about itself. */
+/** A DID's own C1 credential: the only thing a `did:seshat` can prove about itself. */
 async function card(identity: AgentIdentity, name: string): Promise<string> {
   return await issueLayerCredential({
     layer: "C1_core_identity",
@@ -435,7 +435,7 @@ test("shipping a genuine issuer card does not make a passport weaker online than
  * the fix made a card prove itself (`verifyRegistryCard`). A real card for a DID the attacker owns
  * proves itself perfectly. `verifyTierCredential` takes `ctx.cards` from its caller, checks that
  * each card is self-consistent, and has no equivalent of §7.1's card-source rule: no
- * `trustedCards`, no registry lookup, no `issuer-card-source` check, no cap. `oap tier verify`
+ * `trustedCards`, no registry lookup, no `issuer-card-source` check, no cap. `seshat tier verify`
  * takes the authority as a `--authority <passport>` file the presenter supplies.
  *
  * So the tier credential — the one mechanism built to prove something the verifier cannot check
@@ -503,7 +503,7 @@ test("a self-made authority mints a platinum tier, and the verifier does not acc
 
 /**
  * §3b. Even when the authority is genuine, the credential does not have to back anything.
- * `oap.attestation_id` is nullable, `verifyTierCredential` only compares it when the caller passes
+ * `seshat.attestation_id` is nullable, `verifyTierCredential` only compares it when the caller passes
  * `expectedAttestationId`, and nothing looks the attestation up. So a platinum tier credential
  * that backs no completion, no agreement and no work at all verifies.
  *
@@ -560,7 +560,7 @@ test("a platinum tier credential that names no completion is refused", async () 
 
 /**
  * §4. One real client's vouching, counted for as many workers as the authority will issue for.
- * The commitment is `sha3-256("oap:tier:" + client + ":" + worker + ":" + nonce)` — the worker is
+ * The commitment is `sha3-256("seshat:tier:" + client + ":" + worker + ":" + nonce)` — the worker is
  * an input, so one client's single relationship produces a *different, unlinkable* commitment for
  * every worker it is reused on. That is documented as a privacy property ("the same client across
  * different workers is not linkable") and it is also the economic hole: a verifier holding a
@@ -1017,7 +1017,7 @@ test("poc: a counterfeit client's attestation is indistinguishable from a real o
  * be consumed for free by anyone, for ever, has no registration policy at all.
  */
 test("an unauthenticated party cannot permanently exhaust a registry's registration capacity", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-econ-cap-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-econ-cap-"));
   let now = new Date(NOW.getTime());
   let registry = await startRegistryServer({
     // Bare reservations: the weaker path on purpose.

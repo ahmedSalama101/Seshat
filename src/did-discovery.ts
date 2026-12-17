@@ -3,7 +3,7 @@
 
 import type { IncomingHttpHeaders } from "node:http";
 import { checkDiscoveryDeadline, DiscoveryDeadlineExceeded } from "./discovery-deadline.js";
-import { isDidPangea, parseKeyId } from "./didpangea.js";
+import { isDidSeshat, parseKeyId } from "./didseshat.js";
 import { verifyDidDocument, type DidDocument } from "./didresolver.js";
 import { findKey } from "./identity.js";
 import { decodeLayerCredential } from "./issue.js";
@@ -44,7 +44,7 @@ export async function verifyDiscoveryClaim(input: {
     : record?.deactivated === false && record.revoked === false ? "active" : "unknown";
   const refuse = (message: string): DiscoveryClaimVerdict => ({ verified: false, status, errors: [message] });
   try {
-    if (!isDidPangea(input.did) || !isDidPangea(input.registry) || record?.did !== input.did || record.did_document !== input.did) {
+    if (!isDidSeshat(input.did) || !isDidSeshat(input.registry) || record?.did !== input.did || record.did_document !== input.did) {
       return refuse("the record does not name the exact subject DID and its document");
     }
     if (record.home_registry !== input.registry) return refuse("the record does not name the reached registry as its home");
@@ -68,7 +68,7 @@ export async function verifyDiscoveryClaim(input: {
     checkpoint();
     if (!cardVerdict.valid || cardVerdict.card === null) return refuse(`the subject's card did not verify: ${cardVerdict.errors.join("; ")}`);
     const c1 = cardVerdict.card.payload;
-    if (c1.did !== input.did || decodeLayerCredential(card.c1_credential).oap.home_registry !== input.registry) {
+    if (c1.did !== input.did || decodeLayerCredential(card.c1_credential).seshat.home_registry !== input.registry) {
       return refuse("the signed C1 does not name the exact subject DID and its reached home");
     }
 
@@ -88,9 +88,9 @@ export async function verifyDiscoveryClaim(input: {
     checkpoint();
     if (!documentVerdict.valid) return refuse(`the subject's DID document did not verify: ${documentVerdict.errors.join("; ")}`);
     const doc = rawDoc as unknown as DidDocument;
-    if (doc.oap?.home_registry !== input.registry) return refuse("the signed DID document does not name the reached home");
-    if (doc.oap.deactivated === true && !record.deactivated) return refuse("the signed document reports deactivation but the record does not");
-    if (doc.oap.passport_hash !== undefined && doc.oap.passport_hash !== record.passport_hash) {
+    if (doc.seshat?.home_registry !== input.registry) return refuse("the signed DID document does not name the reached home");
+    if (doc.seshat.deactivated === true && !record.deactivated) return refuse("the signed document reports deactivation but the record does not");
+    if (doc.seshat.passport_hash !== undefined && doc.seshat.passport_hash !== record.passport_hash) {
       return refuse("the signed DID document names a different passport hash");
     }
     if (!isHash(record.did_document_hash) || record.did_document_hash !== didDocumentHash(rawDoc)) {

@@ -280,7 +280,7 @@ test("verifyDidDocument refuses a deeply nested document", async () => {
 /**
  * Correct behaviour: a list or credential whose dates are outside the range a `Date` can hold is
  * refused with a reason, in all four verifiers. Reachable from a hostile registry's `/statuslist`
- * or `/trustlist`, and from `oap statuslist show`.
+ * or `/trustlist`, and from `seshat statuslist show`.
  */
 test("an out-of-range date is refused by the status list, trust list, tier credential and tree head verifiers", async () => {
   const { subject, guildCard } = await fixture();
@@ -288,7 +288,7 @@ test("an out-of-range date is refused by the status list, trust list, tier crede
   const list = await issueStatusListCredential({
     issuerDid: subject.did,
     issuerKey: subject.keys.verification,
-    id: "urn:oap:poc:list",
+    id: "urn:seshat:poc:list",
     size: 64,
     now: NOW,
   });
@@ -312,7 +312,7 @@ test("an out-of-range date is refused by the status list, trust list, tier crede
   const trustList = await issueTrustListCredential({
     issuerDid: subject.did,
     issuerKey: subject.keys.verification,
-    id: "urn:oap:poc:trustlist",
+    id: "urn:seshat:poc:trustlist",
     serial: 1,
     registries: [],
     now: NOW,
@@ -364,7 +364,7 @@ test("an out-of-range date is refused by the status list, trust list, tier crede
     "an unsigned trust list with an out-of-range iat must not make the verifier throw",
   );
 
-  // A signed tree head, which `oap monitor` and the equivocation check both read.
+  // A signed tree head, which `seshat monitor` and the equivocation check both read.
   const headText = JSON.stringify({
     iss: subject.did,
     typ: TREE_HEAD_TYPE,
@@ -407,7 +407,7 @@ test("a status list that expands 32 MB from 46 KB is refused", async () => {
   const list = await issueStatusListCredential({
     issuerDid: subject.did,
     issuerKey: subject.keys.verification,
-    id: "urn:oap:poc:bomb",
+    id: "urn:seshat:poc:bomb",
     size: 64,
     now: NOW,
   });
@@ -482,7 +482,7 @@ test("a credential with two `layer` members is refused", async () => {
  * may read as a transport failure and retry.
  */
 test("POST /register and POST /verify answer 422 to a body that is only missing fields", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-fuzz-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-fuzz-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   const post = async (path: string, body: unknown): Promise<{ status: number; text: string }> => {
     const response = await fetch(`${registry.url}${path}`, {
@@ -515,9 +515,9 @@ test("POST /register and POST /verify answer 422 to a body that is only missing 
  * 2 valid-unchecked, 1 invalid. A verifier that throws is none of those, and a script that reads
  * exit 1 as "this passport is invalid" is being told something false.
  */
-test("oap verify gives a verdict, not a crash, on a passport with an unreadable date", async () => {
+test("seshat verify gives a verdict, not a crash, on a passport with an unreadable date", async () => {
   const { subject, passport } = await fixture();
-  const dir = mkdtempSync(join(tmpdir(), "oap-fuzz-cli-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-fuzz-cli-"));
   try {
     const c1 = passport.credentials.C1_core_identity as string;
     const crashing = await resign(c1, withClaim(c1, "iat", "1e400"), subject);
@@ -585,7 +585,7 @@ test("a name that would read as a different name is refused, and one that render
   // A name carrying a right-to-left override reverses the tail of itself wherever a person reads
   // it. It is refused where every other invalid C1 field is refused: at assembly, before there is
   // a credential to register.
-  const dir = mkdtempSync(join(tmpdir(), "oap-fuzz-name-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-fuzz-name-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const id = generateAgentIdentity();
@@ -701,7 +701,7 @@ test("the four credential verifiers give a verdict for anything, and never throw
     verifyTierCredential,
     verifyTreeHead,
   } = await import("../src/index.js");
-  const cards: Record<string, string> = { [`did:pangea:${"1".repeat(64)}`]: "not-a-card" };
+  const cards: Record<string, string> = { [`did:seshat:${"1".repeat(64)}`]: "not-a-card" };
   const shapes: unknown[] = [
     "",
     ".",

@@ -77,7 +77,7 @@ async function withRegistry<T>(
   body: (registry: RunningRegistry) => Promise<T>,
   options: { trust?: RegistryEndpoint[] } = {},
 ): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-review2-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-review2-"));
   const registry = await startRegistryServer({
     dir,
     port: 0,
@@ -95,7 +95,7 @@ async function withRegistry<T>(
 // 1. A throwaway registry's own log entry is not evidence about somebody else's DID.
 test("a stranger's log entry cannot manufacture an equivocation proof", async () => {
   const victim = generateAgentIdentity();
-  const dir = mkdtempSync(join(tmpdir(), "oap-review2-honest-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-review2-honest-"));
   const honourRegistry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   const honour = await (async () => {
     const passport = await registerHere(honourRegistry, victim);
@@ -149,7 +149,7 @@ test("a stranger's log entry cannot manufacture an equivocation proof", async ()
   try {
     const honest = honour.entry.entries[0] as { index: number; entry: Record<string, unknown>; leaf: string };
     const proof = {
-      type: "OAPEquivocationProof",
+      type: "SeshatEquivocationProof",
       did: victim.did,
       claims: [
         {
@@ -218,7 +218,7 @@ test("a captured possession proof cannot re-register a DID with another document
     });
     const document = await didDocumentForRegistration(passport, victim, NOW);
     assert.equal((await client.register({ passport, didDocument: document, identity: victim })).status, 201);
-    const captured = (document as unknown as { oap_possession: string }).oap_possession;
+    const captured = (document as unknown as { seshat_possession: string }).seshat_possession;
 
     // The attacker holds the proof, not the key, and brings a document and a role of their own.
     const attacker = generateAgentIdentity();
@@ -343,8 +343,8 @@ test("a possession proof only authorises the document, kind and role it names", 
 
 // 3. Federation does not forget that issuers have to be known.
 test("a passport refused at its home for an unknown issuer is refused through a trust list too", async () => {
-  const dirA = mkdtempSync(join(tmpdir(), "oap-review2-home-"));
-  const dirB = mkdtempSync(join(tmpdir(), "oap-review2-peer-"));
+  const dirA = mkdtempSync(join(tmpdir(), "seshat-review2-home-"));
+  const dirB = mkdtempSync(join(tmpdir(), "seshat-review2-peer-"));
   const home = await startRegistryServer({ dir: dirA, port: 0, now: () => NOW });
   const peer = await startRegistryServer({ dir: dirB, port: 0, now: () => NOW, trust: [endpointOf(home)] });
   try {

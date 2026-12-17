@@ -206,8 +206,8 @@ async function claim() {
   const did = identity.did;
   const passport = await passportFor(identity, registry);
   // RegistryClient strips the local possession member before sending the signed document.
-  const { oap_possession: _, ...didDocument } = await didDocumentForRegistration(passport, identity, NOW) as
-    Awaited<ReturnType<typeof didDocumentForRegistration>> & { oap_possession: string };
+  const { seshat_possession: _, ...didDocument } = await didDocumentForRegistration(passport, identity, NOW) as
+    Awaited<ReturnType<typeof didDocumentForRegistration>> & { seshat_possession: string };
   const issue = (homeRegistry: string, document = didDocument) => registrationPossession({
     passport, identity, didDocument: document, homeRegistry, now: NOW,
   });

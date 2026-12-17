@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * One HTTP client for everything that talks to a registry (OAP v0.4, Phase 8).
+ * One HTTP client for everything that talks to a registry (Seshat v0.4, Phase 8).
  *
  * The repository used the global `fetch` in three places — DID resolution, status list fetching
  * and federation — and that was fine until TLS between registries became a requirement: `fetch`

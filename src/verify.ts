@@ -7,7 +7,7 @@ import { hashOf } from "./canonical.js";
 import { crossLayerProblems } from "./crosslayer.js";
 import { verifyThresholdQuorum, type ThresholdVerdict } from "./threshold.js";
 import { layerPayloadForHash, materializeSdLayer } from "./sdjwt-layer.js";
-import { isDid, isDidPangea, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDid, isDidSeshat, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportHashFrom } from "./issue.js";
 import { describeKeyRefusal, findKey, instantOf, keyRefusal } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
@@ -25,8 +25,8 @@ import {
   CREDENTIAL_TYPE,
   ISSUER_ROLES,
   LAYER_KEYS,
-  OAP_VERSION,
-  OAP_VERSION_SELECTIVE,
+  SESHAT_VERSION,
+  SESHAT_VERSION_SELECTIVE,
   VC_CONTEXT,
   type C1CoreIdentity,
   type C7LiveOperational,
@@ -213,7 +213,7 @@ export interface VerifyOptions {
    * Read the envelope as a presentation: a subset of layers, each possibly with claims kept back.
    * `passport-hash` and `meta-consistency` are recorded as skipped rather than checked, because a
    * presentation does not carry every layer and cannot reproduce the passport's hash. Used by
-   * `verifyPresentation`, not by `oap verify`.
+   * `verifyPresentation`, not by `seshat verify`.
    */
   presentation?: boolean;
   /** Allow a layer to arrive with claims kept back. Only a presentation may. */
@@ -308,7 +308,7 @@ interface LayerContext {
 /**
  * The key a layer credential names, resolved from a card that has to prove itself.
  *
- * A card is somebody's C1 credential, and the only thing a `did:pangea` card can prove is that
+ * A card is somebody's C1 credential, and the only thing a `did:seshat` card can prove is that
  * the key inside it produced it. So it is verified as a credential — signature against the key
  * its own archive names — before a single byte of it is used to check a layer. Without that,
  * the card is attacker-chosen material: the DID in it, the key in it, and therefore the key the
@@ -461,8 +461,8 @@ async function verifyLayerCredential(
   verdict.issuedAt = isoOrNull(payload.iat);
   verdict.expiresAt = isoOrNull(payload.exp);
   verdict.issuerRole =
-    typeof payload.oap?.issuer_role === "string" && (ISSUER_ROLES as readonly string[]).includes(payload.oap.issuer_role)
-      ? payload.oap.issuer_role
+    typeof payload.seshat?.issuer_role === "string" && (ISSUER_ROLES as readonly string[]).includes(payload.seshat.issuer_role)
+      ? payload.seshat.issuer_role
       : null;
 
   if (header.alg !== "EdDSA") {
@@ -473,25 +473,25 @@ async function verifyLayerCredential(
     fail("format", "header has no kid");
     return verdict;
   }
-  if (payload.oap?.layer !== layer) {
-    fail("layer-match", `credential is for ${JSON.stringify(payload.oap?.layer)}, stored as ${layer}`);
+  if (payload.seshat?.layer !== layer) {
+    fail("layer-match", `credential is for ${JSON.stringify(payload.seshat?.layer)}, stored as ${layer}`);
     return verdict;
   }
   pass("format", "compact JWS, alg=EdDSA");
 
-  if (typeof payload.iss !== "string" || !isDidPangea(payload.iss)) {
-    fail("issuer", "iss must be a did:pangea identifier");
+  if (typeof payload.iss !== "string" || !isDidSeshat(payload.iss)) {
+    fail("issuer", "iss must be a did:seshat identifier");
     return verdict;
   }
-  // "oap.home_registry, when present, MUST be a did:pangea identifier" (SPEC 4.1). A string that is
+  // "seshat.home_registry, when present, MUST be a did:seshat identifier" (SPEC 4.1). A string that is
   // not one is a claim nothing can check, and the registry-binding check would read it as a home it
   // could never reach (SECURITY-REVIEW-DOCS 12).
-  const declaredHome = (payload.oap as { home_registry?: unknown } | undefined)?.home_registry;
-  if (declaredHome !== undefined && declaredHome !== null && (typeof declaredHome !== "string" || !isDidPangea(declaredHome))) {
-    fail("issuer", `oap.home_registry must be a did:pangea identifier when it is present, got ${JSON.stringify(declaredHome)}`);
+  const declaredHome = (payload.seshat as { home_registry?: unknown } | undefined)?.home_registry;
+  if (declaredHome !== undefined && declaredHome !== null && (typeof declaredHome !== "string" || !isDidSeshat(declaredHome))) {
+    fail("issuer", `seshat.home_registry must be a did:seshat identifier when it is present, got ${JSON.stringify(declaredHome)}`);
   }
   if (verdict.issuerRole === null) {
-    fail("issuer-role", `oap.issuer_role must be one of ${ISSUER_ROLES.join(", ")}`);
+    fail("issuer-role", `seshat.issuer_role must be one of ${ISSUER_ROLES.join(", ")}`);
   } else {
     const mandated = MANDATED_ROLES[layer];
     pass(
@@ -529,14 +529,14 @@ async function verifyLayerCredential(
   const recomputed = hashOf(payload.layer);
   if (materialized.hidden.length > 0) {
     skip("layer-hash", "claims were kept back, so the layer cannot be recomputed from what arrived");
-  } else if (payload.oap.layer_hash !== recomputed) {
-    fail("layer-hash", `layer_hash ${String(payload.oap.layer_hash)} does not match the payload (${recomputed})`);
+  } else if (payload.seshat.layer_hash !== recomputed) {
+    fail("layer-hash", `layer_hash ${String(payload.seshat.layer_hash)} does not match the payload (${recomputed})`);
   } else {
     pass("layer-hash", `layer_hash ${recomputed.slice(0, 16)}… matches the payload`);
   }
 
   // R-034: nobody may re-sign someone else's attestation and keep its standing.
-  const derived = payload.oap.derived_from;
+  const derived = payload.seshat.derived_from;
   if (derived && derived.issuer !== payload.iss) {
     fail(
       "derived-from",
@@ -579,10 +579,10 @@ async function verifyLayerCredential(
     pass("validity-window", `expires ${verdict.expiresAt}`);
   }
 
-  const types = Array.isArray(payload.oap.type) ? payload.oap.type : [];
-  const context = Array.isArray(payload.oap.context) ? payload.oap.context : [];
+  const types = Array.isArray(payload.seshat.type) ? payload.seshat.type : [];
+  const context = Array.isArray(payload.seshat.context) ? payload.seshat.context : [];
   if (!types.includes("VerifiableCredential") || !types.includes(CREDENTIAL_TYPE) || !context.includes(VC_CONTEXT)) {
-    fail("credential-type", `oap.type must include VerifiableCredential and ${CREDENTIAL_TYPE}, and oap.context the VC context`);
+    fail("credential-type", `seshat.type must include VerifiableCredential and ${CREDENTIAL_TYPE}, and seshat.context the VC context`);
   } else {
     pass("credential-type", types.join(", "));
   }
@@ -639,7 +639,7 @@ async function verifyLayerCredential(
     subjectDid,
     issuerRole: verdict.issuerRole ?? "agent",
   });
-  // A card that came with the passport is the presenter's word. `did:pangea` commits to entropy
+  // A card that came with the passport is the presenter's word. `did:seshat` commits to entropy
   // and not to a key, so nothing binds a card to the DID it names except a source the verifier
   // trusts - which means a presenter-supplied card can carry a signature that checks out and
   // still be nobody's. Such a layer is worth "peer-attested": somebody signed it, and this
@@ -785,18 +785,18 @@ async function verifyPassportUnguarded(
   const selectiveLayers = Object.values(doc.credentials ?? {}).filter(
     (credential) => typeof credential === "string" && credential.includes("~"),
   ).length;
-  if (doc.passport_meta.oap_version === OAP_VERSION_SELECTIVE && selectiveLayers === 0) {
-    fail("envelope-format", `passport is version ${OAP_VERSION_SELECTIVE} but carries no selective layer`);
+  if (doc.passport_meta.seshat_version === SESHAT_VERSION_SELECTIVE && selectiveLayers === 0) {
+    fail("envelope-format", `passport is version ${SESHAT_VERSION_SELECTIVE} but carries no selective layer`);
     return result;
   }
-  if (doc.passport_meta.oap_version === OAP_VERSION && selectiveLayers > 0) {
+  if (doc.passport_meta.seshat_version === SESHAT_VERSION && selectiveLayers > 0) {
     fail(
       "envelope-format",
-      `passport is version ${OAP_VERSION} but carries ${selectiveLayers} selective layer(s): a selective layer must be presented as ${OAP_VERSION_SELECTIVE}`,
+      `passport is version ${SESHAT_VERSION} but carries ${selectiveLayers} selective layer(s): a selective layer must be presented as ${SESHAT_VERSION_SELECTIVE}`,
     );
     return result;
   }
-  pass("envelope-format", `OAP ${doc.passport_meta.oap_version} passport file`);
+  pass("envelope-format", `Seshat ${doc.passport_meta.seshat_version} passport file`);
 
   const c1Credential = doc.credentials.C1_core_identity;
   if (typeof c1Credential !== "string") {
@@ -814,8 +814,8 @@ async function verifyPassportUnguarded(
     );
     return result;
   }
-  if (!isDidPangea(subjectC1.did)) {
-    fail("envelope-format", "C1 does not name a did:pangea subject");
+  if (!isDidSeshat(subjectC1.did)) {
+    fail("envelope-format", "C1 does not name a did:seshat subject");
     return result;
   }
 
@@ -834,13 +834,13 @@ async function verifyPassportUnguarded(
   // the registry-binding check both need it, and neither should read it differently.
   const homeRegistry = (() => {
     try {
-      const home = (decodeLayerCredential(c1Credential).oap as { home_registry?: unknown }).home_registry;
+      const home = (decodeLayerCredential(c1Credential).seshat as { home_registry?: unknown }).home_registry;
       return typeof home === "string" ? home : null;
     } catch {
       return null;
     }
   })();
-  // Cards that came with the passport are the presenter's word: a `did:pangea` identifier commits
+  // Cards that came with the passport are the presenter's word: a `did:seshat` identifier commits
   // to entropy, so nothing binds a card to a DID except a source the verifier trusts. A layer
   // attested by a presenter-supplied card is therefore capped below `role-attested` unless the
   // caller supplies the card together with a source it names for it (SECURITY-REVIEW 1, spec 11).
@@ -1051,7 +1051,7 @@ async function verifyPassportUnguarded(
       ) as Record<string, unknown>;
       if (payload.iss !== subjectC1.creator_did || payload.sub !== subjectDid) {
         fail("creator-binding", "creator attestation is not about this agent and creator");
-      } else if (proof.typ !== "oap-creator-attestation") {
+      } else if (proof.typ !== "seshat-creator-attestation") {
         fail("creator-binding", "creator attestation has the wrong type");
       } else {
         const header = decodeCredentialHeader(doc.creator_attestation);
@@ -1108,7 +1108,7 @@ async function verifyPassportUnguarded(
       const header = decodeCredentialHeader(doc.update_proof);
       const kid = typeof header.kid === "string" ? header.kid : "";
       const { fragment } = parseKeyId(kid);
-      if (proof.typ !== "oap-update-proof") {
+      if (proof.typ !== "seshat-update-proof") {
         fail("update-proof", "update proof has the wrong type");
       } else if (proof.iss !== subjectDid) {
         fail("update-proof", "update proof is not issued by the passport subject");

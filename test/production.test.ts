@@ -103,7 +103,7 @@ function reserve(base: string, did: string): Promise<{ status: number; body: str
 
 // A bad configuration is refused before the port opens, with the flag in the message.
 test("a bad configuration is refused at start-up, not at the first request", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-badcfg-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-badcfg-"));
   try {
     const badPort = serve(["--dir", dir, "--port", "70000"]);
     assert.notEqual(await badPort.exited, 0);
@@ -140,10 +140,10 @@ test("a bad configuration is refused at start-up, not at the first request", asy
 // A signal drains: /ready turns 503 while the port still answers, a request on a connection that
 // was already open is still served, and the store keeps what it wrote across a restart.
 test("SIGTERM announces the stop on /ready, still serves an open connection, and the store survives a restart", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-drain-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-drain-"));
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const did = "did:pangea:" + "a1".repeat(32);
+  const did = "did:seshat:" + "a1".repeat(32);
   const running = serve(["--dir", dir, "--port", String(port), "--drain-delay", "2", "--drain-timeout", "10"]);
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   let index = -1;
@@ -203,7 +203,7 @@ test("SIGTERM announces the stop on /ready, still serves an open connection, and
 
 // The same, over TLS: the deployment path a container uses.
 test("it serves HTTPS from a certificate on disk and drains the same way", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-tls-serve-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-tls-serve-"));
   const port = await freePort();
   const running = serve([
     "--dir",
@@ -236,7 +236,7 @@ test("a signal that arrives while the registry is still starting still drains cl
   // null, no drain, no "closed" line. The signal is sent the moment the process writes its first
   // byte, which is the earliest point a caller can react to, and the exit code must still be 0.
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const dir = mkdtempSync(join(tmpdir(), "oap-early-signal-"));
+    const dir = mkdtempSync(join(tmpdir(), "seshat-early-signal-"));
     const port = await freePort();
     const running = serve(["--dir", dir, "--port", String(port)]);
     try {
@@ -256,7 +256,7 @@ test("a signal that arrives while the registry is still starting still drains cl
 
 // An operator who asks twice means it.
 test("a second signal leaves without waiting", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-double-signal-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-double-signal-"));
   const port = await freePort();
   // The drain delay has to outlast the test's own scheduling jitter, or the process finishes the
   // drain and exits 0 before the second signal lands and the test fails for the wrong reason.
@@ -281,13 +281,13 @@ test("a second signal leaves without waiting", async () => {
 // A store written by an older version still opens, and a field this version does not know is kept
 // rather than dropped: an upgrade must not lose data.
 test("a store written by an older version opens and keeps a field it does not know", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-upgrade-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-upgrade-"));
   try {
-    const reservedDid = "did:pangea:" + "c3".repeat(32);
+    const reservedDid = "did:seshat:" + "c3".repeat(32);
     writeFileSync(
       join(dir, "registry.json"),
       JSON.stringify({
-        registry_did: "did:pangea:" + "b2".repeat(32),
+        registry_did: "did:seshat:" + "b2".repeat(32),
         records: {},
         reservations: { [reservedDid]: 7 },
         next_index: 8,

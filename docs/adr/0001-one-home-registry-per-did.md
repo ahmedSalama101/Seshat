@@ -7,7 +7,7 @@
 
 ## Context
 
-A `did:pangea` identifier commits to entropy and nothing else (SPEC §3): it has no parent, no
+A `did:seshat` identifier commits to entropy and nothing else (SPEC §3): it has no parent, no
 zone, no delegation point. Something has to answer "which registry speaks for this DID", and
 whatever answers it must give one answer, or two registries can hold two different records for
 the same identity and both be internally correct.
@@ -15,9 +15,9 @@ the same identity and both be internally correct.
 ## Decision
 
 One home per DID, and the DID's own holder names it. The home registry appears in three places
-that must agree: the `oap.home_registry` claim inside the subject's own C1 credential (signed by
+that must agree: the `seshat.home_registry` claim inside the subject's own C1 credential (signed by
 the subject, because where an identity lives is a claim about the identity),
-`passport_meta.issuing_registry`, and `oap.home_registry` in the signed DID document.
+`passport_meta.issuing_registry`, and `seshat.home_registry` in the signed DID document.
 
 Enforcement is in four places, and each one is a refusal rather than a warning:
 
@@ -32,9 +32,9 @@ Enforcement is in four places, and each one is a refusal rather than a warning:
 
 - **Several homes, as OpenID Federation allows.** Rejected because two federations may then hold
   two different statements about one entity without either being wrong, and nothing in the system
-  could say which one a relying party should believe. This is the single place OAP departs from
+  could say which one a relying party should believe. This is the single place Seshat departs from
   OpenID Federation's model, and it is deliberate.
-- **DNS-style delegation.** `did:pangea` is a hash with no parent, so there is nothing to delegate
+- **DNS-style delegation.** `did:seshat` is a hash with no parent, so there is nothing to delegate
   from and no parent to be authoritative about the delegation.
 - **The first registry to see the DID wins.** Rejected: it makes "be early" the whole of identity,
   and it hands an attacker the ability to squat a DID it holds no key for.
@@ -57,4 +57,4 @@ Enforcement is in four places, and each one is a refusal rather than a warning:
 - A real deployment where registries die often enough that re-homing is an operational need. The
   fix would be a signed re-homing statement from the old home, not a free choice for the holder.
 - A federation operator that insists on multi-homing. If that happens, the honest answer is that
-  OAP is not that federation's model, and the departure should be stated rather than papered over.
+  Seshat is not that federation's model, and the departure should be stated rather than papered over.

@@ -20,7 +20,7 @@
  *    a decision nobody can act on.
  */
 
-import { isDidPangea } from "./didpangea.js";
+import { isDidSeshat } from "./didseshat.js";
 import { TRUST_RANK } from "./layers.js";
 import { LAYER_KEYS } from "./types.js";
 import type { IssuerRole, LayerKey, TrustLevel } from "./types.js";
@@ -31,7 +31,7 @@ export interface LayerRequirement {
   layer: LayerKey;
   /** Default true: naming a layer in a policy asks for it. */
   required?: boolean;
-  /** The `oap.issuer_role` the credential must carry. Defaults to the role the layer mandates. */
+  /** The `seshat.issuer_role` the credential must carry. Defaults to the role the layer mandates. */
   roles?: IssuerRole[];
   /** The issuers allowed to sign this layer. An empty list is refused rather than read as "any". */
   issuers?: string[];
@@ -390,8 +390,8 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
   }
   if (raw.trustedQuorumSigners !== undefined) {
     const signers = raw.trustedQuorumSigners;
-    if (!Array.isArray(signers) || signers.length === 0 || signers.some((did) => !isDidPangea(did))) {
-      fail("trustedQuorumSigners must be a non-empty array of did:pangea identifiers");
+    if (!Array.isArray(signers) || signers.length === 0 || signers.some((did) => !isDidSeshat(did))) {
+      fail("trustedQuorumSigners must be a non-empty array of did:seshat identifiers");
     }
     const unique = new Set(signers as string[]);
     if (unique.size !== (signers as string[]).length) fail("trustedQuorumSigners cannot name a signer twice");

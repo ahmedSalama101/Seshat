@@ -17,7 +17,7 @@ import {
   didDocumentForRegistration,
   generateAgentIdentity,
   HttpDidSource,
-  PangeaResolver,
+  SeshatResolver,
   RegistryClient,
   SAMPLE_SCRIBE,
   sampleC1,
@@ -34,7 +34,7 @@ import {
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
 async function withRegistry<T>(body: (registry: RunningRegistry, dir: string) => Promise<T>): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "oap-registry-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-registry-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     return await body(registry, dir);
@@ -98,7 +98,7 @@ test("an agent registers, and its DID document resolves over HTTPS", async () =>
     assert.equal(typeof registered.body.status_list_index, "number");
 
     // The registry's own route is the HTTPS resolution profile from the DID method.
-    const resolver = new PangeaResolver({ sources: [new HttpDidSource(registry.url)] });
+    const resolver = new SeshatResolver({ sources: [new HttpDidSource(registry.url)] });
     const resolved = await resolver.resolve(identity.did);
     assert.equal(resolved.didResolutionMetadata.error, undefined);
     assert.equal(resolved.didDocument?.id, identity.did);
@@ -134,7 +134,7 @@ test("a DID document for another DID is refused at registration", async () => {
     const document = await didDocumentForRegistration(otherPassport, other, NOW);
     const result = await client.register({ passport, didDocument: document });
     assert.equal(result.status, 422);
-    assert.match(JSON.stringify(result.body), /not did:pangea:/);
+    assert.match(JSON.stringify(result.body), /not did:seshat:/);
   });
 });
 
@@ -356,7 +356,7 @@ test("a DID that never reserved a bit cannot register", async () => {
 });
 
 test("the registry keeps its state on disk and reloads it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-registry-persist-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-registry-persist-"));
   try {
     const first = await startRegistryServer({ dir, port: 0, now: () => NOW });
     const identity = generateAgentIdentity();

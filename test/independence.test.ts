@@ -221,7 +221,7 @@ test("the CLI can supply the counterparty attestations, and the loop then shows 
   const cToA = await attestationFor(c, a, "c-a");
   const bPassport = attachAttestation(b.passport, aToB, { cards: cardsFromPassports(a.passport) });
 
-  const dir = mkdtempSync(join(tmpdir(), "oap-independence-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-independence-"));
   try {
     const passportPath = join(dir, "passport.json");
     writeFileSync(passportPath, JSON.stringify(bPassport));
@@ -250,7 +250,7 @@ test("an evidence file that is not an attestation is refused by name", async () 
   const worker = await party();
   const attestation = await attestationFor(client, worker, "task-1");
   const passport = attachAttestation(worker.passport, attestation, { cards: cardsFromPassports(client.passport) });
-  const dir = mkdtempSync(join(tmpdir(), "oap-independence-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-independence-"));
   try {
     const passportPath = join(dir, "passport.json");
     writeFileSync(passportPath, JSON.stringify(passport));

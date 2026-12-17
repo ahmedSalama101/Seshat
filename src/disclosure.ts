@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Selective disclosure (OAP v0.4, Phase 4): "a gold-tier client completed work for me",
+ * Selective disclosure (Seshat v0.4, Phase 4): "a gold-tier client completed work for me",
  * without naming the client.
  *
  * The mechanism, stated plainly, because the choice matters more than the code:
@@ -31,7 +31,7 @@ import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { randomBytes } from "node:crypto";
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize, sha3_256Hex } from "./canonical.js";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { findKey, instantOf } from "./identity.js";
@@ -47,7 +47,7 @@ import { VC_CONTEXT, type AgentKeyPair, type C1CoreIdentity, type IsoDateTime } 
 import { verifyCompletionAttestation } from "./work.js";
 import type { CheckResult } from "./verify.js";
 
-export const TIER_CREDENTIAL_TYPE = "OAPTierCredential";
+export const TIER_CREDENTIAL_TYPE = "SeshatTierCredential";
 
 /** Tiers, lowest first. A credential satisfies a requirement at or below its own tier. */
 export const TIER_LEVELS = ["bronze", "silver", "gold", "platinum"] as const;
@@ -83,32 +83,32 @@ export function newCommitmentNonce(): string {
 }
 
 /** The commitment version this build writes. See `tierCommitment`. */
-export const TIER_COMMITMENT_VERSION = "oap-tier-v2";
+export const TIER_COMMITMENT_VERSION = "seshat-tier-v2";
 
 /**
  * The v1 commitment, and it is **deprecated**: it binds the client, the worker and the nonce, and
  * nothing else, so the same (client, worker, nonce) under two authorities produces the same value
  * and the two credentials can be joined. Kept because a credential issued under it still has to be
- * checkable; new credentials carry `oap.commitment_version` and use `tierCommitment`.
+ * checkable; new credentials carry `seshat.commitment_version` and use `tierCommitment`.
  *
- * `sha3-256("oap:tier:" || client || ":" || worker || ":" || nonce)`. The nonce keeps the
+ * `sha3-256("seshat:tier:" || client || ":" || worker || ":" || nonce)`. The nonce keeps the
  * commitment from being a lookup table over a small set of known client DIDs, which is what
  * an unsalted hash would be.
  */
 export function clientCommitment(clientDid: string, workerDid: string, nonce: string): string {
-  if (!isDidPangea(clientDid) || !isDidPangea(workerDid)) {
-    throw new PassportError("a commitment needs two did:pangea identifiers");
+  if (!isDidSeshat(clientDid) || !isDidSeshat(workerDid)) {
+    throw new PassportError("a commitment needs two did:seshat identifiers");
   }
   if (typeof nonce !== "string" || nonce.length < 16) {
     throw new PassportError("a commitment nonce must be at least 16 characters");
   }
-  return sha3_256Hex(`oap:tier:${clientDid}:${workerDid}:${nonce}`);
+  return sha3_256Hex(`seshat:tier:${clientDid}:${workerDid}:${nonce}`);
 }
 
 /**
  * The v2 commitment: the authority and the tier are part of the input.
  *
- * `sha3-256("oap:tier:v2:" || authority || ":" || tier || ":" || client || ":" || worker || ":" ||
+ * `sha3-256("seshat:tier:v2:" || authority || ":" || tier || ":" || client || ":" || worker || ":" ||
  * nonce)`. Two authorities that see the same client and worker with the same nonce now produce
  * different commitments, so a rule nobody could enforce ("never reuse a nonce across authorities")
  * is no longer what the privacy rests on. What it costs: the same client and worker are no longer
@@ -121,16 +121,16 @@ export function tierCommitment(input: {
   workerDid: string;
   nonce: string;
 }): string {
-  if (!isDidPangea(input.authorityDid)) throw new PassportError("a tier commitment needs the authority's did:pangea identifier");
+  if (!isDidSeshat(input.authorityDid)) throw new PassportError("a tier commitment needs the authority's did:seshat identifier");
   tierRank(input.tier);
   if (!isStrongNonce(input.nonce)) {
     throw new PassportError("a tier commitment needs a nonce of 32 random bytes, base64url");
   }
-  if (!isDidPangea(input.clientDid) || !isDidPangea(input.workerDid)) {
-    throw new PassportError("a commitment needs two did:pangea identifiers");
+  if (!isDidSeshat(input.clientDid) || !isDidSeshat(input.workerDid)) {
+    throw new PassportError("a commitment needs two did:seshat identifiers");
   }
   return sha3_256Hex(
-    `oap:tier:v2:${input.authorityDid}:${input.tier}:${input.clientDid}:${input.workerDid}:${input.nonce}`,
+    `seshat:tier:v2:${input.authorityDid}:${input.tier}:${input.clientDid}:${input.workerDid}:${input.nonce}`,
   );
 }
 
@@ -171,7 +171,7 @@ export interface TierCredentialPayload {
   nbf: number;
   iat: number;
   exp: number;
-  oap: {
+  seshat: {
     type: string[];
     context: string[];
     /** The tier the authority assigns to the client behind the commitment. */
@@ -179,7 +179,7 @@ export interface TierCredentialPayload {
     /** What the verifier may see: no DID of the client appears anywhere in this credential. */
     client_commitment: string;
     /**
-     * Which derivation `client_commitment` uses. `oap-tier-v2` binds the authority and the tier as
+     * Which derivation `client_commitment` uses. `seshat-tier-v2` binds the authority and the tier as
      * well as the client, the worker and the nonce. Absent means the deprecated v1, which does not.
      */
     commitment_version?: string;
@@ -259,8 +259,8 @@ export async function issueTierCredential(
       `a tier credential must be signed with a verification key, got a ${options.authorityKey.role} key`,
     );
   }
-  if (!isDidPangea(options.authorityDid)) throw new PassportError("the tier authority must be a did:pangea identifier");
-  if (!isDidPangea(options.workerDid)) throw new PassportError("the worker must be a did:pangea identifier");
+  if (!isDidSeshat(options.authorityDid)) throw new PassportError("the tier authority must be a did:seshat identifier");
+  if (!isDidSeshat(options.workerDid)) throw new PassportError("the worker must be a did:seshat identifier");
   tierRank(options.tier);
 
   // A caller-supplied nonce is a salt, and a weak one makes the commitment a lookup table over a
@@ -290,7 +290,7 @@ export async function issueTierCredential(
     nbf: iat,
     iat,
     exp: iat + (options.validForSeconds ?? DEFAULT_TIER_VALIDITY_SECONDS),
-    oap: {
+    seshat: {
       type: ["VerifiableCredential", TIER_CREDENTIAL_TYPE],
       context: [VC_CONTEXT],
       tier: options.tier,
@@ -301,7 +301,7 @@ export async function issueTierCredential(
           ? { attestation_id: options.attestationId }
           : { attestation_commitment: attestationCommitment(options.attestationId, nonce) }
         : { attestation_id: null }),
-      tier_scheme: options.tierScheme ?? "oap-tiers-v1",
+      tier_scheme: options.tierScheme ?? "seshat-tiers-v1",
     },
     ...(options.statusList
       ? { credentialStatus: statusEntry(options.statusList.listId, options.statusList.index) }
@@ -321,7 +321,7 @@ export async function issueTierCredential(
 
 /** The salted pointer a tier credential carries to the completion it rests on. */
 export function attestationCommitment(attestationId: string, nonce: string): string {
-  return sha3_256Hex(`oap:tier:attestation:${attestationId}:${nonce}`);
+  return sha3_256Hex(`seshat:tier:attestation:${attestationId}:${nonce}`);
 }
 
 export function decodeTierCredential(credential: string): TierCredentialPayload {
@@ -429,7 +429,7 @@ export async function verifyTierCredential(options: VerifyTierCredentialOptions)
       commitment: null,
       attestationId: null,
       attestationCommitment: null,
-      commitmentVersion: "oap-tier-v1",
+      commitmentVersion: "seshat-tier-v1",
       issuedAt: null,
       expiresAt: null,
       authorityLevel: "peer-attested",
@@ -451,7 +451,7 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
     commitment: null,
     attestationId: null,
     attestationCommitment: null,
-    commitmentVersion: "oap-tier-v1",
+    commitmentVersion: "seshat-tier-v1",
     issuedAt: null,
     expiresAt: null,
     checks: [],
@@ -477,12 +477,12 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
 
   verdict.authority = typeof payload.iss === "string" ? payload.iss : null;
   verdict.subject = typeof payload.sub === "string" ? payload.sub : null;
-  verdict.commitment = typeof payload.oap?.client_commitment === "string" ? payload.oap.client_commitment : null;
-  verdict.attestationId = typeof payload.oap?.attestation_id === "string" ? payload.oap.attestation_id : null;
+  verdict.commitment = typeof payload.seshat?.client_commitment === "string" ? payload.seshat.client_commitment : null;
+  verdict.attestationId = typeof payload.seshat?.attestation_id === "string" ? payload.seshat.attestation_id : null;
   verdict.commitmentVersion =
-    typeof payload.oap?.commitment_version === "string" ? payload.oap.commitment_version : "oap-tier-v1";
+    typeof payload.seshat?.commitment_version === "string" ? payload.seshat.commitment_version : "seshat-tier-v1";
   verdict.attestationCommitment =
-    typeof payload.oap?.attestation_commitment === "string" ? payload.oap.attestation_commitment : null;
+    typeof payload.seshat?.attestation_commitment === "string" ? payload.seshat.attestation_commitment : null;
   verdict.credentialStatus = payload.credentialStatus ?? null;
   verdict.issuedAt = isoOrNull(payload.iat);
   verdict.expiresAt = isoOrNull(payload.exp);
@@ -491,9 +491,9 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
     fail("format", "tier credential must be a compact JWS with alg=EdDSA and a kid");
     return verdict;
   }
-  const types = Array.isArray(payload.oap?.type) ? payload.oap.type : [];
-  if (!types.includes(TIER_CREDENTIAL_TYPE)) fail("credential-type", `oap.type must include ${TIER_CREDENTIAL_TYPE}`);
-  if (!isDidPangea(payload.iss)) return { ...verdict, errors: [...verdict.errors, "authority must be a did:pangea identifier"] };
+  const types = Array.isArray(payload.seshat?.type) ? payload.seshat.type : [];
+  if (!types.includes(TIER_CREDENTIAL_TYPE)) fail("credential-type", `seshat.type must include ${TIER_CREDENTIAL_TYPE}`);
+  if (!isDidSeshat(payload.iss)) return { ...verdict, errors: [...verdict.errors, "authority must be a did:seshat identifier"] };
 
   const card = options.ctx.cards[payload.iss];
   if (!card) {
@@ -555,8 +555,8 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
 
   let tier: Tier | null = null;
   try {
-    tierRank(payload.oap?.tier ?? "");
-    tier = payload.oap.tier;
+    tierRank(payload.seshat?.tier ?? "");
+    tier = payload.seshat.tier;
     verdict.tier = tier;
     pass("tier", `tier ${tier}`);
   } catch (error) {
@@ -576,10 +576,10 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
     }
   }
 
-  if (typeof payload.oap?.client_commitment !== "string" || payload.oap.client_commitment.length !== 64) {
+  if (typeof payload.seshat?.client_commitment !== "string" || payload.seshat.client_commitment.length !== 64) {
     fail("commitment", "the credential carries no client commitment");
   } else {
-    pass("commitment", `client commitment ${payload.oap.client_commitment.slice(0, 16)}… (the client is not named)`);
+    pass("commitment", `client commitment ${payload.seshat.client_commitment.slice(0, 16)}… (the client is not named)`);
   }
 
   // The tier rests on a completion, or it rests on nothing. A verifier that requires a tier
@@ -658,10 +658,10 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
   }
 
   if (options.expectedAttestationId !== undefined) {
-    if (payload.oap?.attestation_id !== options.expectedAttestationId) {
+    if (payload.seshat?.attestation_id !== options.expectedAttestationId) {
       fail(
         "attestation-binding",
-        `credential backs ${String(payload.oap?.attestation_id)}, not ${options.expectedAttestationId}`,
+        `credential backs ${String(payload.seshat?.attestation_id)}, not ${options.expectedAttestationId}`,
       );
     } else {
       pass("attestation-binding", `backs attestation ${options.expectedAttestationId}`);

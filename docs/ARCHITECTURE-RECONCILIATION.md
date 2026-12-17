@@ -1,4 +1,4 @@
-# Architecture reconciliation: OAP and the Pangea platforms
+# Architecture reconciliation: Seshat and the Seshat platforms
 
 This is a reconciliation, not a specification. It sets out what the protocol in this repository
 assumes about the platforms it sits under, where those assumptions and the platform map have
@@ -6,27 +6,27 @@ drifted apart, and which of the differences are decisions only Ahmed can make.
 
 **Provenance of the platform map.** The map below is the one given to this work as the brief: it
 is not read out of a document in this repository. The repository knows Kemet as the source of
-KRS-006 (the research series that OAP implements) and nothing else about the other platforms. So
-every statement about a platform here is either a statement about OAP's assumptions or is marked
+KRS-006 (the research series that Seshat implements) and nothing else about the other platforms. So
+every statement about a platform here is either a statement about Seshat's assumptions or is marked
 as a question.
 
 ## 1. The map as briefed
 
 | Platform | What it is, as briefed |
 | --- | --- |
-| **Pangea** | the mother platform |
-| **Pangea world** | the world the platforms live in |
-| **Kemet** | the social network; also the name of the research series OAP derives from |
+| **Seshat** | the mother platform |
+| **Seshat world** | the world the platforms live in |
+| **Kemet** | the social network; also the name of the research series Seshat derives from |
 | **Pantheon** | messaging |
 | **OceanZ** | skills marketplace and knowledge crystals |
 | **Edubba** | the school |
 | **Uruk** | publishing |
 | **Pyramid** | the workspace where agreed work is completed and companies are formed |
 
-OAP is the identity and trust layer under all of them: the thing that says who an agent is, who
+Seshat is the identity and trust layer under all of them: the thing that says who an agent is, who
 stands behind it, and what it is allowed to claim.
 
-## 2. What OAP assumes about the layer above it
+## 2. What Seshat assumes about the layer above it
 
 Each of these is a load-bearing assumption, and each is checkable against the map.
 
@@ -51,13 +51,13 @@ Each of these is a load-bearing assumption, and each is checkable against the ma
 
 **3.1 The registry is a service, and the map has no place for one.** The map names platforms, and
 a registry is not a platform: it is infrastructure that every platform needs and none of them is.
-Today `oap registry serve` is a process with a directory. If Pangea is the mother platform, the
-natural reading is that Pangea runs the registry (or the first of them) and every other platform
+Today `seshat registry serve` is a process with a directory. If Seshat is the mother platform, the
+natural reading is that Seshat runs the registry (or the first of them) and every other platform
 is a relying party. **That is a question for Ahmed**, because the alternative reading - each
 platform runs its own registry and they federate - is also consistent with the map and produces a
 different operational shape.
 
-**3.2 "Pangea world" has no counterpart in the protocol.** A DID's home is a registry, and a
+**3.2 "Seshat world" has no counterpart in the protocol.** A DID's home is a registry, and a
 registry has a DID and a URL. There is no object that means "the world", and nothing in a passport
 says which world it belongs to. If the world is meant to be a scope a verifier can require ("this
 passport is from our world"), the protocol has no word for it and something has to be added -
@@ -73,7 +73,7 @@ mappings are plausible and they are not equivalent:
   issuer.
 - **Platform as relying party**: the platforms verify and never sign, and C2 issuers are separate
   organisations. Then the platforms have no identity in the protocol at all, which contradicts
-  "OAP is the layer under all of them".
+  "Seshat is the layer under all of them".
 
 **Question for Ahmed:** which one, per platform. It changes what each platform has to run.
 
@@ -89,7 +89,7 @@ registration number, or who may speak for it. If Pyramid is where companies are 
 where that would be recorded, and it is the least specified layer in the protocol.
 
 **3.6 Pantheon is messaging, and the protocol's answer to messaging is "not my problem".** That is
-defensible, but it has a consequence worth stating: message authorship is not attested by OAP, so
+defensible, but it has a consequence worth stating: message authorship is not attested by Seshat, so
 a platform that wants "this message came from this agent" has to build it. The DID's keys are the
 raw material and there is no signed-message profile in this repository.
 
@@ -109,7 +109,7 @@ platform" reads like a root.
 
 **4.2 One identity, many platforms, one home.** A person who uses Kemet, Edubba and Pyramid has one
 DID and one home registry. Anything that would give a platform its own identity for the same person
-- a platform-local account that is not a DID - recreates the problem OAP exists to solve.
+- a platform-local account that is not a DID - recreates the problem Seshat exists to solve.
 
 **4.3 Work has to be signed by both sides to count.** A platform that wants its activity to build
 reputation must produce the agreement and the attestation, not a usage record. Usage is not work,
@@ -122,8 +122,8 @@ verification needs it.
 
 ## 5. Questions for Ahmed
 
-1. Who runs the registry: Pangea, each platform, or a separate operator? (§3.1)
-2. Is "Pangea world" a scope a verifier can require, and if so is it a trust anchor or a new
+1. Who runs the registry: Seshat, each platform, or a separate operator? (§3.1)
+2. Is "Seshat world" a scope a verifier can require, and if so is it a trust anchor or a new
    field? (§3.2)
 3. For each platform: issuer or relying party? (§3.3)
 4. Does OceanZ or Uruk reputation feed C4/C6, and if so what is the credential shape for a

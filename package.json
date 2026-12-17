@@ -1,13 +1,13 @@
 {
   "name": "seshat",
-  "version": "0.4.0",
-  "description": "Seshat: reference implementation of the OAP v0.3 wire format. Per-layer credentials with derived trust levels, a did:pangea identity with rotating keys, offline verification, and a two-party work loop (agreement plus completion attestation).",
+  "version": "1.0.0",
+  "description": "Seshat: reference implementation of the Seshat v1.0 wire format. Per-layer credentials with derived trust levels, a did:seshat identity with rotating keys, offline verification, and a two-party work loop (agreement plus completion attestation).",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
   "bin": {
-    "oap": "./dist/src/cli.js"
+    "seshat": "./dist/src/cli.js"
   },
   "files": [
     "dist/src",
@@ -35,7 +35,7 @@
     "did",
     "ed25519",
     "decentralized-identity",
-    "did:pangea",
+    "did:seshat",
     "trust-levels"
   ],
   "dependencies": {

@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * The registration log (OAP v0.4, Phase 9): making equivocation provable.
+ * The registration log (Seshat v0.4, Phase 9): making equivocation provable.
  *
  * Federation's honest residual was this: one home per DID is a rule that registries and
  * verifiers keep, and a DID's own holder can break it by signing two passports that name two
@@ -23,7 +23,7 @@
  *
  * Two of those heads are enough to prove equivocation: registry A's head covers an entry saying
  * DID D is homed at A, registry B's head covers an entry saying D is homed at B, both signatures
- * verify, both inclusion proofs check. That is an `OAPEquivocationProof`, and a verifier that is
+ * verify, both inclusion proofs check. That is an `SeshatEquivocationProof`, and a verifier that is
  * handed one refuses the passport (`verifyFederatedPassport`, check `equivocation`).
  *
  * ## What the log does and does not give you
@@ -49,7 +49,7 @@ import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { createHash } from "node:crypto";
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize } from "./canonical.js";
-import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didpangea.js";
+import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { httpRequest } from "./http.js";
 import { findKey, instantOf } from "./identity.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
@@ -57,8 +57,8 @@ import { signingKey } from "./keys.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import type { AgentKeyPair, C1CoreIdentity } from "./types.js";
 
-export const TREE_HEAD_TYPE = "oap-log-tree-head";
-export const EQUIVOCATION_PROOF_TYPE = "OAPEquivocationProof";
+export const TREE_HEAD_TYPE = "seshat-log-tree-head";
+export const EQUIVOCATION_PROOF_TYPE = "SeshatEquivocationProof";
 
 /** A registry, as the log code needs it: a DID and where it answers. */
 export interface LogRegistry {
@@ -215,8 +215,8 @@ export async function signTreeHead(options: IssueTreeHeadOptions): Promise<strin
   if (options.key.role !== "verification") {
     throw new PassportError(`a tree head must be signed with a verification key, got a ${options.key.role} key`);
   }
-  if (!isDidPangea(options.registryDid)) {
-    throw new PassportError("a tree head must be issued by a did:pangea identifier");
+  if (!isDidSeshat(options.registryDid)) {
+    throw new PassportError("a tree head must be issued by a did:seshat identifier");
   }
   if (!Number.isInteger(options.treeSize) || options.treeSize < 0) {
     throw new PassportError(`tree_size must be a non-negative integer, got ${String(options.treeSize)}`);
@@ -295,7 +295,7 @@ async function verifyTreeHeadUnguarded(options: {
   const errors: string[] = [];
   const issuer = typeof payload.iss === "string" ? payload.iss : null;
   if (payload.typ !== TREE_HEAD_TYPE) errors.push(`typ must be ${TREE_HEAD_TYPE}, got ${JSON.stringify(payload.typ)}`);
-  if (issuer === null || !isDidPangea(issuer)) errors.push("the tree head names no did:pangea issuer");
+  if (issuer === null || !isDidSeshat(issuer)) errors.push("the tree head names no did:seshat issuer");
   if (options.expectedIssuer !== undefined && issuer !== options.expectedIssuer) {
     errors.push(`this tree head is signed by ${String(issuer)}, not ${options.expectedIssuer}`);
   }
@@ -312,7 +312,7 @@ async function verifyTreeHeadUnguarded(options: {
   if (errors.length === 0 && typeof header.kid === "string" && issuer !== null) {
     try {
       const card = decodeLayerCredential(options.issuerCard);
-      if (card.oap?.layer !== "C1_core_identity" || card.iss !== issuer || card.sub !== issuer) {
+      if (card.seshat?.layer !== "C1_core_identity" || card.iss !== issuer || card.sub !== issuer) {
         errors.push(`the card supplied for ${issuer} is not that DID's own C1 credential`);
       } else {
         const { did, fragment } = parseKeyId(header.kid);
@@ -496,7 +496,7 @@ export async function verifyEquivocationProof(
      * The registries whose word this verifier accepts: its anchors and the chain it walked. A
      * proof naming a registry outside this set proves nothing, because a stranger can write any
      * entry they like into their own log (SECURITY-REVIEW-2 1). Omit it only where the caller has
-     * chosen the registries itself, which is what `oap monitor` does with the ones it watches.
+     * chosen the registries itself, which is what `seshat monitor` does with the ones it watches.
      */
     trustedRegistries?: Set<string> | string[];
     /**
@@ -516,8 +516,8 @@ export async function verifyEquivocationProof(
   if (!Array.isArray(proof.claims) || proof.claims.length !== 2) {
     return { valid: false, did: proof.did ?? null, registries: [], authorised: [], errors: ["a proof needs exactly two claims"] };
   }
-  if (typeof proof.did !== "string" || !isDidPangea(proof.did)) {
-    return { valid: false, did: null, registries: [], authorised: [], errors: ["the proof names no did:pangea subject"] };
+  if (typeof proof.did !== "string" || !isDidSeshat(proof.did)) {
+    return { valid: false, did: null, registries: [], authorised: [], errors: ["the proof names no did:seshat subject"] };
   }
 
   for (const [position, claim] of proof.claims.entries()) {
@@ -526,7 +526,7 @@ export async function verifyEquivocationProof(
       errors.push(`${label} is not an object`);
       continue;
     }
-    if (typeof claim.registry !== "string" || !isDidPangea(claim.registry)) {
+    if (typeof claim.registry !== "string" || !isDidSeshat(claim.registry)) {
       errors.push(`${label} names no registry DID`);
       continue;
     }
@@ -645,7 +645,7 @@ export async function verifyEquivocationProof(
         issuer_role?: unknown;
         home_registry?: unknown;
         possession?: unknown;
-        did_document?: { oap_possession?: unknown } | null;
+        did_document?: { seshat_possession?: unknown } | null;
       };
       if (typeof record.credentials_hash !== "string" || record.credentials_hash !== claim.entry.credentials_hash) {
         errors.push(
@@ -666,8 +666,8 @@ export async function verifyEquivocationProof(
           ? record.possession
           : record.did_document !== null &&
               typeof record.did_document === "object" &&
-              typeof record.did_document.oap_possession === "string"
-            ? record.did_document.oap_possession
+              typeof record.did_document.seshat_possession === "string"
+            ? record.did_document.seshat_possession
             : null;
       const claimAuthorised =
         possession !== null && options.didCardFor !== undefined

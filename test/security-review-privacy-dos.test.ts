@@ -23,7 +23,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { CompactSign } from "jose";
-import { keyIdFor } from "../src/didpangea.js";
+import { keyIdFor } from "../src/didseshat.js";
 import { signingKey } from "../src/keys.js";
 import {
   assemblePassport,
@@ -83,7 +83,7 @@ test.after(async () => {
 });
 
 function scratch(): string {
-  const dir = mkdtempSync(join(tmpdir(), "oap-review3-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-review3-"));
   dirs.push(dir);
   return dir;
 }
@@ -180,7 +180,7 @@ async function registerAt(home: RunningRegistry, identity: AgentIdentity): Promi
  */
 function bombStatusListCredential(listId: string, mib: number): string {
   const encoded = gzipSync(Buffer.alloc(mib * MIB), { level: 9 }).toString("base64url");
-  const issuer = `did:pangea:${"1".repeat(64)}`;
+  const issuer = `did:seshat:${"1".repeat(64)}`;
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: `${issuer}#verification-1` })).toString("base64url");
   const payload = Buffer.from(
     JSON.stringify({
@@ -189,7 +189,7 @@ function bombStatusListCredential(listId: string, mib: number): string {
       nbf: 1,
       iat: 1,
       exp: 4_000_000_000,
-      oap: { type: ["VerifiableCredential", "BitstringStatusListCredential"], context: [], statusPurpose: "revocation" },
+      seshat: { type: ["VerifiableCredential", "BitstringStatusListCredential"], context: [], statusPurpose: "revocation" },
       credentialSubject: { id: `${listId}#list`, type: "BitstringStatusList", statusPurpose: "revocation", encodedList: encoded, serial: 1 },
     }),
   ).toString("base64url");
@@ -203,7 +203,7 @@ function statusListPayload(listId: string, issuerDid: string, encoded: string): 
     nbf: 1,
     iat: 1,
     exp: 4_000_000_000,
-    oap: { type: ["VerifiableCredential", "BitstringStatusListCredential"], context: [], statusPurpose: "revocation" },
+    seshat: { type: ["VerifiableCredential", "BitstringStatusListCredential"], context: [], statusPurpose: "revocation" },
     credentialSubject: { id: `${listId}#list`, type: "BitstringStatusList", statusPurpose: "revocation", encodedList: encoded, serial: 1 },
   });
 }
@@ -251,8 +251,8 @@ test("an unsigned status list is not inflated before its signature is looked at"
   // bitstring — from a credential with a four-byte "signature".
   const credential = (() => {
     const encoded = gzipSync(Buffer.from([1, 2, 3])).toString("base64url");
-    const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: `did:pangea:${"1".repeat(64)}#verification-1` })).toString("base64url");
-    const payload = Buffer.from(statusListPayload("http://127.0.0.1:1/statuslist", `did:pangea:${"1".repeat(64)}`, encoded)).toString("base64url");
+    const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: `did:seshat:${"1".repeat(64)}#verification-1` })).toString("base64url");
+    const payload = Buffer.from(statusListPayload("http://127.0.0.1:1/statuslist", `did:seshat:${"1".repeat(64)}`, encoded)).toString("base64url");
     return `${header}.${payload}.AAAA`;
   })();
   const verdict = await verifyStatusListCredential({ credential, ctx: { cards: {} }, now: NOW });
@@ -295,7 +295,7 @@ test("a passport cannot make a federated verifier fetch a status list from an or
 
   const worker = generateAgentIdentity();
   const passport = await passportFor(worker, { listId: `${served.url}/statuslist`, index: 0 });
-  const anchor = registryEndpoint(`did:pangea:${"2".repeat(64)}`, served.url);
+  const anchor = registryEndpoint(`did:seshat:${"2".repeat(64)}`, served.url);
 
   const result = await verifyFederatedPassport(passport, { anchors: [anchor] });
   assert.equal(hits, 0, "the verifier did not fetch the URL the passport chose");
@@ -307,7 +307,7 @@ test("a passport cannot make a federated verifier fetch a status list from an or
   assert.equal(hits, 0, "naming an origin the chain did not reach does not make it fetchable");
 });
 
-test("`oap verify --registry` does not fetch the passport's status list from an origin it was not told to trust", async () => {
+test("`seshat verify --registry` does not fetch the passport's status list from an origin it was not told to trust", async () => {
   // Correct behaviour: the CLI passes a `statusListOrigins` set (or the fetch fails closed), so a
   // passport a user was emailed cannot make their terminal fetch a URL of the sender's choosing.
   let hits = 0;
@@ -323,7 +323,7 @@ test("`oap verify --registry` does not fetch the passport's status list from an 
   writeFileSync(file, JSON.stringify(passport, null, 2));
 
   const cli = join(process.cwd(), "dist", "src", "cli.js");
-  const anchor = `did:pangea:${"2".repeat(64)}@${served.url}`;
+  const anchor = `did:seshat:${"2".repeat(64)}@${served.url}`;
   const exit = await new Promise<number>((resolve, reject) => {
     execFile(process.execPath, [cli, "verify", file, "--registry", anchor], { timeout: 30_000, killSignal: "SIGKILL" }, (error) => {
       if (error === null) resolve(0);
@@ -352,7 +352,7 @@ test("poc: the origin set the registry fills in bounds where a list comes from, 
   const worker = generateAgentIdentity();
   const passport = await passportFor(worker, { listId: `${served.url}/statuslist`, index: 0 });
   await verifyFederatedPassport(passport, {
-    anchors: [registryEndpoint(`did:pangea:${"2".repeat(64)}`, served.url)],
+    anchors: [registryEndpoint(`did:seshat:${"2".repeat(64)}`, served.url)],
     // Exactly what `verifyOnline` hands the fetcher: the origins its chain walk reached.
     statusListOrigins: new Set([served.url]),
   });
@@ -435,11 +435,11 @@ test("a stranger cannot close the registry to new DIDs by reserving every status
   const client = new RegistryClient(home.url);
 
   for (let i = 0; i < 32; i += 1) {
-    const did = `did:pangea:${i.toString(16).padStart(64, "0")}`;
+    const did = `did:seshat:${i.toString(16).padStart(64, "0")}`;
     const reserved = await client.reserve(did);
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   }
-  const refused = await client.reserve(`did:pangea:${"f".repeat(64)}`);
+  const refused = await client.reserve(`did:seshat:${"f".repeat(64)}`);
   assert.equal(refused.status, 507, "a full list says so, cleanly");
 
   // Within the reservation's life the list really is full, and a real DID cannot get a bit.
@@ -461,7 +461,7 @@ test("a stranger cannot close the registry to new DIDs by reserving every status
 test("an operator can release a reservation that never became a record", async () => {
   const home = await registry({ maxRegistrations: 4 });
   const client = new RegistryClient(home.url);
-  const squatter = `did:pangea:${"a".repeat(64)}`;
+  const squatter = `did:seshat:${"a".repeat(64)}`;
   assert.equal((await client.reserve(squatter)).status, 200);
 
   // Without the admin token nothing is released.
@@ -497,7 +497,7 @@ test("poc: every reservation rewrites the whole registry file, so filling the li
   const reservations = 800;
   let bytesWritten = 0;
   for (let i = 0; i < reservations; i += 1) {
-    const reserved = await client.reserve(`did:pangea:${i.toString(16).padStart(64, "0")}`);
+    const reserved = await client.reserve(`did:seshat:${i.toString(16).padStart(64, "0")}`);
     assert.equal(reserved.status, 200);
     bytesWritten += statSync(file).size;
   }
@@ -523,7 +523,7 @@ test("the monitor refuses a log response above its cap instead of buffering it",
   const entries = Array.from({ length: 40_000 }, (_, i) => ({
     type: "registration" as const,
     registry: registryIdentity.did,
-    did: `did:pangea:${i.toString(16).padStart(64, "0")}`,
+    did: `did:seshat:${i.toString(16).padStart(64, "0")}`,
     at: NOW.toISOString(),
     kind: "agent" as const,
     home_registry: registryIdentity.did,
@@ -668,7 +668,7 @@ test("two authorities that see the same client and worker cannot be joined", asy
   // nothing about the same client at another: the rule "never reuse a nonce across authorities"
   // is no longer what the privacy rests on.
   assert.notEqual(fromA.commitment, fromB.commitment, "two authorities produce two identifiers");
-  assert.equal(decodeTierCredential(fromA.credential).oap.commitment_version, TIER_COMMITMENT_VERSION);
+  assert.equal(decodeTierCredential(fromA.credential).seshat.commitment_version, TIER_COMMITMENT_VERSION);
   assert.equal(
     verifyTierCommitment({
       commitment: fromA.commitment,
@@ -806,10 +806,10 @@ test("a tier credential does not carry a join key to an object that names the cl
   assert.equal(named[0]?.issuer, client.did, "the attestation itself names the client, as an attestation must");
 
   const payload = JSON.parse(Buffer.from(tier.credential.split(".")[1] as string, "base64url").toString("utf8")) as {
-    oap: { attestation_id?: string | null; attestation_commitment?: string; client_commitment: string };
+    seshat: { attestation_id?: string | null; attestation_commitment?: string; client_commitment: string };
   };
-  assert.equal(payload.oap.attestation_id ?? null, null, "no plain attestation id to join on");
-  assert.equal(payload.oap.attestation_commitment, attestationCommitment(attestationId, tier.nonce));
+  assert.equal(payload.seshat.attestation_id ?? null, null, "no plain attestation id to join on");
+  assert.equal(payload.seshat.attestation_commitment, attestationCommitment(attestationId, tier.nonce));
   assert.ok(!JSON.stringify(payload).includes(client.did), "the credential alone does not name the client");
   assert.ok(!JSON.stringify(payload).includes(attestationId), "and it does not name the attestation either");
 
@@ -825,9 +825,9 @@ test("a tier credential does not carry a join key to an object that names the cl
     now: NOW,
   });
   const plainPayload = JSON.parse(Buffer.from(plain.credential.split(".")[1] as string, "base64url").toString("utf8")) as {
-    oap: { attestation_id?: string | null };
+    seshat: { attestation_id?: string | null };
   };
-  assert.equal(plainPayload.oap.attestation_id, attestationId);
+  assert.equal(plainPayload.seshat.attestation_id, attestationId);
 });
 
 test("poc: a tier credential about one worker verifies with no complaint when the caller forgets to bind the subject", async () => {

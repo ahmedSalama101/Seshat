@@ -100,7 +100,7 @@ export function formatVerifyReport(result: VerifyResult, options: { verbose?: bo
     for (const attestation of result.work.attestations) {
       const discounted = result.work.discounted.includes(attestation.credentialId ?? "?");
       const mark = !attestation.valid ? "FAIL" : discounted ? "CIRC" : "PASS";
-      const agreement = attestation.agreementId ? attestation.agreementId.replace("urn:oap:agreement:", "").slice(0, 16) : "?";
+      const agreement = attestation.agreementId ? attestation.agreementId.replace("urn:seshat:agreement:", "").slice(0, 16) : "?";
       lines.push(
         `  ${mark}  client ${shortDid(attestation.issuer)}  task ${attestation.taskId ?? "?"}  agreement ${agreement}…  ${attestation.trust ?? "unknown"}`,
       );

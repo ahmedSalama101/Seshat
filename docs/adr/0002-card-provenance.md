@@ -6,7 +6,7 @@
 
 ## Context
 
-A `did:pangea` identifier commits to entropy, not to a key. The only thing that binds a DID to a
+A `did:seshat` identifier commits to entropy, not to a key. The only thing that binds a DID to a
 key is a C1 credential the DID signed about itself, and anyone can build one for a DID they own:
 it is self-consistent by construction and its signature checks out against the key it carries.
 The first review found that a forged authority card bought a platinum tier and a `role-attested`

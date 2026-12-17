@@ -39,7 +39,7 @@ const sqliteUnavailable = (() => {
     return "the sqlite backend needs node:sqlite, which ships with Node 22.5 and later";
   }
 })();
-const DID = `did:pangea:${"a".repeat(64)}`;
+const DID = `did:seshat:${"a".repeat(64)}`;
 
 async function serve(dir: string, extra: Record<string, unknown> = {}): Promise<RunningRegistry> {
   return await startRegistryServer({
@@ -49,13 +49,13 @@ async function serve(dir: string, extra: Record<string, unknown> = {}): Promise<
 }
 
 test("a JSON registry backs up and restores, and the restored one serves the same DID", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-backup-json-"));
-  const restoredDir = mkdtempSync(join(tmpdir(), "oap-restore-json-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-backup-json-"));
+  const restoredDir = mkdtempSync(join(tmpdir(), "seshat-restore-json-"));
   const first = await serve(dir);
   try {
     assert.equal((await new RegistryClient(first.url).reserve(DID)).status, 200);
     const backup = backupRegistryDirectory(dir);
-    assert.equal(backup.format, "oap-registry-backup-v1");
+    assert.equal(backup.format, "seshat-registry-backup-v1");
     assert.equal(backup.registry_did, first.registryDid);
     assert.ok(backup.files.some((file) => file.name === "registry.keys.json"), "the registry's own keys are in it");
 
@@ -83,8 +83,8 @@ test("a JSON registry backs up and restores, and the restored one serves the sam
 });
 
 test("a SQLite registry backs up and restores, and the restored one serves the same DID", { skip: sqliteUnavailable }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-backup-sqlite-"));
-  const restoredDir = mkdtempSync(join(tmpdir(), "oap-restore-sqlite-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-backup-sqlite-"));
+  const restoredDir = mkdtempSync(join(tmpdir(), "seshat-restore-sqlite-"));
   const first = await serve(dir, { store: new SqliteRegistryStore({ dir }) });
   try {
     assert.equal((await new RegistryClient(first.url).reserve(DID)).status, 200);
@@ -110,8 +110,8 @@ test("a SQLite registry backs up and restores, and the restored one serves the s
 });
 
 test("a backup whose bytes do not match its digests is refused, and nothing is written", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-backup-tamper-"));
-  const target = mkdtempSync(join(tmpdir(), "oap-restore-tamper-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-backup-tamper-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-restore-tamper-"));
   try {
     writeFileSync(join(dir, "registry.json"), JSON.stringify({ registry_did: DID, records: {} }));
     const backup = backupRegistryDirectory(dir);
@@ -138,8 +138,8 @@ test("a backup whose bytes do not match its digests is refused, and nothing is w
 });
 
 test("a restore refuses to replace a store unless it is told to", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-backup-force-"));
-  const target = mkdtempSync(join(tmpdir(), "oap-restore-force-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-backup-force-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-restore-force-"));
   try {
     writeFileSync(join(dir, "registry.json"), JSON.stringify({ registry_did: DID, records: {} }));
     writeFileSync(join(dir, "registry.keys.json"), JSON.stringify({ did: DID }));
@@ -156,7 +156,7 @@ test("a restore refuses to replace a store unless it is told to", async () => {
 test("a store written by an older build is upgraded rather than refused", async () => {
   // The JSON store, as an older build wrote it: no reservation_times, no trust_list_serial, and a
   // record from before the fields that were added later.
-  const dir = mkdtempSync(join(tmpdir(), "oap-upgrade-json-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-upgrade-json-"));
   const registry = await serve(dir);
   const did = registry.registryDid;
   await registry.close();
@@ -182,7 +182,7 @@ test("a store written by an older build is upgraded rather than refused", async 
 
   if (sqliteUnavailable) return;
   // The SQLite store, as an older build wrote it: no reserved_at column on reservations.
-  const sqliteDir = mkdtempSync(join(tmpdir(), "oap-upgrade-sqlite-"));
+  const sqliteDir = mkdtempSync(join(tmpdir(), "seshat-upgrade-sqlite-"));
   const sqlite = await serve(sqliteDir, { store: new SqliteRegistryStore({ dir: sqliteDir }) });
   const sqliteDid = sqlite.registryDid;
   await sqlite.close();
@@ -203,7 +203,7 @@ test("a store written by an older build is upgraded rather than refused", async 
 });
 
 test("every request gets a request id and one structured record, and the counters count it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-logs-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-logs-"));
   const lines: Record<string, unknown>[] = [];
   const registry = await serve(dir, { logger: (record: Record<string, unknown>) => lines.push(record) });
   try {
@@ -243,8 +243,8 @@ test("every request gets a request id and one structured record, and the counter
 
     // Prometheus text when asked for it, with the same numbers.
     const text = await (await fetch(`${registry.url}/metrics`, { headers: { accept: "text/plain" } })).text();
-    assert.match(text, /oap_requests_total \d+/);
-    assert.match(text, /oap_requests_route\{route="\/health"\} 2/);
+    assert.match(text, /seshat_requests_total \d+/);
+    assert.match(text, /seshat_requests_route\{route="\/health"\} 2/);
   } finally {
     await registry.close();
     rmSync(dir, { recursive: true, force: true });
@@ -252,7 +252,7 @@ test("every request gets a request id and one structured record, and the counter
 });
 
 test("the store a backup produces is one an operator can read", () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-backup-shape-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-backup-shape-"));
   try {
     const store = new RegistryStore({ dir });
     store.reserve(DID);
@@ -272,8 +272,8 @@ test("the store a backup produces is one an operator can read", () => {
 });
 
 test("the registry's identity is not in a backup under a name a restore could traverse out of", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "oap-backup-traverse-"));
-  const target = mkdtempSync(join(tmpdir(), "oap-restore-traverse-"));
+  const dir = mkdtempSync(join(tmpdir(), "seshat-backup-traverse-"));
+  const target = mkdtempSync(join(tmpdir(), "seshat-restore-traverse-"));
   try {
     writeFileSync(join(dir, "registry.json"), "{}");
     const backup = backupRegistryDirectory(dir);
@@ -291,5 +291,5 @@ test("the registry's identity is not in a backup under a name a restore could tr
 test("an agent identity generated for a test is not a registry", () => {
   // A guard against a test that passes because it never touched the thing it names.
   const identity = generateAgentIdentity();
-  assert.match(identity.did, /^did:pangea:[0-9a-f]{64}$/);
+  assert.match(identity.did, /^did:seshat:[0-9a-f]{64}$/);
 });
