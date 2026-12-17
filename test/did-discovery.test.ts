@@ -275,3 +275,18 @@ test("a replica 404 or candidate needs ready metadata and matching labels on eve
   assert.match(discoveryViewProblem({ ...input, reads: [headers, { ...headers, "x-registry-revision": "3" }] }) ?? "", /same ready checkpoint/);
   assert.equal(discoveryViewProblem({ ...input, readiness: { ready: true, registry_did: registry }, readinessHeaders: {}, reads: [{}] }), null);
 });
+
+test("a deadline after a trust-list read leaves its child unchecked instead of scheduling a card read", async () => {
+  const [anchor, child] = await Promise.all([registry("anchor"), registry("child")]);
+  const fixed = reader([anchor, child], new Map([[anchor.endpoint.did, await list(anchor, [child.endpoint])]]));
+  let expired = false;
+  const read = async (endpoint: RegistryEndpoint, path: "/card" | "/trustlist") => {
+    const result = await fixed.read(endpoint, path);
+    if (path === "/trustlist") expired = true;
+    return result;
+  };
+  const directory = new RegistryDirectory({ anchors: [anchor.endpoint], now: () => NOW });
+  const result = await directory.walkScope(read, 8, () => expired);
+  assert.ok(!fixed.calls.some(([url]) => url === child.endpoint.url));
+  assert.match(result.errors.join(" "), /deadline/);
+});

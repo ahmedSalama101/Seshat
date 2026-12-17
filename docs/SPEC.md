@@ -1552,7 +1552,9 @@ They never run as fallback from verification or resolution. The lookup checks on
 DID at registries reached through the caller's anchors and signed trust lists. It uses HTTPS,
 rejects redirects, and refuses non-public network addresses unless the caller explicitly opted in
 an exact configured anchor origin with `--allow-local`. The default total budget is eight registries,
-32 HTTP attempts and ten seconds. A replica answer, including a miss, needs matching checkpoint
+32 HTTP attempts and ten seconds, including configuration normalization. A timed-out operation
+cancels an active request, checks the deadline between parsing and verification stages, and
+schedules no further reads. A replica answer, including a miss, needs matching checkpoint
 labels and a ready view. A replica cannot publish a trust list; when the walk would need that list,
 the lookup reports an unchecked part of the scope.
 

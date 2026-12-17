@@ -67,6 +67,7 @@ import { CompactSign, compactVerify } from "jose";
 import { isDidPangea, keyIdFor, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didpangea.js";
 import { HttpDidSource, PangeaResolver, type DidResolutionResult } from "./didresolver.js";
 import { findKey, instantOf } from "./identity.js";
+import { checkDiscoveryDeadline, DiscoveryDeadlineExceeded } from "./discovery-deadline.js";
 import { httpRequest } from "./http.js";
 import { duplicateMemberName, hashOf } from "./canonical.js";
 import { observationsForLegacySerials, trustListObservationProblem, type TrustListObservation } from "./trust-list-memory.js";
@@ -302,10 +303,13 @@ export async function verifyTrustListCredential(options: {
   lastSeenDigest?: string;
   now?: Date;
   clockSkewSeconds?: number;
+  /** Cooperative discovery deadline; ordinary verification can omit it. */
+  shouldStop?: () => boolean;
 }): Promise<TrustListVerdict> {
   try {
     return await verifyTrustListCredentialUnguarded(options);
   } catch (error) {
+    if (error instanceof DiscoveryDeadlineExceeded) throw error;
     // Total by contract: a trust list shaped in a way no check expected is a refusal, not a throw
     // into whatever request handler asked (SECURITY-REVIEW-FUZZ 7).
     return {
@@ -329,6 +333,8 @@ async function verifyTrustListCredentialUnguarded(options: {
   lastSeenDigest?: string;
   now?: Date;
   clockSkewSeconds?: number;
+  /** Cooperative discovery deadline; ordinary verification can omit it. */
+  shouldStop?: () => boolean;
 }): Promise<TrustListVerdict> {
   const now = options.now ?? new Date();
   const skew = options.clockSkewSeconds ?? 60;
@@ -343,6 +349,7 @@ async function verifyTrustListCredentialUnguarded(options: {
     expiresAt: null,
   };
 
+  checkDiscoveryDeadline(options.shouldStop);
   let payload: TrustListPayload;
   let header: Record<string, unknown>;
   try {
@@ -389,17 +396,18 @@ async function verifyTrustListCredentialUnguarded(options: {
   if (!Array.isArray(raw)) {
     errors.push("credentialSubject.registries must be an array");
   } else {
-    raw.forEach((entry, index) => {
+    for (const [index, entry] of raw.entries()) {
+      checkDiscoveryDeadline(options.shouldStop);
       if (entry === null || typeof entry !== "object") {
         errors.push(`registries[${index}] is not an object`);
-        return;
+        continue;
       }
       try {
         entries.push(registryEndpoint(entry.did, entry.url, entry.max_path_length));
       } catch (error) {
         errors.push(`registries[${index}]: ${error instanceof Error ? error.message : "?"}`);
       }
-    });
+    }
   }
 
   const nowSeconds = Math.floor(now.getTime() / 1000);
@@ -440,6 +448,7 @@ async function verifyTrustListCredentialUnguarded(options: {
     }
   }
 
+  checkDiscoveryDeadline(options.shouldStop);
   const issuedAt = isoOrNull(payload.iat);
   const expiresAt = isoOrNull(payload.exp);
   if (errors.length > 0) return { ...empty, issuer, id, serial, errors, issuedAt, expiresAt };
@@ -577,6 +586,8 @@ export class RegistryDirectory {
      * Where to remember the newest trust-list serial per registry. Pass a map to keep it across
      * verifications (a long-running verifier); leave it out and every verification starts fresh.
      */
+    /** Used only during discovery's configuration normalization. */
+    shouldStop?: () => boolean;
     seenSerials?: Map<string, number>;
     /** Share or persist both the serial and digest of each verified trust list. */
     seenTrustLists?: Map<string, TrustListObservation>;
@@ -590,7 +601,12 @@ export class RegistryDirectory {
     if (!Array.isArray(options.anchors) || options.anchors.length === 0) {
       throw new PassportError("federated verification needs at least one registry to trust");
     }
-    this.anchors = options.anchors.map((anchor) => registryEndpoint(anchor.did, anchor.url, anchor.max_path_length));
+    this.anchors = [];
+    for (const anchor of options.anchors) {
+      checkDiscoveryDeadline(options.shouldStop);
+      this.anchors.push(registryEndpoint(anchor.did, anchor.url, anchor.max_path_length));
+      checkDiscoveryDeadline(options.shouldStop);
+    }
     this.maxChainDepth = options.maxChainDepth ?? DEFAULT_MAX_CHAIN_DEPTH;
     if (!Number.isInteger(this.maxChainDepth) || this.maxChainDepth < 0) {
       throw new PassportError("maxChainDepth must be a non-negative integer");
@@ -750,7 +766,7 @@ export class RegistryDirectory {
     return await this.verifyList(endpoint, credential, ownCard);
   }
 
-  private async verifyList(endpoint: RegistryEndpoint, credential: string, ownCard: RegistryCard): Promise<TrustListVerdict> {
+  private async verifyList(endpoint: RegistryEndpoint, credential: string, ownCard: RegistryCard, shouldStop?: () => boolean): Promise<TrustListVerdict> {
     const latest = (): TrustListObservation | undefined => {
       const observed = this.seenTrustLists.get(endpoint.did);
       const legacy = this.seenSerials?.get(endpoint.did);
@@ -763,7 +779,9 @@ export class RegistryDirectory {
       expectedIssuer: endpoint.did,
       ...(prior ? { lastSeenSerial: prior.serial, ...(prior.digest === null ? {} : { lastSeenDigest: prior.digest }) } : {}),
       now: this.now(),
+      shouldStop,
     });
+    checkDiscoveryDeadline(shouldStop);
     if (!verdict.valid || verdict.serial === null || verdict.digest === undefined) return verdict;
     const observed = { serial: verdict.serial, digest: verdict.digest };
     // A second lookup may have finished during signature verification. Compare and commit
@@ -827,7 +845,7 @@ export class RegistryDirectory {
    * Check all reachable registry identities, following only their verified trust lists. No
    * default transport: the discovery caller must supply its own origin and request policy.
    */
-  async walkScope(read: DiscoveryScopeRead, maxRegistries: number): Promise<DiscoveryScope> {
+  async walkScope(read: DiscoveryScopeRead, maxRegistries: number, shouldStop?: () => boolean): Promise<DiscoveryScope> {
     if (!Number.isSafeInteger(maxRegistries) || maxRegistries < 1) {
       throw new PassportError("the discovery registry limit must be a positive integer");
     }
@@ -838,85 +856,103 @@ export class RegistryDirectory {
     const errors = new Set<string>();
     let attempted = 0;
     let limitHit = false;
+    let paths = new Map<string, RegistryEndpoint[]>();
+    const checkpoint = () => checkDiscoveryDeadline(shouldStop);
 
     // A conflict may invalidate a path after it admitted a node or while the node is queued.
     // Rewalk the remaining graph with the same cached reads and budget. Tracking the best
     // allowance per DID *within a pass* keeps alternate paths without enumerating every route.
-    for (;;) {
-      const before = conflicts.size;
-      const queue: Node[] = [];
-      const offered = new Map<string, number>();
-      const paths = new Map<string, RegistryEndpoint[]>();
-      const offer = (named: RegistryEndpoint, path: RegistryEndpoint[], allowance: number): void => {
-        let url: string;
-        try {
-          const parsed = new URL(named.url);
-          if (parsed.username || parsed.password || parsed.search || parsed.hash || /[?#]/.test(named.url)) {
-            throw new PassportError("a discovery registry base URL cannot contain credentials, a query or a fragment");
+    try {
+      for (;;) {
+        checkpoint();
+        const before = conflicts.size;
+        const queue: Node[] = [];
+        const offered = new Map<string, number>();
+        paths = new Map<string, RegistryEndpoint[]>();
+        const offer = (named: RegistryEndpoint, path: RegistryEndpoint[], allowance: number): void => {
+          checkpoint();
+          let url: string;
+          try {
+            const parsed = new URL(named.url);
+            if (parsed.username || parsed.password || parsed.search || parsed.hash || /[?#]/.test(named.url)) {
+              throw new PassportError("a discovery registry base URL cannot contain credentials, a query or a fragment");
+            }
+            url = parsed.href.replace(/\/+$/, "");
+            this.checkTransport({ ...named, url });
+          } catch (error) {
+            errors.add(`${named.did}: ${error instanceof Error ? error.message : "invalid registry URL"}`);
+            return;
           }
-          url = parsed.href.replace(/\/+$/, "");
-          this.checkTransport({ ...named, url });
-        } catch (error) {
-          errors.add(`${named.did}: ${error instanceof Error ? error.message : "invalid registry URL"}`);
-          return;
-        }
-        const previous = directories.get(named.did);
-        if (previous !== undefined && previous.url !== url) {
-          errors.add(`${named.did}: conflicting registry endpoints in the configured scope`);
-          conflicts.add(named.did);
-          return;
-        }
-        if (path.some((parent) => parent.did === named.did) || conflicts.has(named.did)) return;
-        if (previous === undefined) directories.set(named.did, { url });
-        if (allowance <= (offered.get(named.did) ?? -1)) return;
-        offered.set(named.did, allowance);
-        const endpoint = { ...named, url };
-        queue.push({ endpoint, path: [...path, endpoint], allowance });
-      };
+          const previous = directories.get(named.did);
+          if (previous !== undefined && previous.url !== url) {
+            errors.add(`${named.did}: conflicting registry endpoints in the configured scope`);
+            conflicts.add(named.did);
+            return;
+          }
+          if (path.some((parent) => parent.did === named.did) || conflicts.has(named.did)) return;
+          if (previous === undefined) directories.set(named.did, { url });
+          if (allowance <= (offered.get(named.did) ?? -1)) return;
+          offered.set(named.did, allowance);
+          const endpoint = { ...named, url };
+          queue.push({ endpoint, path: [...path, endpoint], allowance });
+        };
 
-      for (const anchor of this.anchors) offer(anchor, [], this.maxChainDepth);
-      for (let i = 0; i < queue.length; i++) {
-        const node = queue[i] as Node;
-        if (node.path.some((endpoint) => conflicts.has(endpoint.did))) continue;
-        const registry = directories.get(node.endpoint.did) as Registry;
-        if (registry.cardFailed) continue;
-        if (registry.card === undefined) {
-          if (attempted >= maxRegistries) {
-            limitHit = true;
-            continue;
+        for (const anchor of this.anchors) offer(anchor, [], this.maxChainDepth);
+        for (let i = 0; i < queue.length; i++) {
+          checkpoint();
+          const node = queue[i] as Node;
+          if (node.path.some((endpoint) => conflicts.has(endpoint.did))) continue;
+          const registry = directories.get(node.endpoint.did) as Registry;
+          if (registry.cardFailed) continue;
+          if (registry.card === undefined) {
+            if (attempted >= maxRegistries) {
+              limitHit = true;
+              continue;
+            }
+            attempted++;
+            try {
+              const response = await read({ ...node.endpoint }, "/card");
+              checkpoint();
+              if (response.status !== 200) throw new PassportError(`/card answered ${response.status}`);
+              registry.card = await readRegistryCard(node.endpoint, response.text, true);
+              checkpoint();
+            } catch (error) {
+              if (error instanceof DiscoveryDeadlineExceeded) throw error;
+              checkpoint();
+              registry.cardFailed = true;
+              errors.add(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not read the registry card"}`);
+              continue;
+            }
           }
-          attempted++;
-          try {
-            const response = await read({ ...node.endpoint }, "/card");
-            if (response.status !== 200) throw new PassportError(`/card answered ${response.status}`);
-            registry.card = await readRegistryCard(node.endpoint, response.text, true);
-          } catch (error) {
-            registry.cardFailed = true;
-            errors.add(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not read the registry card"}`);
-            continue;
+          if (!paths.has(node.endpoint.did)) paths.set(node.endpoint.did, node.path);
+          if (node.allowance === 0) continue;
+          if (registry.list === undefined) {
+            try {
+              const response = await read({ ...node.endpoint }, "/trustlist");
+              checkpoint();
+              if (response.status !== 200) throw new PassportError(`/trustlist answered ${response.status}`);
+              registry.list = await this.verifyList(node.endpoint, response.text.trim(), registry.card, shouldStop);
+              if (!registry.list.valid) throw new PassportError(registry.list.errors.join("; "));
+            } catch (error) {
+              if (error instanceof DiscoveryDeadlineExceeded) throw error;
+              checkpoint();
+              registry.list = null;
+              errors.add(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not verify the trust list"}`);
+            }
+          }
+          for (const entry of registry.list?.entries ?? []) {
+            offer(entry, node.path, Math.min(node.allowance - 1, pathLengthAllowance(entry)));
           }
         }
-        if (!paths.has(node.endpoint.did)) paths.set(node.endpoint.did, node.path);
-        if (node.allowance === 0) continue;
-        if (registry.list === undefined) {
-          try {
-            const response = await read({ ...node.endpoint }, "/trustlist");
-            if (response.status !== 200) throw new PassportError(`/trustlist answered ${response.status}`);
-            registry.list = await this.verifyList(node.endpoint, response.text.trim(), registry.card);
-            if (!registry.list.valid) throw new PassportError(registry.list.errors.join("; "));
-          } catch (error) {
-            registry.list = null;
-            errors.add(`${node.endpoint.did}: ${error instanceof Error ? error.message : "could not verify the trust list"}`);
-          }
-        }
-        for (const entry of registry.list?.entries ?? []) {
-          offer(entry, node.path, Math.min(node.allowance - 1, pathLengthAllowance(entry)));
+        if (conflicts.size === before) {
+          if (limitHit) errors.add("the discovery registry limit left reachable registries unchecked");
+          return { paths: [...paths.values()], attempted, errors: [...errors] };
         }
       }
-      if (conflicts.size === before) {
-        if (limitHit) errors.add("the discovery registry limit left reachable registries unchecked");
-        return { paths: [...paths.values()], attempted, errors: [...errors] };
-      }
+    } catch (error) {
+      if (!(error instanceof DiscoveryDeadlineExceeded)) throw error;
+      errors.add(error.message);
+      return { paths: [...paths.values()].filter((path) => path.every((entry) => !conflicts.has(entry.did))), attempted, errors: [...errors] };
     }
   }
 
