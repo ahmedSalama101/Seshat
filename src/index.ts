@@ -437,3 +437,4 @@ export {
   type GossipPeerKey,
 } from "./gossip.js";
 export { GossipStore, type GossipHeadPage, type GossipIngest, type GossipSplitView } from "./gossip-store.js";
+export { startGossipMonitor, GOSSIP_HEADS_PATH, type GossipEndpoint, type GossipWatch, type GossipMonitorOptions } from "./gossip-monitor.js";
