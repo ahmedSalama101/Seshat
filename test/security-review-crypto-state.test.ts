@@ -102,7 +102,7 @@ interface Homed {
 
 /** Reserve a bit and build a passport homed at `lab`, with no credential status yet. */
 async function homedPassport(lab: Lab, identity = generateAgentIdentity()): Promise<Homed> {
-  const reserved = await new RegistryClient(lab.registry.url).reserve(identity.did);
+  const reserved = await new RegistryClient(lab.registry.url).reserve(identity.did, { identity: identity, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({

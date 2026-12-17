@@ -53,7 +53,7 @@ async function passportFor(
   identity: AgentIdentity,
   options: { name?: string } = {},
 ): Promise<{ passport: PassportEnvelope; index: number }> {
-  const reserved = await new RegistryClient(registry.url).reserve(identity.did);
+  const reserved = await new RegistryClient(registry.url).reserve(identity.did, { identity: identity, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
@@ -153,7 +153,7 @@ test("online verification fills in an issuer card the passport did not ship", as
     assert.equal((await client.register({ passport: guildPassport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status, 201);
 
     // A passport whose C2 is signed by the guild but which does not carry the guild's card.
-    const workerReservation = await client.reserve(worker.did);
+    const workerReservation = await client.reserve(worker.did, { identity: worker, now: NOW });
     const workerIndex = workerReservation.body.status_list_index as number;
     const withGuildLayer = await assemblePassport({
       subjectDid: worker.did,
@@ -204,7 +204,7 @@ test("an unregistered issuer is reported as unknown, and the passport is not val
     const worker = generateAgentIdentity();
 
     const guildCard = (await passportFor(registry, guild)).passport.credentials.C1_core_identity as string;
-    const reservation = await client.reserve(worker.did);
+    const reservation = await client.reserve(worker.did, { identity: worker, now: NOW });
     const workerIndex = reservation.body.status_list_index as number;
     const withStrangerIssuer = await assemblePassport({
       subjectDid: worker.did,
@@ -283,7 +283,7 @@ test("a passport that declares another registry's list is refused at registratio
     const identity = generateAgentIdentity();
     // Reserve a bit here, then declare someone else's list: this registry could not take the
     // DID out of circulation, which is exactly what the entry is for.
-    await client.reserve(identity.did);
+    await client.reserve(identity.did, { identity: identity, now: NOW });
     const passport = await assemblePassport({
       subjectDid: identity.did,
       now: NOW,
@@ -309,7 +309,7 @@ test("a passport with no status entry at all is refused at registration", async 
   await withRegistry(async (registry) => {
     const client = new RegistryClient(registry.url);
     const identity = generateAgentIdentity();
-    await client.reserve(identity.did);
+    await client.reserve(identity.did, { identity: identity, now: NOW });
     const passport = await assemblePassport({
       subjectDid: identity.did,
       now: NOW,

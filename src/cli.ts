@@ -1586,7 +1586,10 @@ async function cmdRegistryStatusEntry(args: Args): Promise<number> {
   const keysPath = flagString(args, "keys");
   const did = flagString(args, "did") ?? (keysPath ? loadIdentity(keysPath).did : null);
   if (!did) throw new Error("status-entry needs --did <did> or --keys <key file>");
-  const result = await new RegistryClient(url, caFromFlags(args)).reserve(did);
+  const reserveKeys = flagString(args, "keys");
+  if (!reserveKeys) throw new Error("registry reserve needs --keys: the reservation is signed by the key its C1 names");
+  const reserveIdentity = loadIdentity(reserveKeys);
+  const result = await new RegistryClient(url, caFromFlags(args)).reserve(did, { identity: reserveIdentity });
   const body = result.body as {
     registry_did?: string;
     status_list_index?: number;

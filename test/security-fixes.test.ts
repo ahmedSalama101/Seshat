@@ -113,7 +113,7 @@ async function passportFor(
   extraLayers: LayerInput[] = [],
   issuerCards: Record<string, string> = {},
 ): Promise<{ passport: PassportEnvelope; index: number }> {
-  const reserved = await new RegistryClient(registry.url).reserve(identity.did);
+  const reserved = await new RegistryClient(registry.url).reserve(identity.did, { identity: identity, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
@@ -448,15 +448,15 @@ test("a full registry refuses a reservation instead of publishing a list that th
       const second = generateAgentIdentity();
       const third = generateAgentIdentity();
       const client = new RegistryClient(registry.url);
-      assert.equal((await client.reserve(first.did)).status, 200);
-      assert.equal((await client.reserve(second.did)).status, 200);
-      const refused = await client.reserve(third.did);
+      assert.equal((await client.reserve(first.did, { identity: first, now: NOW })).status, 200);
+      assert.equal((await client.reserve(second.did, { identity: second, now: NOW })).status, 200);
+      const refused = await client.reserve(third.did, { identity: third, now: NOW });
       assert.equal(refused.status, 507, JSON.stringify(refused.body));
       assert.equal(refused.body.capacity, 2);
       // Every index handed out still has a bit in the list the registry publishes.
       const list = await fetch(`${registry.url}/statuslist`);
       assert.equal(list.status, 200);
-      const issued = await client.reserve(first.did);
+      const issued = await client.reserve(first.did, { identity: first, now: NOW });
       assert.equal(issued.status, 200, "a DID that already holds a bit is not refused");
     },
     { maxRegistrations: 2 },

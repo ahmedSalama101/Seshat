@@ -117,7 +117,7 @@ test("the server runs on the sqlite backend", { skip: sqliteUnavailable }, async
   try {
     const client = new RegistryClient(registry.url);
     const identity = generateAgentIdentity();
-    const reserved = await client.reserve(identity.did);
+    const reserved = await client.reserve(identity.did, { identity: identity, now: NOW });
     const passport = await boundPassportFor(identity, registry.listId, reserved.body.status_list_index as number);
     const document = await didDocumentForRegistration(passport, identity, NOW);
     const registered = await client.register({ passport, didDocument: document });
@@ -137,7 +137,7 @@ test("the browser surface lists records, verifies a passport, and escapes what i
   try {
     const client = new RegistryClient(registry.url);
     const identity = generateAgentIdentity();
-    const reserved = await client.reserve(identity.did);
+    const reserved = await client.reserve(identity.did, { identity: identity, now: NOW });
     const passport = await boundPassportFor(
       identity,
       registry.listId,

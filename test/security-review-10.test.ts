@@ -156,7 +156,7 @@ test("a registration cannot move the record's card backwards to before a rotatio
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW });
   try {
     const victim = generateAgentIdentity();
-    const reserved = await new RegistryClient(registry.url).reserve(victim.did);
+    const reserved = await new RegistryClient(registry.url).reserve(victim.did, { identity: victim, now: NOW });
     const index = reserved.body.status_list_index as number;
     const first = await assemblePassport({
       subjectDid: victim.did,

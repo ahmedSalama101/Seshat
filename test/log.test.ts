@@ -91,7 +91,7 @@ function endpointOf(registry: RunningRegistry): RegistryEndpoint {
 async function registerHere(home: RunningRegistry, identity?: AgentIdentity): Promise<PassportEnvelope> {
   const who = identity ?? generateAgentIdentity();
   const client = new RegistryClient(home.url);
-  const reserved = await client.reserve(who.did);
+  const reserved = await client.reserve(who.did, { identity: who, now: NOW });
   assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
@@ -432,7 +432,7 @@ test("a registry's fabricated registration of a DID does not refuse that DID's p
 
     // The hostile registry registers the same DID with a card of its own, signed by its own key.
     const attacker = generateAgentIdentity();
-    const reserved = await new RegistryClient(hostile.url).reserve(victim.did);
+    const reserved = await new RegistryClient(hostile.url).reserve(victim.did, { identity: victim, now: NOW });
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const forgedPayload = { ...sampleC1(attacker, SAMPLE_SCRIBE, NOW), did: victim.did };
     const forged = await assemblePassport({
