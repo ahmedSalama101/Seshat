@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assemblePassport,
+  evaluateAcceptancePolicy,
   generateAgentIdentity,
   parseSdJwt,
   presentPassport,
@@ -165,4 +166,46 @@ test("a presentation without C1 is refused: it would be credentials about nobody
   });
   const withoutC1 = { ...document, layers: { C2_technical_qualifications: document.layers.C2_technical_qualifications } };
   await assert.rejects(verifyPresentation(withoutC1 as typeof document, { ...OPTIONS, aud: VERIFIER }), /must carry C1/);
+});
+
+test("a failed mandatory presentation check produces invalid status even when revocation is unchecked", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({
+    passport,
+    disclose: { C1_core_identity: [], C2_technical_qualifications: [] },
+    holderKey: identity.keys.verification,
+    aud: VERIFIER,
+    now: NOW,
+  });
+  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER });
+  assert.equal(result.valid, false);
+  assert.equal(result.status, "invalid");
+  assert.equal(evaluateAcceptancePolicy(result, {}).decision, "reject");
+});
+
+test("the outer audience must match the verifier even when all layer bindings do", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({
+    passport,
+    disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] },
+    holderKey: identity.keys.verification,
+    aud: VERIFIER,
+    now: NOW,
+  });
+  const result = await verifyPresentation({ ...document, aud: "did:pangea:someone-else" }, { ...OPTIONS, aud: VERIFIER });
+  assert.equal(result.presentationChecks.find((check) => check.id === "kb-jwt:C1_core_identity")?.status, "pass");
+  assert.equal(result.valid, false);
+  assert.equal(result.status, "invalid");
+  assert.equal(result.presentationChecks.find((check) => check.id === "audience")?.status, "fail");
+});
+
+test("the policy engine rejects a false validity flag even if the status string is optimistic", async () => {
+  const { identity, passport } = await selectivePassport();
+  const document = await presentPassport({ passport, holderKey: identity.keys.verification, aud: VERIFIER, now: NOW,
+    disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] } });
+  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER });
+  assert.equal(result.valid, true);
+  const decision = evaluateAcceptancePolicy({ ...result, valid: false, status: "valid-unchecked" }, {});
+  assert.equal(decision.decision, "reject");
+  assert.equal(decision.violations[0]?.rule, "verdict");
 });

@@ -142,7 +142,6 @@ export async function verifyPresentation(
   options: VerifyOptions & { nonce?: string; aud?: string } = {},
 ): Promise<PresentationResult> {
   const now = options.now ?? new Date();
-  const problems: string[] = [];
   const presentationChecks: CheckResult[] = [];
   const add = (id: string, ok: boolean, detail: string) => {
     presentationChecks.push({ id, status: ok ? "pass" : "fail", detail });
@@ -161,8 +160,10 @@ export async function verifyPresentation(
   const namedHolder = c1VerificationKey ? publicJwkFromMultibase(c1VerificationKey) : null;
   const holderMatches = namedHolder !== null && (namedHolder as { x?: string }).x === (document.holder_key as { x?: string }).x;
   add("holder-key", holderMatches, holderMatches ? "the binding key is the one C1 names" : "the presentation's holder key is not the key C1 names");
-  if (document.aud !== options.aud && options.aud !== undefined) {
-    problems.push(`the presentation was made for ${JSON.stringify(document.aud)}, not for this verifier`);
+  if (options.aud !== undefined) {
+    const audienceMatches = document.aud === options.aud;
+    add("audience", audienceMatches, audienceMatches ? "the presentation names this verifier" :
+      `the presentation was made for ${JSON.stringify(document.aud)}, not for this verifier`);
   }
 
   // Materialise every layer, keeping the disclosures for the key binding check and dropping the
@@ -234,16 +235,15 @@ export async function verifyPresentation(
 
   const base = await verifyPassport(envelope, { ...options, presentation: true, allowPartialDisclosure: true });
   const failed = presentationChecks.filter((check) => check.status === "fail");
-  const result: PresentationResult = {
+  const valid = base.valid && base.status !== "invalid" && failed.length === 0;
+  return {
     ...base,
-    valid: base.valid && failed.length === 0,
-    errors: [...base.errors, ...failed.map((check) => `${check.id}: ${check.detail}`), ...problems],
+    valid,
+    status: valid ? base.status : "invalid",
+    headline: valid ? base.headline : "INVALID",
+    strength: valid ? base.strength : "weak",
+    strengthRule: valid ? base.strengthRule : null,
+    errors: [...base.errors, ...failed.map((check) => `${check.id}: ${check.detail}`)],
     presentationChecks,
   };
-  if (!result.valid && result.status === "valid") result.status = "invalid";
-  if (!result.valid) {
-    result.headline = "INVALID";
-    result.strength = "weak";
-  }
-  return result;
 }
