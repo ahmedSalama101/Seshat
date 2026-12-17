@@ -1787,7 +1787,6 @@ async function cmdRegistryStatusEntry(args: Args): Promise<number> {
   process.stdout.write(`list     ${body.status_list}\n`);
   process.stdout.write(`home     ${String(body.registry_did ?? "?")} (the registry that speaks for this DID)\n`);
   if (out) process.stdout.write(`wrote ${out}\n`);
-  process.stdout.write(`issue with --status ${out ?? "<the entry>"}: a passport must declare where its status lives\n`);
   return 0;
 }
 
