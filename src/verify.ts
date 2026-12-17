@@ -1094,7 +1094,15 @@ async function verifyPassportUnguarded(
   if (attestations.length === 0) {
     skip("work-record", "no completion attestations on record");
   } else {
-    const cards: Record<string, string> = { ...(doc.issuers ?? {}), [subjectDid]: c1Credential };
+    // Cards the verifier chose come first in the merge order, and the subject's own C1 last, so a
+    // passport cannot displace a card this verifier already holds. The counterparty loop below
+    // needs them for the same reason the layer checks do: an attestation whose signer cannot be
+    // named proves nothing, and a loop is invisible without it.
+    const cards: Record<string, string> = {
+      ...(doc.issuers ?? {}),
+      ...(options.trustedCards ?? {}),
+      [subjectDid]: c1Credential,
+    };
     for (const attestation of attestations) {
       attestationVerdicts.push(
         await verifyCompletionAttestation({
@@ -1138,18 +1146,20 @@ async function verifyPassportUnguarded(
     }
   }
   if (attestations.length > 0) {
-    if (counterpartVerdicts.length === 0) {
-      skip(
-        "independence",
-        "no counterparty attestations supplied, so a mutual pair of attestations cannot be ruled out from this passport alone",
-      );
+    // The row reports what the work record's `independence` field already says, so a person reading
+    // the checks and a policy reading the verdict cannot disagree. A loop discounts evidence; it
+    // does not invalidate the passport, so this row is `pass` or `skipped` and never `fail` - a
+    // relying party that will not accept an unexamined record says so as a policy rule (§17).
+    const independence = result.work.independence;
+    if (!independence.checked) {
+      skip("independence", independence.reason);
     } else {
       const discounted = result.work.discounted.length;
       pass(
         "independence",
         discounted > 0
           ? `${discounted} attestation(s) discounted as circular after checking ${counterpartVerdicts.length} counterparty attestation(s)`
-          : `checked against ${counterpartVerdicts.length} counterparty attestation(s); no loop found`,
+          : independence.reason,
       );
     }
   }
