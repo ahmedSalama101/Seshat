@@ -47,7 +47,7 @@ import {
   type DidDocument,
 } from "./didresolver.js";
 import { hashOf } from "./canonical.js";
-import { httpRequest } from "./http.js";
+import { hasCredentialHeaders, httpRequest, isLoopbackAddress } from "./http.js";
 import {
   auditPath,
   checkEquivocationEvidence,
@@ -1967,12 +1967,20 @@ export async function startRegistryServer(options: RegistryServerOptions): Promi
             },
           });
         }
+        // Forwarded headers say nothing about the transport this connection used. An off-host
+        // proxy must connect over TLS too; a local proxy may use loopback as its internal hop.
+        const tls = (request.socket as { encrypted?: boolean }).encrypted === true;
+        const loopback = [request.socket.localAddress, request.socket.remoteAddress].every(
+          (address) => address !== undefined && isLoopbackAddress(address),
+        );
+        if (!tls && !loopback && hasCredentialHeaders(request.headers)) {
+          return json(response, { status: 403, body: { error: "credentialed requests require HTTPS except on literal loopback" } });
+        }
         // `--require-https` was parsed, validated and passed along, and then never consulted: a
         // registry started with it served plain HTTP and the admin token travelled in cleartext
         // while three documents promised otherwise (SECURITY-REVIEW-OPS 2). The probes stay open so
         // a container healthcheck works without a certificate; nothing else does.
         if (options.requireHttps) {
-          const tls = (request.socket as { encrypted?: boolean }).encrypted === true;
           const forwarded = request.headers["x-forwarded-proto"];
           const viaProxy = !admin && typeof forwarded === "string" && forwarded.split(",")[0]?.trim() === "https";
           if (!tls && !viaProxy && path !== "/health" && path !== "/ready") {
