@@ -46,6 +46,9 @@ import {
   issueTierCredential,
   verifyTierCredential,
   type Tier,
+  type AcceptancePolicy,
+  type PolicyDecision,
+  parseAcceptancePolicy,
   decodeStatusListCredential,
   didDocumentFromC1,
   FileDidSource,
@@ -64,8 +67,10 @@ import {
   verifyCompletionAttestation,
   decodeLayerCredential,
   emptyRevocationList,
+  evaluateAcceptancePolicy,
   formatIssues,
   formatPolicy,
+  formatPolicyDecision,
   formatVerifyReport,
   generateAgentIdentity,
   httpRequest,
@@ -134,6 +139,9 @@ const USAGE = `oap — Seshat ${CLI_VERSION}
   oap verify  <passport> [--revocations <file>]    verify with no network call
               [--status-lists <dir> | --status-list-url <registry-url>]
               [--max-status-list-age <dur>]
+              [--policy <file>]                    the relying party's own requirements, as
+                                                   JSON; a policy that refuses a passport the
+                                                   verifier accepted exits 3
               [--registry <did@url>[,<did@url>...]] [--max-chain-depth <n>]
               [--seen-serials <file>]              verify against the DID's home registry,
                                                    reached through the registries you trust
@@ -271,6 +279,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "out",
   "out-keys",
   "outcome",
+  "policy",
   "port",
   "public-url",
   "quality",
@@ -653,6 +662,24 @@ async function cmdRenew(args: Args): Promise<number> {
   return 0;
 }
 
+/** The relying party's policy, when `--policy` named one. Read and validated before any work. */
+function loadAcceptancePolicy(args: Args): AcceptancePolicy | null {
+  const path = flagString(args, "policy");
+  if (path === null) return null;
+  return parseAcceptancePolicy(readJson(path));
+}
+
+/**
+ * The exit code a decision earns when the passport itself verified.
+ *
+ * `3` is a new code and it is deliberate: `1` means the passport is invalid and `2` means valid but
+ * unchecked, and a passport that verifies and is then refused by the relying party's own policy is
+ * neither. A script that checks for zero still gets zero only on acceptance.
+ */
+function decisionExitCode(decision: PolicyDecision): number {
+  return decision.decision === "accept" ? 0 : 3;
+}
+
 async function cmdVerify(args: Args): Promise<number> {
   const path = args.positional[0];
   if (!path) throw new Error("verify needs a passport file");
@@ -685,7 +712,15 @@ async function cmdVerify(args: Args): Promise<number> {
   // only against one of these, because otherwise the presenter chose who may revoke it.
   const knownRegistry = flagString(args, "known-registry");
   const knownRegistries = knownRegistry ? [knownRegistry] : [];
+  // The policy is read before the verification so that its freshness requirement is enforced where
+  // it belongs, by the verifier, rather than noticed afterwards in a decision. A policy that asks
+  // for a list no older than an hour should fail the check that reads the list.
+  const policy = loadAcceptancePolicy(args);
+  const at = new Date();
+  const policyMaxAge = policy?.maxStatusListAgeSeconds;
+  const maxAgeSeconds = maxAgeFlag ? parseSeconds(maxAgeFlag, "max-status-list-age") : policyMaxAge;
   const result = await verifyPassport(passport, {
+    now: at,
     revocations: revocationsPath ? loadRevocationList(revocationsPath) : null,
     ...(knownRegistries.length > 0 ? { knownRegistries } : {}),
     ...(statusUrl
@@ -693,19 +728,28 @@ async function cmdVerify(args: Args): Promise<number> {
       : statusDir
         ? { statusLists: new FileStatusListFetcher(statusDir) }
         : {}),
-    ...(maxAgeFlag ? { maxStatusListAgeSeconds: parseSeconds(maxAgeFlag, "max-status-list-age") } : {}),
+    ...(maxAgeSeconds !== undefined ? { maxStatusListAgeSeconds: maxAgeSeconds } : {}),
     ...(flagBool(args, "allow-unchecked-revocation") ? { allowUncheckedRevocation: true } : {}),
     ...(flagBool(args, "require-fresh-live") ? { requireFreshLive: true } : {}),
   });
+  const decision = policy === null ? null : evaluateAcceptancePolicy(result, policy, { now: at });
 
   if (flagBool(args, "json")) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(decision === null ? result : { ...result, decision }, null, 2)}\n`);
   } else {
     process.stdout.write(`${formatVerifyReport(result, { verbose: flagBool(args, "verbose") })}\n`);
+    if (decision !== null) {
+      process.stdout.write("\n");
+      for (const line of formatPolicyDecision(decision)) process.stdout.write(`${line}\n`);
+    }
   }
-  if (result.status === "valid") return 0;
+  if (result.status === "invalid") return 1;
+  // With a policy, the exit code answers the policy's question: 0 accepted, 3 refused. The
+  // valid-unchecked distinction is the verdict's and stays in the report and in --json, because a
+  // caller that cares about it can ask for it as a rule (requireRevocationChecked).
+  if (decision !== null) return decisionExitCode(decision);
   if (result.status === "valid-unchecked") return 2;
-  return 1;
+  return 0;
 }
 
 /**
@@ -746,20 +790,30 @@ async function verifyFederated(
     for (const item of list) proofs.push(item as EquivocationProof);
   }
 
+  const policy = loadAcceptancePolicy(args);
+  const at = new Date();
+  const maxAgeSeconds = maxAgeFlag ? parseSeconds(maxAgeFlag, "max-status-list-age") : policy?.maxStatusListAgeSeconds;
   const result: FederatedVerifyResult = await verifyFederatedPassport(passport, {
     anchors,
     seenSerials,
+    now: at,
     ...(proofs.length > 0 ? { equivocationProofs: proofs } : {}),
     ...caFromFlags(args),
     ...(depthFlag !== null ? { maxChainDepth: Number(depthFlag) } : {}),
-    ...(maxAgeFlag ? { maxStatusListAgeSeconds: parseSeconds(maxAgeFlag, "max-status-list-age") } : {}),
+    ...(maxAgeSeconds !== undefined ? { maxStatusListAgeSeconds: maxAgeSeconds } : {}),
   });
+  // The layer rules read the offline verdict the federated run carries; the walk's own answer is
+  // passed separately, so a refused walk is a refusal and not a footnote under a passing report.
+  const decision =
+    policy === null
+      ? null
+      : evaluateAcceptancePolicy(result.offline, policy, { now: at, federated: { valid: result.valid, errors: result.errors } });
   if (serialsPath) {
     writeOut(serialsPath, JSON.stringify(Object.fromEntries([...seenSerials.entries()].sort()), null, 2));
   }
 
   if (flagBool(args, "json")) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(decision === null ? result : { ...result, decision }, null, 2)}\n`);
   } else {
     // The federation verdict comes first, because it is the answer this command was asked for. The
     // offline report used to be printed above it, so a refused run could open with
@@ -794,8 +848,14 @@ async function verifyFederated(
     // The offline verdict is what the federation result rests on, so it follows - and when the two
     // disagree, the line above says refused and this one says why.
     process.stdout.write(`${formatVerifyReport(result.offline, { verbose: flagBool(args, "verbose") })}\n`);
+    if (decision !== null) {
+      process.stdout.write("\n");
+      for (const line of formatPolicyDecision(decision)) process.stdout.write(`${line}\n`);
+    }
   }
-  return result.valid ? 0 : 1;
+  if (!result.valid) return 1;
+  if (decision !== null && decision.decision === "reject") return decisionExitCode(decision);
+  return 0;
 }
 
 /**
