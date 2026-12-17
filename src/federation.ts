@@ -1329,9 +1329,9 @@ export async function verifyFederatedPassport(
   const anchorDids = (Array.isArray(options.anchors) ? options.anchors : [options.anchors])
     .map((anchor) => anchor.did)
     .filter((did): did is string => typeof did === "string");
-  const acceptedVouchers = new Set<string>(
-    options.acceptedVouchers === undefined ? reached.map((endpoint) => endpoint.did) : [...options.acceptedVouchers],
-  );
+  // Default-deny unless the successful trust walk reached the voucher. Holding an issuer card
+  // does not add its DID to that default set. A caller may explicitly supply its own voucher set.
+  const acceptedVouchers = new Set<string>(options.acceptedVouchers ?? reached.map((endpoint) => endpoint.did));
   const attestedIssuers = new Set<string>();
   const vouched: { issuer: string; voucher: string }[] = [];
   for (const issuer of issuers) {

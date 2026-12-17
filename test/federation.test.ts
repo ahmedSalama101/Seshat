@@ -1935,11 +1935,14 @@ test("a thin federated verification prints what it rested on, and none of it rea
   const fed = federation();
   try {
     const home = await fed.start();
+    const outside = await fed.start();
+    const outsideCard = (await (await fetch(`${outside.url}/card`)).json()) as { c1_credential: string };
     const homed = await passportHomedAt(home);
     assert.equal((await registerAt(home, homed)).status, 201);
 
     const result = await verifyFederatedPassport(homed.passport, {
       anchors: [endpointOf(home)],
+      issuerCards: { [outside.registryDid]: outsideCard.c1_credential },
       now: NOW,
     });
     const lines = formatPolicy(result.policy);
@@ -1953,6 +1956,7 @@ test("a thin federated verification prints what it rested on, and none of it rea
     // The fact worth having on this path: the set that judges vouchers is the set the walk reached.
     assert.match(printed, /^VOUCHERS {4}\d+ \(source walk-reached\)$/m, printed);
     assert.equal(result.policy.accepted_vouchers?.source, "walk-reached");
+    assert.deepEqual(result.policy.accepted_vouchers?.set, [home.registryDid], "an off-walk registry does not enter the default set just because its card is held");
     assert.deepEqual(result.policy.anchors, [home.registryDid]);
     // And nothing in the policy or the reasons reads as a strong result.
     assert.equal(/strong/i.test(printed), false, printed);

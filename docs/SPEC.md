@@ -1075,9 +1075,10 @@ registry vouch for an issuer itself. `GET /vouches/<did>` returns every vouch fo
 signed JWS itself, not only who it says vouched - with each voucher's strike count and whether it
 counts. A federated verifier checks each JWS against the voucher's card as it holds it from its own
 walk, and ignores a vouch whose voucher is struck. **A voucher must therefore be a party whose card
-the verifier holds**: on the federated path that is the registries the walk reached, because those are
-the cards it fetched and verified. A vouch from anybody else - a guild, a client, a registry off the
-walk - cannot be checked against anything but the serving registry's word, and is not counted. The record is a `vouch` entry in the log, so
+the verifier holds**: on the federated path the default accepts only registries the trust walk reached, including its
+starting anchor. A registry the walk did not reach is refused by default, even when the verifier has
+an issuer card for it. A caller can explicitly supply a voucher set, but a listed signer still needs
+an independently authenticated card. The record is a `vouch` entry in the log, so
 anyone holding the log recomputes the book without the registry.
 
 Refused: a vouch by a DID not registered here (422), a DID vouching for itself (422), a vouch
