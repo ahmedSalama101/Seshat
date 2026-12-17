@@ -599,6 +599,15 @@ may take this credential out of circulation. That is decided per credential, not
 | A layer another party signed (`iss != sub`) | the layer's issuer, or the party its own status entry names in `statusListCredential` | `invalid`: a list served by anyone else can revoke, or un-revoke, a credential they never issued, so it is refused rather than reported unchecked. The entry's own list identifier is the issuer's signed choice of publisher, which is why that one is allowed |
 | Any credential whose list is signed by the DID the credential is about | nobody | `invalid`: a subject can always publish a list that clears its own bit |
 
+**Who supplied the publisher's card.** A list verifies under a key from a C1 credential, and
+`did:seshat` commits to entropy rather than to a key, so a card that verifies proves a signature and
+not who made it. When the publisher is a party other than the credential's issuer — the case the
+third-party row above allows — the card that authenticates its list must come from a source the
+verifier chose. A card that arrived with the passport cannot decide the answer: it would let the
+presenter ship the key that says its own credential is clear. The check is on provenance, not on
+bytes, exactly as it is for an issuer card (§11): the same card supplied by the verifier is
+accepted, and the same card supplied by the presenter is refused.
+
 **What a verdict reports when the entries disagree.** Every declared entry is checked on its own and
 the passport-level row is the sum of them: one entry whose bit is set, or whose list is refused,
 fails the credential; entries that were not checked leave the passport `valid-unchecked`; and only a
