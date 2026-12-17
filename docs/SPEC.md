@@ -2035,6 +2035,23 @@ SAME      1 hash(es) supplied more than once, counted once: 4a0f1c9e8b2d7a63…
 Adding a timestamp or a counter to the leaf was considered and rejected: the root would then commit
 to something the passport does not say, and a party holding the passport could not reproduce it.
 
+**A payload version and a credential-envelope revision.** Two hashes describe a passport and they
+answer different questions. `passport_hash` covers the layer payloads: it is what the version chain
+commits to, and what an update proof links. `credentials_hash` covers the credential JWTs as
+presented: it changes when a credential is re-signed, when its `iat` moves, or when its status entry
+changes, even though the claims are identical. A renewal that does neither is one version issued
+twice and the chain collapses it silently. A renewal that reissues the credentials under the same
+claims is a **revision**: one payload version, a different envelope, and the chain reports it
+separately rather than folding it into "counted once", because the one thing it collapsed is the
+thing that changed.
+
+A revision is authorised by an update proof like any other supersession, and that proof has
+`prev == next`: the version it supersedes and the version it authorises are the same payload. §8
+accepts that proof, and it is the only form a reissue can take, because there is no other hash to
+name. What it authorises is the replacement of a credential set, not a change to any claim.
+
+
+
 ### 18.2 Cross-layer consistency (R-023)
 
 Each layer credential is verified on its own: signature, issuer authority, status, dates. Nothing

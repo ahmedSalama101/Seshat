@@ -21,6 +21,7 @@ import {
   assemblePassport,
   chainAuditPath,
   chainMerkleRoot,
+  credentialsHash,
   generateAgentIdentity,
   parseSdJwt,
   serializeSdJwt,
@@ -30,6 +31,7 @@ import {
   SAMPLE_SCRIBE,
   sampleC1,
   sampleC2,
+  statusEntry,
   verifyPassportChain,
   versionHash,
   type AgentIdentity,
@@ -124,6 +126,40 @@ test("a chain refuses a version whose metadata namespace is not the one this bui
     verdict.problems.some((problem) => /schema_did/.test(problem)),
     `the refusal names the metadata member: ${verdict.problems.join("; ")}`,
   );
+});
+
+test("a reissued credential set with the same payload is a revision, and the chain says so", async () => {
+  // `passport_hash` covers the layer payloads, so a renewal that rotates no key and changes no claim
+  // produces the same hash while the credential bytes and the status entry change underneath it.
+  // That is a revision, not a version, and a chain that only reported "counted once" would hide the
+  // one event it collapsed: the same claims, reissued under a new credential set.
+  const identity = generateAgentIdentity();
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  const first = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [{ layer: "C1_core_identity", payload: c1, issuerDid: identity.did, issuerRole: "agent", issuerKey: identity.keys.verification }],
+  });
+  // The renewal re-signs the same claims with a fresh credential: same payload, new bytes.
+  const revised = await renewPassport({
+    previous: first,
+    c1,
+    identity,
+    now: new Date(NOW.getTime() + HOUR),
+  });
+
+  // The same claims under new bytes: one payload version, two credential revisions.
+  assert.equal(versionHash(revised).hash, versionHash(first).hash, "the payload did not change");
+  assert.notEqual(credentialsHash(revised), credentialsHash(first), "the credentials did");
+
+  // The update proof that authorises it links the version to itself, which is what a revision is.
+  const verified = await verifyPassport(revised, { now: new Date(NOW.getTime() + HOUR) });
+  assert.equal(verified.valid, true, verified.errors.join("; "));
+
+  const verdict = verifyPassportChain([first, revised]);
+  assert.equal(verdict.valid, true, verdict.problems.join("; "));
+  assert.deepEqual(verdict.duplicates, [versionHash(first).hash], "one payload version, counted once");
+  assert.deepEqual(verdict.revisions, [versionHash(first).hash], "and the pair was a revision, not a duplicate file");
 });
 
 test("the root is a commitment to the history, and a version can be proved into it from its path", async () => {

@@ -2349,6 +2349,13 @@ async function cmdChain(args: Args): Promise<number> {
           .join(", ")}\n`,
       );
     }
+    if (verdict.revisions.length > 0) {
+      process.stdout.write(
+        `REVISED   ${verdict.revisions.length} hash(es) supplied with different credentials: ${verdict.revisions
+          .map((hash) => hash.slice(0, 16) + "…")
+          .join(", ")}: the claims are one version, the credential set is not, and a chain counts the version once\n`,
+      );
+    }
     verdict.versions.forEach((version, index) => {
       process.stdout.write(
         `  ${String(index).padStart(2)}  ${version.passportHash.slice(0, 16)}…  issued ${version.issuedAt ?? "?"}\n`,
