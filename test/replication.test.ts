@@ -388,8 +388,10 @@ test("a checkpoint that does not extend the installed log is a fork, and a small
   assert.equal(compareCheckpoints(installed, contradiction).verdict, "fork");
 });
 
-test("readiness fails on a stale contact, on an old checkpoint, and on a detected fork", () => {
-  const store = new ReplicaStore({ dir: mkdtempSync(join(tmpdir(), "oap-replica-")), registryDid: "did:pangea:primary" });
+test("readiness fails on a stale contact, on an old checkpoint, and on a detected fork", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "oap-replica-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = new ReplicaStore({ dir, registryDid: "did:pangea:primary" });
   const now = 1_800_000_000_000;
   const empty = store.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 });
   assert.equal(empty.ready, false);
@@ -428,11 +430,28 @@ test("readiness fails on a stale contact, on an old checkpoint, and on a detecte
   assert.equal(lagging.ready, false);
   assert.match(lagging.reason ?? "", /produced/);
 
+  store.recordRefusal("invalid", ["bad signature"], now);
+  assert.equal(store.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 }).ready, false);
+  store.markContact(now + 1000);
+  const recovered = store.readiness({ now: now + 1000, maxStaleSeconds: 60, maxLagSeconds: 120 });
+  assert.equal(recovered.ready, true);
+  assert.deepEqual(recovered.last_refusal?.reasons, ["bad signature"]);
+
   store.recordRefusal("fork", ["the first 1 entries hash to X"], now);
   const forked = store.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 });
   assert.equal(forked.ready, false);
   assert.match(forked.reason ?? "", /fork was detected/);
   assert.deepEqual(forked.last_refusal?.reasons, ["the first 1 entries hash to X"]);
+  const reopened = new ReplicaStore({ dir, registryDid: "did:pangea:primary" });
+  reopened.adopt(store.installedCheckpoint()!);
+  reopened.markContact(now);
+  reopened.recordRefusal("stale", ["an older view arrived"], now);
+  assert.match(reopened.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 }).reason ?? "", /a fork was detected/);
+  rmSync(join(dir, "replication-fork.json"));
+  const cleared = new ReplicaStore({ dir, registryDid: "did:pangea:primary" });
+  cleared.adopt(store.installedCheckpoint()!);
+  cleared.markContact(now);
+  assert.equal(cleared.readiness({ now, maxStaleSeconds: 60, maxLagSeconds: 120 }).ready, true);
 });
 
 test("promotion needs the registry's own key, then advances the epoch and serves writes", async () => {
@@ -768,4 +787,28 @@ test("the same status-list serial only permits the exact same bytes", async (t) 
   assert.equal(compareCheckpoints(previous, payloadOf(await checkpoint(changed, 5, 1))).verdict, "fork");
   assert.equal(compareCheckpoints(previous, payloadOf(await checkpoint(changed, 5, 2))).verdict, "fork");
   assert.equal(compareCheckpoints(previous, payloadOf(await checkpoint(first, 5, 2))).verdict, "new");
+});
+
+test("verified contact with a behind primary keeps the installed healthy replica ready", async (t) => {
+  const { identity, list, checkpoint } = await statusListFixture(t);
+  const bytes = await list(5);
+  const current = await checkpoint(bytes, 5, 2);
+  const behind = await checkpoint(bytes, 5, 1);
+  const dir = mkdtempSync(join(tmpdir(), "oap-stale-contact-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "checkpoint.jwt"), current);
+  const upstream = createServer((_request, response) => response.end(behind));
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const { port } = upstream.address() as { port: number };
+  t.after(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+  const replica = await startRegistryServer({ dir, port: 0, replication: { replica: {
+    primaryUrl: `http://127.0.0.1:${port}`, primaryDid: identity.did, primaryKey: identity.keys.verification.publicKeyMultibase,
+    token: TOKEN, pollSeconds: 3600, maxLagSeconds: LONG,
+  } } });
+  t.after(() => replica.close());
+  const ready = await fetch(`${replica.url}/ready`);
+  assert.equal(ready.status, 200);
+  assert.equal(ready.headers.get("x-registry-revision"), "2");
+  assert.equal((await ready.json() as { last_refusal?: { kind: string } }).last_refusal?.kind, "stale");
+  assert.equal(readFileSync(join(dir, "checkpoint.jwt"), "utf8").trim(), current);
 });
