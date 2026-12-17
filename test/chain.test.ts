@@ -22,6 +22,9 @@ import {
   chainAuditPath,
   chainMerkleRoot,
   generateAgentIdentity,
+  parseSdJwt,
+  serializeSdJwt,
+  verifyPassport,
   renewPassport,
   rootFromAuditPath,
   SAMPLE_SCRIBE,
@@ -36,7 +39,7 @@ import {
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 const HOUR = 3600 * 1000;
 
-async function firstVersion(identity: AgentIdentity): Promise<PassportEnvelope> {
+async function firstVersion(identity: AgentIdentity, selective = false): Promise<PassportEnvelope> {
   return await assemblePassport({
     subjectDid: identity.did,
     now: NOW,
@@ -54,6 +57,7 @@ async function firstVersion(identity: AgentIdentity): Promise<PassportEnvelope> 
         issuerDid: identity.did,
         issuerRole: "guild",
         issuerKey: identity.keys.verification,
+        ...(selective ? { selective: ["declared_capabilities", "base_model_disclosure"] } : {}),
       },
     ],
   });
@@ -222,3 +226,28 @@ test("two files with the same passport_hash are one version, and the chain says 
   assert.deepEqual(verdict.duplicates, [verdict.versions[0]!.passportHash]);
   assert.equal(verdict.root, chainMerkleRoot(verdict.versions.map((version) => version.passportHash)));
 });
+
+test("a fully disclosed selective version has the same hash in chain and ordinary verification", async () => {
+  const passport = await firstVersion(generateAgentIdentity(), true);
+  const ordinary = await verifyPassport(passport, { now: NOW, allowUncheckedRevocation: true });
+  assert.equal(ordinary.checks.find((check) => check.id === "passport-hash")?.status, "pass");
+  const chain = verifyPassportChain([passport]);
+  assert.equal(chain.valid, true, chain.problems.join("; "));
+  assert.equal(chain.root, ordinary.passportHash);
+});
+
+for (const fixture of ["missing disclosure", "malformed disclosure", "unreadable credential"] as const) {
+  test(`a chain refuses a version whose materialization has a ${fixture}`, async () => {
+    const passport = await firstVersion(generateAgentIdentity(), true);
+    const key = "C2_technical_qualifications";
+    const parsed = parseSdJwt(passport.credentials[key]!);
+    passport.credentials[key] = fixture === "unreadable credential" ? "not a credential" : serializeSdJwt({
+      issuerJwt: parsed.issuerJwt,
+      disclosures: fixture === "missing disclosure" ? parsed.disclosures.slice(1) : ["bm90LWEtZGlzY2xvc3VyZQ"],
+    });
+    const result = verifyPassportChain([passport]);
+    assert.equal(result.valid, false);
+    assert.equal(result.root, null);
+    assert.match(result.problems.join("; "), /version 0.*C2_technical_qualifications/);
+  });
+}
