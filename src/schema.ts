@@ -620,7 +620,11 @@ export function validateEnvelopeShell(value: unknown): ValidationResult {
       );
     }
   }
-  validatePassportMeta(envelope.passport_meta);
+  // The metadata is part of the shell, and its issues belong in the shell's answer. Discarding them
+  // let a caller that only used the shell validator — the chain, for one — certify a passport whose
+  // outer marker and credentials were paired with a metadata namespace this build does not read.
+  const meta = validatePassportMeta(envelope.passport_meta);
+  for (const issue of meta.issues) c.fail(issue.path, issue.message);
 
   const credentials = c.obj(envelope.credentials, "credentials");
   if (credentials) {
