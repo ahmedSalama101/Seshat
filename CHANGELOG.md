@@ -20,6 +20,13 @@ that report ranked it.
 
 
 
+### Added: an opt-in loopback listener for registry administration
+
+`registry serve --admin-port <port>` binds admin routes to `127.0.0.1` and removes them from the
+public listener. It does not remove authorization checks. Without the flag, the existing shared
+listener still exposes admin routes to anyone who can reach it, subject to those checks. Subjects
+can revoke themselves through `POST /revoke/self` on the public listener using a signed request.
+
 ### Changed — a reservation can be signed, and the bound on an open one is proved
 
 `requireSignedReservations` makes `POST /status/reserve` carry the subject's own C1 and a signed
