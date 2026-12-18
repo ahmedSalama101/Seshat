@@ -4,9 +4,10 @@
 #
 # Prove the deployment the compose file describes, without a container.
 #
-# There is no docker in this environment, so docker-compose.yml has never been built or run. What
-# the container would have to do is start a registry with TLS from files, on a persistent
-# directory, serve over HTTPS, and survive a restart with the same identity and the same data.
+# This is the no-container path, for a machine without docker: what the container has to do is start
+# a registry with TLS from files, on a persistent directory, serve over HTTPS, and survive a restart
+# with the same identity and the same data. The container itself is proved separately, on a machine
+# that has docker, by scripts/prove-compose-deployment.sh.
 # This script does exactly that, from a clean directory, and fails loudly at the first step that
 # does not hold.
 #
