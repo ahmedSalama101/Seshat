@@ -215,10 +215,10 @@ printf '$ %s\n' "curl -fsS --cacert $CA $PUBLIC/replication/checkpoint -H 'Autho
 curl -fsS --cacert "$CA" "$PUBLIC/replication/checkpoint" -H "Authorization: Bearer $REPLICATION_TOKEN" -o "$WORK/checkpoint.jwt"
 cmd ls -l "$WORK/checkpoint.jwt"
 
-printf '$ %s\n' "docker run -d --name $REPLICA_CONTAINER --network $NETWORK -p 8444:8444 -v seshat-prove-replica:/data -v $PWD/deploy/tls:/tls:ro seshat-registry:0.4.0 registry serve --dir /data --port 8444 --host 0.0.0.0 --replica-of https://$PRIMARY_CONTAINER:$PORT --replica-did $REGISTRY_DID --replica-key <key> --replica-token <token> --replica-ca /tls/fullchain.pem"
+printf '$ %s\n' "docker run -d --name $REPLICA_CONTAINER --network $NETWORK -p 8444:8444 -v seshat-prove-replica:/data -v $PWD/deploy/tls:/tls:ro seshat-registry:1.0.0 registry serve --dir /data --port 8444 --host 0.0.0.0 --replica-of https://$PRIMARY_CONTAINER:$PORT --replica-did $REGISTRY_DID --replica-key <key> --replica-token <token> --replica-ca /tls/fullchain.pem"
 docker run -d --name "$REPLICA_CONTAINER" --network "$NETWORK" -p 8444:8444 \
   -v seshat-prove-replica:/data -v "$PWD/deploy/tls:/tls:ro" \
-  seshat-registry:0.4.0 registry serve --dir /data --port 8444 --host 0.0.0.0 \
+  seshat-registry:1.0.0 registry serve --dir /data --port 8444 --host 0.0.0.0 \
   --replica-of "https://${PRIMARY_CONTAINER}:${PORT}" --replica-did "$REGISTRY_DID" \
   --replica-key "$PRIMARY_KEY" --replica-token "$REPLICATION_TOKEN" \
   --replica-ca /tls/fullchain.pem >/dev/null

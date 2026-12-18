@@ -321,6 +321,10 @@ $ docker logs seshat-replica | tail -5
 == 12. done
 ```
 
+The transcript shows the image as `seshat-registry:0.4.0`. The tag in `docker-compose.yml` was
+moved to `1.0.0` after that run, and the proof builds the image from this tree, so the tag it prints
+follows the file rather than being pinned in the script.
+
 Two things in it are worth reading twice. The restore step empties the volume *after* showing that
 it was empty, because the run that shows it writes a new registry's keys there and a restore
 refuses to overwrite another registry's identity. And the replica is started with
