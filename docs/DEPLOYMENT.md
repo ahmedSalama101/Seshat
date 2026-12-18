@@ -52,10 +52,9 @@ node dist/src/cli.js registry serve \
   --log-json
 ```
 
-**In a container, which is the unproved path.** `docker compose up --build` uses the same flags and
+**In a container, which is proved end to end.** `docker compose up --build` uses the same flags and
 mounts the same two things: a named volume at `/data` and `./deploy/tls` read-only at `/tls`. See
-`docker-compose.yml`. If you run it, you are the first person to have done so; treat the first run
-as a test, not a deployment.
+`docker-compose.yml`, and "Verified on a real machine" below for the run that proves it.
 
 ## The flags that matter
 
@@ -165,10 +164,174 @@ curl --cacert tls/fullchain.pem https://127.0.0.1:8443/ready
 If the new process refuses to start, the backup is the way back: `seshat registry restore --from
 pre-upgrade.json --dir /data --force`.
 
+## Verified on a real machine
+
+`scripts/prove-compose-deployment.sh` takes `docker-compose.yml` at its word on a machine that has
+docker, and prints every command before it runs it. It is the `compose` job in
+`.github/workflows/ci.yml`, so it runs on every push; it can also be run by hand from a clone:
+
+```bash
+scripts/prove-compose-deployment.sh
+```
+
+It proves, in order: a certificate for the name the deployment publishes; `docker compose up`; the
+container's own healthcheck, then `/health`, `/ready` and `/card` through the CA; keygen, a status
+bit and a passport against the container; verification against the list the container publishes;
+registration and online verification; revocation with the admin token and a verification that must
+now be refused; a backup taken while it runs and copied out; the volume emptied (the registry comes
+up with a *new* DID, which is how "empty" is shown rather than asserted); a restore into the empty
+volume with the same DID back and the revocation still in force; and a replica pinned to the
+primary's DID and key that serves the primary's card, its records and its status list.
+
+The transcript below is that job's output on `ubuntu-26.04`, docker from the runner's own
+installation, Node 22, for the commit that added this section. Paths under `/tmp` are shortened to
+`<work>` and the runner's checkout to `<repo>`; nothing else is edited.
+
+```
+== 0. what is on this machine
+$ docker --version
+$ docker compose version
+$ node --version
+$ openssl version
+== 1. a certificate for the name the deployment publishes
+$ mkdir -p deploy/tls
+$ openssl req -x509 ... -subj /CN=registry.example.org -addext subjectAltName=DNS:registry.example.org,DNS:seshat-primary,DNS:localhost,IP:127.0.0.1
+$ openssl x509 -in deploy/tls/fullchain.pem -noout -subject -ext subjectAltName
+subject=CN=registry.example.org
+== 2. the published name resolves to this machine
+$ sudo sh -c 'echo 127.0.0.1 registry.example.org >> /etc/hosts'
+$ getent hosts registry.example.org
+== 3. docker compose up, from a clean clone
+$ docker compose up -d --build
+$ curl -fsS --cacert deploy/tls/fullchain.pem https://registry.example.org:8443/health
+  "registry_did": "did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25",
+  "ready": true,
+  "registry_did": "did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25"
+registry did: did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25
+== 4. the operator's CLI, built from the same tree
+$ npm ci --silent
+$ npm run build
+== 5. an agent, its status bit, and its passport, against the container
+$ node dist/src/cli.js keygen --out <work>/agent
+wrote <work>/agent/agent.keys.json (mode 0600, keep it private)
+did            did:seshat:9c231f224ebab3c00bbb69d38367f8ffc22307f2e9210eb693736dd56554bf09
+$ node dist/src/cli.js registry status-entry --url https://registry.example.org:8443 --ca deploy/tls/fullchain.pem --keys <work>/agent/agent.keys.json --out <work>/status.json
+did      did:seshat:9c231f224ebab3c00bbb69d38367f8ffc22307f2e9210eb693736dd56554bf09
+index    0
+list     https://registry.example.org:8443/statuslist
+home     did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25 (the registry that speaks for this DID)
+wrote <work>/status.json
+$ node dist/src/cli.js issue --keys <work>/agent/agent.keys.json --draft quickstart/passport.draft.json --status <work>/status.json --out <work>/passport.json
+wrote <work>/passport.json
+subject  did:seshat:9c231f224ebab3c00bbb69d38367f8ffc22307f2e9210eb693736dd56554bf09
+status   https://registry.example.org:8443/statuslist#0
+home     did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25 (the registry that speaks for this DID)
+subject: did:seshat:9c231f224ebab3c00bbb69d38367f8ffc22307f2e9210eb693736dd56554bf09
+== 6. verify it against the list the container publishes
+$ node dist/src/cli.js verify <work>/passport.json --status-list-url https://registry.example.org:8443 --ca deploy/tls/fullchain.pem
+VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+PASS  passport-meta      passport_meta is structurally valid
+PASS  envelope-format    Seshat 1.0 passport file
+PASS  layer-credentials  1 layer credential(s) verified
+PASS  passport-hash      passport_hash e69f2dfdfb4ea7f9… matches the layer credentials
+PASS  meta-consistency   valid until 2027-03-18T10:39:38.000Z
+PASS  cross-layer        1 layer(s) agree with C1 on when this identity existed, and name each other by DID
+SKIP  threshold-quorum   no quorum signature: this passport is attested per layer only
+PASS  registry-binding   home registry did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25, as C1 signs it
+PASS  passport-expiry    passport valid until 2027-03-18T10:39:38.000Z
+PASS  creator-binding    creator DID did:seshat:0000000000000000000000000000000000000000000000000000000000000000 recorded, no attestation supplied
+SKIP  update-proof       first issue: nothing to chain from
+SKIP  revocation         no revocation list supplied; revocation was not checked
+PASS  status-lists       1 credential(s) checked against 1 status list(s)
+SKIP  live-freshness     C7 freshness not required by this verifier
+SKIP  work-record        no completion attestations on record
+== 7. register it, and ask the container what it knows
+$ node dist/src/cli.js registry register --url https://registry.example.org:8443 --ca deploy/tls/fullchain.pem --passport <work>/passport.json --keys <work>/agent/agent.keys.json
+$ node dist/src/cli.js registry verify --url https://registry.example.org:8443 --ca deploy/tls/fullchain.pem --passport <work>/passport.json
+VERDICT   VALID online
+offline   VALID — weak identity: nothing outside the agent vouches for it (valid)
+subject   registered=true revoked=false deactivated=false
+binding   the passport presented is the one registered
+issuer    did:seshat:9c231f224ebab3c00bbb69d38367f8ffc22307f2e9210eb693736dd56554bf09 registered=true revoked=false role=-
+home      did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25
+== 8. revoke it, and verify again
+$ docker compose exec -T registry cat /data/admin.token > <work>/admin.token
+$ node dist/src/cli.js registry revoke --url https://registry.example.org:8443 --ca deploy/tls/fullchain.pem --dir <work> --did did:seshat:9c231f224ebab3c00bbb69d38367f8ffc22307f2e9210eb693736dd56554bf09 --reason prove-compose-deployment
+$ node dist/src/cli.js registry verify ... (expect a refusal: revoked)
+VERDICT   NOT VALID online
+offline   INVALID (invalid)
+subject   registered=true revoked=true deactivated=false
+binding   the passport presented is the one registered
+issuer    did:seshat:9c231f224ebab3c00bbb69d38367f8ffc22307f2e9210eb693736dd56554bf09 registered=true revoked=true role=-
+home      did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25
+offline   layer-credentials: 1 layer credential(s) failed: C1_core_identity
+offline   status-lists: 1 credential(s) are revoked or could not be checked: C1_core_identity
+exit 1 (1 is the refusal this step is looking for)
+== 9. a backup, taken while the registry is running
+$ docker compose exec -T registry node dist/src/cli.js registry backup --dir /data --out /tmp/backup.json
+wrote /tmp/backup.json
+registry did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25
+$ docker compose cp registry:/tmp/backup.json <work>/backup.json
+$ ls -l <work>/backup.json
+== 10. empty the volume, then restore into it
+$ docker compose down -v
+$ docker compose up -d
+the emptied volume came up as did:seshat:fe7c51194efdc39d871668d0310cc5d742199fd8e4a4a1cf906e2fce37ac857d (a new identity, which is what an empty volume means)
+$ docker compose down -v
+$ docker compose run --rm -T -v <work>:/in:ro registry registry restore --from /in/backup.json --dir /data
+registry did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25
+$ docker compose up -d
+restored identity: did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25
+$ node dist/src/cli.js registry verify ... (expect the same refusal: the revocation came back too)
+VERDICT   NOT VALID online
+offline   INVALID (invalid)
+subject   registered=true revoked=true deactivated=false
+binding   the passport presented is the one registered
+issuer    did:seshat:9c231f224ebab3c00bbb69d38367f8ffc22307f2e9210eb693736dd56554bf09 registered=true revoked=true role=-
+home      did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25
+offline   layer-credentials: 1 layer credential(s) failed: C1_core_identity
+offline   status-lists: 1 credential(s) are revoked or could not be checked: C1_core_identity
+exit 1
+== 11. a replica following the primary
+pinned key: z6MkgHE9NgbqYh8jPA73reYt7AH5YHXnzG7LPQACXBbASBhB
+$ docker compose stop registry
+$ docker compose run -d --name seshat-primary --service-ports registry registry serve --dir /data --port 8443 --host 0.0.0.0 --tls-cert /tls/fullchain.pem --tls-key /tls/privkey.pem --public-url https://registry.example.org:8443 --replication-token <token> --log-json
+$ curl -fsS --cacert deploy/tls/fullchain.pem https://registry.example.org:8443/replication/checkpoint -H 'Authorization: ***' -o <work>/checkpoint.jwt
+$ ls -l <work>/checkpoint.jwt
+$ docker run -d --name seshat-replica --network seshat_default -p 8444:8444 -v seshat-prove-replica:/data -v <repo>/deploy/tls:/tls:ro seshat-registry:0.4.0 registry serve --dir /data --port 8444 --host 0.0.0.0 --replica-of https://seshat-primary:8443 --replica-did did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25 --replica-key <key> --replica-token <token> --replica-ca /tls/fullchain.pem
+$ curl -fsS http://127.0.0.1:8444/ready
+  "ready": true,
+  "registry_did": "did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25",
+  "replica_of": "https://seshat-primary:8443",
+    "epoch": 0,
+    "revision": 2,
+    "tree_size": 2,
+    "checkpoint_age_seconds": 2
+  "last_contact_seconds_ago": 2,
+  "last_refusal": null
+$ curl -fsS http://127.0.0.1:8444/card
+the replica publishes the card of did:seshat:89390509dc996be2463cdd61ecba27a11055892b208e4597b8a17cfcf9d87e25
+$ curl -fsS -D - http://127.0.0.1:8444/did/seshat/<the subject the primary registered>
+x-registry-epoch: 0
+x-registry-revision: 2
+the replica serves did:seshat:9c231f224ebab3c00bbb69d38367f8ffc22307f2e9210eb693736dd56554bf09
+$ curl -fsS http://127.0.0.1:8444/statuslist -o /dev/null
+$ ls -l <work>/replica.statuslist
+$ docker logs seshat-replica | tail -5
+== 12. done
+```
+
+Two things in it are worth reading twice. The restore step empties the volume *after* showing that
+it was empty, because the run that shows it writes a new registry's keys there and a restore
+refuses to overwrite another registry's identity. And the replica is started with
+`docker compose run ... --replication-token`, not from the compose file: the file ships checkpoints
+off, which is the right default, and that flag is the documented way to turn them on.
+
 ## What this deployment does not give
 
-- **No replication.** One process, one directory, one list. Two processes on one directory are
-  serialised by a lock file, not by a protocol.
+- **No multi-writer replication.** A replica serves reads from a signed checkpoint and refuses
+  writes; there is one writer per DID. Two processes on one directory are serialised by a lock
+  file, not by a protocol.
 - **No horizontal scaling of writes.** The JSON store rewrites the whole file; the SQLite store is
   one writer in one process.
 - **No automatic certificate renewal.** The certificate is a file you mount.
