@@ -228,10 +228,23 @@ for _ in $(seq 1 30); do
 done
 printf '$ %s\n' "curl -fsS http://127.0.0.1:8444/ready"
 curl -fsS http://127.0.0.1:8444/ready; printf '\n'
-printf '$ %s\n' "curl -fsS -D - http://127.0.0.1:8444/did/seshat/<id>"
-curl -fsS -D "$WORK/replica.headers" "http://127.0.0.1:8444/did/seshat/${REGISTRY_DID#did:seshat:}" -o "$WORK/replica.did.json"
+# The registry's own DID is not a /did/seshat route: that route answers for registered subjects. The
+# replica's card is where its identity shows, and the subject the primary registered is what shows it
+# replicated the records rather than only the header.
+printf '$ %s\n' "curl -fsS http://127.0.0.1:8444/card"
+REPLICA_DID=$(curl -fsS http://127.0.0.1:8444/card | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).did))")
+printf 'the replica publishes the card of %s\n' "$REPLICA_DID"
+if [ "$REPLICA_DID" != "$REGISTRY_DID" ]; then
+  echo "the replica is serving a different registry" >&2
+  exit 1
+fi
+printf '$ %s\n' "curl -fsS -D - http://127.0.0.1:8444/did/seshat/<the subject the primary registered>"
+curl -fsS -D "$WORK/replica.headers" "http://127.0.0.1:8444/did/seshat/${SUBJECT_DID#did:seshat:}" -o "$WORK/replica.did.json"
 grep -i '^x-registry-' "$WORK/replica.headers" || true
 node -e "const d=JSON.parse(require('fs').readFileSync('$WORK/replica.did.json','utf8'));process.stdout.write('the replica serves '+d.id+'\n')"
+printf '$ %s\n' "curl -fsS http://127.0.0.1:8444/statuslist -o /dev/null"
+curl -fsS http://127.0.0.1:8444/statuslist -o "$WORK/replica.statuslist"
+cmd ls -l "$WORK/replica.statuslist"
 printf '$ %s\n' "docker logs $REPLICA_CONTAINER | tail -5"
 docker logs "$REPLICA_CONTAINER" 2>&1 | tail -5
 
