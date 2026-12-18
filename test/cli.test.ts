@@ -656,3 +656,52 @@ test("registry status-entry reports success without a line that reads as a refus
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("verify reaches a status list over TLS with the CA it was given", async () => {
+  // A registry behind a private CA is the normal case between two parties that already know each
+  // other. `--ca` reached the registry client but not the status-list fetcher, so a verification
+  // against a list the passport named over https failed with "fetch failed" while every other call
+  // to the same registry succeeded.
+  const dir = mkdtempSync(join(tmpdir(), "seshat-verify-tls-"));
+  const cert = join(process.cwd(), "test", "fixtures", "tls", "localhost-cert.pem");
+  const key = join(process.cwd(), "test", "fixtures", "tls", "localhost-key.pem");
+  const port = await freePort();
+  const registry = spawn(
+    process.execPath,
+    [CLI, "registry", "serve", "--dir", join(dir, "registry"), "--port", String(port), "--tls-cert", cert, "--tls-key", key],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let registryOut = "";
+  registry.stdout?.setEncoding("utf8").on("data", (chunk: string) => (registryOut += chunk));
+  try {
+    const deadline = Date.now() + 15_000;
+    while (!/registry listening on /.test(registryOut)) {
+      if (Date.now() > deadline) assert.fail(`the registry child did not start:\n${registryOut}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const url = `https://127.0.0.1:${port}`;
+    assert.equal(seshat(["keygen", "--out", join(dir, "agent")]).status, 0);
+    const statusPath = join(dir, "status.json");
+    const reserved = seshat([
+      "registry", "status-entry", "--url", url, "--ca", cert,
+      "--keys", join(dir, "agent", "agent.keys.json"), "--out", statusPath,
+    ]);
+    assert.equal(reserved.status, 0, reserved.stdout + reserved.stderr);
+
+    const passportPath = join(dir, "passport.json");
+    const issued = seshat([
+      "issue", "--keys", join(dir, "agent", "agent.keys.json"),
+      "--draft", "quickstart/passport.draft.json",
+      "--status", statusPath, "--out", passportPath,
+    ]);
+    assert.equal(issued.status, 0, issued.stdout + issued.stderr);
+
+    const verified = seshat(["verify", passportPath, "--status-list-url", url, "--ca", cert]);
+    assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+    assert.match(verified.stdout, /status-lists\s+1 credential\(s\) checked against 1 status list\(s\)/);
+  } finally {
+    registry.kill("SIGTERM");
+    await waitForChildForTest(registry, "close");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
