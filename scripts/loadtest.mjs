@@ -38,7 +38,9 @@ for (let index = 2; index < process.argv.length; index += 2) {
 const seconds = Number(args.get("seconds") ?? 10);
 const concurrency = Number(args.get("concurrency") ?? 8);
 const agentCount = Number(args.get("agents") ?? 20);
-const NOW = new Date("2026-12-14T10:00:00.000Z");
+// The real clock, not a fixed instant: a reservation is signed by the client at its own clock, and a
+// registry pinned to a date the client's signature is not yet at refuses it as dated in the future.
+const NOW = new Date();
 
 const dir = mkdtempSync(join(tmpdir(), "seshat-load-"));
 const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, rateLimit: false });
@@ -48,7 +50,10 @@ const client = new RegistryClient(registry.url);
 const passports = [];
 for (let index = 0; index < agentCount; index += 1) {
   const identity = generateAgentIdentity();
-  const reserved = await client.reserve(identity.did);
+  // A reservation is signed by the key its C1 names; without the identity the registry answers an
+  // error body and every passport below is built from an undefined index.
+  const reserved = await client.reserve(identity.did, { identity });
+  if (reserved.status !== 200) throw new Error(`reservation failed: ${JSON.stringify(reserved.body)}`);
   const statusIndex = reserved.body.status_list_index;
   const passport = await assemblePassport({
     subjectDid: identity.did,
