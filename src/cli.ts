@@ -891,11 +891,14 @@ async function cmdVerify(args: Args): Promise<number> {
     // also needs that issuer's card to check the signature. The registry publishes its own
     // at /card; without it the check would fail closed, which is correct but useless here.
     const base = statusUrl.replace(/\/+$/, "");
-    const response = await fetch(`${base}/card`);
-    if (!response.ok) {
+    // Through the same request helper as every other call, so --ca reaches this one too: a list
+    // served over TLS by a private authority is the case --ca exists for, and a bare fetch here
+    // failed with "fetch failed" while the list fetch beside it was given the CA.
+    const response = await httpRequest(`${base}/card`, { accept: "application/json", ...caFromFlags(args) });
+    if (response.status !== 200) {
       throw new Error(`${base}/card returned ${response.status}: the registry's card is needed to check its status list`);
     }
-    const card = (await response.json()) as { did?: string; c1_credential?: string };
+    const card = JSON.parse(response.body) as { did?: string; c1_credential?: string };
     if (!card.did || !card.c1_credential) throw new Error(`${base}/card did not return a DID and a C1 credential`);
     passport.issuers = { ...(passport.issuers ?? {}), [card.did]: card.c1_credential };
   }
@@ -928,7 +931,9 @@ async function cmdVerify(args: Args): Promise<number> {
     ...(counterpart !== null ? { counterpartAttestations: counterpart.attestations } : {}),
     ...(knownRegistries.length > 0 ? { knownRegistries } : {}),
     ...(statusUrl
-      ? { statusLists: new HttpStatusListFetcher() }
+      // The CA reaches the status-list fetch too: a list the passport names over https, behind a
+      // private authority, is the normal case for a verifier that was given one.
+      ? { statusLists: new HttpStatusListFetcher({ ...caFromFlags(args) }) }
       : statusDir
         ? { statusLists: new FileStatusListFetcher(statusDir) }
         : {}),
