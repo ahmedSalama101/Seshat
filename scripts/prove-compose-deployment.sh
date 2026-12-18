@@ -141,6 +141,11 @@ docker compose exec -T registry node dist/src/cli.js registry backup --dir /data
 printf '$ %s\n' "docker compose cp registry:/tmp/backup.json $WORK/backup.json"
 docker compose cp registry:/tmp/backup.json "$WORK/backup.json"
 cmd ls -l "$WORK/backup.json"
+# The backup is mode 0600 and owned by whoever took it out of the container, and the restore runs as
+# the image's own user. A file it cannot read is a restore that fails with EACCES, which is what the
+# first run of this step did.
+chmod 0755 "$WORK"
+chmod 0644 "$WORK/backup.json"
 
 step "10. empty the volume, then restore into it"
 cmd docker compose down -v
