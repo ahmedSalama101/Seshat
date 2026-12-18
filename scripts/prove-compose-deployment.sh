@@ -134,8 +134,10 @@ if [ "$REVOKED_EXIT" -ne 1 ]; then
 fi
 
 step "9. a backup, taken while the registry is running"
-printf '$ %s\n' "docker compose exec -T registry registry backup --dir /data --out /tmp/backup.json"
-docker compose exec -T registry registry backup --dir /data --out /tmp/backup.json
+# `docker compose exec` runs its command instead of the image's ENTRYPOINT, so the CLI has to be
+# named here: `registry backup` alone is not a program in the image.
+printf '$ %s\n' "docker compose exec -T registry node dist/src/cli.js registry backup --dir /data --out /tmp/backup.json"
+docker compose exec -T registry node dist/src/cli.js registry backup --dir /data --out /tmp/backup.json
 printf '$ %s\n' "docker compose cp registry:/tmp/backup.json $WORK/backup.json"
 docker compose cp registry:/tmp/backup.json "$WORK/backup.json"
 cmd ls -l "$WORK/backup.json"
