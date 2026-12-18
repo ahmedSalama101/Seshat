@@ -161,9 +161,12 @@ if [ "$FRESH_DID" = "$REGISTRY_DID" ]; then
   echo "the volume was not empty: this step proves nothing" >&2
   exit 1
 fi
-cmd docker compose stop registry
-printf '$ %s\n' "docker compose run --rm -T -v $WORK:/in:ro registry registry restore --from /in/backup.json --dir /data --force"
-docker compose run --rm -T -v "$WORK:/in:ro" registry registry restore --from /in/backup.json --dir /data --force
+# That run wrote a new registry's keys into the volume, and restore refuses to overwrite another
+# registry's identity — correctly. Empty it again, then restore into it: an empty directory is what
+# a restore after a loss actually has.
+cmd docker compose down -v
+printf '$ %s\n' "docker compose run --rm -T -v $WORK:/in:ro registry registry restore --from /in/backup.json --dir /data"
+docker compose run --rm -T -v "$WORK:/in:ro" registry registry restore --from /in/backup.json --dir /data
 cmd docker compose up -d
 for _ in $(seq 1 45); do
   status=$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q registry)" 2>/dev/null || echo missing)
