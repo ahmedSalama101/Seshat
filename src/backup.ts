@@ -352,10 +352,26 @@ async function writeRestore(
   options: { force?: boolean },
   identityChecked: boolean,
 ): Promise<RestoreResult> {
-  // Write into a scratch directory beside the target, fsync, then rename each file into place, so a
-  // failure half way leaves the target as it was instead of a directory with some of the old files
-  // and some of the new (SECURITY-REVIEW-OPS 5).
-  const scratch = join(dirname(dir), `.${basename(dir)}.restore-${process.pid}`);
+  // Write into a scratch directory, fsync, then rename each file into place, so a failure half way
+  // leaves the target as it was instead of a directory with some of the old files and some of the
+  // new (SECURITY-REVIEW-OPS 5).
+  //
+  // Beside the target is the first choice: one filesystem, so every rename is atomic. A process that
+  // owns the target and nothing else — the image, where /data is the service user's and / is not
+  // writable — has no such sibling, and the restore failed there with EACCES on
+  // `/.data.restore-<pid>/rollback`. In that case the scratch goes inside the target, which is still
+  // one filesystem and still renamed into place; the difference is that the scratch is visible in the
+  // directory for the length of the restore.
+  const beside = join(dirname(dir), `.${basename(dir)}.restore-${process.pid}`);
+  let scratch = beside;
+  try {
+    mkdirSync(beside, { recursive: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EACCES" && code !== "EPERM" && code !== "EROFS") throw error;
+    scratch = join(dir, `.restore-${process.pid}`);
+    mkdirSync(scratch, { recursive: true });
+  }
   const rollback = join(scratch, "rollback");
   mkdirSync(rollback, { recursive: true });
   let bytes = 0;

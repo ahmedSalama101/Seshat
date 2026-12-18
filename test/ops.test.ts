@@ -11,7 +11,7 @@
 
 import { fetchForTest as fetch, startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +47,46 @@ async function serve(dir: string, extra: Record<string, unknown> = {}): Promise<
     // deliberately runs the weaker reservation path, which still exists for clients without keys.
     requireSignedReservations: false, dir, port: 0, now: () => NOW, ...extra });
 }
+
+test("a restore works when the directory's parent is not writable", async () => {
+  // The image owns /data and nothing else: / is not writable by the process. A restore that writes
+  // its scratch directory beside the target therefore fails with EACCES there, which is what
+  // scripts/prove-compose-deployment.sh found on a real container.
+  const root = mkdtempSync(join(tmpdir(), "seshat-restore-parent-"));
+  const source = join(root, "source");
+  const parent = join(root, "readonly");
+  const target = join(parent, "data");
+  const first = await serve(source);
+  try {
+    assert.equal((await new RegistryClient(first.url).reserve(DID)).status, 200);
+    const backup = backupRegistryDirectory(source);
+
+    mkdirSync(parent);
+    mkdirSync(target);
+    chmodSync(parent, 0o500);
+    try {
+      const result = await restoreRegistryBackup(backup, target);
+      assert.equal(result.registry_did, first.registryDid);
+      assert.equal(result.files, backup.files.length);
+      for (const file of backup.files) {
+        assert.ok(existsSync(join(target, file.name)), `${file.name} is in the restored directory`);
+      }
+    } finally {
+      chmodSync(parent, 0o700);
+    }
+
+    await first.close();
+    const second = await serve(target);
+    try {
+      assert.equal(second.registryDid, first.registryDid, "the restored registry is the same registry");
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await first.close().catch(() => undefined);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("a JSON registry backs up and restores, and the restored one serves the same DID", async () => {
   const dir = mkdtempSync(join(tmpdir(), "seshat-backup-json-"));
