@@ -3,10 +3,10 @@
 #
 # A registry with TLS and a persistent volume.
 #
-# NOT EXECUTED. There is no docker binary in the environment this was written in. Every flag here
-# is the one docs/DEPLOYMENT.md starts the registry with directly, and that path is proved by
-# scripts/prove-deployment.sh: clean directory, TLS from files, serves, restart, same DID, data
-# intact.
+# Proved end to end by scripts/prove-compose-deployment.sh, which is the `compose` job in CI: it
+# brings this file up on a real docker, then registers, verifies and revokes a passport against the
+# container, backs it up, restores into an emptied volume, and follows it with a replica. The
+# transcript is in docs/DEPLOYMENT.md.
 
 services:
   registry:
@@ -41,7 +41,7 @@ services:
       - --tls-key
       - /tls/privkey.pem
       - --public-url
-      - https://registry.example.org
+      - https://registry.example.org:8443
       - --log-json
     healthcheck:
       # The probe is over TLS to the same port the world uses, with the CA mounted: a health check
