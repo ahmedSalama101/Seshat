@@ -183,7 +183,7 @@ test("a failed mandatory presentation check produces invalid status even when re
   const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, false);
   assert.equal(result.status, "invalid");
-  assert.equal(evaluateAcceptancePolicy(result, {}).decision, "reject");
+  assert.equal(evaluateAcceptancePolicy(result, {}, { now: NOW }).decision, "reject");
 });
 
 test("the outer audience must match the verifier even when all layer bindings do", async () => {
@@ -208,7 +208,7 @@ test("the policy engine rejects a false validity flag even if the status string 
     disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] } });
   const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, true);
-  const decision = evaluateAcceptancePolicy({ ...result, valid: false, status: "valid-unchecked" }, {});
+  const decision = evaluateAcceptancePolicy({ ...result, valid: false, status: "valid-unchecked" }, {}, { now: NOW });
   assert.equal(decision.decision, "reject");
   assert.equal(decision.violations[0]?.rule, "verdict");
 });

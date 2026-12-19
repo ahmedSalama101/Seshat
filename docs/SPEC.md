@@ -593,6 +593,38 @@ a later retirement does not retract that. What the old passport cannot do is aut
 update, because that needs the new key.
 
 
+### 8.2 The life of a verdict
+
+A verdict is an answer about an instant: which layers verified, who signed them, and whether each
+credential's status was active when the verifier looked. It does not say how long that answer stays
+true. A status list can change a minute later, so a verdict stored today and read tomorrow is not a
+slightly old answer — it is an answer to a different question.
+
+Every verdict therefore carries `verdict_window`:
+
+| Field | Meaning |
+| --- | --- |
+| `checked_at` | when the verification ran |
+| `max_age_seconds` | how long this answer may be relied on |
+| `valid_until` | `checked_at` plus `max_age_seconds` |
+| `basis` | `default` or `caller`: which of the two set the window |
+
+The default window is 60 seconds, the registry's own status-list refresh default (§14): a stored
+verdict should not outlive the point at which the registry would have republished the list it read.
+A caller that needs another window passes `maxVerdictAgeSeconds`, and the verdict records that the
+window was the caller's rather than this implementation's.
+
+**An expired verdict is unusable, not stale.** `assertVerdictUsable` throws past `valid_until`, and
+the policy evaluator refuses such a verdict under the rule `verdict_window` before it reads any other
+rule. A verdict that states no window is refused the same way: an answer that cannot say how long it
+is good for cannot be relied on at all. The fix in both cases is the same, and it is the only honest
+one: verify the passport again.
+
+**What the window does not do.** It does not keep the status lists it read fresh for longer: their
+own freshness policy was applied when they were read (§9.1), and a list's expiry is a fact about the
+list, not about this verdict. It does not extend a passport's own `valid_until`. And it is not a
+promise that the passport is still registered, or that nobody revoked it since `checked_at`.
+
 ## 9. Revocation
 
 Two mechanisms exist, and only one of them is real revocation.
