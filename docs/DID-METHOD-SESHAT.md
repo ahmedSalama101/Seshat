@@ -123,6 +123,15 @@ Requirements:
 7. `seshat.home_registry`, when present, MUST be a `did:seshat` identifier: the registry that speaks
    for this identifier (§6.5). Only its subject can write it, because only its subject can sign
    the document.
+8. `service` is **optional**, and a document without it is complete. When present it is an array of
+   `{id, type, serviceEndpoint}` entries, following DID Core:
+   * `id` MUST be `<this did>#<fragment>`, the fragment MUST be unique within the document, and it
+     MUST NOT collide with a `verificationMethod` id: one id must not mean two things.
+   * `type` MUST be a non-empty string or a non-empty array of them.
+   * `serviceEndpoint` MUST be a non-empty string, an object, or a non-empty array of strings.
+   * The entries are covered by the document proof like every other member, so an endpoint cannot be
+     added or changed after the subject signed. A verifier that does not understand `service` MUST
+     ignore it; nothing in this method depends on a consumer reading it.
 
 ### 3.1 Why retired keys stay in the document
 

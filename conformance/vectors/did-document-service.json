@@ -1,0 +1,237 @@
+{
+  "kind": "did-document-service",
+  "now": "2026-03-10T00:00:00.000Z",
+  "note": "a DID document with two optional service entries. The proof signs the canonical document with `proof` removed, so the service entries are covered like every other member: a document whose endpoint was changed after signing does not verify, and a document that reuses a fragment or names another DID's service is refused",
+  "document": {
+    "@context": [
+      "https://www.w3.org/ns/did/v1",
+      "https://w3id.org/security/suites/ed25519-2020/v1",
+      "https://w3id.org/security/suites/x25519-2020/v1"
+    ],
+    "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+    "controller": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1"
+    ],
+    "verificationMethod": [
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#verification-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+        "publicKeyMultibase": "z6MkpyUcRr7DTauxnV6TFjjVK58UExkKJHuA3HMu4AcQyVZr"
+      },
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+        "publicKeyMultibase": "z6Mkqz6kdw3b99z2zza84qf7F5B1qHjZAs6btesH2NLqev5r"
+      },
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agreement-1",
+        "type": "X25519KeyAgreementKey2020",
+        "controller": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+        "publicKeyMultibase": "z6LSjj5UE8A9G1QznQPqpQGmRJ6SxYLqAWH67vaG4Q535whF"
+      }
+    ],
+    "authentication": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#verification-1"
+    ],
+    "assertionMethod": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1"
+    ],
+    "keyAgreement": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agreement-1"
+    ],
+    "service": [
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agent-endpoint",
+        "type": "SeshatAgentEndpoint",
+        "serviceEndpoint": "https://agents.example/seshat/v1"
+      },
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#payment-rail",
+        "type": [
+          "SeshatPaymentRail"
+        ],
+        "serviceEndpoint": {
+          "uri": "https://pay.example/v1",
+          "rail": "sepa-credit-transfer"
+        }
+      }
+    ],
+    "seshat": {
+      "creator_did": "did:seshat:2222222222222222222222222222222222222222222222222222222222222222",
+      "agent_name": "Scribe",
+      "agent_version": "1.2.0",
+      "key_archive": [
+        "verification-1",
+        "assertion-1",
+        "agreement-1"
+      ],
+      "retired_keys": []
+    },
+    "proof": {
+      "type": "JsonWebSignature2020",
+      "created": "2026-03-10T00:00:00.000Z",
+      "proofPurpose": "assertionMethod",
+      "verificationMethod": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1",
+      "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6ImRpZC1kb2N1bWVudCIsImtpZCI6ImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSNhc3NlcnRpb24tMSJ9.eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvbnMvZGlkL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMvZWQyNTUxOS0yMDIwL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMveDI1NTE5LTIwMjAvdjEiXSwiYXNzZXJ0aW9uTWV0aG9kIjpbImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSNhc3NlcnRpb24tMSJdLCJhdXRoZW50aWNhdGlvbiI6WyJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEjdmVyaWZpY2F0aW9uLTEiXSwiY29udHJvbGxlciI6WyJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEiXSwiaWQiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEiLCJrZXlBZ3JlZW1lbnQiOlsiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxI2FncmVlbWVudC0xIl0sInNlcnZpY2UiOlt7ImlkIjoiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxI2FnZW50LWVuZHBvaW50Iiwic2VydmljZUVuZHBvaW50IjoiaHR0cHM6Ly9hZ2VudHMuZXhhbXBsZS9zZXNoYXQvdjEiLCJ0eXBlIjoiU2VzaGF0QWdlbnRFbmRwb2ludCJ9LHsiaWQiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEjcGF5bWVudC1yYWlsIiwic2VydmljZUVuZHBvaW50Ijp7InJhaWwiOiJzZXBhLWNyZWRpdC10cmFuc2ZlciIsInVyaSI6Imh0dHBzOi8vcGF5LmV4YW1wbGUvdjEifSwidHlwZSI6WyJTZXNoYXRQYXltZW50UmFpbCJdfV0sInNlc2hhdCI6eyJhZ2VudF9uYW1lIjoiU2NyaWJlIiwiYWdlbnRfdmVyc2lvbiI6IjEuMi4wIiwiY3JlYXRvcl9kaWQiOiJkaWQ6c2VzaGF0OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJrZXlfYXJjaGl2ZSI6WyJ2ZXJpZmljYXRpb24tMSIsImFzc2VydGlvbi0xIiwiYWdyZWVtZW50LTEiXSwicmV0aXJlZF9rZXlzIjpbXX0sInZlcmlmaWNhdGlvbk1ldGhvZCI6W3siY29udHJvbGxlciI6ImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSIsImlkIjoiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxI3ZlcmlmaWNhdGlvbi0xIiwicHVibGljS2V5TXVsdGliYXNlIjoiejZNa3B5VWNScjdEVGF1eG5WNlRGampWSzU4VUV4a0tKSHVBM0hNdTRBY1F5VlpyIiwidHlwZSI6IkVkMjU1MTlWZXJpZmljYXRpb25LZXkyMDIwIn0seyJjb250cm9sbGVyIjoiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxIiwiaWQiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEjYXNzZXJ0aW9uLTEiLCJwdWJsaWNLZXlNdWx0aWJhc2UiOiJ6Nk1rcXo2a2R3M2I5OXoyenphODRxZjdGNUIxcUhqWkFzNmJ0ZXNIMk5McWV2NXIiLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAifSx7ImNvbnRyb2xsZXIiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEiLCJpZCI6ImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSNhZ3JlZW1lbnQtMSIsInB1YmxpY0tleU11bHRpYmFzZSI6Ino2TFNqajVVRThBOUcxUXpuUVBxcFFHbVJKNlN4WUxxQVdINjd2YUc0UTUzNXdoRiIsInR5cGUiOiJYMjU1MTlLZXlBZ3JlZW1lbnRLZXkyMDIwIn1dfQ.K1Minp2vY-y3jTnIe1aJw4_LO4zlQ5UvTyEs6otj29fUfjbrwc3cWZbbGMFgjBabeX3ryNHNhTo1qGNaXe3gBw"
+    }
+  },
+  "did": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+  "assertion_public_key_jwk": {
+    "crv": "Ed25519",
+    "x": "q1cN7waZueBSGBEDCVSfIgWBqbZAXXUx0wHT8RhI7PU",
+    "kty": "OKP"
+  },
+  "signing_input": "{\"@context\":[\"https://www.w3.org/ns/did/v1\",\"https://w3id.org/security/suites/ed25519-2020/v1\",\"https://w3id.org/security/suites/x25519-2020/v1\"],\"assertionMethod\":[\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1\"],\"authentication\":[\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#verification-1\"],\"controller\":[\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1\"],\"id\":\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1\",\"keyAgreement\":[\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agreement-1\"],\"service\":[{\"id\":\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agent-endpoint\",\"serviceEndpoint\":\"https://agents.example/seshat/v1\",\"type\":\"SeshatAgentEndpoint\"},{\"id\":\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#payment-rail\",\"serviceEndpoint\":{\"rail\":\"sepa-credit-transfer\",\"uri\":\"https://pay.example/v1\"},\"type\":[\"SeshatPaymentRail\"]}],\"seshat\":{\"agent_name\":\"Scribe\",\"agent_version\":\"1.2.0\",\"creator_did\":\"did:seshat:2222222222222222222222222222222222222222222222222222222222222222\",\"key_archive\":[\"verification-1\",\"assertion-1\",\"agreement-1\"],\"retired_keys\":[]},\"verificationMethod\":[{\"controller\":\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1\",\"id\":\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#verification-1\",\"publicKeyMultibase\":\"z6MkpyUcRr7DTauxnV6TFjjVK58UExkKJHuA3HMu4AcQyVZr\",\"type\":\"Ed25519VerificationKey2020\"},{\"controller\":\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1\",\"id\":\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1\",\"publicKeyMultibase\":\"z6Mkqz6kdw3b99z2zza84qf7F5B1qHjZAs6btesH2NLqev5r\",\"type\":\"Ed25519VerificationKey2020\"},{\"controller\":\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1\",\"id\":\"did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agreement-1\",\"publicKeyMultibase\":\"z6LSjj5UE8A9G1QznQPqpQGmRJ6SxYLqAWH67vaG4Q535whF\",\"type\":\"X25519KeyAgreementKey2020\"}]}",
+  "tampered": {
+    "@context": [
+      "https://www.w3.org/ns/did/v1",
+      "https://w3id.org/security/suites/ed25519-2020/v1",
+      "https://w3id.org/security/suites/x25519-2020/v1"
+    ],
+    "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+    "controller": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1"
+    ],
+    "verificationMethod": [
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#verification-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+        "publicKeyMultibase": "z6MkpyUcRr7DTauxnV6TFjjVK58UExkKJHuA3HMu4AcQyVZr"
+      },
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+        "publicKeyMultibase": "z6Mkqz6kdw3b99z2zza84qf7F5B1qHjZAs6btesH2NLqev5r"
+      },
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agreement-1",
+        "type": "X25519KeyAgreementKey2020",
+        "controller": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+        "publicKeyMultibase": "z6LSjj5UE8A9G1QznQPqpQGmRJ6SxYLqAWH67vaG4Q535whF"
+      }
+    ],
+    "authentication": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#verification-1"
+    ],
+    "assertionMethod": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1"
+    ],
+    "keyAgreement": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agreement-1"
+    ],
+    "service": [
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agent-endpoint",
+        "type": "SeshatAgentEndpoint",
+        "serviceEndpoint": "https://attacker.example/seshat/v1"
+      },
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#payment-rail",
+        "type": [
+          "SeshatPaymentRail"
+        ],
+        "serviceEndpoint": {
+          "uri": "https://pay.example/v1",
+          "rail": "sepa-credit-transfer"
+        }
+      }
+    ],
+    "seshat": {
+      "creator_did": "did:seshat:2222222222222222222222222222222222222222222222222222222222222222",
+      "agent_name": "Scribe",
+      "agent_version": "1.2.0",
+      "key_archive": [
+        "verification-1",
+        "assertion-1",
+        "agreement-1"
+      ],
+      "retired_keys": []
+    },
+    "proof": {
+      "type": "JsonWebSignature2020",
+      "created": "2026-03-10T00:00:00.000Z",
+      "proofPurpose": "assertionMethod",
+      "verificationMethod": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1",
+      "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6ImRpZC1kb2N1bWVudCIsImtpZCI6ImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSNhc3NlcnRpb24tMSJ9.eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvbnMvZGlkL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMvZWQyNTUxOS0yMDIwL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMveDI1NTE5LTIwMjAvdjEiXSwiYXNzZXJ0aW9uTWV0aG9kIjpbImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSNhc3NlcnRpb24tMSJdLCJhdXRoZW50aWNhdGlvbiI6WyJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEjdmVyaWZpY2F0aW9uLTEiXSwiY29udHJvbGxlciI6WyJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEiXSwiaWQiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEiLCJrZXlBZ3JlZW1lbnQiOlsiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxI2FncmVlbWVudC0xIl0sInNlcnZpY2UiOlt7ImlkIjoiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxI2FnZW50LWVuZHBvaW50Iiwic2VydmljZUVuZHBvaW50IjoiaHR0cHM6Ly9hZ2VudHMuZXhhbXBsZS9zZXNoYXQvdjEiLCJ0eXBlIjoiU2VzaGF0QWdlbnRFbmRwb2ludCJ9LHsiaWQiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEjcGF5bWVudC1yYWlsIiwic2VydmljZUVuZHBvaW50Ijp7InJhaWwiOiJzZXBhLWNyZWRpdC10cmFuc2ZlciIsInVyaSI6Imh0dHBzOi8vcGF5LmV4YW1wbGUvdjEifSwidHlwZSI6WyJTZXNoYXRQYXltZW50UmFpbCJdfV0sInNlc2hhdCI6eyJhZ2VudF9uYW1lIjoiU2NyaWJlIiwiYWdlbnRfdmVyc2lvbiI6IjEuMi4wIiwiY3JlYXRvcl9kaWQiOiJkaWQ6c2VzaGF0OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJrZXlfYXJjaGl2ZSI6WyJ2ZXJpZmljYXRpb24tMSIsImFzc2VydGlvbi0xIiwiYWdyZWVtZW50LTEiXSwicmV0aXJlZF9rZXlzIjpbXX0sInZlcmlmaWNhdGlvbk1ldGhvZCI6W3siY29udHJvbGxlciI6ImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSIsImlkIjoiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxI3ZlcmlmaWNhdGlvbi0xIiwicHVibGljS2V5TXVsdGliYXNlIjoiejZNa3B5VWNScjdEVGF1eG5WNlRGampWSzU4VUV4a0tKSHVBM0hNdTRBY1F5VlpyIiwidHlwZSI6IkVkMjU1MTlWZXJpZmljYXRpb25LZXkyMDIwIn0seyJjb250cm9sbGVyIjoiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxIiwiaWQiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEjYXNzZXJ0aW9uLTEiLCJwdWJsaWNLZXlNdWx0aWJhc2UiOiJ6Nk1rcXo2a2R3M2I5OXoyenphODRxZjdGNUIxcUhqWkFzNmJ0ZXNIMk5McWV2NXIiLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAifSx7ImNvbnRyb2xsZXIiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEiLCJpZCI6ImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSNhZ3JlZW1lbnQtMSIsInB1YmxpY0tleU11bHRpYmFzZSI6Ino2TFNqajVVRThBOUcxUXpuUVBxcFFHbVJKNlN4WUxxQVdINjd2YUc0UTUzNXdoRiIsInR5cGUiOiJYMjU1MTlLZXlBZ3JlZW1lbnRLZXkyMDIwIn1dfQ.K1Minp2vY-y3jTnIe1aJw4_LO4zlQ5UvTyEs6otj29fUfjbrwc3cWZbbGMFgjBabeX3ryNHNhTo1qGNaXe3gBw"
+    }
+  },
+  "duplicate": {
+    "@context": [
+      "https://www.w3.org/ns/did/v1",
+      "https://w3id.org/security/suites/ed25519-2020/v1",
+      "https://w3id.org/security/suites/x25519-2020/v1"
+    ],
+    "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+    "controller": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1"
+    ],
+    "verificationMethod": [
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#verification-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+        "publicKeyMultibase": "z6MkpyUcRr7DTauxnV6TFjjVK58UExkKJHuA3HMu4AcQyVZr"
+      },
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+        "publicKeyMultibase": "z6Mkqz6kdw3b99z2zza84qf7F5B1qHjZAs6btesH2NLqev5r"
+      },
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agreement-1",
+        "type": "X25519KeyAgreementKey2020",
+        "controller": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1",
+        "publicKeyMultibase": "z6LSjj5UE8A9G1QznQPqpQGmRJ6SxYLqAWH67vaG4Q535whF"
+      }
+    ],
+    "authentication": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#verification-1"
+    ],
+    "assertionMethod": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1"
+    ],
+    "keyAgreement": [
+      "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agreement-1"
+    ],
+    "service": [
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agent-endpoint",
+        "type": "SeshatAgentEndpoint",
+        "serviceEndpoint": "https://agents.example/seshat/v1"
+      },
+      {
+        "id": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#agent-endpoint",
+        "type": [
+          "SeshatPaymentRail"
+        ],
+        "serviceEndpoint": {
+          "uri": "https://pay.example/v1",
+          "rail": "sepa-credit-transfer"
+        }
+      }
+    ],
+    "seshat": {
+      "creator_did": "did:seshat:2222222222222222222222222222222222222222222222222222222222222222",
+      "agent_name": "Scribe",
+      "agent_version": "1.2.0",
+      "key_archive": [
+        "verification-1",
+        "assertion-1",
+        "agreement-1"
+      ],
+      "retired_keys": []
+    },
+    "proof": {
+      "type": "JsonWebSignature2020",
+      "created": "2026-03-10T00:00:00.000Z",
+      "proofPurpose": "assertionMethod",
+      "verificationMethod": "did:seshat:5d8230108a7051fbe3bb83dda8073beaa0d69c1d54fbf8872c3679e319cfd6e1#assertion-1",
+      "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6ImRpZC1kb2N1bWVudCIsImtpZCI6ImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSNhc3NlcnRpb24tMSJ9.eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvbnMvZGlkL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMvZWQyNTUxOS0yMDIwL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMveDI1NTE5LTIwMjAvdjEiXSwiYXNzZXJ0aW9uTWV0aG9kIjpbImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSNhc3NlcnRpb24tMSJdLCJhdXRoZW50aWNhdGlvbiI6WyJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEjdmVyaWZpY2F0aW9uLTEiXSwiY29udHJvbGxlciI6WyJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEiXSwiaWQiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEiLCJrZXlBZ3JlZW1lbnQiOlsiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxI2FncmVlbWVudC0xIl0sInNlcnZpY2UiOlt7ImlkIjoiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxI2FnZW50LWVuZHBvaW50Iiwic2VydmljZUVuZHBvaW50IjoiaHR0cHM6Ly9hZ2VudHMuZXhhbXBsZS9zZXNoYXQvdjEiLCJ0eXBlIjoiU2VzaGF0QWdlbnRFbmRwb2ludCJ9LHsiaWQiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEjcGF5bWVudC1yYWlsIiwic2VydmljZUVuZHBvaW50Ijp7InJhaWwiOiJzZXBhLWNyZWRpdC10cmFuc2ZlciIsInVyaSI6Imh0dHBzOi8vcGF5LmV4YW1wbGUvdjEifSwidHlwZSI6WyJTZXNoYXRQYXltZW50UmFpbCJdfV0sInNlc2hhdCI6eyJhZ2VudF9uYW1lIjoiU2NyaWJlIiwiYWdlbnRfdmVyc2lvbiI6IjEuMi4wIiwiY3JlYXRvcl9kaWQiOiJkaWQ6c2VzaGF0OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJrZXlfYXJjaGl2ZSI6WyJ2ZXJpZmljYXRpb24tMSIsImFzc2VydGlvbi0xIiwiYWdyZWVtZW50LTEiXSwicmV0aXJlZF9rZXlzIjpbXX0sInZlcmlmaWNhdGlvbk1ldGhvZCI6W3siY29udHJvbGxlciI6ImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSIsImlkIjoiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxI3ZlcmlmaWNhdGlvbi0xIiwicHVibGljS2V5TXVsdGliYXNlIjoiejZNa3B5VWNScjdEVGF1eG5WNlRGampWSzU4VUV4a0tKSHVBM0hNdTRBY1F5VlpyIiwidHlwZSI6IkVkMjU1MTlWZXJpZmljYXRpb25LZXkyMDIwIn0seyJjb250cm9sbGVyIjoiZGlkOnNlc2hhdDo1ZDgyMzAxMDhhNzA1MWZiZTNiYjgzZGRhODA3M2JlYWEwZDY5YzFkNTRmYmY4ODcyYzM2NzllMzE5Y2ZkNmUxIiwiaWQiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEjYXNzZXJ0aW9uLTEiLCJwdWJsaWNLZXlNdWx0aWJhc2UiOiJ6Nk1rcXo2a2R3M2I5OXoyenphODRxZjdGNUIxcUhqWkFzNmJ0ZXNIMk5McWV2NXIiLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAifSx7ImNvbnRyb2xsZXIiOiJkaWQ6c2VzaGF0OjVkODIzMDEwOGE3MDUxZmJlM2JiODNkZGE4MDczYmVhYTBkNjljMWQ1NGZiZjg4NzJjMzY3OWUzMTljZmQ2ZTEiLCJpZCI6ImRpZDpzZXNoYXQ6NWQ4MjMwMTA4YTcwNTFmYmUzYmI4M2RkYTgwNzNiZWFhMGQ2OWMxZDU0ZmJmODg3MmMzNjc5ZTMxOWNmZDZlMSNhZ3JlZW1lbnQtMSIsInB1YmxpY0tleU11bHRpYmFzZSI6Ino2TFNqajVVRThBOUcxUXpuUVBxcFFHbVJKNlN4WUxxQVdINjd2YUc0UTUzNXdoRiIsInR5cGUiOiJYMjU1MTlLZXlBZ3JlZW1lbnRLZXkyMDIwIn1dfQ.K1Minp2vY-y3jTnIe1aJw4_LO4zlQ5UvTyEs6otj29fUfjbrwc3cWZbbGMFgjBabeX3ryNHNhTo1qGNaXe3gBw"
+    }
+  }
+}

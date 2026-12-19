@@ -144,6 +144,7 @@ export {
   type DidResolutionMetadata,
   type DidResolutionResult,
   type DidService,
+  validateServices,
   type DidSource,
   type DidVerificationMethod,
   type HttpDidSourceOptions,
