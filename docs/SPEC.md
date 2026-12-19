@@ -441,6 +441,14 @@ vouch rules (§14.5). An empty standing set or an issuer missing from it leaves 
 `registry.accepted` separately reports whether the relying party accepts the voucher; it cannot
 make a weak passport strong. An invalid passport is never accepted on the basis of its strength.
 
+**Strong means role-attested, and nothing else does.** The three strong layers must each be
+`role-attested` (§7.1). `peer-attested` and `self-asserted` never read `strong` anywhere, in a
+verdict or in the prose of this specification or its README: a peer-attested layer is a party's word
+about an agent, which is worth having and is not what the word `strong` is for. A change that made
+one of the three strong layers peer-attested and still reported `strong` would be a change of meaning
+for the word a reader takes away, so it is stated here as a decision and pinned by
+`test/four-decisions.test.ts`.
+
 ## 8. Verification rules
 
 Passport-level checks, each reported `pass`, `fail` or `skipped`:
@@ -1648,7 +1656,17 @@ What this does **not** give:
   computed at all.
 * **No revocation of a vouch.** Only the strike, which is a consequence, not a retraction.
 
-### 14.6 Deactivation, and why it is not just a flag
+**Federated vouchers default to deny.** A verifier counts an issuer as attested only when the vouching
+party is on a list the verifier itself supplied, and only through registries its own anchors and
+signed trust lists reach (§16.1). With no such list, nothing is attested, and the strongest word the
+passport can earn is `role-attested`. In particular **the walk-reached set is never the judge of
+itself**: a registry that a verifier reached while walking a chain does not become a source of
+attestation because it was reached, or a registry that answers one request honestly could attest the
+issuers it hosts for every verifier that asked it anything. Reaching a registry is a fact about
+routing, not a grant of authority, and the default is deny because a default that opens on contact is
+not a default a relying party chose.
+
+## 14.6 Deactivation, and why it is not just a flag
 
 Deactivation is terminal, and it is enforced on four surfaces rather than recorded on one:
 
@@ -1801,6 +1819,18 @@ names the registry and says why.
 home in the picture that list is the home registry's own, and a verifier checks that it is
 (`status-home`, §16.3) rather than trusting the declaration. A revocation therefore needs to
 travel nowhere: the verifier reads it from the registry that recorded it.
+
+**When a trust-listed registry makes a conflicting statement, the home registry wins.** A DID has one
+home (§14.2), and a registry that is not it may still publish a record claiming the DID: open
+registration means anyone can write a registration of any DID into their own log. A verifier that
+reaches such a claim refuses it, and the refusal is not silent. The conflicting claim is exposed
+three ways: the non-home registry answers `409` at registration for a passport that names another
+home, so the claim is refused at the door; a record that exists anyway is marked `contested` with the
+entry and its reason in the registry's signed log (§16.4); and an online verdict reports
+`subject_contested` beside the subject. The evidence is the log entry, which the registry cannot
+later deny without its signature failing. What this does not do is resolve which of the two is
+honest: it says which one speaks for the DID under the rules, and it hands a reader the evidence to
+judge the other by.
 
 ### 16.2 Why this model, and what was rejected
 
