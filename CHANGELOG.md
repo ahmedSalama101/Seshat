@@ -9,6 +9,24 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a threshold quorum, FROST over Ed25519, beside the counted one
+
+`passport_signature` now has two schemes, and the envelope says which. The counted path is unchanged
+in shape and in meaning: k named signers, k verifications, and a verdict that lists them. The new
+one is RFC 9591 FROST with the Ed25519 ciphersuite, from `@noble/curves` (audited at 2.3.0 by Trail
+of Bits with FROST in scope): one 64-byte signature that any RFC 8032 verifier already accepts, and
+no shares on the wire.
+
+It does not replace the counted path. Attribution is load-bearing here, so anything that needs names
+stays counted; the threshold exists for a group that speaks as one. A FROST envelope proves that the
+group key signed and nothing about how many shares stood behind it, which is why the verdict carries
+`quorum_scheme: counted | frost` and the report prints the same word. That limitation is pinned by a
+test rather than only written down.
+
+The group key is verifier configuration, never the passport: a passport that declared its own group
+key would attest only itself. `docs/adr/0007-frost-threshold-quorum.md` has the library, its audits,
+the assumptions and the honest-claims table; SPEC §20.5 has the wire.
+
 ### Added: a second implementation, in Python, that CI checks against the vectors
 
 `implementations/python/` implements the wire from the specification and the conformance vectors
