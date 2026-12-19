@@ -14,3 +14,4 @@ the implementation is held to.
 | [0005](0005-openid-federation-downward-walk.md) | OpenID Federation mechanics, walked downward |
 | [0006](0006-conformance-as-contract.md) | The conformance suite is a contract, including its deprecated vectors |
 | [0007](0007-frost-threshold-quorum.md) | A threshold quorum is FROST over Ed25519, and the counted path stays |
+| [0008](0008-bbs-not-adopted-yet.md) | BBS+ is not adopted yet, and this is what would change that |
