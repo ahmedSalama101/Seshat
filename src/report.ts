@@ -77,6 +77,11 @@ export function formatVerifyReport(result: VerifyResult, options: { verbose?: bo
   }
   lines.push(`ISSUED   ${result.issuedAt ?? "?"}`);
   lines.push(`VALID    ${result.validUntil ?? "?"}`);
+  // The passport's own validity window is not the verdict's: this line says how long the answer
+  // below may be used, so a stored verdict cannot be read as a fresh one (SPEC §8.2).
+  lines.push(
+    `USABLE   until ${result.verdict_window.valid_until} (${result.verdict_window.max_age_seconds} s, ${result.verdict_window.basis})`,
+  );
   lines.push(`HASH     ${result.passportHash ?? "?"}`);
   lines.push("");
 
