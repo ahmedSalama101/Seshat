@@ -70,8 +70,12 @@ import {
   attachAttestation,
   cardsFromPassports,
   createWorkAgreement,
+  decodePaymentReceipt,
+  describePaymentTrust,
   issueCompletionAttestation,
+  issuePaymentReceipt,
   signWorkAgreement,
+  verifyPaymentReceipt,
   verifyCompletionAttestation,
   decodeLayerCredential,
   emptyRevocationList,
@@ -115,6 +119,7 @@ import {
   type RevocationList,
   type SampleProfile,
   type WorkAgreement,
+  type PaymentReceipt,
   type WorkTerms,
 } from "./index.js";
 
@@ -179,6 +184,14 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                   --out <p2>                       put the attestation into the passport
   seshat work verify --attestation <f> [--worker <p>] [--client <p>]
                                                    verify one attestation, offline
+  seshat work pay    --agreement <f> --keys <party> --rail <token> --external-ref <ref>
+                  [--amount <a>] [--paid-at <t>] --out <receipt.json>
+                                                   record a payment as one party (work 0.2)
+  seshat work reverse --receipt <f> --keys <party> --external-ref <ref>
+                  [--amount <a>] [--paid-at <t>] --out <reversal.json>
+                                                   record a reversal of a payment
+  seshat work payment --receipt <f> [--worker <p>] [--client <p>] [--rail <p>] [--json]
+                                                   verify a payment receipt, offline
   seshat work demo                                    the whole loop, two identities
   seshat did document --passport <p> --keys <id> --out <doc.json>
                                                    build and sign the DID document
@@ -296,6 +309,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "allow-local",
   "allow-no-challenge",
   "admin-port",
+  "amount",
   "attestation",
   "ca",
   "client",
@@ -305,6 +319,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "drain-delay",
   "drain-timeout",
   "equivocation-proof",
+  "external-ref",
   "force",
   "home-registry",
   "host",
@@ -326,7 +341,10 @@ export const KNOWN_FLAGS: readonly string[] = [
   "out",
   "out-keys",
   "outcome",
+  "rail",
+  "receipt",
   "policy",
+  "paid-at",
   "port",
   "allow-unsigned-reservations",
   "counterparty-attestations",
@@ -1330,6 +1348,98 @@ async function cmdWorkVerify(args: Args): Promise<number> {
   for (const check of verdict.checks) {
     const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";
     process.stdout.write(`${mark}  ${check.id.padEnd(28)}${check.detail.split("\n")[0] ?? ""}\n`);
+  }
+  return verdict.valid ? 0 : 1;
+}
+
+function readReceipt(path: string): PaymentReceipt {
+  return decodePaymentReceipt(readFileSync(path, "utf8"));
+}
+
+async function cmdWorkPay(args: Args): Promise<number> {
+  const agreementPath = requireFlag(args, "agreement");
+  const keysPath = requireFlag(args, "keys");
+  const outPath = requireFlag(args, "out");
+  const identity = loadIdentity(keysPath);
+  const agreement = readAgreement(agreementPath);
+  const amount = flagString(args, "amount");
+  const paidAt = flagString(args, "paid-at");
+  const receipt = await issuePaymentReceipt({
+    agreement,
+    did: identity.did,
+    key: identity.keys.assertion,
+    rail: requireFlag(args, "rail"),
+    externalRef: requireFlag(args, "external-ref"),
+    ...(amount !== null ? { amount } : {}),
+    ...(paidAt !== null ? { paidAt: new Date(paidAt) } : {}),
+  });
+  writeOut(outPath, JSON.stringify(receipt, null, 2));
+  process.stdout.write(`receipt ${receipt.receipt_id}\n`);
+  process.stdout.write(`amount  ${receipt.statement.amount} ${receipt.statement.currency} on ${receipt.statement.rail}\n`);
+  process.stdout.write(`signer  ${identity.did} (assertion key)\n`);
+  process.stdout.write(`wrote   ${outPath}\n`);
+  return 0;
+}
+
+async function cmdWorkReverse(args: Args): Promise<number> {
+  const receiptPath = requireFlag(args, "receipt");
+  const keysPath = requireFlag(args, "keys");
+  const outPath = requireFlag(args, "out");
+  const identity = loadIdentity(keysPath);
+  const original = readReceipt(receiptPath);
+  const amount = flagString(args, "amount");
+  const paidAt = flagString(args, "paid-at");
+  const reversal = await issuePaymentReceipt({
+    agreement: original.agreement,
+    did: identity.did,
+    key: identity.keys.assertion,
+    rail: flagString(args, "rail") ?? original.statement.rail,
+    externalRef: requireFlag(args, "external-ref"),
+    ...(amount !== null ? { amount } : {}),
+    ...(paidAt !== null ? { paidAt: new Date(paidAt) } : {}),
+    state: "reversed",
+    reverses: original,
+  });
+  writeOut(outPath, JSON.stringify(reversal, null, 2));
+  process.stdout.write(`reversal ${reversal.receipt_id}\n`);
+  process.stdout.write(`reverses ${original.receipt_id}\n`);
+  process.stdout.write(`amount   ${reversal.statement.amount} of ${original.statement.amount} ${original.statement.currency}\n`);
+  process.stdout.write(`wrote    ${outPath}\n`);
+  return 0;
+}
+
+async function cmdWorkPayment(args: Args): Promise<number> {
+  const receipt = readReceipt(requireFlag(args, "receipt"));
+  const railPath = flagString(args, "rail");
+  const passports = [flagString(args, "worker"), flagString(args, "client"), railPath]
+    .filter((path): path is string => typeof path === "string")
+    .map((path) => readPassport(path));
+  const railCards = railPath ? cardsFromPassports(readPassport(railPath)) : {};
+  const verdict = await verifyPaymentReceipt({
+    receipt,
+    ctx: { cards: cardsFromPassports(...passports) },
+    ...(railPath ? { railCards } : {}),
+  });
+
+  if (flagBool(args, "json")) {
+    process.stdout.write(`${JSON.stringify(verdict, null, 2)}\n`);
+    return verdict.valid ? 0 : 1;
+  }
+  process.stdout.write(`VERDICT   ${verdict.valid ? "VALID payment receipt" : "INVALID"}\n`);
+  process.stdout.write(`amount    ${verdict.amount ?? "?"} ${verdict.currency ?? "?"} on ${verdict.rail ?? "?"}\n`);
+  process.stdout.write(`paid at   ${verdict.paidAt ?? "?"}\n`);
+  process.stdout.write(`reference ${verdict.externalRef ?? "?"} (not checked: the protocol cannot look it up)\n`);
+  process.stdout.write(`state     ${verdict.state ?? "?"}${verdict.reversalOf ? ` (reverses ${verdict.reversalOf})` : ""}\n`);
+  process.stdout.write(`covers    ${verdict.coversPrice === null ? "?" : verdict.coversPrice ? "the agreed price" : "less than the agreed price"}\n`);
+  process.stdout.write(`signed by ${verdict.attestedBy.join(", ") || "nobody"}\n`);
+  process.stdout.write(`trust     ${verdict.trust ?? "?"} — ${describePaymentTrust(verdict.trust)}\n`);
+  if (verdict.price && verdict.price.treatment !== "none") {
+    process.stdout.write(`price     net ${verdict.price.net}, tax ${verdict.price.tax} (${verdict.price.rate}%), total ${verdict.price.total}\n`);
+  }
+  process.stdout.write("\n");
+  for (const check of verdict.checks) {
+    const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : "SKIP";
+    process.stdout.write(`${mark}  ${check.id.padEnd(24)}${check.detail.split("\n")[0] ?? ""}\n`);
   }
   return verdict.valid ? 0 : 1;
 }
@@ -2451,6 +2561,12 @@ async function cmdWork(args: Args): Promise<number> {
       return await cmdWorkAttach(rest);
     case "verify":
       return await cmdWorkVerify(rest);
+    case "pay":
+      return await cmdWorkPay(rest);
+    case "reverse":
+      return await cmdWorkReverse(rest);
+    case "payment":
+      return await cmdWorkPayment(rest);
     case "demo":
       return await cmdWorkDemo();
     default:

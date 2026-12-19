@@ -217,7 +217,14 @@ An attestation from a party other than the subject is `peer-attested`: it proves
 signed a statement that the work was done. It does not prove the client is a company, that the work
 happened, or that it was done well, and two DIDs can attest each other in a circle. The verifier
 discounts a loop when it holds both sides of it, and says "independence not checked" when it does
-not. No money moves anywhere in this loop.
+not.
+
+Money moves on somebody else's rail. Work 0.2 adds a payment receipt: the payer, the payee or the
+rail signs a statement about a transfer that already happened, and the verifier reports what that
+signature is worth. One party's signature is that party's word. A rail whose card the verifier
+holds from its own configuration is `role-attested`, which still does not prove funds settled. A
+price can also say whether it carries tax, so "1200 EUR" stops being ambiguous. No money is held,
+moved or settled here (SPEC §12.6).
 
 ### The registry
 
@@ -523,8 +530,9 @@ it would take.
   quorum of ordinary Ed25519 signatures: three of five declared signers sign the same statement, and a
   verifier counts distinct signers (SPEC §20). It is not one artifact any three of five can produce
   together, which is what a threshold signature means, and it is not described as one.
-* **No money in the work loop.** The agreement records a price; nothing pays it, holds it or settles
-  it. There is no escrow and no payment rail.
+* **No money in the work loop.** The agreement records a price, and a receipt records what a party
+  or a rail says moved (§12.6); nothing pays, holds, settles or looks anything up. There is no
+  escrow and no payment rail.
 * **A completion attestation is one party's word**, and an unattested worker is not marked down:
   nothing distinguishes a worker nobody hired from one whose client withheld the attestation.
 * **No global resolvability.** A `did:seshat` identifier cannot be resolved from the identifier

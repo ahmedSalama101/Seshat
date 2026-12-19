@@ -11,6 +11,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   assemblePassport,
+  createWorkAgreement,
   decodeLayerCredential,
   issueLayerCredential,
   issueStatusListCredential,
@@ -22,6 +23,7 @@ import {
   sampleC2,
   sampleC4,
   statusListFileName,
+  signWorkAgreement,
   type PassportEnvelope,
 } from "../src/index.js";
 
@@ -704,4 +706,100 @@ test("verify reaches a status list over TLS with the CA it was given", async () 
     await waitForChildForTest(registry, "close");
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a payment is recorded and read back through the CLI", async () => {
+  const dir = workspace();
+  const client = generateAgentIdentity();
+  const worker = generateAgentIdentity();
+  const now = new Date("2026-12-19T10:00:00.000Z");
+
+  writeFileSync(join(dir, "client.keys.json"), JSON.stringify(keyFileFromIdentity(client)));
+  writeFileSync(join(dir, "worker.keys.json"), JSON.stringify(keyFileFromIdentity(worker)));
+
+  const passport = async (identity: typeof client): Promise<PassportEnvelope> =>
+    await assemblePassport({
+      subjectDid: identity.did,
+      now,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(identity, SAMPLE_SCRIBE, now),
+          issuerDid: identity.did,
+          issuerRole: "agent",
+          issuerKey: identity.keys.verification,
+        },
+      ],
+    });
+  writeFileSync(join(dir, "worker.passport.json"), JSON.stringify(await passport(worker), null, 2));
+  writeFileSync(join(dir, "client.passport.json"), JSON.stringify(await passport(client), null, 2));
+
+  let agreement = createWorkAgreement({
+    client_did: client.did,
+    worker_did: worker.did,
+    task: { task_id: "task-cli-pay", title: "Check a lease", description: "Find the liability clauses." },
+    acceptance_criteria: ["Every clause is quoted"],
+    price: { amount: "900.00", currency: "EUR", tax: { treatment: "inclusive", rate: "14" } },
+    deadline: new Date(now.getTime() + 7 * 86400 * 1000).toISOString(),
+    created_at: now.toISOString(),
+  });
+  agreement = await signWorkAgreement({ agreement, did: worker.did, key: worker.keys.assertion });
+  agreement = await signWorkAgreement({ agreement, did: client.did, key: client.keys.assertion });
+  writeFileSync(join(dir, "agreement.json"), JSON.stringify(agreement, null, 2));
+
+  const receipt = join(dir, "receipt.json");
+  const pay = seshat(
+    [
+      "work", "pay",
+      "--agreement", join(dir, "agreement.json"),
+      "--keys", join(dir, "client.keys.json"),
+      "--rail", "card",
+      "--external-ref", "pi_cli_1",
+      "--paid-at", now.toISOString(),
+      "--out", receipt,
+    ],
+    dir,
+  );
+  assert.equal(pay.status, 0, pay.stderr);
+  assert.match(pay.stdout, /900\.00 EUR on card/);
+
+  const verify = seshat(
+    [
+      "work", "payment",
+      "--receipt", receipt,
+      "--worker", join(dir, "worker.passport.json"),
+      "--client", join(dir, "client.passport.json"),
+    ],
+    dir,
+  );
+  assert.equal(verify.status, 0, verify.stderr);
+  assert.match(verify.stdout, /VALID payment receipt/);
+  assert.match(verify.stdout, /peer-attested/);
+  assert.match(verify.stdout, /net 789\.47, tax 110\.53/);
+
+  const reverse = seshat(
+    [
+      "work", "reverse",
+      "--receipt", receipt,
+      "--keys", join(dir, "client.keys.json"),
+      "--external-ref", "re_cli_1",
+      "--out", join(dir, "reversal.json"),
+    ],
+    dir,
+  );
+  assert.equal(reverse.status, 0, reverse.stderr);
+
+  const reversed = seshat(
+    [
+      "work", "payment",
+      "--receipt", join(dir, "reversal.json"),
+      "--worker", join(dir, "worker.passport.json"),
+      "--client", join(dir, "client.passport.json"),
+    ],
+    dir,
+  );
+  assert.equal(reversed.status, 0, reversed.stderr);
+  assert.match(reversed.stdout, /state     reversed/);
+
+  rmSync(dir, { recursive: true, force: true });
 });
