@@ -1,0 +1,56 @@
+{
+  "kind": "quorum-frost-retired-key",
+  "level": "wire",
+  "now": "2026-03-10T00:00:00.000Z",
+  "note": "the same envelope, under a group key this verifier retired at the stated instant. A retired key authorises nothing, and the refusal is a failure rather than a shortfall: the passport presents an assurance that is explicitly out of service",
+  "passport": {
+    "seshat_passport_version": "1.0",
+    "passport_meta": {
+      "seshat_version": "1.0",
+      "schema_did": "urn:seshat:schema:passport:v1.0",
+      "issued_at": "2026-03-10T00:00:00.000Z",
+      "last_updated": "2026-03-10T00:00:00.000Z",
+      "valid_until": "2026-06-08T00:00:00.000Z",
+      "issuing_registry": null,
+      "passport_hash": "e85eceb0819b4aac6b21719bb42f0496429b1f225318d49ed9b081f3293f382c",
+      "previous_version_hash": null,
+      "revocation_status": "active",
+      "revocation_registry": null,
+      "threshold": {
+        "k": 2,
+        "n": 3,
+        "signers": [
+          "monitor-a",
+          "monitor-b",
+          "monitor-c"
+        ]
+      }
+    },
+    "credentials": {
+      "C1_core_identity": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpzZXNoYXQ6MWJmNzI3ZmZmOWZlY2I0ODMwMGQ1M2E3YWQxNTlmMzUyMTJlZThhNTlkYTRkNzA2NzQ5ZTQ5YzE1NmU1NGE5YiN2ZXJpZmljYXRpb24tMSJ9.eyJpc3MiOiJkaWQ6c2VzaGF0OjFiZjcyN2ZmZjlmZWNiNDgzMDBkNTNhN2FkMTU5ZjM1MjEyZWU4YTU5ZGE0ZDcwNjc0OWU0OWMxNTZlNTRhOWIiLCJzdWIiOiJkaWQ6c2VzaGF0OjFiZjcyN2ZmZjlmZWNiNDgzMDBkNTNhN2FkMTU5ZjM1MjEyZWU4YTU5ZGE0ZDcwNjc0OWU0OWMxNTZlNTRhOWIiLCJqdGkiOiJ1cm46dXVpZDowNjI2MzZiZC02NDk1LTQ5M2YtOGU2NS1jNTdlMGMwZTVmZDUiLCJuYmYiOjE3NzMxMDA4MDAsImlhdCI6MTc3MzEwMDgwMCwiZXhwIjoxNzgwODc2ODAwLCJzZXNoYXQiOnsibGF5ZXIiOiJDMV9jb3JlX2lkZW50aXR5IiwiaXNzdWVyX3JvbGUiOiJhZ2VudCIsImxheWVyX2hhc2giOiI4Y2QwZDVkMTY3YmUxM2VmMzZjOTg5MjcxZTRhNDFmNGU4ZjgxNDY4ZWZjMzE3MGVjZGM2ZTAyY2M2ZGI1NTQ0IiwidHlwZSI6WyJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsIlNlc2hhdExheWVyQ3JlZGVudGlhbCJdLCJjb250ZXh0IjpbImh0dHBzOi8vd3d3LnczLm9yZy8yMDE4L2NyZWRlbnRpYWxzL3YxIl0sImRlcml2ZWRfZnJvbSI6bnVsbH0sImxheWVyIjp7ImRpZCI6ImRpZDpzZXNoYXQ6MWJmNzI3ZmZmOWZlY2I0ODMwMGQ1M2E3YWQxNTlmMzUyMTJlZThhNTlkYTRkNzA2NzQ5ZTQ5YzE1NmU1NGE5YiIsImRpZF9kb2N1bWVudF91cmwiOm51bGwsImFnZW50X25hbWUiOiJTY3JpYmUiLCJhZ2VudF92ZXJzaW9uIjoiMS4yLjAiLCJjcmVhdGVkX2F0IjoiMjAyNS0wNi0xMFQwMDowMDowMC4wMDBaIiwiY3JlYXRvcl9kaWQiOiJkaWQ6c2VzaGF0OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJjcnlwdG9ncmFwaGljX2tleXMiOnsidmVyaWZpY2F0aW9uX2tleSI6eyJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWtod1VGS1VBVHdXcWJGTG9xTDIzcGFWenl2aFhBYmRtQXlQbkJXUlhScHJnZiJ9LCJrZXlfYWdyZWVtZW50X2tleSI6eyJ0eXBlIjoiWDI1NTE5S2V5QWdyZWVtZW50S2V5MjAyMCIsInB1YmxpY19rZXlfbXVsdGliYXNlIjoiejZMU2s4QVlXdWNZWTlxdjFNcFBmZk1OSGlrSEQ5WDNxd1RyYnZzdkE3ZFdZa21GIn0sImFzc2VydGlvbl9rZXkiOnsidHlwZSI6IkVkMjU1MTlWZXJpZmljYXRpb25LZXkyMDIwIiwicHVibGljX2tleV9tdWx0aWJhc2UiOiJ6Nk1rZ3IxeWRQZVc5cUMxODV3N0hKRjJQcWJkcFNIUVJZMndwVnExMVdjQ1NzTHYifX0sImtleV9hcmNoaXZlIjpbeyJrZXlfaWQiOiJ2ZXJpZmljYXRpb24tMSIsInJvbGUiOiJ2ZXJpZmljYXRpb24iLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWtod1VGS1VBVHdXcWJGTG9xTDIzcGFWenl2aFhBYmRtQXlQbkJXUlhScHJnZiIsImFjdGl2ZV9mcm9tIjoiMjAyNS0wNi0xMFQwMDowMDowMC4wMDBaIiwiYWN0aXZlX3VudGlsIjpudWxsLCJyZXZva2VkX2F0IjpudWxsfSx7ImtleV9pZCI6ImFzc2VydGlvbi0xIiwicm9sZSI6ImFzc2VydGlvbiIsInR5cGUiOiJFZDI1NTE5VmVyaWZpY2F0aW9uS2V5MjAyMCIsInB1YmxpY19rZXlfbXVsdGliYXNlIjoiejZNa2dyMXlkUGVXOXFDMTg1dzdISkYyUHFiZHBTSFFSWTJ3cFZxMTFXY0NTc0x2IiwiYWN0aXZlX2Zyb20iOiIyMDI1LTA2LTEwVDAwOjAwOjAwLjAwMFoiLCJhY3RpdmVfdW50aWwiOm51bGwsInJldm9rZWRfYXQiOm51bGx9LHsia2V5X2lkIjoiYWdyZWVtZW50LTEiLCJyb2xlIjoiYWdyZWVtZW50IiwidHlwZSI6IlgyNTUxOUtleUFncmVlbWVudEtleTIwMjAiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TFNrOEFZV3VjWVk5cXYxTXBQZmZNTkhpa0hEOVgzcXdUcmJ2c3ZBN2RXWWttRiIsImFjdGl2ZV9mcm9tIjoiMjAyNS0wNi0xMFQwMDowMDowMC4wMDBaIiwiYWN0aXZlX3VudGlsIjpudWxsLCJyZXZva2VkX2F0IjpudWxsfV0sImtleV9yb3RhdGlvbl9oaXN0b3J5IjpbXSwibGFzdF9rZXlfcm90YXRpb24iOm51bGx9fQ.Ja3lwgKFPbawYyDmIkgtjrsh-ZgzXBsWk0-2ZM7OHBF4BQarNjdB-ySbzVPY0z5vCeFId4duEmyFBfsSEOfICw"
+    },
+    "issuers": {},
+    "attestations": [],
+    "update_proof": null,
+    "creator_attestation": null,
+    "passport_signature": {
+      "scheme": "frost-ed25519-rfc9591",
+      "statement": "eyJwYXNzcG9ydF9oYXNoIjoiZTg1ZWNlYjA4MTliNGFhYzZiMjE3MTliYjQyZjA0OTY0MjliMWYyMjUzMThkNDllZDliMDgxZjMyOTNmMzgyYyIsInNlc2hhdF92ZXJzaW9uIjoiMS4wIiwidmFsaWRfdW50aWwiOiIyMDI2LTA2LTA4VDAwOjAwOjAwLjAwMFoifQ",
+      "group_key": "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop",
+      "signature": "HOnqVfaeVymq2Uawyl3V3yuVLEuhWimD2PzwA5RzVre9seuOv1wa6PBGNurqyeePI3QSBdCpWIojBXvwz5szBg"
+    }
+  },
+  "group_key": "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop",
+  "retired_at": "2026-02-01T00:00:00.000Z",
+  "quorum_groups": {
+    "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop": {
+      "retired_at": "2026-02-01T00:00:00.000Z"
+    }
+  },
+  "expected": {
+    "met": false,
+    "quorum_scheme": "frost",
+    "quorum_check": "fail",
+    "problem": "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop: this group key was retired at 2026-02-01T00:00:00.000Z"
+  }
+}

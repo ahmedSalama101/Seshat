@@ -1,0 +1,37 @@
+{
+  "kind": "quorum-frost-duplicate-share",
+  "level": "protocol",
+  "note": "one participant's round-one commitments presented twice, which is how a coordinator would try to count one signer as two. This is refused while the signature is assembled, before anything reaches the wire, so no verifier ever sees it. The vector carries the group secret because a re-run has to deal the same group; it is throwaway material",
+  "group_secret": "b64b5ffe514148a9e335546b8e7b6eea930745b8d4c21437f84ac5b37d20ff09",
+  "policy": {
+    "min": 2,
+    "max": 3
+  },
+  "roster": [
+    "monitor-a",
+    "monitor-b",
+    "monitor-c"
+  ],
+  "participant": "monitor-a",
+  "statement": "eyJwYXNzcG9ydF9oYXNoIjoiZTg1ZWNlYjA4MTliNGFhYzZiMjE3MTliYjQyZjA0OTY0MjliMWYyMjUzMThkNDllZDliMDgxZjMyOTNmMzgyYyIsInNlc2hhdF92ZXJzaW9uIjoiMS4wIiwidmFsaWRfdW50aWwiOiIyMDI2LTA2LTA4VDAwOjAwOjAwLjAwMFoifQ",
+  "nonces": {
+    "participant": "monitor-a",
+    "hiding": "KXoQrz5eIdv1WT7iOHP48MPwn_nrF1NTFhkpYsRVRQg",
+    "binding": "lqd4NLNV-B-tu4zLI84VM5eUWDTAACgYFbH5KfTLlg0"
+  },
+  "commitments": [
+    {
+      "participant": "monitor-a",
+      "hiding": "0amF4HRkbPSxkzWIoKViqNfpM0nYcj0aBaRBS2RIWvo",
+      "binding": "wJFKJDRi4NXBg-91FT8c2uNNmraJXY_Ekx9q5AHLo1A"
+    },
+    {
+      "participant": "monitor-a",
+      "hiding": "0amF4HRkbPSxkzWIoKViqNfpM0nYcj0aBaRBS2RIWvo",
+      "binding": "wJFKJDRi4NXBg-91FT8c2uNNmraJXY_Ekx9q5AHLo1A"
+    }
+  ],
+  "expected": {
+    "aggregate": "refused"
+  }
+}

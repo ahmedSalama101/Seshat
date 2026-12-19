@@ -27,6 +27,13 @@ The group key is verifier configuration, never the passport: a passport that dec
 key would attest only itself. `docs/adr/0007-frost-threshold-quorum.md` has the library, its audits,
 the assumptions and the honest-claims table; SPEC §20.5 has the wire.
 
+Five vectors pin it: a valid envelope, one under a retired group key, one over another passport's
+statement (all wire-level), plus a duplicate participant refused at assembly and a two-share
+signature verifying under a 3-of-3 group key (protocol-level). Vectors now carry a `level` field so a
+reader knows whether a failure means their verifier disagrees or their signing session does. The
+Python implementation names the five in a self-retiring `NOT_IMPLEMENTED` map and prints them as
+`SKIP`, so its CI stays green while saying out loud what it does not cover.
+
 ### Added: a second implementation, in Python, that CI checks against the vectors
 
 `implementations/python/` implements the wire from the specification and the conformance vectors
