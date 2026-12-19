@@ -92,6 +92,21 @@ against the voucher. If the issuer was wrong but is not revoked, revoke it: that
 strike real and stops the voucher attesting anyone else. `GET /vouches/<did>` shows the record and
 each voucher's strike count, so you can see the effect.
 
+## A monitor is serving equivocation proofs, and you are not sure you want that
+
+By default a monitor serves the equivocation proofs it has verified to its configured peers, and
+verifies and holds the ones they send it. That is the point of a proof: it travels without anyone
+asking, and every receiver re-checks it against its own anchors, so your monitor is asking to be
+heard rather than trusted. What it means in plain words: your monitor will tell the peers you
+configured that a DID has two homes, when it has checked that the DID's own key authorised both
+registrations. It will not tell anyone you did not configure, and it cannot make an honest passport
+fail, because the receiver verifies the proof itself.
+
+To stop serving them, add `"shareProofs": false` to the gossip config and restart the monitor. It
+still verifies and holds what peers send, so `seshat gossip status` shows what it knows and
+`seshat gossip publish --publish-proof --proof <file> --peer <did>` hands one on deliberately.
+Serving them again is the same edit, reversed.
+
 ## Taking a backup
 
 `seshat registry backup --dir /data --out backup.json` does not need the registry stopped: it takes the
