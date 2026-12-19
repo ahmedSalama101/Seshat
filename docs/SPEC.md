@@ -85,8 +85,15 @@ path exists that an outside implementation can reach.
 | `assertion` | Ed25519 | signs passport updates and rotations |
 | `agreement` | X25519 | key agreement; carried, not used by v1.0 |
 
+C1 MAY also carry one optional key:
+
+| Role | Algorithm | Purpose |
+| --- | --- | --- |
+| `recovery` | Ed25519 | signs a rotation of the assertion key, and nothing else (§3.2) |
+
 Keys are addressed as `did:seshat:<hash>#<role>-<n>`, for example `#verification-1`.
-The wire roles are exactly `verification`, `assertion`, and `agreement`. The agreement slot is
+The wire roles are exactly `verification`, `assertion`, `agreement`, and `recovery`; the first three
+are required, and `recovery` is optional and absent unless the agent declared it at issuance. The agreement slot is
 named `cryptographic_keys.key_agreement_key`, but its key fragment is `agreement-1`, not
 `key-agreement-1`. A fragment ends with one or more ASCII decimal digits; readers compare the
 full fragment literally and never normalize the digits. Issuers start at generation `1` and emit
@@ -113,6 +120,31 @@ exact payloads and the instant each is judged at.
 document can name the endpoints other ecosystems expect to find. A document without them is
 complete, and nothing in this specification reads them: they are covered by the document proof, and
 `DID-METHOD-SESHAT.md` §3 requirement 8 gives the shape they must take.
+
+### 3.2 Recovery
+
+An agent whose assertion key is lost can rotate nothing: every rotation is authorised by that key.
+A DID therefore MAY declare a **recovery key** at issuance, and it is the only thing that closes
+that gap:
+
+* It is Ed25519, it appears in `cryptographic_keys.recovery_key` and in `key_archive` with the role
+  `recovery`, and it is signed into C1 like every other key. It cannot be added later by anyone
+  else, because adding it is a change to C1 and only the subject signs C1.
+* It signs **one** thing: a rotation, recorded in `key_rotation_history` with `signed_by` naming the
+  recovery key and `reason: "recovery"`. It signs no passport update, no layer credential, no
+  agreement, no completion attestation, no payment receipt and no DID document. Each of those paths
+  requires the `assertion` or `verification` role and refuses a recovery key by name.
+* It can be revoked on its own: a C1 renewal that sets `revoked_at` on its archive entry takes it
+  out of service, and a revoked key authorises nothing. This is how a leaked recovery key is
+  retired, and it does not disturb the other keys.
+* **Every use is recorded.** The registry that registers a passport whose latest rotation was
+  authorised by a recovery key writes the key id and the rotation time into the log entry for that
+  registration (`recovery`). A recovery is therefore never silent: it is in the signed log, it is in
+  the passport's own signed rotation history, and a reader who sees one passport can see that the
+  agent recovered rather than that the keys simply changed.
+* It is **not** a second assertion key. An agent that wants a key which signs everything should
+  rotate its assertion key, not declare a recovery key; the difference is the whole point, and
+  `seshat keygen --recovery` is how an agent asks for one.
 
 **Identifier references.** Fields that name a DID, such as `creator_did`, qualification
 `issuer_did`, and affiliation DIDs, require a bare DID, not a DID URL with a path, query,
@@ -844,10 +876,12 @@ and needs no cooperation from the compromised key's holder to be believed, and r
 under a new DID, carrying any history across as claims the new DID makes, not as continuity of the
 old identity.
 
-**Losing the last key a record holds loses the ability to rotate.** There is no recovery route: a
-DID names a party, and a registry that could hand a DID to someone who holds none of its keys would
-be the takeover this section exists to prevent. Ask the home registry's operator to deactivate the
-old DID and register a new DID. Deactivation does not recover or transfer the old identity.
+**Losing the last key a record holds loses the ability to rotate.** There is no route by which a
+registry, an operator or a third party hands a DID back to someone who holds none of its keys: that
+would be the takeover this section exists to prevent. The only recovery is the one the agent
+declared for itself before it needed it (§3.2), and an agent that declared none asks its home
+registry's operator to deactivate the old DID and registers a new DID. Deactivation does not recover
+or transfer the old identity.
 
 **A retired key is not a key.** `rotateKey` writes `active_until` into the key's archive entry,
 and key resolution refuses an entry whose `active_until` has passed: a retired verification key

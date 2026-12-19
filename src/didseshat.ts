@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 import { createHash } from "node:crypto";
-import type { Jwk, KeyRole } from "./types.js";
+import type { AnyKeyRole, Jwk, KeyRole } from "./types.js";
 
 /**
  * The `did:seshat` identifier:
@@ -25,14 +25,17 @@ import type { Jwk, KeyRole } from "./types.js";
 
 const DID_PREFIX = "did:seshat:";
 const DID_PATTERN = /^did:seshat:[0-9a-f]{64}$/;
-const KEY_ID_PATTERN = /^(verification|assertion|agreement)-(\d+)$/;
+const KEY_ID_PATTERN = /^(verification|assertion|agreement|recovery)-(\d+)$/;
 
 const MULTIBASE_BASE58BTC = "z";
 /** Multicodec codes: ed25519-pub and x25519-pub, varint-encoded. */
-const MULTICODEC: Record<KeyRole, { prefix: Uint8Array; type: string; jwkCrv: string }> = {
+const MULTICODEC: Record<AnyKeyRole, { prefix: Uint8Array; type: string; jwkCrv: string }> = {
   verification: { prefix: Uint8Array.from([0xed, 0x01]), type: "Ed25519VerificationKey2020", jwkCrv: "Ed25519" },
   assertion: { prefix: Uint8Array.from([0xed, 0x01]), type: "Ed25519VerificationKey2020", jwkCrv: "Ed25519" },
   agreement: { prefix: Uint8Array.from([0xec, 0x01]), type: "X25519KeyAgreementKey2020", jwkCrv: "X25519" },
+  // The recovery key is Ed25519 like the other signing keys: it signs a rotation, which is a
+  // statement, and it needs no key agreement.
+  recovery: { prefix: Uint8Array.from([0xed, 0x01]), type: "Ed25519VerificationKey2020", jwkCrv: "Ed25519" },
 };
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -100,7 +103,7 @@ export function base58btcDecode(text: string): Uint8Array {
 }
 
 /** Multibase base58btc with the multicodec prefix for the role, as C1 stores it. */
-export function publicKeyToMultibase(rawPublicKey: Uint8Array, role: KeyRole): string {
+export function publicKeyToMultibase(rawPublicKey: Uint8Array, role: AnyKeyRole): string {
   if (rawPublicKey.length !== 32) {
     throw new Error(`key: ${role} public key must be 32 bytes, got ${rawPublicKey.length}`);
   }
@@ -112,7 +115,7 @@ export function publicKeyToMultibase(rawPublicKey: Uint8Array, role: KeyRole): s
 }
 
 export interface DecodedKey {
-  role: KeyRole;
+  role: AnyKeyRole;
   raw: Uint8Array;
 }
 
@@ -126,7 +129,7 @@ export function multibaseToPublicKey(multibase: string): DecodedKey {
     throw new Error(`key: expected 34 bytes of multicodec+key, got ${decoded.length}`);
   }
   const [hi, lo] = [decoded[0], decoded[1]];
-  const role: KeyRole | null =
+  const role: AnyKeyRole | null =
     hi === 0xed && lo === 0x01 ? "verification" : hi === 0xec && lo === 0x01 ? "agreement" : null;
   if (role === null) {
     throw new Error("key: multicodec is neither ed25519-pub (0xed01) nor x25519-pub (0xec01)");
@@ -135,7 +138,7 @@ export function multibaseToPublicKey(multibase: string): DecodedKey {
 }
 
 /** The key type string the schema uses for a role. */
-export function keyTypeFor(role: KeyRole): string {
+export function keyTypeFor(role: AnyKeyRole): string {
   return MULTICODEC[role].type;
 }
 
@@ -177,7 +180,7 @@ export function isDid(value: unknown): value is string {
   return parts.at(-1) !== "" && parts.every((part) => METHOD_ID_PART.test(part));
 }
 
-export function keyFragment(role: KeyRole, generation: number): string {
+export function keyFragment(role: AnyKeyRole, generation: number): string {
   if (!Number.isInteger(generation) || generation < 1) {
     throw new Error(`key: generation must be a positive integer, got ${generation}`);
   }
@@ -205,10 +208,10 @@ export function parseKeyId(kid: string): { did: string; fragment: string } {
 }
 
 /** The role a key id names, without resolving the key. */
-export function roleOfFragment(fragment: string): KeyRole {
+export function roleOfFragment(fragment: string): AnyKeyRole {
   const match = KEY_ID_PATTERN.exec(fragment);
   if (!match) {
     throw new Error(`key: bad key id ${JSON.stringify(fragment)}`);
   }
-  return match[1] as KeyRole;
+  return match[1] as AnyKeyRole;
 }

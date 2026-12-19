@@ -94,6 +94,11 @@ export interface LogEntry {
   role?: string;
   /** Vouch only: the signed statement itself, so the record can be checked without the registry. */
   vouch?: string;
+  /**
+   * Registration only: set when the passport this entry registers was rotated by the DID's recovery
+   * key. Every use of a recovery key is recorded here, so a recovery is never silent (SPEC §3).
+   */
+  recovery?: { key_id: string; rotated_at: string };
 }
 
 // ---------------------------------------------------------------------------
