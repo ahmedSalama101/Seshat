@@ -4,7 +4,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { verifyGossipHeadReport, type GossipHeadReport, type GossipPeerKey } from "./gossip.js";
+import { verifyGossipEquivocationReport, verifyGossipHeadReport, type GossipEquivocationReport, type GossipHeadReport, type GossipPeerKey } from "./gossip.js";
+import { canonicalize } from "./canonical.js";
 import { PassportError } from "./issue.js";
 import { withRegistryDirectoryLock } from "./registry.js";
 
@@ -27,10 +28,19 @@ export interface GossipSplitView {
   reports: Readonly<GossipHeadReport>[];
 }
 
+interface SavedProof {
+  report: Readonly<GossipEquivocationReport>;
+  receivedAt: string;
+  /** SHA3-256 of the canonical proof: the same proof arriving twice is stored once. */
+  digest: string;
+}
+
 interface SavedState {
   cursor: number;
   observations: SavedReport[];
   conflicts: GossipSplitView[];
+  /** Verified equivocation proofs, served to peers unless the operator turned sharing off. */
+  proofs: SavedProof[];
   /** Stop publishing heads if a conflicting view could not be saved without deleting evidence. */
   evidenceQuotaReached: boolean;
 }
@@ -39,6 +49,12 @@ export interface GossipHeadPage {
   reports: Readonly<GossipHeadReport>[];
   cursor: number;
   more: boolean;
+  /**
+   * Verified equivocation proofs, served whole so a receiver can re-check them. Empty when the
+   * operator turned sharing off. A proof is relayed where a head report is not, because a receiver
+   * verifies the proof itself and never adopts the carrier's trust.
+   */
+  proofs: Readonly<GossipEquivocationReport>[];
 }
 
 export type GossipIngest = { outcome: "accepted" | "duplicate" | "conflict" };
@@ -46,6 +62,12 @@ export type GossipIngest = { outcome: "accepted" | "duplicate" | "conflict" };
 function boundedPositive(value: number, max: number, name: string): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new PassportError(`${name} must be between 1 and ${max}`);
   return value;
+}
+
+/** The subject a report names, read defensively: verification refuses it if it is not a DID. */
+function snapshotSubject(report: unknown): string {
+  const subject = (report as { subject?: unknown } | null)?.subject;
+  return typeof subject === "string" ? subject : "";
 }
 
 function sameSlot(left: { registry: string; tree_size: number }, right: { registry: string; tree_size: number }): boolean {
@@ -60,6 +82,9 @@ export class GossipStore {
   private readonly watch: ReadonlyMap<string, string | null>;
   private readonly perRegistry: number;
   private readonly evidenceHeads: number;
+  private readonly maxProofs: number;
+  private readonly shareProofs: boolean;
+  private readonly didCardFor?: (subjectDid: string) => (homeRegistryDid: string) => Promise<string | null>;
   private readonly clock: () => Date;
 
   constructor(options: {
@@ -69,6 +94,17 @@ export class GossipStore {
     watch: ReadonlyMap<string, string | null>;
     maxReportsPerRegistry?: number;
     maxEvidenceHeads?: number;
+    maxProofs?: number;
+    /** Serve held proofs to configured peers. On by default; an operator can turn it off. */
+    shareProofs?: boolean;
+    /**
+     * How this monitor fetches a DID's card from a registry, for proof authorisation.
+     *
+     * A factory, because the callback the proof verifier calls names only the home registry: the
+     * subject is fixed per proof, and binding it here keeps one proof's lookup from answering for
+     * another's.
+     */
+    didCardFor?: (subjectDid: string) => (homeRegistryDid: string) => Promise<string | null>;
     now?: () => Date;
   }) {
     this.dir = options.dir;
@@ -80,6 +116,9 @@ export class GossipStore {
     this.perRegistry = boundedPositive(options.maxReportsPerRegistry ?? 32, 128, "reports per registry");
     this.evidenceHeads = boundedPositive(options.maxEvidenceHeads ?? 128, 512, "evidence heads");
     if (this.evidenceHeads < 2) throw new PassportError("the evidence quota must hold at least two heads");
+    this.maxProofs = boundedPositive(options.maxProofs ?? 32, 256, "held proofs");
+    this.shareProofs = options.shareProofs !== false;
+    if (options.didCardFor !== undefined) this.didCardFor = options.didCardFor;
     this.clock = options.now ?? (() => new Date());
   }
 
@@ -142,7 +181,63 @@ export class GossipStore {
       this.watch.has(entry.report.registry));
     const page = local.slice(0, limit);
     const more = local.length > page.length;
-    return { reports: page.map((entry) => entry.report), cursor: more ? page[page.length - 1]!.cursor : state.cursor, more };
+    return {
+      reports: page.map((entry) => entry.report),
+      cursor: more ? page[page.length - 1]!.cursor : state.cursor,
+      more,
+      proofs: this.shareProofs ? state.proofs.map((entry) => entry.report) : [],
+    };
+  }
+
+  /**
+   * Accept an equivocation report from a configured peer.
+   *
+   * The report is checked against this receiver's own anchors and cards, never against the
+   * sender's word, and a proof that does not check out is refused rather than stored as a finding.
+   */
+  async acceptProof(peerDid: string, report: unknown): Promise<{ outcome: "accepted" | "duplicate" }> {
+    const peer = this.peers.get(peerDid);
+    if (!peer || peerDid !== peer.did || peerDid === this.observer.did) throw new PassportError("the report did not come from a configured peer");
+    const verified = await verifyGossipEquivocationReport(report, {
+      peer,
+      cards: Object.fromEntries([...this.watch].filter(([, card]) => typeof card === "string") as [string, string][]),
+      trustedRegistries: new Set(this.watch.keys()),
+      ...(this.didCardFor !== undefined ? { didCardFor: this.didCardFor(snapshotSubject(report)) } : {}),
+      now: this.clock(),
+    });
+    if (!verified.valid || verified.report === null) throw new PassportError(verified.errors.join("; "));
+    const snapshot = verified.report;
+    const digest = createHash("sha3-256").update(canonicalize(snapshot.proof)).digest("hex");
+    return withRegistryDirectoryLock(this.dir, () => {
+      const state = this.read();
+      if (state.proofs.some((entry) => entry.digest === digest)) return { outcome: "duplicate" };
+      if (state.proofs.length >= this.maxProofs) throw new PassportError("the held-proof quota is full; existing proofs were kept");
+      state.proofs.push({ report: snapshot, receivedAt: this.clock().toISOString(), digest });
+      this.write(state);
+      return { outcome: "accepted" };
+    });
+  }
+
+  /** A deliberate publication of one proof, validated in full before anything is written. */
+  async acceptPublishedProofs(peerDid: string, raw: unknown): Promise<{ stored: boolean; subject: string }> {
+    if (!Array.isArray(raw) || raw.length !== 1) throw new PassportError("a publication needs one submitted proof");
+    const outcome = await this.acceptProof(peerDid, raw[0]);
+    const verified = await verifyGossipEquivocationReport(raw[0], {
+      peer: this.peers.get(peerDid) as GossipPeerKey,
+      trustedRegistries: new Set(this.watch.keys()),
+      ...(this.didCardFor !== undefined ? { didCardFor: this.didCardFor(snapshotSubject(raw[0])) } : {}),
+      now: this.clock(),
+    });
+    return { stored: outcome.outcome === "accepted", subject: verified.report?.subject ?? "" };
+  }
+
+  /** Whether held proofs are served to configured peers. */
+  sharingProofs(): boolean {
+    return this.shareProofs;
+  }
+
+  proofs(): Readonly<GossipEquivocationReport>[] {
+    return this.read().proofs.map((entry) => entry.report);
   }
 
   conflicts(): GossipSplitView[] {
@@ -206,10 +301,11 @@ export class GossipStore {
       const state = JSON.parse(readFileSync(join(this.dir, STORE_FILE), "utf8")) as SavedState;
       if (!Number.isSafeInteger(state.cursor) || state.cursor < 0 || !Array.isArray(state.observations) ||
           !Array.isArray(state.conflicts) || typeof state.evidenceQuotaReached !== "boolean") throw new PassportError("invalid local gossip store");
-      return state;
+      // A store written before proofs existed has none, and reads as empty rather than invalid.
+      return { ...state, proofs: Array.isArray(state.proofs) ? state.proofs : [] };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      return { cursor: 0, observations: [], conflicts: [], evidenceQuotaReached: false };
+      return { cursor: 0, observations: [], conflicts: [], proofs: [], evidenceQuotaReached: false };
     }
   }
 

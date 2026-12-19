@@ -2024,8 +2024,20 @@ different roots are stored side by side. Different sizes alone are not a contrad
 A monitor neither relays peer reports nor serves known conflicting reports in its pull feed. The
 operator may send one held conflict to one configured peer using `seshat gossip publish --publish-conflict`.
 The receiver verifies both heads independently before storing either. No sharing is triggered by the
-mere detection of a conflict. This is separate from `SeshatEquivocationProof` about two registrations
-(§16.4). See `REGISTRY-REPLICATION-DESIGN.md` for replicas and `MONITOR-GOSSIP-DESIGN.md` for the
+mere detection of a conflict.
+
+**Equivocation proofs are exchanged, and they are relayed.** A monitor serves the proofs it has
+verified to its configured peers by default; an operator stops that with `"shareProofs": false` in
+the gossip configuration, and a monitor that stops serving still verifies and holds what it
+receives, so a proof can be handed on deliberately instead. A monitor may publish a
+`SeshatEquivocationProof` it holds to a configured peer, and a receiver that verifies it with its own
+anchors and its own registry cards stores it and serves it to its own peers. Relaying is safe here
+for the reason it is unsafe for a head report: a proof carries its evidence (two signed heads, two
+entries with audit paths, two registrations with possession statements), so every receiver re-checks
+it and trusts its own check, not the carrier. What this still does not do is stated in
+`MONITOR-GOSSIP-DESIGN.md`: a monitor hears only from its configured peers, nothing is pushed to
+verifiers, a single-view equivocation stays invisible, and a record written before possession
+statements were kept stays unprovable. See `REGISTRY-REPLICATION-DESIGN.md` for replicas and `MONITOR-GOSSIP-DESIGN.md` for the
 head report and operator commands.
 
 ### 16.7 Scoped DID discovery
