@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:seshat:schema:registry:v1.0:register-request",
+  "title": "Seshat registry registration request",
+  "description": "The JSON body of POST /register. SPEC section 14.1 is normative for the checks this body passes; this file is normative for its shape. The route is unauthenticated: the proof of possession in `possession` is what authorises the write, and the passport is verified before a record is made.",
+  "type": "object",
+  "properties": {
+    "passport": {
+      "type": "object",
+      "description": "The complete passport envelope of SPEC section 4: a passport_meta, one signed layer credential per layer, and a passport version. Its C1 credential must declare a status entry naming this registry's list at the bit the DID reserved.",
+      "properties": {
+        "seshat_passport_version": { "type": "string", "minLength": 1 },
+        "passport_meta": {
+          "type": "object",
+          "properties": {
+            "seshat_version": { "type": "string", "minLength": 1 },
+            "passport_hash": { "type": "string", "minLength": 1 },
+            "issuing_registry": { "type": ["string", "null"] }
+          },
+          "required": ["seshat_version", "passport_hash"],
+          "additionalProperties": true
+        },
+        "credentials": {
+          "type": "object",
+          "properties": {
+            "C1_core_identity": { "type": "string", "minLength": 1 }
+          },
+          "required": ["C1_core_identity"],
+          "additionalProperties": { "type": "string" }
+        }
+      },
+      "required": ["seshat_passport_version", "passport_meta", "credentials"],
+      "additionalProperties": true
+    },
+    "did_document": {
+      "type": "object",
+      "description": "The DID document for the same DID, with a proof by the DID's verification key. Its `id` must equal the C1 subject, and its home registry must agree with the passport's (§16.3).",
+      "properties": {
+        "id": { "type": "string", "pattern": "^did:seshat:[0-9a-f]{64}(?![\\s\\S])" }
+      },
+      "required": ["id"],
+      "additionalProperties": true
+    },
+    "kind": {
+      "enum": ["agent", "issuer"],
+      "description": "Omitted means agent. Anything else is read as agent; this is a label on the record, not a claim about the party."
+    },
+    "issuer_role": {
+      "enum": ["agent", "guild", "platform", "guard", "registry", "authorised-entity", "science-guild", "network-monitor", null],
+      "description": "The role the passport's layers claim, recorded as claimed. Null means the registration claims none."
+    },
+    "possession": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The proof of possession: a compact JWS of typ seshat-registration-possession by a verification key the DID's card holds, over the passport being registered, naming the registry it authorises. Required. A statement that names another registry as the home is refused."
+    }
+  },
+  "required": ["passport", "did_document", "possession"],
+  "additionalProperties": true
+}

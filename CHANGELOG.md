@@ -9,6 +9,32 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a second implementation, in Python, that CI checks against the vectors
+
+`implementations/python/` implements the wire from the specification and the conformance vectors
+alone, written by an author who did not read `src/`. It covers the profiles the vectors exercise:
+canonical JSON and the hashes, layer and card signatures, complete and selective passports, card
+provenance, the counted quorum envelope, SD-JWT issuance and presentation, status lists, the trust
+list, registration possession, both tier commitments, DID documents (the post-rotation document and
+the optional `service` entries), the work 0.2 price tax, the C2 capability limits and the payment
+receipt id. Every vector in the tree passes in strict mode, 26 of 26.
+
+`python-reference` in CI installs it and runs it against `conformance/vectors` on every push, on
+Python 3.10 and 3.12. A vector its runner does not recognise is an error rather than a skip, so
+adding a vector without teaching the implementation what it asserts turns the build red. The same
+job diffs the schemas the package ships against `docs/schemas`, so the two implementations cannot
+end up validating against different documents.
+
+The four checks written after the implementation's first run (price tax, capability limits, receipt
+id, service entries) were written from SPEC §5.1, §6, §12.6 and `DID-METHOD-SESHAT.md` §3
+requirement 8, not from the TypeScript.
+
+### Fixed: a stray fragment at the end of the CI file
+
+The compose job's `run:` line carried four orphaned shell lines from #208 as extra arguments to a
+script that takes none. The job still proved what it claimed, because the script ignores its
+arguments, but the lines said nothing and misread as a second, broken command.
+
 ### Changed: the four frozen decisions, written where a reader looks
 
 - **Strong is role-attested only** (SPEC §7.1): peer-attested and self-asserted never read `strong`

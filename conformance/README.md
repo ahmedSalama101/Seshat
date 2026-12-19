@@ -12,6 +12,20 @@ node conformance/run.mjs # checks the vectors that are in the tree
 `generate.mjs` writes the files; `run.mjs` is the check. `run.mjs` uses nothing but Node's own
 `crypto` and `zlib`, so it is a check on the vectors rather than a restatement of the library.
 
+## A second implementation, in Python
+
+`implementations/python/` is an implementation written from the specification and these vectors
+alone, by someone who did not read this repository's code. CI installs it and runs it against the
+files in the tree on every push:
+
+```bash
+python -m pip install ./implementations/python
+python -m seshat.conformance conformance/vectors
+```
+
+A vector its runner does not recognise is an error rather than a skip, so a new vector here without
+a matching check there turns the build red instead of passing quietly.
+
 ## The rules every vector assumes
 
 - **Canonical JSON is RFC 8785**: object keys sorted, no whitespace, strings and numbers in their
@@ -47,6 +61,7 @@ node conformance/run.mjs # checks the vectors that are in the tree
 | `passport-v1.0.json` | a complete seven-layer passport: every layer signature against the card that travels with it, the recomputed `passport_hash`, and the verdict field by field |
 | `passport-v1.1-selective.json` | the same passport with C2 issued as an SD-JWT: wire version `1.1`, the disclosure count, and the claim absent from the clear layer |
 | `did-document-post-rotation.json` | a DID document reissued after an assertion rotation: the proof is made by the new key, the retired key is listed, and the retired key must not verify the document |
+| `did-document-service.json` | optional `service` entries in a DID document: each id is this DID with a fragment that is unique in the document, `type` and `serviceEndpoint` follow DID Core, and the entries sit inside the proof, so an endpoint changed after signing does not verify |
 | `status-list-valid-and-negative.json` | a signed list whose bit 17 is set at the byte the specification names, and the same list with an expired lifetime, which must be refused |
 | `card-provenance.json` | one passport three ways: presenter-carried cards cap third-party layers at `peer-attested`, the verifier's own list lifts them to `role-attested`, and a card map with no declared source is ignored |
 

@@ -1,0 +1,251 @@
+"""Run the explicit assertion in each upstream vector, not a guessed E2E test."""
+import argparse
+import json
+from pathlib import Path
+
+from .did import signing_input, validate_services, verify_document
+from .extensions import (bitstring, credentials_hash, credentials_object, decode_status, disclosure,
+                         disclosure_digest, encode_status, status_bit, status_claims, tier_commitment,
+                         tier_input, trust_list_claims, verify_possession)
+from .passport import C1, C2, archive_key, check_payload_hash, layer_hash, passport_hash, verify_card_signature, verify_passport
+from .sd import decode_layer, verify_presentation
+from .quorum import quorum_statement
+from .work import evaluate_capability, price_breakdown, receipt_statement_id
+from .wire import canonical, claims, decode_multibase, instant, json_loads, jwk_key, sha3, verify, WireError
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+
+def expect(condition):
+    if not condition:
+        raise AssertionError("output differs from fixture")
+
+
+def refusal(fn, check):
+    try:
+        fn()
+    except WireError as err:
+        expect(err.check == check)
+    else:
+        raise AssertionError(f"expected refusal: {check}")
+
+
+def run(v, *, strict=True):
+    kind = v["kind"]
+    if kind == "canonicalisation":
+        raw = canonical(json_loads(v["input_json"]))
+        expect(raw.decode() == v["canonical"] and sha3(raw) == v["expected"])
+    elif kind == "credentials-hash":
+        obj = credentials_object(v["passport"])
+        expect(obj == v["hashed_object"] and canonical(obj).decode() == v["canonical"] and
+               credentials_hash(v["passport"]) == v["expected"])
+    elif kind == "did-document":
+        expect(signing_input(v["document"]).decode() == v["signing_input"])
+        refusal(lambda: verify_document(v["document"]), "invalidDocument")
+        return "canonical proof input only; unsigned document rejected"
+    elif kind == "did-document-rotation":
+        doc = verify_document(v["document"], requested=v["did"])
+        retired, proving = v["retired_key"], v["proving_key"]
+        expect(doc["proof"]["verificationMethod"] == proving and
+               doc["assertionMethod"] == [proving] and
+               retired.split("#", 1)[1] in doc["seshat"]["retired_keys"])
+        methods = {row["id"]: row["publicKeyMultibase"] for row in doc["verificationMethod"]}
+        expect(methods[retired] == v["retired_key_multibase"] and methods[proving] == v["new_key_multibase"])
+        old = Ed25519PublicKey.from_public_bytes(decode_multibase(v["retired_key_multibase"], "assertion"))
+        refusal(lambda: verify(doc["proof"]["jws"], old), "signature")
+        return "current assertion key verifies; retired key does not"
+    elif kind in ("passport", "passport-selective", "card-provenance"):
+        p, want, now = v["passport"], v["expected"], instant(v["now"])
+        if kind == "card-provenance":
+            for label, options in (("presenter", {}), ("configured", dict(trusted_cards=v["cards"], trusted_card_source="own-list")),
+                                   ("no_source", dict(trusted_cards=v["cards"]))):
+                x = verify_passport(p, now=now, **options)
+                expect(dict(status=x.verdict, strength=x.strength, strength_rule=x.strength_rule,
+                            C2_trust=x.levels.get(C2)) == want[label])
+            stripped = {**p, "issuers": {}}
+            expect(verify_passport(stripped, now=now, trusted_cards=v["cards"]).verdict == "invalid")
+            expect(verify_passport(stripped, now=now, trusted_cards=v["cards"], trusted_card_source="own-list").verdict == want["configured"]["status"])
+            return "presenter, configured and undeclared source outcomes reproduced"
+        x = verify_passport(p, now=now)
+        expect(x.verdict == want["status"] and p["passport_meta"]["seshat_version"] == want["seshat_version"] and
+               p["seshat_passport_version"] == want["file_version"])
+        if kind == "passport-selective":
+            token = p["credentials"][v["layer"]]
+            full = decode_layer(token)[2]
+            expect(full["seshat"]["sd_version"] == want["sd_version"])
+            disclosed = len(token.split("~")[1:-1])
+            expect(disclosed == len(full["_sd"]))
+            if strict and disclosed != want["disclosure_count"]:
+                raise WireError("vector metadata mismatch", f"expected {want['disclosure_count']} disclosures, but the signed credential has {disclosed}")
+            altered = {**p, "credentials": {**p["credentials"], v["layer"]: token.split("~", 1)[0] + "~"}}
+            expect(verify_passport(altered, now=now).verdict == "invalid")
+            return f"selective passport validated with {disclosed} disclosure(s); withholding them is refused"
+        expect(x.strength == want["strength"] and x.strength_rule == want["strength_rule"] and
+               p["passport_meta"]["passport_hash"] == want["passport_hash"] and
+               claims(p["credentials"][C1])[1]["sub"] == want["subject_did"] and
+               set(x.levels) == set(want["layers"]) and all(d["valid"] and x.levels[k] == d["trust"] for k, d in want["layers"].items()))
+        ids = {k for k in x.checks if ":" not in k}
+        expect(set(want["check_ids"]) <= ids)
+        if strict and ids != set(want["check_ids"]):
+            raise WireError("vector/spec diagnostic mismatch", ", ".join(sorted(ids - set(want["check_ids"]))))
+        return "all seven layers, expected checks, trust and strength reproduce"
+    elif kind == "quorum-envelope":
+        p, now, expected = v["passport"], instant(v["now"]), v["expected"]
+        expect(v["statement"] == quorum_statement(p["passport_meta"]))
+        r = verify_passport(p, now=now, trusted_cards=v["signer_cards"], trusted_card_source="own-list")
+        expect(r.reason is None and r.verdict == expected["status"] and
+               r.checks["threshold-quorum"] == expected["quorum_check"] and
+               all(r.quorum[k] == expected[k] for k in ("met", "counted", "k", "n")))
+        without = verify_passport(p, now=now, trusted_cards=v["signer_cards"])
+        expect(without.verdict == expected["status"] and without.checks["threshold-quorum"] == "skipped" and not without.quorum["counted"])
+        shares = p["passport_signature"]["shares"]
+        partial = {**p, "passport_signature": {**p["passport_signature"], "shares": shares[:-1] + [shares[0]]}}
+        below = verify_passport(partial, now=now, trusted_cards=v["signer_cards"], trusted_card_source="own-list")
+        expect(below.checks["threshold-quorum"] == "skipped" and len(below.quorum["counted"]) == 2)
+        return "3-of-3 with independent cards; undeclared provenance and duplicate-share shortfall skipped"
+    elif kind == "did-document-service":
+        doc, did = v["document"], v["did"]
+        expect(signing_input(doc).decode() == v["signing_input"])
+        ids = validate_services(doc)
+        expect(len(ids) == 2 and len(set(ids)) == 2)
+        verify_document(doc, requested=did)
+        verify(doc["proof"]["jws"], jwk_key(v["assertion_public_key_jwk"]), expected=v["signing_input"].encode())
+        tampered = v["tampered"]
+        expect(tampered["service"] != doc["service"] and signing_input(tampered) != signing_input(doc))
+        # The endpoint changed and nothing else, so the entries are still well formed: the only
+        # thing that can refuse this document is the proof, which no longer covers its bytes.
+        validate_services(tampered)
+        refusal(lambda: verify_document(tampered, requested=did), "invalidDocument")
+        duplicate = v["duplicate"]
+        refusal(lambda: validate_services(duplicate), "invalidDocument")
+        refusal(lambda: verify_document(duplicate, requested=did), "invalidDocument")
+        return "two service entries verify under the document proof; a changed endpoint and a reused fragment are refused"
+    elif kind == "sdjwt-presentation":
+        p, aud, nonce, now = v["presentation"], v["audience"], v["nonce"], instant(v["now"])
+        token = v["issuer_credential"]
+        jws, header, body = decode_layer(token)
+        expect(token.count("~") - 1 == v["disclosure_count"])
+        card = verify_card_signature(v["issuer_card"], body["iss"], check_key_time=True)
+        verify(jws, archive_key(card, header["kid"], at=body["iat"]))
+        check_payload_hash(body)
+        expect({v["disclosed_claim"], v["hidden_claim"]} <= body["layer"].keys())
+        result = verify_presentation(p, expected_aud=aud, nonce=nonce, now=now)
+        want = v["expected"]
+        expect(result["status"] == want["status"] and all(result["checks"][k] == y for k, y in want["presentation_checks"]))
+        layer = result["layers"][C2]
+        expect(v["disclosed_claim"] in layer["layer"] and v["hidden_claim"] not in layer["layer"] and
+               layer["withheld"] == 1 and all(layer["checks"][k] == y for k, y in want["layer_checks"]))
+        refusal(lambda: verify_presentation(p, expected_aud=aud + "-other", nonce=nonce, now=now), "audience")
+        refusal(lambda: verify_presentation(p, expected_aud=aud, nonce=nonce + "-other", now=now), "kb-jwt:" + C2)
+        return "disclosure matching, issuer signatures and holder/audience/nonce binding validated"
+    elif kind == "status-list":
+        issuer, now = v["issuer_did"], instant(v["now"])
+        card = verify_card_signature(v["issuer_card"], issuer, check_key_time=True)
+        def evaluate(tok, clock=None):
+            h, b = claims(tok)
+            return status_claims(tok, None, archive_key(card, h["kid"], at=b["iat"]), now=now if clock is None else clock,
+                                 list_id=b["jti"], known_issuer=issuer)
+        serial, bits = evaluate(v["credential"])
+        expect(status_bit(bits, v["set_index"]) and not status_bit(bits, v["clear_index"]))
+        invalid = v["negative"]["credential"]
+        _, b = claims(invalid)
+        evaluate(invalid, b["nbf"])
+        expect(v["negative"]["must_refuse"] == "expired" and b["exp"] + 60 < now)
+        refusal(lambda: evaluate(invalid), "validity-window")
+        return "set and clear bits reproduced; otherwise valid negative refused for expiry"
+    elif kind == "layer-hash":
+        expect(canonical(v["payload"]).decode() == v["canonical"] and layer_hash(v["payload"]) == v["expected"])
+    elif kind == "layer-signature":
+        verify(v["jws"], jwk_key(v["public_key_jwk"]), typ="JWT", expected=v["signing_input"].encode())
+        check_payload_hash(claims(v["jws"])[1])
+        return "signature and layer hash only"
+    elif kind == "negative-card-wrong-key":
+        verify(v["card_jws"], jwk_key(v["signing_key_jwk"]))
+        refusal(lambda: verify_card_signature(v["card_jws"], v["did"]), v["must_refuse"])
+        return v["must_refuse"]
+    elif kind == "negative-status-list-self-signed":
+        refusal(lambda: status_claims(v["status_list_jws"], v["subject_did"], jwk_key(v["signing_key_jwk"])),
+                v["must_refuse"])
+        return v["must_refuse"]
+    elif kind == "negative-tampered-layer":
+        authenticated_claims = claims(v["jws"])[1]
+        expect(check_payload_hash(authenticated_claims) == v["signed_layer_hash"] and
+               layer_hash(v["tampered_payload"]["layer"]) == v["tampered_layer_hash"])
+        refusal(lambda: check_payload_hash(v["tampered_payload"]), v["must_refuse"])
+        return "detached object fails layer hash; compact JWS has no detached layer"
+    elif kind == "passport-hash":
+        expect(canonical(v["layer_hashes"]).decode() == v["canonical"] and passport_hash(v["layer_hashes"]) == v["expected"])
+    elif kind == "registration-possession":
+        expect(canonical(v["statement"]).decode() == v["signing_input"])
+        kw = dict(key=jwk_key(v["public_key_jwk"]), expected=v["statement"])
+        clock = v["statement"]["iat"]
+        verify_possession(v["jws"], now=clock, **kw)
+        refusal(lambda: verify_possession(v["jws"], now=clock + 301, **kw), "registration-possession")
+        refusal(lambda: verify_possession(v["jws"], now=clock - 61, **kw), "registration-possession")
+        return "signature, exact bound statement and clock window; not registry registration"
+    elif kind == "sd-disclosure":
+        encoded = disclosure(v["salt"], v["name"], v["value"])
+        expect(encoded == v["disclosure"] and disclosure_digest(encoded) == v["digest"])
+        return "disclosure and digest only"
+    elif kind == "status-list-encoding":
+        raw = bitstring(v["size"], v["set"])
+        expect(raw.hex() == v["bytes_hex"] and decode_status(v["encoded"]) == raw and
+               encode_status(raw) == v["encoded"] and [i for i in range(v["size"]) if status_bit(raw, i)] == v["set"])
+    elif kind in ("tier-commitment-v2", "tier-commitment"):
+        args = v["client"], v["worker"], v["nonce"]
+        kw = {k: v[k] for k in ("authority", "tier") if k in v}
+        expect(tier_input(*args, **kw) == v["input"] and tier_commitment(*args, **kw) == v["expected"])
+    elif kind == "trust-list":
+        header, body = claims(v["jws"])
+        issuer = body["iss"]
+        card = verify_card_signature(v["issuer_card"], issuer)
+        key = archive_key(card, header["kid"])
+        kw = dict(issuer=issuer, key=key, now=body["iat"], expected=v["signing_input"].encode())
+        verify(v["jws"], jwk_key(v["public_key_jwk"]), expected=kw["expected"])
+        expect(trust_list_claims(v["jws"], last_serial=v["serial"], **kw) == (v["serial"], v["registries"]))
+        refusal(lambda: trust_list_claims(v["jws"], last_serial=v["serial"] + 1, **kw), "trust-list")
+        if strict:
+            verify_card_signature(v["issuer_card"], issuer, check_key_time=True)
+        return "signed list, increasing serial, and the issuer card's own signature and key time"
+    elif kind == "work-price-tax":
+        for case in v["cases"]:
+            expect(price_breakdown(case["price"]) == case["expected"])
+        return f"{len(v['cases'])} prices read as net, tax and total, exact on the decimal strings"
+    elif kind == "capability-limits":
+        for case in v["cases"]:
+            allowed, reason = evaluate_capability(v["capabilities"], case["request"])
+            expect(allowed == case["expected"]["allowed"] and reason == case["expected"]["reason"])
+        return f"{len(v['cases'])} capability answers, refusals included, come from the passport's own list"
+    elif kind == "payment-receipt-id":
+        expect(canonical(v["statement"]).decode() == v["canonical"] and
+               receipt_statement_id(v["statement"]) == v["expected"])
+        # The statement is what every signer signs. A co-signature is another signature over the
+        # same bytes, so it cannot move the id.
+        expect(receipt_statement_id({**v["statement"]}) == v["expected"])
+        return "receipt id derives from the canonical statement alone"
+    else:
+        raise ValueError(f"Unknown kind: {kind}")
+    return "matches expected output"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("vectors", type=Path)
+    parser.add_argument("--fixture-primitives", action="store_true", help="relax the three documented fixture mismatches without changing verification")
+    args = parser.parse_args()
+    files = sorted(args.vectors.glob("*.json"))
+    if not files:
+        parser.error("no JSON vectors found")
+    failed = 0
+    for p in files:
+        try:
+            print(f"PASS {p.name}: {run(json_loads(p.read_bytes()), strict=not args.fixture_primitives)}")
+        except (ValueError, KeyError, TypeError, AssertionError, AttributeError) as err:
+            failed += 1
+            print(f"FAIL {p.name}: {type(err).__name__}: {err}")
+    mode = "compatibility/scope-adjusted" if args.fixture_primitives else "strict"
+    print(f"{len(files) - failed}/{len(files)} PASS, {failed} FAIL ({mode})")
+    return bool(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

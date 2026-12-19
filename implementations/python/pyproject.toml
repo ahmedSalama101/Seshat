@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "seshat-cleanroom"
+version = "1.0.1"
+description = "Clean-room interoperability prototype for Seshat 1.0"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["cryptography>=41", "rfc8785>=0.1.4,<1", "jsonschema[format]>=4.18,<5"]
+
+[tool.setuptools]
+packages = ["seshat"]
+
+[tool.setuptools.package-data]
+seshat = ["schemas/*/v1.0/*.json"]

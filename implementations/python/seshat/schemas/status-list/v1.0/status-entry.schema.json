@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:seshat:schema:status-list:v1.0:entry",
+  "title": "Seshat status entry",
+  "description": "The `credentialStatus` a layer credential carries. Its presence is what makes a credential revocable; its absence is reported, never guessed at.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^\\S+#[0-9]+(?![\\s\\S])",
+      "description": "The list identifier and the index, joined by `#`. The index part must equal statusListIndex."
+    },
+    "type": {
+      "const": "BitstringStatusListEntry"
+    },
+    "statusPurpose": {
+      "const": "revocation"
+    },
+    "statusListIndex": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)(?![\\s\\S])",
+      "description": "Decimal, no sign, no leading zero. A string because the Bitstring Status List draft says so."
+    },
+    "statusListCredential": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The list identifier. The list served there must carry the same jti, or the check fails."
+    }
+  },
+  "required": [
+    "id",
+    "type",
+    "statusPurpose",
+    "statusListIndex",
+    "statusListCredential"
+  ],
+  "additionalProperties": true
+}
