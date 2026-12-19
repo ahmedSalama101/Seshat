@@ -403,6 +403,25 @@ const checks = {
     if (canonicalize(rest) !== vector.signing_input) problems.push("the signing input is not the canonical document");
     return problems;
   },
+  "did-document-service": async (vector) => {
+    const problems = [];
+    const { proof, ...rest } = vector.document;
+    void proof;
+    if (canonicalize(rest) !== vector.signing_input) problems.push("the signing input is not the canonical document");
+    if (!verifyJws(vector.document.proof.jws, vector.assertion_public_key_jwk)) problems.push("the document's proof does not verify");
+    const good = await impl.verifyDidDocument(vector.document);
+    if (!good.valid) problems.push(`the implementation refuses its own service document: ${good.errors.join("; ")}`);
+
+    const { proof: _tamperedProof, ...tamperedRest } = vector.tampered;
+    void _tamperedProof;
+    if (canonicalize(tamperedRest) === vector.signing_input) problems.push("the tampered document signs the same bytes, so the vector proves nothing");
+    const tampered = await impl.verifyDidDocument(vector.tampered);
+    if (tampered.valid) problems.push("a document whose service endpoint was changed after signing verifies");
+
+    const duplicate = await impl.verifyDidDocument(vector.duplicate);
+    if (duplicate.valid) problems.push("a document that reuses a service fragment verifies");
+    return problems;
+  },
   "trust-list": async (vector) => {
     const problems = [];
     const payload = Buffer.from(vector.jws.split(".")[1] ?? "", "base64url").toString("utf8");

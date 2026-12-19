@@ -9,6 +9,19 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: optional service entries in the DID document, checked
+
+A `did:seshat` document could already be built with `service` entries and no verifier looked at
+them. They are now validated: each `id` must be a fragment of this DID, unique in the document and
+not colliding with a key id; `type` a non-empty string or list; `serviceEndpoint` a non-empty
+string, an object or a list of strings. The builder refuses a malformed entry instead of signing it,
+and the verifier reports a `service` check row when the member is present. The entries stay covered
+by the document proof, so an endpoint cannot be changed after the subject signed, and a document
+without them is complete: nothing in the method depends on a consumer reading them.
+
+`conformance/vectors/did-document-service.json` is a signed document with two entries, a tampered
+copy and one that reuses a fragment, and the runner checks all three.
+
 ### Added: monitors exchange equivocation proofs, not only head reports
 
 A monitor could prove that a DID had two homes and had no way to move that proof to the verifiers

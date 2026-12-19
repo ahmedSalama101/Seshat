@@ -48,10 +48,63 @@ export interface DidVerificationMethod {
   publicKeyMultibase: string;
 }
 
+/**
+ * A service endpoint in a DID document (DID Core `service`).
+ *
+ * Optional, and never required by this method: a Seshat DID document that carries none is complete.
+ * It exists so a document can name the endpoints other ecosystems expect to find, and it is covered
+ * by the document proof like every other member, so a service entry cannot be added to a document
+ * after its subject signed it.
+ */
 export interface DidService {
+  /** `<did>#<fragment>`, and the fragment is unique within the document. */
   id: string;
-  type: string;
-  serviceEndpoint: string;
+  type: string | string[];
+  serviceEndpoint: string | Record<string, unknown> | string[];
+}
+
+/**
+ * Problems with a document's `service` member. Empty means absent or well formed.
+ *
+ * The rules are the ones a consumer will rely on: an id that names another DID, a duplicate
+ * fragment, an empty type, or an endpoint that is not a string, an object or a list of strings.
+ */
+export function validateServices(value: unknown, did: string, keyIds: readonly string[] = []): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return ["service must be an array"];
+  const issues: string[] = [];
+  const seen = new Set<string>(keyIds);
+  value.forEach((entry, index) => {
+    const where = `service[${index}]`;
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      issues.push(`${where} must be an object`);
+      return;
+    }
+    const service = entry as Record<string, unknown>;
+    if (typeof service.id !== "string" || !service.id.startsWith(`${did}#`)) {
+      issues.push(`${where}.id must be ${did}#<fragment>, a service of this DID`);
+    } else {
+      const fragment = service.id.slice(did.length + 1);
+      if (!/^[A-Za-z0-9._-]+$/.test(fragment)) issues.push(`${where}.id fragment must be letters, digits, dot, dash or underscore`);
+      if (seen.has(service.id)) issues.push(`${where}.id ${JSON.stringify(service.id)} is used twice in this document`);
+      seen.add(service.id);
+    }
+    const type = service.type;
+    const types = Array.isArray(type) ? type : [type];
+    if (types.length === 0 || types.some((entry) => typeof entry !== "string" || entry.length === 0)) {
+      issues.push(`${where}.type must be a non-empty string or a non-empty array of them`);
+    }
+    const endpoint = service.serviceEndpoint;
+    const endpointOk =
+      (typeof endpoint === "string" && endpoint.length > 0) ||
+      (Array.isArray(endpoint) && endpoint.length > 0 && endpoint.every((item) => typeof item === "string" && item.length > 0)) ||
+      (endpoint !== null && typeof endpoint === "object" && !Array.isArray(endpoint));
+    if (!endpointOk) issues.push(`${where}.serviceEndpoint must be a non-empty string, an object, or a list of strings`);
+    for (const key of Object.keys(service)) {
+      if (!["id", "type", "serviceEndpoint"].includes(key)) issues.push(`${where}.${key} is not a member of a service entry`);
+    }
+  });
+  return issues;
 }
 
 /**
@@ -186,6 +239,12 @@ export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promi
     throw new PassportError("C1 has no current verification or assertion key");
   }
 
+  // A malformed service entry is refused here rather than signed: a document this method produced
+  // is one its own verifier must accept.
+  const serviceIssues = validateServices(options.services, c1.did, verificationMethod.map((method) => method.id));
+  if (serviceIssues.length > 0) throw new PassportError("the DID document's service entries are malformed", serviceIssues);
+  const validatedServices = options.services as DidService[];
+
   const document: DidDocument = {
     "@context": [...DID_CONTEXTS],
     id: c1.did,
@@ -194,7 +253,7 @@ export async function didDocumentFromC1(options: BuildDidDocumentOptions): Promi
     authentication: [authentication],
     assertionMethod: [assertionMethod],
     ...(keyAgreement ? { keyAgreement: [keyAgreement] } : { keyAgreement: [] }),
-    ...(options.services && options.services.length > 0 ? { service: options.services } : {}),
+    ...(options.services && options.services.length > 0 ? { service: validatedServices } : {}),
     seshat: {
       creator_did: c1.creator_did ?? null,
       ...(c1.agent_name ? { agent_name: c1.agent_name } : {}),
@@ -360,6 +419,26 @@ async function verifyDidDocumentUnguarded(
           `${purpose} names ${keyId}, which is not a key of ${document.id}'s archive: a key that is not in the archive is one this document cannot speak for`,
         );
       }
+    }
+  }
+
+  // Optional service entries: absent is complete, present must be well formed, and they are covered
+  // by the proof like every other member (DID-METHOD §3 requirement 8).
+  if (document.service !== undefined) {
+    const serviceIssues = validateServices(
+      document.service,
+      document.id,
+      document.verificationMethod.map((method) => method.id),
+    );
+    if (serviceIssues.length > 0) {
+      errors.push(`the document's service entries are malformed: ${serviceIssues.join("; ")}`);
+      checks.push({ id: "service", status: "fail", detail: serviceIssues.join("; ") });
+    } else {
+      checks.push({
+        id: "service",
+        status: "pass",
+        detail: `${(document.service as unknown[]).length} service entr(y/ies), each a fragment of this DID, covered by the proof`,
+      });
     }
   }
 
