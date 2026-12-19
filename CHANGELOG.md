@@ -9,6 +9,25 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Changed: the four frozen decisions, written where a reader looks
+
+- **Strong is role-attested only** (SPEC §7.1): peer-attested and self-asserted never read `strong`
+  anywhere, and a passport whose strong layers are peer-attested stays `weak` even when their issuers
+  are on the accepted list.
+- **Federated vouchers default to deny** (SPEC §14.5): nothing is attested without a list the
+  verifier supplied, and the set of registries reached while walking a chain is never the judge of
+  itself. Reaching a registry is a fact about routing, not a grant of authority.
+- **No recovery for a lost key, except the one declared at issuance** (SPEC §3.2): the recovery key
+  added in this release is the only route back, and nothing hands a DID to someone who holds none of
+  its keys.
+- **The home registry wins a conflicting statement** (SPEC §16.1): the non-home registry refuses the
+  registration at the door, a record that exists anyway is marked `contested` with the log entry as
+  the evidence, and an online verdict reports `subject_contested`. What it does not do is say which
+  registry is honest.
+
+`test/four-decisions.test.ts` pins the first two, which are the ones a later change could quietly
+loosen.
+
 ### Added: an optional recovery key, and it can only do one thing
 
 An agent whose assertion key was lost could rotate nothing, and there was no route back. A DID may now
