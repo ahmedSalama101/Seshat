@@ -2508,19 +2508,23 @@ implementing this section should be able to produce that file's verdict from the
 
 ## 20. The quorum signature (KRS-006 `passport_signature`)
 
-KRS-006 asks for a 3-of-5 threshold signature over the passport. This section is what the
-implementation does instead, and why it is not called a threshold signature.
+KRS-006 asks for a 3-of-5 threshold signature over the passport. Two schemes answer that, and the
+envelope says which one it carries, because they do not prove the same thing.
 
-A threshold signature is one artifact that any k of n parties can produce together and that none of
-them can produce alone. Doing that for Ed25519 means FROST: a distributed key generation, and
-elliptic-curve scalar arithmetic that Node does not expose. The only practical route is a cryptography
-library, and a reference implementation whose claim is that a reader can check all of it is a poor
-place for one - the same argument §13.2 makes against BBS+.
+The first is a **quorum of ordinary signatures**, and it is what every passport issued so far
+carries. Each declared signer signs the same statement with its own Ed25519 key, and a verifier
+counts distinct declared signers. It proves *who* vouched: the verdict names them. It costs three
+signatures instead of one, up to n verifications, and no unlinkability between shares.
 
-So the mechanism is a **quorum of ordinary signatures**. Each declared signer signs the same statement
-with its own Ed25519 key, and a verifier counts distinct declared signers. It gives the property the
-paper is after: no single party can vouch for a passport, and any three of five can. It costs what it
-costs: three signatures instead of one, up to n verifications, and no unlinkability between shares.
+The second is a **threshold signature**, FROST over Ed25519 (RFC 9591), one 64-byte signature from a
+group key that any RFC 8032 verifier already accepts. It proves that the group key signed and nothing
+about who, or how many, stood behind it (§20.5).
+
+Neither replaces the other. Attribution is load-bearing in this protocol - a layer's value comes from
+who issued it, and a verdict that lists its named vouchers is the product - so anything that needs
+names uses the counted path. The threshold path exists for the case where the group speaks as one and
+the names are not the point. The verdict's `quorum_scheme` says which one a reader is holding, and a
+report prints it, so an anonymous threshold can never be read as a set of named attestations.
 
 ### 20.1 The statement
 
@@ -2610,6 +2614,46 @@ local acceptance rule, not a field signed into the quorum statement.
 No version bump accompanies this section. The members are additive, and an older verifier ignoring
 them is safe in a way that an older verifier ignoring a hidden claim is not: it misses an extra
 assurance rather than accepting a claim it could not see.
+
+### 20.5 The threshold scheme (FROST over Ed25519)
+
+A second scheme exists for a group that speaks as one. It is RFC 9591 (FROST) with the
+FROST(Ed25519, SHA-512) ciphersuite, implemented by `@noble/curves`, and this repository writes no
+group arithmetic of its own. `docs/adr/0007-frost-threshold-quorum.md` records the library, its
+audits, the scheme's assumptions and the alternatives rejected.
+
+**The envelope.** The statement is the same one the counted path signs, and the rest is one
+signature:
+
+```json
+"passport_signature": {
+  "scheme": "frost-ed25519-rfc9591",
+  "statement": "<base64url of the canonical JSON of §20.1>",
+  "group_key": "<multibase of the 32-byte group public key>",
+  "signature": "<base64url of the 64-byte Ed25519 signature>"
+}
+```
+
+**Where the group key comes from.** The relying party's own configuration, never the passport. A group
+key belongs to a group of independent parties; declared inside one member's card it would make that
+member its owner, which is the centralisation a threshold exists to prevent. A passport that named
+its own group key would attest nothing but itself, exactly as a card that vouches for itself proves
+nothing. A verifier that accepts no group keys refuses every FROST envelope, and that is the correct
+default for one that has never been told which groups it trusts.
+
+**What the verifier checks.** In order: the statement is the one it computed from the passport, never
+one carried in the envelope; the group key is one it accepts; that key is not retired; the signature
+verifies under it as an ordinary Ed25519 signature. An unaccepted group key leaves the passport
+attested per layer only, recorded as `skipped`: an assurance nobody offered is not a contradiction. A
+retired key, another passport's statement or a signature that does not verify is a failure.
+
+**What it proves, and what it cannot.** A FROST envelope proves that the group key signed this
+statement. It does not prove how many shares stood behind the signature, which participants signed, or
+that the group's k-of-n ceremony was honest. That is not a gap to be closed in a later version: the
+threshold is a property of the key material and the ceremony, not of the bytes. The same group public
+key can be dealt 3-of-3 and 2-of-3, and a two-share signature verifies under both. A verifier that
+needs to see a shortfall, or needs names, uses the counted path, which is the only one that can see
+either.
 
 ## 21. Replication: one writer, several read-only copies
 
