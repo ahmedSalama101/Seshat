@@ -221,6 +221,19 @@ const checks = {
     }
     return problems;
   },
+  "capability-limits": (vector) => {
+    const problems = [];
+    for (const { request, expected } of vector.cases) {
+      const decision = impl.evaluateCapability(vector.capabilities, request);
+      if (decision.allowed !== expected.allowed) {
+        problems.push(`${request.capability}: allowed is ${decision.allowed}, expected ${expected.allowed} (${decision.detail})`);
+      }
+      if (decision.reason !== expected.reason) {
+        problems.push(`${request.capability}: reason is ${decision.reason}, expected ${expected.reason}`);
+      }
+    }
+    return problems;
+  },
   "payment-receipt-id": (vector) => {
     const problems = [];
     const canonical = canonicalize(vector.statement);

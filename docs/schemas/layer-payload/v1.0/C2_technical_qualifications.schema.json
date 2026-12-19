@@ -145,6 +145,76 @@
         "fine_tuning_domains"
       ],
       "additionalProperties": true
+    },
+    "capabilities": {
+      "type": "array",
+      "description": "Named actions this issuer says the agent may take, each with the limit the issuer attached. A capability with no limits is claimed with no stated limit, which is not the same as unlimited: a verifier cannot allow an amount against a limit nobody stated.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "capability": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9-]*)+(?![\\s\\S])",
+            "description": "<domain>.<action> in this protocol's vocabulary, e.g. payments.refund."
+          },
+          "attested_note": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the issuer checked before stating this. Carried, never interpreted."
+          },
+          "limits": {
+            "type": "array",
+            "description": "At most one limit of each kind per capability.",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "amount"
+                    },
+                    "max": {
+                      "type": "string",
+                      "pattern": "^[0-9]+(?:\\.[0-9]{1,6})?(?![\\s\\S])"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "pattern": "^[A-Z]{3}(?![\\s\\S])"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "max",
+                    "currency"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "count"
+                    },
+                    "max": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "max"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "capability"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
