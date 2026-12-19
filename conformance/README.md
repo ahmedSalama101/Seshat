@@ -36,6 +36,9 @@ node conformance/run.mjs # checks the vectors that are in the tree
 | `tier-commitment.json` | `sha3-256("seshat:tier:" + client + ":" + worker + ":" + nonce)`. **Deprecated**: it does not bind the authority. Kept so a credential issued under it stays checkable |
 | `trust-list.json` | a trust list is a signed payload with a `serial` that must increase on every republication |
 | `registration-possession.json` | a registration is authorised by a signed statement naming the passport it registers, the document, the kind and the role |
+| `capability-limits.json` | the answer to a capability request comes from the passport: an amount above the stated maximum is refused, another currency does not transfer a limit, and a capability with no stated limit cannot answer an amount question |
+| `work-price-tax.json` | a price with a tax treatment is read as net, tax and total, exact on the decimal strings and rounded half-up once |
+| `payment-receipt.json` | a payment receipt id derives from its statement, so co-signing does not move it |
 | `credentials-hash.json` | `credentials_hash`, the value a registration is bound to, byte for byte |
 | `canonicalisation.json` | RFC 8785 where a language serialiser differs: `1.0`, `-0.0`, `1e-7`, `1e-6`, `1e+21`, a non-ASCII string, and a key order that only UTF-16 sorting produces |
 | `negative-tampered-layer.json` | a payload edited after signing must fail `layer-hash`. The reachable shape is an issuer that signed a credential whose `seshat.layer_hash` was computed over a different object (the `1.0`-versus-`1` failure `canonicalisation.json` pins): presenting the tampered payload with the original JWS fails `signature` first, and the vector carries both payloads and both hashes so a runner can check which failure it reaches |

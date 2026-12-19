@@ -292,6 +292,18 @@ partial-presentation rules in §19.5 instead of being verified as a complete lay
 | `C6_scientific_record` | [Scientific record](schemas/layer-payload/v1.0/C6_scientific_record.schema.json) | Optional |
 | `C7_live_operational` | [Live operational data](schemas/layer-payload/v1.0/C7_live_operational.schema.json) | Optional |
 
+**C2 capabilities.** `C2.capabilities` is an optional list of named actions, each with the limits
+the issuer attached: `{capability, limits?, attested_note?}`. `capability` is `<domain>.<action>` in
+this specification's own vocabulary (`payments.refund`, `files.share`); `limits` holds at most one
+`{kind: "amount", max, currency}` and at most one `{kind: "count", max}`. The list answers the
+question a qualification cannot — "may this agent refund 5000" — and it answers it from the passport:
+a request names what it wants and never what it is allowed, so no caller can raise a limit by asking.
+A capability with no limits is claimed with no stated limit, which is **not** unlimited: an amount
+cannot be allowed against a limit nobody stated, and the answer says so. A limit in one currency says
+nothing about another. The trust of the list is the trust of the C2 layer that states it (§7.1): a
+capability in a self-issued C2 is the agent's own declaration. §17.1 is how a relying party requires
+one.
+
 **Presence and extensions.** Each object lists its required names in `required`. A required
 nullable member must be present and may hold the JSON literal `null`. A known optional member may
 be omitted; `null` is not accepted in its place unless its schema names it. Arrays may be empty
@@ -2060,6 +2072,7 @@ verification's own answer is read the same way, under the rule `federation`.
 | `maxStatusListAgeSeconds` | the maximum age of the oldest status list read (§9.1) |
 | `requireRevocationChecked` | refuse a verdict that did not check revocation |
 | `requireIndependence` | refuse a work record whose attestations were not examined for a loop, or that form one (§12.4) |
+| `requireCapability` | a capability this relying party needs, with `amount` and `currency` and/or `count`, and optionally `minTrust` on the C2 layer that states it. The limit is read from the passport's C2 list (§6), never from the policy or a request: the rule asks whether the passport allows this much, and a policy that could raise a limit would be granting itself permission |
 
 An absent field is a requirement that was not stated, never one that was waived. The decision
 carries `rules_checked`, so "accepted" and "nothing was asked" are different answers, and every

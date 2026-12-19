@@ -82,6 +82,7 @@ export {
   formatPolicyDecision,
   parseAcceptancePolicy,
   type AcceptancePolicy,
+  type CapabilityRequirement,
   type LayerRequirement,
   type PolicyDecision,
   type PolicyViolation,
@@ -275,6 +276,16 @@ export {
   type SignPaymentReceiptOptions,
   type VerifyPaymentOptions,
 } from "./payment.js";
+export {
+  CAPABILITY_NAME,
+  evaluateCapability,
+  NO_CAPABILITIES,
+  validateCapabilities,
+  type CapabilityDecision,
+  type CapabilityReading,
+  type CapabilityReason,
+  type CapabilityRequest,
+} from "./capabilities.js";
 export { formatPolicy, formatVerifyReport, summarize, trustTable } from "./report.js";
 export {
   didDocumentForRegistration,
