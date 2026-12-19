@@ -9,6 +9,20 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Decided: BBS+ is not adopted yet, and the boundary is written down
+
+Selective disclosure stays SD-JWT, with the issuer visible. No implementation available here is both
+current with the CFRG BBS draft and vetted: the maintained JavaScript library implements draft-06
+(eight revisions behind) with an unaudited protocol layer, and the one that tracks the current draft
+calls itself a non-production reference with minimal testing. A credential format version is a
+permanent wire commitment, so pinning one to a superseded draft is worse than not having it.
+
+`docs/adr/0008-bbs-not-adopted-yet.md` records the survey, the three things that would change the
+decision, and a table of what unlinkability would and would not cover - including that it hides the
+issuer from the verifier but not the holder from the issuer, and that a reused presentation header or
+a disclosed DID makes two proofs linkable however good the scheme is. SPEC §13.2 says the same in one
+paragraph.
+
 ### Added: a threshold quorum, FROST over Ed25519, beside the counted one
 
 `passport_signature` now has two schemes, and the envelope says which. The counted path is unchanged
