@@ -172,3 +172,59 @@ This sends two signed tree heads, observed by the publishing monitor, without fo
 observing peers' identities or reports. The receiving monitor requires its own registry anchor and
 checks both heads before it writes either. Receipt never causes a further send. This does not revoke
 anything, replace a log, or produce cross-registry registration proof.
+
+## Carrying a proof, not only a head
+
+The head reports above let two monitors notice a split view of one registry. They do not carry the
+other kind of evidence: a `SeshatEquivocationProof`, which is about two registrations of one DID at
+two homes (SPEC §16.4). Today a monitor can produce one (`seshat monitor --out`), a verifier can be
+handed one (`--equivocation-proof`), and nothing moves a proof from the monitor that produced it to
+the verifiers that need it. That is the gap this section closes.
+
+### What an equivocation report is
+
+A second gossip message, authenticated exactly like a head report: the receiver pins the peer's DID,
+key ID and public key, and never fetches a key based on what a message says.
+
+| Field | Why |
+| --- | --- |
+| `proof` | the `SeshatEquivocationProof` itself, unmodified |
+| `subject` | the DID the proof is about, repeated outside the proof so a receiver can filter without parsing it |
+| `observed_at` | when this monitor verified the proof, in its own words |
+| `observer` | the monitor's DID |
+| `signature` | the observer's signature over the RFC 8785 canonical JSON of the other fields, `typ: seshat-gossip-equivocation+jws` |
+
+### What a receiver does with one
+
+1. Authenticates the peer, as for a head report.
+2. Re-verifies the proof against its **own** anchors and its **own** cards for the two registries and
+   the subject. A proof that verifies for the sender and not for the receiver is not evidence for the
+   receiver, and no receiver adopts the sender's trust by receiving it.
+3. Stores it keyed by the subject and the two `(registry, tree_size)` pairs, so a duplicate arrives
+   once and a second proof about the same pair does not overwrite the first.
+4. Serves it to its own peers. This is the one place a monitor relays, and the reason is in the next
+   section.
+
+### Why a proof may be relayed and a head report may not
+
+A head report is an observation: "I saw this head". Relayed, it becomes "somebody says somebody saw a
+head", and what a verifier would have to trust is the chain of custody. A proof is a statement with
+its evidence attached: two signed heads, two log entries with audit paths, and two registrations with
+their possession statements. Anyone can check it without trusting who carried it. So relaying a proof
+cannot launder trust, and relaying a head report can.
+
+### What it still cannot catch
+
+* **A monitor hears only from the peers it is configured with.** A DID whose two homes are each
+  watched by a different monitor is caught only if those two monitors talk, and nothing makes them.
+* **Nothing is pushed to verifiers.** A verifier still has to be handed a proof or fetch one from a
+  monitor it chose. Gossip shortens the path from "somebody noticed" to "somebody can act"; it does
+  not close it.
+* **A registry can equivocate without showing both views to anyone.** Gossip turns "nobody can find
+  out" into "any two configured peers can"; it does not make a single-view equivocation visible.
+* **A proof needs both registrations to carry a possession statement** (SPEC §16.4). Records written
+  before that rule stay unprovable, whatever is gossiped about them.
+* **A malicious peer can send a proof that does not verify.** It is discarded and counted, never
+  stored as a finding, and it cannot make an honest passport refuse.
+* **A proof is about what two registries logged at two moments.** Later good behaviour does not clear
+  it, and it does not say which of the two registries is honest.
