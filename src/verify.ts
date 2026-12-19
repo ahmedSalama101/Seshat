@@ -148,6 +148,74 @@ export interface VerifyPolicy {
   status_lists_skipped: boolean;
 }
 
+/**
+ * How long a verdict may be used after it was reached (SPEC §8.2).
+ *
+ * A verdict is an answer about a moment: which layers verified, and whether each credential's
+ * status was active at that moment. It says nothing about how long that answer stays true, and a
+ * status list can change a minute later. Without a stated window, a stored verdict reads exactly
+ * like a fresh one.
+ */
+export interface VerdictWindow {
+  /** When the verification ran. */
+  checked_at: string;
+  /** How long this answer may be relied on, in seconds. */
+  max_age_seconds: number;
+  /** `checked_at` plus `max_age_seconds`: the instant after which the verdict is unusable. */
+  valid_until: string;
+  /** Where the window came from: the caller's option, or this implementation's default. */
+  basis: "default" | "caller";
+}
+
+/**
+ * The window a verdict gets when the caller states none.
+ *
+ * Sixty seconds is the registry's own status-list refresh default: a stored verdict should not be
+ * relied on past the point where the registry itself would have republished the list it read. A
+ * caller who needs a different window says so (`maxVerdictAgeSeconds`), and the verdict records
+ * which of the two it got.
+ */
+export const DEFAULT_VERDICT_MAX_AGE_SECONDS = 60;
+
+/**
+ * Whether a verdict may still be used at `now`.
+ *
+ * A verdict with no window is **not** usable: an artifact that cannot say how long it is good for
+ * cannot be relied on at all, and treating a missing window as "assume fresh" is how a verdict from
+ * last week answers today's question.
+ */
+export function verdictUsable(
+  verdict: { verdict_window?: VerdictWindow | null } | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  const window = verdict?.verdict_window;
+  if (!window || typeof window.valid_until !== "string") return false;
+  const until = Date.parse(window.valid_until);
+  return Number.isFinite(until) && now.getTime() <= until;
+}
+
+/**
+ * Refuse a verdict that is past its window, for callers that store one and use it later.
+ *
+ * This throws rather than returning a flag because the caller's next step is always to verify
+ * again, and a boolean that a caller forgets to check is the bug this exists to prevent.
+ */
+export function assertVerdictUsable(
+  verdict: { verdict_window?: VerdictWindow | null } | null | undefined,
+  now: Date = new Date(),
+): void {
+  if (verdictUsable(verdict, now)) return;
+  const window = verdict?.verdict_window;
+  if (!window) {
+    throw new PassportError(
+      "this verdict states no usable-until window, so it cannot be used: verify the passport again rather than trusting an answer of unknown age",
+    );
+  }
+  throw new PassportError(
+    `this verdict was reached at ${window.checked_at} and was usable until ${window.valid_until}; it cannot be used at ${now.toISOString()}: verify the passport again`,
+  );
+}
+
 export interface VerifyResult {
   status: VerifyStatus;
   valid: boolean;
@@ -171,6 +239,14 @@ export interface VerifyResult {
    * acceptable (twelfth pass).
    */
   freshness: { maxAgeSeconds: number | null; oldestListAgeSeconds: number | null };
+  /**
+   * How long this answer may be used, and where that came from.
+   *
+   * A field rather than a sentence in the report, because a caller that stores a verdict needs a
+   * machine-checkable instant to refuse it at (`assertVerdictUsable`), and because "stale" and
+   * "unusable" have to be different words: an expired verdict is refused, not annotated.
+   */
+  verdict_window: VerdictWindow;
   /** What this verification rested on: the counts and sources behind the verdict. */
   policy: VerifyPolicy;
   /** Authenticated signers, for relying-party policy. A pass label alone carries no signer provenance. */
@@ -205,6 +281,8 @@ export interface VerifyResult {
 }
 
 export interface VerifyOptions {
+  /** How long this verdict may be relied on, in seconds. Default: DEFAULT_VERDICT_MAX_AGE_SECONDS. */
+  maxVerdictAgeSeconds?: number;
   revocations?: RevocationList | null;
   /**
    * Cards the verifier got from a source it trusts, by DID. What makes them trusted is
@@ -719,6 +797,19 @@ function capabilitiesOf(doc: PassportEnvelope, layers: LayerVerdict[]): Capabili
   }
 }
 
+/** The window a verdict carries, computed once so every path states the same thing. */
+function verdictWindowFor(now: Date, options: VerifyOptions): VerdictWindow {
+  const stated = options.maxVerdictAgeSeconds;
+  const maxAge = stated !== undefined && Number.isFinite(stated) && stated >= 0 ? stated : DEFAULT_VERDICT_MAX_AGE_SECONDS;
+  const checkedAt = new Date(Math.floor(now.getTime() / 1000) * 1000);
+  return {
+    checked_at: checkedAt.toISOString(),
+    max_age_seconds: maxAge,
+    valid_until: new Date(checkedAt.getTime() + maxAge * 1000).toISOString(),
+    basis: stated === undefined ? "default" : "caller",
+  };
+}
+
 export async function verifyPassport(
   envelope: PassportEnvelope | string,
   options: VerifyOptions = {},
@@ -736,6 +827,7 @@ export async function verifyPassport(
       strengthReasons: [],
       strengthRule: null,
       freshness: { maxAgeSeconds: options.maxStatusListAgeSeconds ?? null, oldestListAgeSeconds: null },
+      verdict_window: verdictWindowFor(options.now ?? new Date(), options),
       policy: emptyPolicy(options),
       checks: [{ id: "envelope-format", status: "fail", detail: reason }],
       errors: [`envelope-format: ${reason}`],
@@ -785,6 +877,7 @@ async function verifyPassportUnguarded(
     strengthReasons: [],
     strengthRule: null,
     freshness: { maxAgeSeconds: options.maxStatusListAgeSeconds ?? null, oldestListAgeSeconds: null },
+    verdict_window: verdictWindowFor(now, options),
     policy: emptyPolicy(options),
     checks,
     errors,

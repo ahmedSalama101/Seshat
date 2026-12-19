@@ -25,7 +25,7 @@ import { CAPABILITY_NAME, evaluateCapability } from "./capabilities.js";
 import { TRUST_RANK } from "./layers.js";
 import { LAYER_KEYS } from "./types.js";
 import type { IssuerRole, LayerKey, TrustLevel } from "./types.js";
-import type { VerifyResult } from "./verify.js";
+import { verdictUsable, type VerifyResult } from "./verify.js";
 
 /** What one layer must satisfy. A layer named here is required unless `required: false`. */
 export interface LayerRequirement {
@@ -169,6 +169,20 @@ export function evaluateAcceptancePolicy(
   if (verdict.valid !== true || verdict.status === "invalid") {
     const why = verdict.errors.length > 0 ? verdict.errors[0] : "the verification failed";
     reject("verdict", `the passport did not verify: ${why}`);
+  }
+
+  // A verdict states how long it may be used (SPEC §8.2). Past that instant it is not stale, it is
+  // unusable: the status it answered has changed and nobody looked again. This comes before the
+  // other rules because every one of them reads an answer that is only as good as its moment.
+  rules += 1;
+  if (!verdictUsable(verdict, now)) {
+    const window = verdict.verdict_window;
+    reject(
+      "verdict_window",
+      window
+        ? `the verdict was reached at ${window.checked_at} and was usable until ${window.valid_until}; it cannot be used at ${now.toISOString()}, so the passport has to be verified again`
+        : "the verdict states no usable-until window, so it cannot be used: verify the passport again rather than trusting an answer of unknown age",
+    );
   }
 
   if (options.federated !== undefined) {

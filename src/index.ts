@@ -199,7 +199,10 @@ export {
   type RevocationVerdict,
 } from "./revocation.js";
 export {
+  assertVerdictUsable,
+  DEFAULT_VERDICT_MAX_AGE_SECONDS,
   LIVE_FRESHNESS_SECONDS,
+  verdictUsable,
   verifyPassport,
   type CheckResult,
   type CheckStatus,
@@ -208,6 +211,7 @@ export {
   type VerifyOptions,
   type VerifyResult,
   type VerifyStatus,
+  type VerdictWindow,
 } from "./verify.js";
 export {
   agreementIdFor,

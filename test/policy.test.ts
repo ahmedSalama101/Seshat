@@ -136,7 +136,9 @@ test("a policy that states no requirement accepts a passport that verifies", asy
   const decision = evaluateAcceptancePolicy(verdict, {}, { now: NOW });
   assert.equal(decision.decision, "accept");
   assert.deepEqual(decision.violations, []);
-  assert.equal(decision.rules_checked, 1, "the verdict rule is always checked, so 'accepted' is never 'nothing asked'");
+  // Two rules always run: the verdict itself, and the window it states (§8.2). An accepted decision
+  // therefore never reads as "nothing was asked".
+  assert.equal(decision.rules_checked, 2, "the verdict and its usable window are always checked, so 'accepted' is never 'nothing asked'");
 });
 
 test("a policy can only narrow: an invalid passport is refused whatever the policy asks", async () => {
@@ -288,8 +290,11 @@ test("a credential older than the policy allows is refused, and a fresh one is a
 
 test("a passport older than the policy allows is refused, with the age it measured", async () => {
   const fx = await fixture();
-  const verdict = await verdictFor(fx);
-  const decision = evaluateAcceptancePolicy(verdict, { maxPassportAgeSeconds: 60 }, { now: new Date(NOW.getTime() + 120_000) });
+  // Verified two minutes later, so the verdict is fresh at the instant the policy is judged: this
+  // test is about the passport's age, not about a verdict that outlived its own window.
+  const later = new Date(NOW.getTime() + 120_000);
+  const verdict = await verdictFor(fx, { now: later });
+  const decision = evaluateAcceptancePolicy(verdict, { maxPassportAgeSeconds: 60 }, { now: later });
   assert.equal(decision.decision, "reject");
   assert.equal(decision.violations[0]?.rule, "maxPassportAgeSeconds");
   assert.match(decision.violations[0]?.detail ?? "", /issued 120s ago, and this policy allows 60s/);
@@ -414,7 +419,7 @@ test("the decision prints one line, and one line per rule that failed", async ()
     { now: NOW },
   );
   const lines = formatPolicyDecision(decision);
-  assert.equal(lines[0], "DECISION  REJECT needs C3 (1 of 2 rule(s) failed)");
+  assert.equal(lines[0], "DECISION  REJECT needs C3 (1 of 3 rule(s) failed)");
   assert.match(lines[1] ?? "", /^ {2}· layers\.C3_security_record: /);
 });
 
@@ -440,7 +445,7 @@ test("the CLI accepts a passport that meets the policy, and exits 0", async () =
     // that is the whole point of the source rule, and it makes the next run meaningful.
     const refused = runCli(["verify", passportPath, "--policy", policyPath]);
     assert.equal(refused.status, 3, `${refused.stdout}${refused.stderr}`);
-    assert.match(refused.stdout, /^DECISION {2}REJECT any-valid \(1 of 2 rule\(s\) failed\)$/m);
+    assert.match(refused.stdout, /^DECISION {2}REJECT any-valid \(1 of 3 rule\(s\) failed\)$/m);
     assert.match(refused.stdout, /minStrength: the passport is weak/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

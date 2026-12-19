@@ -9,6 +9,19 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: every verdict states how long it may be used
+
+A verdict answered what a passport was at one moment and said nothing about how long that answer
+stayed true, so a verdict stored today read exactly like one reached a minute ago. Every verdict now
+carries `verdict_window {checked_at, max_age_seconds, valid_until, basis}`. The default window is 60
+seconds, the registry's own status-list refresh default; a caller can state its own with
+`maxVerdictAgeSeconds` and the verdict records which of the two it got.
+
+An expired verdict is unusable rather than merely stale: `assertVerdictUsable` throws past
+`valid_until`, and the policy evaluator rejects such a verdict under the rule `verdict_window` before
+it reads any other rule. A verdict that states no window is rejected the same way, because an answer
+of unknown age is not an answer. `seshat verify` prints the instant it may be used until.
+
 ### Added: capabilities with limits the passport states
 
 A qualification says an agent passed an assessment; it does not answer "may this agent refund 5000",
