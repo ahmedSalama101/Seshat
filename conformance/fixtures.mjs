@@ -204,6 +204,41 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     new_key_multibase: rotated.newKey.publicKeyMultibase,
   });
 
+  // 3b. A DID document that carries optional service entries (DID-METHOD §3 requirement 8).
+  const serviceOwner = fixedIdentity(impl, "service-owner");
+  const serviceDocument = await impl.didDocumentFromC1({
+    c1: impl.sampleC1(serviceOwner, impl.SAMPLE_SCRIBE, now),
+    assertionKey: serviceOwner.keys.assertion,
+    now,
+    services: [
+      {
+        id: `${serviceOwner.did}#agent-endpoint`,
+        type: "SeshatAgentEndpoint",
+        serviceEndpoint: "https://agents.example/seshat/v1",
+      },
+      {
+        id: `${serviceOwner.did}#payment-rail`,
+        type: ["SeshatPaymentRail"],
+        serviceEndpoint: { uri: "https://pay.example/v1", rail: "sepa-credit-transfer" },
+      },
+    ],
+  });
+  const tamperedService = JSON.parse(JSON.stringify(serviceDocument));
+  tamperedService.service[0].serviceEndpoint = "https://attacker.example/seshat/v1";
+  const duplicateService = JSON.parse(JSON.stringify(serviceDocument));
+  duplicateService.service[1].id = duplicateService.service[0].id;
+  write("did-document-service.json", {
+    kind: "did-document-service",
+    now: now.toISOString(),
+    note: "a DID document with two optional service entries. The proof signs the canonical document with `proof` removed, so the service entries are covered like every other member: a document whose endpoint was changed after signing does not verify, and a document that reuses a fragment or names another DID's service is refused",
+    document: serviceDocument,
+    did: serviceOwner.did,
+    assertion_public_key_jwk: serviceOwner.keys.assertion.publicKeyJwk,
+    signing_input: impl.didDocumentSigningInput(serviceDocument),
+    tampered: tamperedService,
+    duplicate: duplicateService,
+  });
+
   // 4. Three passports that differ only in where the third-party cards came from.
   const presented = await impl.verifyPassport(full.passport, { now });
   const configured = await impl.verifyPassport(full.passport, { now, trustedCards: full.cards, trustedCardSource: "own-list" });
