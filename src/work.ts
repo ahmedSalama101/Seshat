@@ -48,7 +48,16 @@ import {
 import type { CheckResult } from "./verify.js";
 
 /** Version of the work objects. Separate from the passport version: they evolve apart. */
-export const WORK_VERSION = "0.1";
+export const WORK_VERSION = "0.2";
+
+/**
+ * The work objects this build writes and the one it still reads.
+ *
+ * 0.2 adds a tax treatment to the price and the payment receipt (SPEC §12.1, §12.6). A 0.1
+ * agreement stays verifiable exactly as it was: its terms carry no `tax` member, so its hash and
+ * its agreement id are the ones it was signed under.
+ */
+export const WORK_VERSIONS_READ = ["0.1", "0.2"] as const;
 
 export const WORK_AGREEMENT_TYPE = "SeshatWorkAgreement";
 export const COMPLETION_ATTESTATION_TYPE = "SeshatCompletionAttestation";
@@ -62,6 +71,47 @@ export type CompletionOutcome = "completed" | "completed-late" | "partial";
 export interface WorkPrice {
   amount: string;
   currency: string;
+  /** Work 0.2. Absent in a 0.1 agreement, where nothing said whether the amount carried tax. */
+  tax?: WorkTax;
+}
+
+/**
+ * How a price treats tax.
+ *
+ * `inclusive`: `amount` already contains the tax (the buyer pays `amount`).
+ * `exclusive`: the tax is added on top (the buyer pays `amount` plus tax).
+ * `none`: no tax applies to this line.
+ */
+export type TaxTreatment = "inclusive" | "exclusive" | "none";
+
+/**
+ * The tax treatment of a price (work 0.2).
+ *
+ * Before this, a price was an amount and a currency and nothing said whether the number was gross
+ * or net: two parties could sign "1200.00 EUR" and disagree about what was owed, each of them
+ * reading the document correctly (SPEC §12.1).
+ */
+export interface WorkTax {
+  treatment: TaxTreatment;
+  /** A percentage as a decimal string: `"14"` is 14%. Required unless the treatment is `none`. */
+  rate?: string;
+  /** An optional label for the tax, such as `"VAT"`. */
+  label?: string;
+}
+
+/**
+ * A price read out as net, tax and total, at the currency's usual two decimal places.
+ *
+ * The arithmetic is exact on the decimal strings and rounded half-up once, at the end, so a
+ * verifier in another language can reproduce it from the vector rather than from a float
+ * (`conformance/vectors/work-price-tax.json`).
+ */
+export interface PriceBreakdown {
+  treatment: TaxTreatment;
+  rate: string | null;
+  net: string;
+  tax: string;
+  total: string;
 }
 
 /** The terms both parties sign. Everything a dispute could turn on lives here. */
@@ -105,10 +155,128 @@ export function agreementIdFor(termsHash: Sha3Hash): string {
 
 const DECIMAL = /^\d+(?:\.\d{1,6})?$/;
 const CURRENCY = /^[A-Z]{3}$/;
+/** A tax rate is a percentage: at most three integer digits and four decimals, and at most 100. */
+const TAX_RATE = /^\d{1,3}(?:\.\d{1,4})?$/;
+const TAX_TREATMENTS: readonly string[] = ["inclusive", "exclusive", "none"];
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function nonEmpty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+/** Structural problems with a price's tax member. Empty means it is absent or well formed. */
+function taxIssues(tax: unknown): string[] {
+  if (tax === undefined) return [];
+  if (tax === null || typeof tax !== "object" || Array.isArray(tax)) return ["price.tax must be an object"];
+  const t = tax as Record<string, unknown>;
+  const issues: string[] = [];
+  if (typeof t.treatment !== "string" || !TAX_TREATMENTS.includes(t.treatment)) {
+    issues.push('price.tax.treatment must be one of "inclusive", "exclusive" or "none"');
+  }
+  const rateGiven = t.rate !== undefined;
+  if (rateGiven) {
+    if (typeof t.rate !== "string" || !TAX_RATE.test(t.rate)) {
+      issues.push('price.tax.rate must be a percentage as a decimal string, such as "14"');
+    } else if (Number(t.rate) > 100) {
+      issues.push("price.tax.rate cannot exceed 100 percent");
+    }
+  }
+  if (t.treatment === "none" && rateGiven) {
+    issues.push('price.tax.rate must be absent when the treatment is "none"');
+  }
+  if ((t.treatment === "inclusive" || t.treatment === "exclusive") && !rateGiven) {
+    issues.push(`price.tax.rate is required when the treatment is ${JSON.stringify(t.treatment)}`);
+  }
+  if (t.label !== undefined && !nonEmpty(t.label)) {
+    issues.push("price.tax.label, when present, must be a non-empty string");
+  }
+  for (const key of Object.keys(t)) {
+    if (!["treatment", "rate", "label"].includes(key)) issues.push(`price.tax.${key} is not a member of the tax object`);
+  }
+  return issues;
+}
+
+/** A decimal string as an integer and the number of decimal places it was written with. */
+function scaledDecimal(value: string): { units: bigint; scale: number } {
+  const [whole = "0", fraction = ""] = value.split(".");
+  return { units: BigInt(`${whole}${fraction}`), scale: fraction.length };
+}
+
+/** Half-up division for non-negative money: the one rounding the vectors pin. */
+function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
+  const quotient = numerator / denominator;
+  const remainder = numerator % denominator;
+  return remainder * 2n >= denominator ? quotient + 1n : quotient;
+}
+
+/** A scaled integer as cents, rounded half-up once. */
+function toCents(units: bigint, scale: number): bigint {
+  if (scale <= 2) return units * 10n ** BigInt(2 - scale);
+  return roundHalfUp(units, 10n ** BigInt(scale - 2));
+}
+
+function centsText(cents: bigint): string {
+  const sign = cents < 0n ? "-" : "";
+  const absolute = cents < 0n ? -cents : cents;
+  return `${sign}${absolute / 100n}.${(absolute % 100n).toString().padStart(2, "0")}`;
+}
+
+/** Integer cents as a decimal money string with exactly two places. */
+export function centsToMoney(cents: bigint): string {
+  return centsText(cents);
+}
+
+/** A decimal money string as integer cents, rounded half-up once. Throws on a malformed value. */
+export function moneyToCents(value: string): bigint {
+  if (typeof value !== "string" || !DECIMAL.test(value)) {
+    throw new PassportError(`not a decimal money value: ${JSON.stringify(value)}`);
+  }
+  const scaled = scaledDecimal(value);
+  return toCents(scaled.units, scaled.scale);
+}
+
+/**
+ * Read a price out as net, tax and total.
+ *
+ * A price with no `tax` member is read as `none`: that is what a 0.1 agreement means, and what a
+ * 0.2 agreement means when it says nothing about tax. Nothing is inferred about a jurisdiction.
+ */
+export function priceBreakdown(price: WorkPrice): PriceBreakdown {
+  const issues = taxIssues(price?.tax);
+  if (typeof price?.amount !== "string" || !DECIMAL.test(price.amount)) {
+    issues.unshift('price.amount must be a decimal string such as "1200.00"');
+  }
+  if (issues.length > 0) throw new PassportError("the price is malformed", issues);
+
+  const amount = scaledDecimal(price.amount);
+  const amountCents = toCents(amount.units, amount.scale);
+  const treatment = price.tax?.treatment ?? "none";
+  if (treatment === "none") {
+    return { treatment, rate: null, net: centsText(amountCents), tax: centsText(0n), total: centsText(amountCents) };
+  }
+  const rate = scaledDecimal(price.tax?.rate ?? "0");
+  if (treatment === "exclusive") {
+    // tax = amount * rate / 100
+    const taxCents = toCents(amount.units * rate.units, amount.scale + rate.scale + 2);
+    return {
+      treatment,
+      rate: price.tax?.rate ?? null,
+      net: centsText(amountCents),
+      tax: centsText(taxCents),
+      total: centsText(amountCents + taxCents),
+    };
+  }
+  // inclusive: net = amount * 100 / (100 + rate), so the tax is what the amount contains.
+  const numerator = amount.units * 10n ** BigInt(rate.scale + 4);
+  const denominator = 10n ** BigInt(amount.scale) * (100n * 10n ** BigInt(rate.scale) + rate.units);
+  const netCents = roundHalfUp(numerator, denominator);
+  return {
+    treatment,
+    rate: price.tax?.rate ?? null,
+    net: centsText(netCents),
+    tax: centsText(amountCents - netCents),
+    total: centsText(amountCents),
+  };
 }
 
 /** Structural problems with a set of terms. Empty array means the terms are well formed. */
@@ -146,6 +314,7 @@ export function validateWorkTerms(terms: unknown): string[] {
     if (typeof price.currency !== "string" || !CURRENCY.test(price.currency)) {
       issues.push("price.currency must be a three-letter uppercase code such as \"EUR\"");
     }
+    issues.push(...taxIssues(price.tax));
   }
   if (typeof t.deadline !== "string" || !ISO_DATETIME.test(t.deadline)) {
     issues.push("deadline must be an RFC 3339 timestamp with an offset");
@@ -282,6 +451,16 @@ async function c1For(ctx: WorkKeyContext, did: string): Promise<C1CoreIdentity |
   return verified.valid && verified.card !== null ? verified.card.payload : null;
 }
 
+/**
+ * The verified card for a DID from a caller's map, or null.
+ *
+ * Exported because the payment receipt resolves keys the same way the agreement does, and a second
+ * copy of "verify the card before trusting the key in it" is a second place to get it wrong.
+ */
+export async function verifiedCardFor(ctx: WorkKeyContext, did: string): Promise<C1CoreIdentity | null> {
+  return await c1For(ctx, did);
+}
+
 export interface AgreementVerdict {
   agreementId: string | null;
   termsHash: string | null;
@@ -323,6 +502,24 @@ export async function verifyWorkAgreement(
   if (agreement === null || typeof agreement !== "object" || agreement.type !== WORK_AGREEMENT_TYPE) {
     fail("format", `agreement must be an object of type ${WORK_AGREEMENT_TYPE}`);
     return verdict;
+  }
+  const declaredVersion = typeof agreement.seshat_work_version === "string" ? agreement.seshat_work_version : null;
+  if (declaredVersion === null || !(WORK_VERSIONS_READ as readonly string[]).includes(declaredVersion)) {
+    fail(
+      "work-version",
+      `seshat_work_version ${JSON.stringify(declaredVersion)} is not one this build reads (${WORK_VERSIONS_READ.join(", ")})`,
+    );
+  } else {
+    pass("work-version", `work ${declaredVersion}`);
+  }
+  // A version is a promise about which members mean what. A 0.1 agreement that carries the 0.2 tax
+  // member is read as 0.2 by whoever hashes it and as 0.1 by whoever wrote the version, so it is
+  // refused rather than guessed at.
+  if (declaredVersion === "0.1" && agreement.terms !== null && typeof agreement.terms === "object") {
+    const price = (agreement.terms as unknown as Record<string, unknown>).price;
+    if (price !== null && typeof price === "object" && (price as Record<string, unknown>).tax !== undefined) {
+      fail("work-version", "a 0.1 agreement cannot carry price.tax: that member is work 0.2, and the version says which one the terms are");
+    }
   }
   const termIssues = validateWorkTerms(agreement.terms);
   if (termIssues.length > 0) {

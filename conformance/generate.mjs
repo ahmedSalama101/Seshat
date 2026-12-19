@@ -481,10 +481,78 @@ writeFileSync(
   )}\n`,
 );
 
-// 12-16. The complete signed fixtures, written by their own module because they need real
+// 12. A price read out as net, tax and total (work 0.2, SPEC §12.1).
+//
+// The arithmetic is exact on the decimal strings and rounded half-up once, at the end. A vector
+// with a float in it would pin whatever the writer's platform happened to do with 0.1 + 0.2.
+const taxCases = [
+  {
+    price: { amount: "1000.00", currency: "EGP", tax: { treatment: "exclusive", rate: "14" } },
+    expected: { treatment: "exclusive", rate: "14", net: "1000.00", tax: "140.00", total: "1140.00" },
+  },
+  {
+    price: { amount: "1200.00", currency: "EUR", tax: { treatment: "inclusive", rate: "14" } },
+    expected: { treatment: "inclusive", rate: "14", net: "1052.63", tax: "147.37", total: "1200.00" },
+  },
+  {
+    price: { amount: "99.99", currency: "USD", tax: { treatment: "inclusive", rate: "8.875" } },
+    expected: { treatment: "inclusive", rate: "8.875", net: "91.84", tax: "8.15", total: "99.99" },
+  },
+  {
+    price: { amount: "49.95", currency: "GBP", tax: { treatment: "exclusive", rate: "20" } },
+    expected: { treatment: "exclusive", rate: "20", net: "49.95", tax: "9.99", total: "59.94" },
+  },
+  {
+    price: { amount: "1200.00", currency: "EUR" },
+    expected: { treatment: "none", rate: null, net: "1200.00", tax: "0.00", total: "1200.00" },
+  },
+];
+writeFileSync(
+  join(dir, "work-price-tax.json"),
+  `${JSON.stringify(
+    {
+      kind: "work-price-tax",
+      note: "a price with a tax treatment is read as net, tax and total at two decimal places. `inclusive` means the amount contains the tax, `exclusive` means it is added on top, and a price with no tax member is `none` (that is what a work 0.1 agreement says). Rounding is half-up, applied once to the final figure",
+      cases: taxCases,
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+// 13. The payment receipt id (work 0.2, SPEC §12.6).
+//
+// The id is derived from the statement, so two parties co-signing a payment arrive at one id and an
+// id that does not derive from what it travels with is a failure rather than a warning.
+const receiptStatement = {
+  agreement_id: `urn:seshat:agreement:${sha3("seshat conformance agreement v1")}`,
+  agreement_hash: sha3("seshat conformance agreement v1"),
+  amount: "1200.00",
+  currency: "EUR",
+  rail: "card",
+  external_ref: "pi_3Q2abc",
+  paid_at: "2026-12-19T10:00:00.000Z",
+  state: "paid",
+};
+writeFileSync(
+  join(dir, "payment-receipt.json"),
+  `${JSON.stringify(
+    {
+      kind: "payment-receipt-id",
+      note: "a payment receipt id is `urn:seshat:receipt:` + SHA3-256 of the RFC 8785 canonical JSON of the statement. The statement is what every signer signs, so the id does not move when a second party co-signs",
+      statement: receiptStatement,
+      canonical: canonicalize(receiptStatement),
+      expected: `urn:seshat:receipt:${sha3(canonicalize(receiptStatement))}`,
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+// 14-18. The complete signed fixtures, written by their own module because they need real
 // identities, a rotated archive and three card provenances rather than one small object.
 const { writeFixtures } = await import("./fixtures.mjs");
 const impl = await import("../dist/src/index.js");
 const fixtures = await writeFixtures(impl, dir);
 
-process.stdout.write(`wrote 11 vectors and ${fixtures.length} complete fixtures to ${dir}\n`);
+process.stdout.write(`wrote 13 vectors and ${fixtures.length} complete fixtures to ${dir}\n`);
