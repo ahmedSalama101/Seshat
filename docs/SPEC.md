@@ -109,6 +109,11 @@ in that case the authorising key is the one being retired. Calling the new key t
 is wrong, and it inverts which key a verifier has to hold to check which signature. §8.1 gives the
 exact payloads and the instant each is judged at.
 
+**Service entries are optional.** A `did:seshat` document may carry DID Core `service` entries, so a
+document can name the endpoints other ecosystems expect to find. A document without them is
+complete, and nothing in this specification reads them: they are covered by the document proof, and
+`DID-METHOD-SESHAT.md` §3 requirement 8 gives the shape they must take.
+
 **Identifier references.** Fields that name a DID, such as `creator_did`, qualification
 `issuer_did`, and affiliation DIDs, require a bare DID, not a DID URL with a path, query,
 or fragment. Foreign methods are accepted in those reference fields by their generic
