@@ -1,0 +1,61 @@
+# A second implementation, in Python
+
+An independent implementation of the `did:seshat` wire, written from the specification and the
+conformance vectors rather than from `src/`. It exists so a drift between the two can be seen: CI
+runs it against `conformance/vectors` on every push, and it is a check on the vectors as much as on
+this repository's own code.
+
+It is not this repository's verifier, and it is not a product. It is a prototype that covers the
+wire profiles the vectors exercise.
+
+## Run it
+
+```bash
+python -m pip install ./implementations/python
+python -m seshat.conformance conformance/vectors
+```
+
+Python 3.10 or newer. The three dependencies are `cryptography` (Ed25519, X25519), `rfc8785`
+(canonical JSON) and `jsonschema` (the layer schemas). The runner prints one line per vector and a
+count, and exits non-zero if any vector fails.
+
+Every vector in the tree passes in strict mode (26 of 26 at the time of writing). There is also a
+`--fixture-primitives` flag that relaxes the two checks that used to disagree with their fixtures
+before those fixtures were corrected; against the current tree it changes nothing.
+
+## What it covers
+
+Canonical JSON, the layer and passport hashes, layer and card signatures, complete v1.0 and
+selective v1.1 passports, card provenance from a declared source, the counted quorum envelope, the
+SD-JWT issuance and presentation path with holder binding, status list encoding and evaluation, the
+trust list and its serial, registration possession, both tier commitments, DID documents including
+a post-rotation document and the optional `service` entries, the work 0.2 price tax breakdown, the
+C2 capability limits, and the payment receipt id derivation.
+
+## What it does not cover
+
+Federation and trust-list walking, registry mutations, the registration log, work records, the
+threshold-signature quorum, BBS+ credentials, HTTP resolution beyond a plain file source, status
+list publisher selection, and the independently trusted key archive. A verifier reading this
+directory should not conclude more than "these vectors reproduce".
+
+## Where it came from
+
+Written on 17 and 18 December 2026 against commit `d4895f1` by a separate agent whose only inputs
+were `docs/SPEC.md`, `docs/DID-METHOD-SESHAT.md`, `docs/schemas/` and `conformance/vectors/`. No
+file under `src/`, `test/` or `conformance/*.mjs` was read or run. `REPORT.md` is that agent's
+audit at that commit, kept as written; the specification gaps it lists were addressed afterwards.
+
+Four checks were added on 20 December for the vectors that did not exist when the implementation
+was written: the price tax breakdown, the capability limits, the payment receipt id and the DID
+document service entries. Those were written from the specification text (SPEC §5.1, §6, §12.6 and
+`DID-METHOD-SESHAT.md` §3 requirement 8) and from the vectors themselves.
+
+The schemas under `seshat/schemas/` are copies of `docs/schemas/`, refreshed when the specification
+changes them. CI diffs the two so they cannot drift apart.
+
+## A vector with no check here fails the build
+
+An unknown vector `kind` is an error, not a skip. Adding a vector upstream without teaching this
+implementation what it asserts turns the Python job red on purpose: the alternative is a green
+build that silently checks nothing.

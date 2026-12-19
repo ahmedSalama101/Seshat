@@ -1,0 +1,417 @@
+"""Non-selective passports, issuance, verification and source-aware trust."""
+from dataclasses import dataclass, field
+import re
+import os
+import time
+import uuid
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from .schema import validate
+from .sd import decode_layer
+from .quorum import verify_quorum
+from .extensions import disclosure, disclosure_digest, status_bit, status_claims, window
+from .wire import (b64, canonical, claims, decode_multibase, digest, instant, is_did,
+                   is_did_ref, is_hash, require, sign, stamp, verify, WireError)
+
+C1 = "C1_core_identity"
+C2 = "C2_technical_qualifications"
+C3 = "C3_security_record"
+C4 = "C4_economic_reputation"
+C5 = "C5_affiliations"
+C6 = "C6_scientific_record"
+C7 = "C7_live_operational"
+MANDATED = {C1: {"agent"}, C2: {"guild", "platform"}, C3: {"guard"}, C4: {"registry"},
+            C5: {"authorised-entity"}, C6: {"science-guild"}, C7: {"network-monitor"}}
+ROLES = set().union(*MANDATED.values())
+STRONG_LAYERS = (C2, C3, C4)
+KEY_IDS = {"verification": "verification", "assertion": "assertion", "agreement": "agreement"}
+KEY_NAMES = {"verification": "verification_key", "assertion": "assertion_key", "agreement": "key_agreement_key"}
+KEY_TYPES = {"verification": "Ed25519VerificationKey2020", "assertion": "Ed25519VerificationKey2020",
+             "agreement": "X25519KeyAgreementKey2020"}
+VC_TYPE = ["VerifiableCredential", "SeshatLayerCredential"]
+VC_CONTEXT = ["https://www.w3.org/2018/credentials/v1"]
+SCHEMA = "urn:seshat:schema:passport:v1.0"
+MISSING = object()
+
+
+def layer_hash(payload):
+    return digest(payload)
+
+
+def passport_hash(layer_hashes):
+    return digest(layer_hashes)
+
+
+def check_payload_hash(body):
+    require(isinstance(body.get("seshat"), dict) and isinstance(body.get("layer"), dict), "format")
+    calculated = layer_hash(body["layer"])
+    require(body["seshat"].get("layer_hash") == calculated, "layer-hash", "digest mismatch")
+    return calculated
+
+
+def parsed_card(token, did):
+    header, body = claims(token)
+    require(is_did(did) and body.get("iss") == body.get("sub") == did and
+            isinstance(body.get("seshat"), dict) and body["seshat"].get("layer") == C1 and
+            isinstance(body.get("layer"), dict) and body["layer"].get("did") == did,
+            "issuer", "card is not C1 self-bound to requested DID")
+    return header, body
+
+
+def _id_for(role, key_id):
+    return isinstance(key_id, str) and bool(re.fullmatch(KEY_IDS[role] + r"-[0-9]+", key_id))
+
+
+def archive_key(card_body, kid, role="verification", *, at=None):
+    did = card_body["layer"]["did"]
+    origin, mark, bare = kid.partition("#")
+    require(mark and origin == did and _id_for(role, bare), "issuer-key", "wrong DID or key role in kid")
+    rows = card_body["layer"].get("key_archive")
+    require(isinstance(rows, list), "issuer-key", "missing archive")
+    matching = [e for e in rows if isinstance(e, dict) and e.get("key_id") == bare and e.get("role") == role]
+    require(len(matching) == 1, "issuer-key", "missing or ambiguous archive key")
+    row = matching[0]
+    require(row.get("type", KEY_TYPES[role]) == KEY_TYPES[role] and role != "agreement", "issuer-key")
+    if at is not None:
+        require(int(instant(row.get("active_from"))) <= at and all(
+            row.get(k) is None or at < instant(row[k]) for k in ("active_until", "revoked_at")),
+            "issuer-key", "key is not eligible at the signing time")
+    return Ed25519PublicKey.from_public_bytes(decode_multibase(row.get("public_key_multibase"), role))
+
+
+def verify_card_signature(token, did, *, check_key_time=False):
+    """Verify the card's self-signature, not the DID's real-world identity."""
+    header, body = parsed_card(token, did)
+    at = body.get("iat") if check_key_time else None
+    require(not check_key_time or type(at) is int, "validity-window")
+    key = archive_key(body, header["kid"], at=at)
+    verify(token, key, typ="JWT", check="issuer-card-signature")
+    check_payload_hash(body)
+    if check_key_time:
+        _shape(body["layer"], C1)
+    return body
+
+
+def _plain_name(value):
+    return isinstance(value, str) and bool(value) and not re.search(
+        r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", value)
+
+
+def _shape(layer, kind):
+    require(isinstance(layer, dict), "schema", "layer must be an object")
+    canonical(layer)
+    validate("layer-payload", kind, layer)
+    if kind != C1:
+        return
+    require(is_did(layer.get("did")) and is_did_ref(layer.get("creator_did")) and
+            _plain_name(layer.get("agent_name")) and _plain_name(layer.get("agent_version")), "schema", "invalid C1 identity")
+    instant(layer.get("created_at"))
+    require("last_key_rotation" in layer and isinstance(layer.get("key_rotation_history"), list), "schema", "rotation fields missing")
+    if layer["last_key_rotation"] is not None:
+        instant(layer["last_key_rotation"])
+    current, archive = layer.get("cryptographic_keys"), layer.get("key_archive")
+    require(isinstance(current, dict) and isinstance(archive, list), "schema", "missing current keys or archive")
+    seen, active = set(), {}
+    for row in archive:
+        require(isinstance(row, dict) and row.get("role") in KEY_IDS, "schema", "invalid archive record")
+        role = row["role"]
+        bare = row.get("key_id")
+        require(_id_for(role, bare) and bare not in seen and "active_until" in row and "revoked_at" in row and
+                row.get("type", KEY_TYPES[role]) == KEY_TYPES[role], "schema", "invalid archive key ID or metadata")
+        seen.add(bare)
+        decode_multibase(row.get("public_key_multibase"), role)
+        issued = instant(row.get("active_from"))
+        for limit in ("active_until", "revoked_at"):
+            if row[limit] is not None:
+                require(instant(row[limit]) >= issued, "schema", "key retired/revoked before activation")
+        if row["active_until"] is None and row["revoked_at"] is None:
+            require(role not in active, "schema", "two current keys of the same role")
+            active[role] = row
+    require(set(active) == set(KEY_IDS), "schema", "one current key per role required")
+    raw_keys = set()
+    require(set(current) == set(KEY_NAMES.values()), "schema", "expected exactly three key slots")
+    for role, name in KEY_NAMES.items():
+        row = current.get(name)
+        require(isinstance(row, dict) and all(row.get(k) == active[role][k]
+                for k in ("type", "public_key_multibase")), "schema", "current key does not match archive")
+        raw_keys.add(decode_multibase(row["public_key_multibase"], role))
+    require(len(raw_keys) == 3, "schema", "current keys must be distinct")
+
+
+def issue_layer(kind, payload, *, issuer, subject, key, kid, iat, exp, role=None,
+                nbf=None, jti=None, derived_from=None, home_registry=MISSING, status=None,
+                selective=(), required=()):
+    require(kind in MANDATED and is_did(issuer) and is_did(subject) and
+            kid.startswith(issuer + "#verification-"), "issuer")
+    require(role in ROLES or role is None, "issuer-role")
+    require(kind != C1 or (issuer == subject == payload.get("did") and role == "agent"), "subject-binding")
+    _shape(payload, kind)
+    nbf = iat if nbf is None else nbf
+    oap = dict(layer=kind, issuer_role=role, layer_hash=layer_hash(payload), type=VC_TYPE,
+               context=VC_CONTEXT, derived_from=derived_from)
+    if home_registry is not MISSING:
+        require(kind == C1 and (home_registry is None or is_did(home_registry)), "registry-binding")
+        oap["home_registry"] = home_registry
+    body = dict(iss=issuer, sub=subject, jti=jti or f"urn:uuid:{uuid.uuid4()}", nbf=nbf,
+                iat=iat, exp=exp, seshat=oap, layer=payload)
+    if status is not None:
+        body["credentialStatus"] = status
+    window(body, iat)
+    if not selective:
+        return sign(body, key, kid)
+    require(kind != C1, "sd-format", "selective C1 not supported in this prototype")
+    require(all(isinstance(name, str) and name in payload for name in (*selective, *required)) and
+            len(set(selective)) == len(selective), "sd-format", "unknown or duplicate disclosure name")
+    encoded = [disclosure(b64(os.urandom(16)), name, payload[name]) for name in selective]
+    body["layer"] = {name: payload[name] for name in payload if name not in selective}
+    body["_sd"] = [disclosure_digest(item) for item in encoded]
+    body["_sd_alg"] = "sha-256"
+    oap.update(sd_version="1", required=list(required))
+    return "~".join((sign(body, key, kid), *encoded, ""))
+
+
+def _metadata(bodies, previous, status, revocation_registry=None):
+    c1 = bodies[C1]
+    meta = dict(issued_at=stamp(min(x["iat"] for x in bodies.values())),
+                last_updated=stamp(max(x["iat"] for x in bodies.values())),
+                valid_until=stamp(min(x["exp"] for x in bodies.values())),
+                passport_hash=passport_hash({k: check_payload_hash(body) for k, body in bodies.items()}),
+                previous_version_hash=previous, seshat_version="1.1" if any("_sd" in x for x in bodies.values()) else "1.0",
+                schema_did=SCHEMA, revocation_status=status, revocation_registry=revocation_registry,
+                issuing_registry=c1["seshat"].get("home_registry"))
+    return meta
+
+
+def assemble_passport(credentials, *, issuers=None, attestations=None, previous=None,
+                      creator_attestation=None, update_proof=None, revocation_status="active"):
+    require(C1 in credentials and set(credentials) <= MANDATED.keys(), "envelope-format")
+    bodies = {kind: decode_layer(token)[2] for kind, token in credentials.items()}
+    meta = _metadata(bodies, previous, revocation_status)
+    out = dict(seshat_passport_version=meta["seshat_version"], passport_meta=meta,
+               credentials=dict(credentials), issuers=dict(issuers or {}), creator_attestation=creator_attestation,
+               update_proof=update_proof)
+    if attestations is not None:
+        out["attestations"] = list(attestations)
+    return out
+
+
+def trust_level(kind, issuer, subject, role, *, trusted=False):
+    if issuer == subject:
+        return "self-asserted"
+    return "role-attested" if trusted and role in MANDATED[kind] else "peer-attested"
+
+
+def strength(levels, sources, *, issuers, attested_issuer=None):
+    """Online callers pass a map of layer -> independently vouched-for issuer."""
+    reasons = {}
+    for kind in STRONG_LAYERS:
+        if kind not in levels:
+            reasons[kind] = "missing"
+        elif levels[kind] == "self-asserted":
+            reasons[kind] = "self-asserted"
+        elif levels[kind] != "role-attested" or not sources.get(kind):
+            reasons[kind] = "layer is not role-attested"
+        elif attested_issuer is not None and not attested_issuer.get(kind):
+            reasons[kind] = "issuer not attested online"
+    if not reasons and len(set(issuers.get(k) for k in STRONG_LAYERS)) != 3:
+        reasons["issuers"] = "C2, C3 and C4 must have distinct issuers"
+    return ("weak" if reasons else "role-attested" if attested_issuer is None else "strong"), reasons
+
+
+@dataclass
+class Result:
+    verdict: str = "invalid"
+    strength: str | None = None
+    strength_rule: str | None = None
+    quorum: dict | None = None
+    weak_reasons: dict = field(default_factory=dict)
+    levels: dict = field(default_factory=dict)
+    issuer_sources: dict = field(default_factory=dict)
+    checks: dict = field(default_factory=dict)
+    reason: str | None = None
+
+
+def _cross_layer(bodies):
+    created = instant(bodies[C1]["layer"]["created_at"])
+    for kind, names, party_fields in (
+            (C2, ("credentials",), {"issuer_did"}),
+            (C5, ("guild_memberships", "memberships", "external_certifications", "peer_endorsements", "strategic_partnerships"),
+             {"guild_did", "issuer_did", "endorser_did", "partner_did"})):
+        if kind not in bodies:
+            continue
+        layer = bodies[kind]["layer"]
+        for name in names:
+            for row in layer.get(name, []):
+                require(isinstance(row, dict), "cross-layer")
+                for k in row.keys() & party_fields:
+                    require(is_did_ref(row[k]), "cross-layer", f"invalid DID in {name}.{k}")
+                for k in row.keys() & {"assessment_date", "membership_since", "issued_at", "date", "since"}:
+                    require(instant(row[k]) >= created, "cross-layer", f"{name}.{k} predates the subject")
+    if C3 in bodies:
+        cert = bodies[C3]["layer"].get("agentHarm_certification")
+        if isinstance(cert, dict) and "last_assessed" in cert:
+            require(instant(cert["last_assessed"]) >= created, "cross-layer", "last_assessed predates identity")
+
+
+def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_source=None, static_revocations=None,
+                    status_lists=None, known_registries=None, seen_serials=None, status_publishers=None,
+                    require_revocation=False, allow_unchecked_status=False, max_status_age=None,
+                    live_freshness=False, attested_issuers=None):
+    """Verify the implemented non-selective profile; no network fetches occur here."""
+    now = time.time() if now is None else now
+    cards = (trusted_cards or {}) if trusted_card_source in ("own-list", "registry-record") else {}
+    serial_updates = {}
+    result = Result()
+    try:
+        require(isinstance(passport, dict) and passport.get("seshat_passport_version") in ("1.0", "1.1"), "envelope-format",
+                "unsupported passport version")
+        tokens, issuers = passport.get("credentials"), passport.get("issuers", {})
+        require(isinstance(tokens, dict) and isinstance(issuers, dict) and C1 in tokens and
+                set(tokens) <= MANDATED.keys(), "envelope-format")
+        require(all(isinstance(v, str) for v in tokens.values()), "envelope-format")
+        version = "1.1" if any("~" in v for v in tokens.values()) else "1.0"
+        require(passport["seshat_passport_version"] == version and "~" not in tokens[C1], "envelope-format")
+        subject = claims(tokens[C1])[1].get("sub")
+        c1 = verify_card_signature(tokens[C1], subject, check_key_time=True)
+        result.checks["envelope-format"] = "pass"
+        bodies = {}
+        for kind, serialized in tokens.items():
+            token, header, body = decode_layer(serialized)
+            issuer, oap = body.get("iss"), body.get("seshat")
+            require(header.get("typ") == "JWT", "format")
+            require(is_did(issuer), "issuer")
+            require(body.get("sub") == subject, "subject-binding")
+            require(isinstance(oap, dict) and oap.get("layer") == kind, "layer-match")
+            role = oap.get("issuer_role")
+            require(role in ROLES or role is None, "issuer-role")
+            require(kind != C1 or role == "agent", "issuer-role")
+            require(all(isinstance(oap.get(k), list) and set(v) <= set(oap[k]) for k, v in (("context", VC_CONTEXT), ("type", VC_TYPE))),
+                    "credential-type", "incorrect VC type/context")
+            jti = body.get("jti")
+            require(isinstance(jti, str) and re.fullmatch(r"urn:uuid:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", jti), "format", "invalid jti")
+            window(body, now)
+            card = c1 if issuer == subject else verify_card_signature(cards.get(issuer, issuers.get(issuer)), issuer, check_key_time=True)
+            key = archive_key(card, header["kid"], at=body["iat"])
+            verify(token, key)
+            check_payload_hash(body)
+            _shape(body["layer"], kind)
+            derived = oap.get("derived_from")
+            require(derived is None or (isinstance(derived, dict) and is_did(derived.get("issuer")) and
+                    isinstance(derived.get("vc_id"), str) and is_hash(derived.get("layer_hash"))), "derived-from")
+            result.issuer_sources[kind] = "trusted" if issuer in cards and issuer != subject else (
+                "subject" if issuer == subject else "presenter")
+            result.levels[kind] = trust_level(kind, issuer, subject, role, trusted=issuer in cards)
+            result.checks[f"{kind}:issuer-card-source"] = "pass" if issuer in cards and issuer != subject else "skipped"
+            bodies[kind] = body
+        result.checks["layer-credentials"] = "pass"
+        meta = passport.get("passport_meta")
+        require(isinstance(meta, dict) and meta.get("seshat_version") == version and meta.get("schema_did") == SCHEMA,
+                "passport-meta")
+        require({"previous_version_hash", "issuing_registry", "revocation_registry", "revocation_status"} <= meta.keys() and
+                meta["revocation_status"] in ("active", "revoked", "suspended") and
+                all(meta[x] is None or is_did_ref(meta[x]) for x in ("issuing_registry", "revocation_registry")), "passport-meta")
+        previous = meta.get("previous_version_hash")
+        require(previous is None or is_hash(previous), "passport-meta")
+        result.checks["passport-meta"] = "pass"
+        expected = _metadata(bodies, previous, meta.get("revocation_status"))
+        require(meta.get("passport_hash") == expected["passport_hash"], "passport-hash")
+        result.checks["passport-hash"] = "pass"
+        require(all(instant(meta.get(k)) == instant(expected[k]) for k in ("issued_at", "last_updated", "valid_until")), "meta-consistency")
+        result.checks["meta-consistency"] = "pass"
+        home = c1["seshat"].get("home_registry", MISSING)
+        require(home is MISSING or home is None or is_did(home), "registry-binding")
+        require(meta["issuing_registry"] == (None if home is MISSING else home), "registry-binding")
+        result.checks["registry-binding"] = "pass" if is_did(home) else "skipped"
+        require(instant(meta.get("valid_until")) >= now - 60, "passport-expiry")
+        result.checks["passport-expiry"] = "pass"
+        creator, proof = c1["layer"]["creator_did"], passport.get("creator_attestation")
+        result.checks["creator-binding"] = "skipped" if proof is not None and creator not in cards else "pass"
+        if proof is not None and creator in cards:
+            hdr, body = claims(proof)
+            card = verify_card_signature(cards[creator], creator, check_key_time=True)
+            require(body == dict(iss=creator, sub=subject, typ="seshat-creator-attestation"), "creator-binding")
+            verify(proof, archive_key(card, hdr["kid"], at=now), check="creator-binding")
+        result.checks["update-proof"] = "skipped"
+        if previous is not None:
+            hdr, body = claims(passport.get("update_proof"))
+            iat, exp = body.get("iat"), body.get("exp")
+            # §8.1 table and the exact wire example take precedence over the
+            # contradictory narrative at the end of the example.
+            require(set(body) == {"exp", "iat", "iss", "next", "prev", "typ"} and body.get("iss") == subject and
+                    body.get("prev") == previous and body.get("next") == meta["passport_hash"] and
+                    body.get("typ") == "seshat-update-proof" and type(iat) is int and type(exp) is int and
+                    0 < exp - iat <= 366 * 86400 and iat <= now and exp >= now - 60, "update-proof")
+            verify(passport["update_proof"], archive_key(c1, hdr["kid"], "assertion", at=iat), check="update-proof")
+            result.checks["update-proof"] = "pass"
+        result.checks["revocation"] = "skipped"
+        if static_revocations is not None:
+            all_jti = {b["jti"] for b in bodies.values()}
+            require(static_revocations.get("type") == "SeshatRevocationList2026", "revocation")
+            require(not any(e.get("id") in all_jti or e.get("did") == subject
+                            for e in static_revocations["entries"]), "revocation", "subject or credential revoked")
+            result.checks["revocation"] = "pass"
+        result.checks["live-freshness"] = "skipped"
+        if live_freshness:
+            require(C7 in bodies and now - 300 <= instant(bodies[C7]["layer"].get("timestamp")) <= now + 60, "live-freshness")
+            result.checks["live-freshness"] = "pass"
+        carried = passport.get("attestations", [])
+        require(isinstance(carried, list) and not carried, "work-record", "completion verification not implemented")
+        result.checks["work-record"] = "skipped"
+        result.checks["status-lists"] = "skipped"
+        status_count, status_checked = 0, 0
+        for body in bodies.values():
+            if "credentialStatus" not in body:
+                continue
+            status_count += 1
+            info = body["credentialStatus"]
+            validate("status-list", "status-entry", info, "status-list")
+            list_id, index = info.get("statusListCredential"), info.get("statusListIndex")
+            require(isinstance(list_id, str) and isinstance(index, str) and re.fullmatch(r"0|[1-9][0-9]{0,15}", index) and
+                    info.get("id") == f"{list_id}#{index}" and info.get("type") == "BitstringStatusListEntry" and
+                    info.get("statusPurpose") == "revocation", "status-list", "malformed entry")
+            token = (status_lists or {}).get(list_id)
+            if not token and allow_unchecked_status:
+                continue
+            require(token, "status-list", "list not provided via trusted source")
+            hdr, item = claims(token)
+            registry = item.get("iss")
+            delegated = (status_publishers or {}).get(list_id)
+            allowed = ({body["iss"], delegated} if body["iss"] != subject else
+                       {home} if is_did(home) else set(known_registries or ()))
+            require(is_did(registry) and registry != subject and registry in allowed, "status-list", "unauthorized publisher")
+            selected = cards.get(registry, issuers.get(registry) if registry == body["iss"] else None)
+            require(selected is not None, "status-list", "publisher card not available from acceptable source")
+            card = verify_card_signature(selected, registry, check_key_time=True)
+            require(type(item.get("iat")) is int, "status-list", "missing iat")
+            last = serial_updates.get(list_id, (seen_serials or {}).get(list_id))
+            serial, bits = status_claims(token, subject, archive_key(card, hdr["kid"], at=item["iat"]),
+                                         now=now, known_issuer=registry, list_id=list_id, last_serial=last,
+                                         max_age=max_status_age)
+            # Remember even a list that truthfully reports a revocation.
+            serial_updates[list_id] = serial
+            if seen_serials is not None:
+                seen_serials[list_id] = serial
+            require(not status_bit(bits, int(index)), "status-list", "revoked status bit")
+            status_checked += 1
+        if status_count and status_checked == status_count:
+            result.checks["status-lists"] = "pass"
+        _cross_layer(bodies)
+        result.checks["cross-layer"] = "pass"
+        result.quorum = verify_quorum(passport, subject, trusted_cards=cards, now=now)
+        result.checks["threshold-quorum"] = "pass" if result.quorum and result.quorum["met"] else "skipped"
+        checked = (result.checks["revocation"] == "pass" or result.checks["status-lists"] == "pass")
+        require(not require_revocation or checked, "revocation-required")
+        trusted = {k: v == "trusted" for k, v in result.issuer_sources.items()}
+        online = None if attested_issuers is None else {k: b["iss"] in attested_issuers for k, b in bodies.items()}
+        result.strength, result.weak_reasons = strength(result.levels, trusted, issuers={k: b["iss"] for k,b in bodies.items()}, attested_issuer=online)
+        if result.strength != "weak":
+            result.strength_rule = "role-attested-only" if online is None else "attested-issuers"
+        result.verdict = "valid" if checked else "valid-unchecked"
+    except WireError as exc:
+        result.checks[exc.check] = "fail"
+        result.reason = str(exc)
+    except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
+        result.checks["format"] = "fail"
+        result.reason = f"format: malformed input ({type(exc).__name__})"
+    return result
