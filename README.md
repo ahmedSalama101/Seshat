@@ -32,8 +32,8 @@ flowchart TD
   registry["Home registry<br/>cards · status list"] --> verifier
   verifier --> verdict["Verdict<br/>per layer, and a strength"]
 
-  classDef plain fill:#f6f8fa,stroke:#d0d7de
-  classDef accent fill:#f0f6ff,stroke:#1f6feb,stroke-width:1.5px
+  classDef plain fill:#f6f8fa,stroke:#d0d7de,color:#1f2328
+  classDef accent fill:#f0f6ff,stroke:#1f6feb,stroke-width:1.5px,color:#0b3d91
   class agent,issuers,passport,registry plain
   class verifier,verdict accent
 ```
