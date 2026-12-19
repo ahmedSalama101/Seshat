@@ -302,6 +302,119 @@ const checks = {
       return problems;
     });
   },
+  // The threshold scheme (SPEC 20.5). The signature is checked here with Node's own crypto as an
+  // ordinary Ed25519 signature first, so the vector holds an outside verifier's answer as well as
+  // this implementation's.
+  "quorum-frost": async (vector) => {
+    const problems = [];
+    const statement = impl.quorumStatement(vector.passport);
+    if (statement !== vector.statement) problems.push("the statement bytes differ from the vector");
+    const envelope = vector.passport.passport_signature ?? {};
+    if (envelope.scheme !== impl.QUORUM_SCHEME_FROST) problems.push(`the envelope's scheme is ${JSON.stringify(envelope.scheme)}`);
+    const key = createPublicKey({ key: impl.publicJwkFromMultibase(vector.group_key), format: "jwk" });
+    if (!verify(null, Buffer.from(statement, "utf8"), key, Buffer.from(envelope.signature ?? "", "base64url"))) {
+      problems.push("the signature does not verify as a plain Ed25519 signature");
+    }
+    const quorum = await impl.verifyThresholdQuorum(vector.passport, { quorumGroups: vector.quorum_groups });
+    const want = vector.expected ?? {};
+    if (quorum.met !== want.met) problems.push(`met is ${quorum.met}, expected ${want.met}`);
+    if (quorum.quorum_scheme !== want.quorum_scheme) problems.push(`scheme is ${quorum.quorum_scheme}, expected ${want.quorum_scheme}`);
+    if (JSON.stringify(quorum.counted) !== JSON.stringify(want.counted ?? [])) {
+      problems.push(`counted ${JSON.stringify(quorum.counted)}, expected ${JSON.stringify(want.counted ?? [])}`);
+    }
+    const verdict = await impl.verifyPassport(vector.passport, {
+      now: new Date(vector.now),
+      quorumGroups: vector.quorum_groups,
+    });
+    const check = verdict.checks.find((entry) => entry.id === "threshold-quorum") ?? {};
+    if (check.status !== want.quorum_check) problems.push(`the quorum check is ${check.status}, expected ${want.quorum_check}`);
+    if (verdict.status !== want.status) problems.push(`the verdict is ${verdict.status}, expected ${want.status}`);
+    return problems;
+  },
+  "quorum-frost-retired-key": async (vector) => {
+    const problems = [];
+    const quorum = await impl.verifyThresholdQuorum(vector.passport, { quorumGroups: vector.quorum_groups });
+    if (quorum.met !== vector.expected.met) problems.push(`met is ${quorum.met}, expected ${vector.expected.met}`);
+    if (!quorum.problems.some((problem) => problem.includes(vector.retired_at))) {
+      problems.push(`the refusal does not name the retirement instant: ${JSON.stringify(quorum.problems)}`);
+    }
+    const verdict = await impl.verifyPassport(vector.passport, { now: new Date(vector.now), quorumGroups: vector.quorum_groups });
+    const check = verdict.checks.find((entry) => entry.id === "threshold-quorum") ?? {};
+    if (check.status !== vector.expected.quorum_check) problems.push(`the quorum check is ${check.status}, expected ${vector.expected.quorum_check}`);
+    return problems;
+  },
+  "quorum-frost-wrong-statement": async (vector) => {
+    const problems = [];
+    if (impl.quorumStatement(vector.passport) === vector.other_statement) {
+      problems.push("the vector's other statement is this passport's own");
+    }
+    const quorum = await impl.verifyThresholdQuorum(vector.passport, { quorumGroups: vector.quorum_groups });
+    if (quorum.met !== vector.expected.met) problems.push(`met is ${quorum.met}, expected ${vector.expected.met}`);
+    if (!quorum.problems.some((problem) => /different statement/.test(problem))) {
+      problems.push(`the refusal does not say the statement differs: ${JSON.stringify(quorum.problems)}`);
+    }
+    const verdict = await impl.verifyPassport(vector.passport, { now: new Date(vector.now), quorumGroups: vector.quorum_groups });
+    const check = verdict.checks.find((entry) => entry.id === "threshold-quorum") ?? {};
+    if (check.status !== vector.expected.quorum_check) problems.push(`the quorum check is ${check.status}, expected ${vector.expected.quorum_check}`);
+    return problems;
+  },
+  // Protocol-level: a refusal that happens while the signature is assembled, so no verifier sees it.
+  "quorum-frost-duplicate-share": (vector) => {
+    const problems = [];
+    const group = impl.dealQuorumGroup({
+      k: vector.policy.min,
+      n: vector.policy.max,
+      participants: vector.roster,
+      secret: Buffer.from(vector.group_secret, "hex"),
+    });
+    let refused = false;
+    try {
+      const share = impl.signQuorumShare({
+        group,
+        participant: vector.participant,
+        nonces: vector.nonces,
+        commitments: vector.commitments,
+        statement: vector.statement,
+      });
+      impl.aggregateQuorumSignature({
+        group,
+        commitments: vector.commitments,
+        shares: { [vector.participant]: share },
+        statement: vector.statement,
+      });
+    } catch {
+      refused = true;
+    }
+    if (!refused) problems.push("one participant's commitments twice aggregated into a signature");
+    return problems;
+  },
+  // Protocol-level: the limitation, checked rather than asserted in prose.
+  "quorum-frost-shortfall": (vector) => {
+    const problems = [];
+    const declared = impl.dealQuorumGroup({
+      k: vector.policy_declared.min,
+      n: vector.policy_declared.max,
+      participants: vector.roster,
+      secret: Buffer.from(vector.group_secret, "hex"),
+    });
+    const declaredKey = impl.publicKeyToMultibase(declared.groupPublicKey, "verification");
+    if (declaredKey !== vector.group_key_3_of_3) problems.push("the declared group key differs from the vector");
+    const verifies = impl.verifyQuorumSignature({
+      statement: vector.statement,
+      signature: vector.signature,
+      groupPublicKey: declared.groupPublicKey,
+    });
+    if (verifies !== vector.expected.verifies_under_declared_key) {
+      problems.push(`the two-share signature verifying under the declared key is ${verifies}, the vector says ${vector.expected.verifies_under_declared_key}`);
+    }
+    if (verifies) {
+      const key = createPublicKey({ key: impl.publicJwkFromMultibase(declaredKey), format: "jwk" });
+      if (!verify(null, Buffer.from(vector.statement, "utf8"), key, Buffer.from(vector.signature, "base64url"))) {
+        problems.push("the shortfall signature does not verify as a plain Ed25519 signature");
+      }
+    }
+    return problems;
+  },
   "status-list-encoding": (vector) => {
     const problems = [];
     if (impl.encodeBitstring(Buffer.from(vector.bytes_hex, "hex")) !== vector.encoded) {
