@@ -47,9 +47,17 @@ In the relying party's configuration, not in the passport and not in any one DID
 A group key belongs to a group of independent parties. Declaring it in one member's card would make
 that member its owner, which is the centralisation the threshold exists to avoid. So
 `verifyThresholdQuorum` takes `quorumGroups`, a map of accepted group keys with their retirement
-state, exactly as it takes signer cards from configuration and never from the passport. A passport
-that names its own group key attests nothing, in the same way a card that vouches for itself does
-not.
+state, exactly as it takes signer cards from configuration and never from the passport.
+
+**A passport may never declare its own group key.** Two things go wrong if it can. First, the
+envelope would be self-attesting: the passport would name the key that signed it and then be checked
+against that key, which proves only that whoever wrote the passport could sign with a key they also
+chose - the same failure as a card that vouches for itself. Second, it would hand the choice of group
+to the presenter: a bearer could mint a group key, sign its own passport with it, and produce an
+envelope indistinguishable on the wire from one a real group signed. The counted path does not have
+this hole because a share counts only against a card the verifier obtained itself. The threshold path
+keeps the same rule by keeping the group key in the verifier's configuration, and a verifier that
+accepts no group keys refuses every FROST envelope.
 
 ### Assumptions the scheme makes
 
