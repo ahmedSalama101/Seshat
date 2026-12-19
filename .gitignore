@@ -3,3 +3,7 @@ dist/
 examples/
 *.log
 .DS_Store
+__pycache__/
+*.egg-info/
+.venv/
+build/

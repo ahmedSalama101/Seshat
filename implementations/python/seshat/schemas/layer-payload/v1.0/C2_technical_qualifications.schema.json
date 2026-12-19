@@ -1,0 +1,264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:seshat:schema:layer-payload:v1.0:C2_technical_qualifications",
+  "title": "Seshat C2_technical_qualifications payload",
+  "description": "Normative complete layer object, not the enclosing credential. Used by wire 1.0 and for reconstructed 1.1 layers. See SPEC section 6 for additional checks.",
+  "type": "object",
+  "properties": {
+    "credentials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "vc_id": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "issuer_did": {
+            "$ref": "#/$defs/bareDid"
+          },
+          "domain": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "subdomain": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "proficiency_score": {
+            "$ref": "#/$defs/unit"
+          },
+          "verified_tasks_count": {
+            "$ref": "#/$defs/count"
+          },
+          "benchmark_version": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "assessment_date": {
+            "$ref": "#/$defs/timestamp"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vc_signature": {
+            "type": "string",
+            "description": "Optional nested evidence. The Seshat layer verifier does not verify this signature."
+          }
+        },
+        "required": [
+          "vc_id",
+          "issuer_did",
+          "domain",
+          "subdomain",
+          "proficiency_score",
+          "verified_tasks_count",
+          "benchmark_version",
+          "assessment_date",
+          "expiry"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "declared_capabilities": {
+      "type": "object",
+      "properties": {
+        "supported_languages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "max_context_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "tool_access": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "output_types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        }
+      },
+      "required": [
+        "supported_languages",
+        "max_context_tokens",
+        "tool_access",
+        "output_types"
+      ],
+      "additionalProperties": true
+    },
+    "declared_limitations": {
+      "type": "object",
+      "properties": {
+        "not_suitable_for": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "known_biases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "training_cutoff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "not_suitable_for",
+        "known_biases",
+        "training_cutoff"
+      ],
+      "additionalProperties": true
+    },
+    "base_model_disclosure": {
+      "type": "object",
+      "properties": {
+        "base_model": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "fine_tuning_domains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        }
+      },
+      "required": [
+        "base_model",
+        "fine_tuning_domains"
+      ],
+      "additionalProperties": true
+    },
+    "capabilities": {
+      "type": "array",
+      "description": "Named actions this issuer says the agent may take, each with the limit the issuer attached. A capability with no limits is claimed with no stated limit, which is not the same as unlimited: a verifier cannot allow an amount against a limit nobody stated.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "capability": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9-]*)+(?![\\s\\S])",
+            "description": "<domain>.<action> in this protocol's vocabulary, e.g. payments.refund."
+          },
+          "attested_note": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the issuer checked before stating this. Carried, never interpreted."
+          },
+          "limits": {
+            "type": "array",
+            "description": "At most one limit of each kind per capability.",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "amount"
+                    },
+                    "max": {
+                      "type": "string",
+                      "pattern": "^[0-9]+(?:\\.[0-9]{1,6})?(?![\\s\\S])"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "pattern": "^[A-Z]{3}(?![\\s\\S])"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "max",
+                    "currency"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "count"
+                    },
+                    "max": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "max"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "capability"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "credentials",
+    "declared_capabilities",
+    "declared_limitations",
+    "base_model_disclosure"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unit": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])",
+      "format": "date-time",
+      "description": "An RFC 3339 date-time with a numeric offset or uppercase Z. The pattern checks spelling; calendar validity also applies."
+    },
+    "seshatDid": {
+      "type": "string",
+      "pattern": "^did:seshat:[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "bareDid": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/seshatDid"
+        },
+        {
+          "type": "string",
+          "pattern": "^did:(?!seshat:)[a-z0-9]+:(?:(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})*:)*(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+(?![\\s\\S])"
+        }
+      ],
+      "description": "Bare DID, not a DID URL. For foreign methods this checks DID Core syntax only, not registration or key ownership."
+    }
+  }
+}

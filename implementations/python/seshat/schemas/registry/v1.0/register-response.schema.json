@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:seshat:schema:registry:v1.0:register-response",
+  "title": "Seshat registry registration response",
+  "description": "The JSON body of a successful POST /register (201). SPEC section 14.1 is normative for what the fields mean; this file is normative for their shape. A refusal is the error body, not this object.",
+  "type": "object",
+  "properties": {
+    "registered": { "const": true },
+    "did": {
+      "type": "string",
+      "pattern": "^did:seshat:[0-9a-f]{64}(?![\\s\\S])",
+      "description": "The DID the record is for: the passport's C1 subject, which the registry has already checked is the DID that verifies."
+    },
+    "kind": { "enum": ["agent", "issuer"] },
+    "status_list_index": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The bit this DID owns in this registry's status list. Re-registration keeps it."
+    },
+    "status_entry": {
+      "type": "object",
+      "description": "The status entry to put in the DID's next credential, conforming to urn:seshat:schema:status-list:v1.0:entry. It names this registry's list and the index above.",
+      "properties": {
+        "id": { "type": "string", "pattern": "^\\S+#[0-9]+(?![\\s\\S])" },
+        "type": { "const": "BitstringStatusListEntry" },
+        "statusPurpose": { "const": "revocation" },
+        "statusListIndex": { "type": "string", "pattern": "^(0|[1-9][0-9]*)(?![\\s\\S])" },
+        "statusListCredential": { "type": "string", "minLength": 1 }
+      },
+      "required": ["id", "type", "statusPurpose", "statusListIndex", "statusListCredential"],
+      "additionalProperties": true
+    },
+    "credentials_hash": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The hash over the credential JWTs as presented. A verifier checking home binding compares this, not passport_hash: a re-signed credential keeps its payload hash and changes this one."
+    },
+    "document_url": {
+      "type": "string",
+      "description": "Where this registry serves the DID document, so a verifier can resolve the DID at the home it was given."
+    }
+  },
+  "required": ["registered", "did", "kind", "status_list_index", "status_entry", "credentials_hash", "document_url"],
+  "additionalProperties": true
+}

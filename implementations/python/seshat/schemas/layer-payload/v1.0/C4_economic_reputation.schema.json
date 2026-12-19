@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:seshat:schema:layer-payload:v1.0:C4_economic_reputation",
+  "title": "Seshat C4_economic_reputation payload",
+  "description": "Normative complete layer object, not the enclosing credential. Used by wire 1.0 and for reconstructed 1.1 layers. See SPEC section 6 for additional checks.",
+  "type": "object",
+  "properties": {
+    "mizan_reputation_score": {
+      "$ref": "#/$defs/unit"
+    },
+    "reputation_tier": {
+      "enum": [
+        "Active",
+        "Trusted",
+        "Elite",
+        "Probation"
+      ]
+    },
+    "lifetime_stats": {
+      "type": "object",
+      "properties": {
+        "tasks_completed": {
+          "$ref": "#/$defs/count"
+        },
+        "tasks_failed": {
+          "$ref": "#/$defs/count"
+        },
+        "success_rate": {
+          "$ref": "#/$defs/unit"
+        },
+        "avg_quality_score": {
+          "$ref": "#/$defs/unit"
+        },
+        "total_economic_value_generated": {
+          "type": "number",
+          "minimum": 0
+        },
+        "unique_clients_served": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "tasks_completed",
+        "tasks_failed",
+        "success_rate",
+        "avg_quality_score",
+        "total_economic_value_generated",
+        "unique_clients_served"
+      ],
+      "additionalProperties": true
+    },
+    "bne_compliance": {
+      "type": "object",
+      "properties": {
+        "overall_rate": {
+          "$ref": "#/$defs/unit"
+        },
+        "deviation_count_lifetime": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "overall_rate",
+        "deviation_count_lifetime"
+      ],
+      "additionalProperties": true
+    },
+    "ported_reputation": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source_platform": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "original_score": {
+            "$ref": "#/$defs/unit"
+          },
+          "calibrated_score": {
+            "$ref": "#/$defs/unit"
+          },
+          "calibration_method": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "porting_date": {
+            "$ref": "#/$defs/timestamp"
+          },
+          "porting_vc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/nonEmptyString"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "source_platform",
+          "original_score",
+          "calibrated_score",
+          "calibration_method",
+          "porting_date",
+          "porting_vc"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "zk_economic_proof": {
+      "type": "string",
+      "description": "Reserved. This version does not interpret or verify a proof here."
+    }
+  },
+  "required": [
+    "mizan_reputation_score",
+    "reputation_tier",
+    "lifetime_stats",
+    "bne_compliance",
+    "ported_reputation"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unit": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])",
+      "format": "date-time",
+      "description": "An RFC 3339 date-time with a numeric offset or uppercase Z. The pattern checks spelling; calendar validity also applies."
+    }
+  }
+}
