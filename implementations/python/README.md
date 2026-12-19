@@ -23,8 +23,10 @@ Every vector in the tree that this implementation covers passes in strict mode, 
 not cover are named in `seshat/conformance.py`'s `NOT_IMPLEMENTED` map with a reason and printed as
 `SKIP` on every run, so a green build never reads as "checked in both implementations". The map is
 self-retiring: a kind it lists that this runner then handles, or one whose vector has gone, is an
-error rather than a line nobody reads. At the time of writing that is the five FROST threshold
-vectors (RFC 9591), which need a vetted Python implementation of the group arithmetic. There is also a
+error rather than a line nobody reads. At the time of writing that is two protocol-level FROST
+vectors, and the reason is in the map: FROST signing shares are opaque packages that only the library
+that produced them can consume, so this implementation cannot re-run a signing session it did not
+perform. There is also a
 `--fixture-primitives` flag that relaxes the two checks that used to disagree with their fixtures
 before those fixtures were corrected; against the current tree it changes nothing.
 
@@ -35,13 +37,20 @@ selective v1.1 passports, card provenance from a declared source, the counted qu
 SD-JWT issuance and presentation path with holder binding, status list encoding and evaluation, the
 trust list and its serial, registration possession, both tier commitments, DID documents including
 a post-rotation document and the optional `service` entries, the work 0.2 price tax breakdown, the
-C2 capability limits, and the payment receipt id derivation.
+C2 capability limits, the payment receipt id derivation, and the FROST threshold quorum at the
+verifier's edge.
+
+That last one is checked the way the scheme intends: an aggregate FROST signature is an ordinary
+RFC 8032 Ed25519 signature, so this implementation verifies it with `cryptography` and no FROST code
+at all. It is a real cross-implementation check of the bytes, and it is why the retired-key and
+wrong-statement cases can be refused here without a threshold library. Re-running a signing session
+is a different thing and is not claimed: see the note on the skip map above.
 
 ## What it does not cover
 
-Federation and trust-list walking, registry mutations, the registration log, work records, the
-threshold-signature quorum, BBS+ credentials, HTTP resolution beyond a plain file source, status
-list publisher selection, and the independently trusted key archive. A verifier reading this
+Federation and trust-list walking, registry mutations, the registration log, work records, FROST
+signing (the assembly side; verification is covered), BBS+ credentials, HTTP resolution beyond a
+plain file source, status list publisher selection, and the independently trusted key archive. A verifier reading this
 directory should not conclude more than "these vectors reproduce".
 
 ## Where it came from
