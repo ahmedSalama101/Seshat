@@ -22,6 +22,7 @@ import { verifyRegistryCard } from "./registry-card.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
+import { NO_CAPABILITIES, type CapabilityReading } from "./capabilities.js";
 import { formatIssues, validateEnvelopeShell, validateLayerPayload, validatePassportMeta } from "./schema.js";
 import {
   summarizeWorkRecord,
@@ -185,6 +186,14 @@ export interface VerifyResult {
   layers: LayerVerdict[];
   /** Derived reading of the completion attestations the passport carries. */
   work: WorkRecordVerdict;
+  /**
+   * The capability list C2 carries, and the trust of the layer that stated it.
+   *
+   * A field rather than only a check row, for the same reason the work record is one: a relying
+   * party's policy needs to ask "may this agent refund 5000", and that question is answered against
+   * the limits the passport states, never against a limit the request brings with it.
+   */
+  capabilities: CapabilityReading;
   /**
    * The registry this passport names as its DID's home, when its own C1 credential says so.
    * Offline verification only reads the claim; federation is what checks the registry.
@@ -689,6 +698,27 @@ async function verifyLayerCredential(
  * 1), and the next one should be a failed verdict naming the class of error, not a 500 or an exit
  * code that reads as "invalid" to a script that cannot tell a crash from a verdict.
  */
+/**
+ * Read the capability list out of the C2 layer.
+ *
+ * The trust reported beside it is the C2 layer's own: a capability stated by a layer nobody
+ * independently signed is a self-declaration, and the reading says so rather than flattening the
+ * two into one answer.
+ */
+function capabilitiesOf(doc: PassportEnvelope, layers: LayerVerdict[]): CapabilityReading {
+  const c2 = layers.find((layer) => layer.layer === "C2_technical_qualifications");
+  const layerTrust = c2?.present === true && c2.valid ? c2.trust : null;
+  const credential = doc.credentials?.C2_technical_qualifications;
+  if (typeof credential !== "string") return { present: false, layerTrust, entries: [] };
+  try {
+    const payload = decodeLayerCredential(credential).layer as { capabilities?: unknown };
+    if (!Array.isArray(payload.capabilities)) return { present: false, layerTrust, entries: [] };
+    return { present: true, layerTrust, entries: payload.capabilities as CapabilityReading["entries"] };
+  } catch {
+    return { present: false, layerTrust, entries: [] };
+  }
+}
+
 export async function verifyPassport(
   envelope: PassportEnvelope | string,
   options: VerifyOptions = {},
@@ -712,6 +742,7 @@ export async function verifyPassport(
       subject: null,
       layers: [],
       work: summarizeWorkRecord([]),
+      capabilities: NO_CAPABILITIES,
       homeRegistry: null,
       passportHash: null,
       issuedAt: null,
@@ -760,6 +791,7 @@ async function verifyPassportUnguarded(
     subject: null,
     layers: [],
     work: summarizeWorkRecord([]),
+    capabilities: NO_CAPABILITIES,
     homeRegistry: null,
     passportHash: null,
     issuedAt: null,
@@ -1448,6 +1480,7 @@ async function verifyPassportUnguarded(
     : [...reasons, "Treat every self-asserted claim as the agent's own account of itself."];
 
   result.homeRegistry = signedHome;
+  result.capabilities = capabilitiesOf(doc, result.layers);
 
   const anyFail = checks.some((c) => c.status === "fail") || brokenLayers.length > 0;
   // The word at the top has to say whether revocation was checked at all. A local list that passed

@@ -214,6 +214,34 @@ export interface TechnicalCredential {
   vc_signature?: string;
 }
 
+/**
+ * A limit an issuer attached to a capability.
+ *
+ * Two kinds only, because a limit the verifier cannot evaluate is a sentence rather than a limit:
+ * an amount of money in one currency, or a number of times.
+ */
+export type CapabilityLimit =
+  | { kind: "amount"; /** A decimal string, exactly as a price is. */ max: string; currency: string }
+  | { kind: "count"; max: number };
+
+/**
+ * A named action the passport's issuer says the agent may take, with the limit it attached.
+ *
+ * This is the answer to "can this agent refund up to 5000?", which a qualification cannot give: a
+ * credential says an agent passed an assessment, and says nothing about what it may do with the
+ * money. The capability list lives in C2, so the agent cannot raise its own limit by asking for
+ * more: the limit is stated by the party that signed the layer, and a request only ever names what
+ * it wants.
+ */
+export interface Capability {
+  /** `<domain>.<action>` in this protocol's own vocabulary, such as `payments.refund`. */
+  capability: string;
+  /** What the issuer states. Absent or empty is "claimed, with no stated limit", not "unlimited". */
+  limits?: CapabilityLimit[];
+  /** Free text: what the issuer checked before stating this. Carried, never interpreted. */
+  attested_note?: string;
+}
+
 export interface C2TechnicalQualifications {
   credentials: TechnicalCredential[];
   declared_capabilities: {
@@ -227,6 +255,12 @@ export interface C2TechnicalQualifications {
     known_biases: string[];
     training_cutoff: IsoDateTime | null;
   };
+  /**
+   * Work 0.2 of the passport: the named actions this issuer says the agent may take, each with its
+   * limit. Optional, so every passport written before it still validates and still means what it
+   * meant.
+   */
+  capabilities?: Capability[];
   base_model_disclosure: {
     base_model: string;
     fine_tuning_domains: string[];

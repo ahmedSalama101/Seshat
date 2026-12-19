@@ -21,6 +21,7 @@
  */
 
 import { isDidSeshat } from "./didseshat.js";
+import { CAPABILITY_NAME, evaluateCapability } from "./capabilities.js";
 import { TRUST_RANK } from "./layers.js";
 import { LAYER_KEYS } from "./types.js";
 import type { IssuerRole, LayerKey, TrustLevel } from "./types.js";
@@ -81,6 +82,27 @@ export interface AcceptancePolicy {
   trustedQuorumSigners?: string[];
   /** Both declared k and the number of counted signers that this policy accepts must reach this floor. */
   minQuorumSigners?: number;
+  /**
+   * A capability this relying party requires, and what it wants to do with it.
+   *
+   * The limit is read from the passport's C2 capability list and never from this policy or from a
+   * request: a policy that could raise a limit would be a policy granting itself permission. What a
+   * policy states is the action it needs, so the answer is "the passport allows this much" rather
+   * than "somebody asked for this much".
+   */
+  requireCapability?: CapabilityRequirement | CapabilityRequirement[];
+}
+
+/** One capability requirement: the action, and optionally what the relying party needs to do. */
+export interface CapabilityRequirement {
+  capability: string;
+  /** The amount this relying party would need to move or commit, with its currency. */
+  amount?: string;
+  currency?: string;
+  /** How many times this relying party would need to do it. */
+  count?: number;
+  /** The minimum trust the C2 layer that states the capability must have. */
+  minTrust?: TrustLevel;
 }
 
 /** The three words a verdict can carry, weakest first. */
@@ -243,6 +265,41 @@ export function evaluateAcceptancePolicy(
     }
   }
 
+  const capabilityRequirements =
+    policy.requireCapability === undefined
+      ? []
+      : Array.isArray(policy.requireCapability)
+        ? policy.requireCapability
+        : [policy.requireCapability];
+  for (const requirement of capabilityRequirements) {
+    const prefix = `requireCapability.${requirement.capability}`;
+    rules += 1;
+    if (!verdict.capabilities.present) {
+      reject(prefix, `the passport states no capability list, so ${requirement.capability} cannot be confirmed`);
+      continue;
+    }
+    if (requirement.minTrust !== undefined) {
+      rules += 1;
+      const level = verdict.capabilities.layerTrust;
+      if (level === null) {
+        reject(`${prefix}.minTrust`, `the capability list carries no trust level, so ${requirement.minTrust} cannot be confirmed`);
+        continue;
+      }
+      if (TRUST_RANK[level] < TRUST_RANK[requirement.minTrust]) {
+        reject(`${prefix}.minTrust`, `the capability list is ${level}, and this policy requires at least ${requirement.minTrust}`);
+        continue;
+      }
+    }
+    const decision = evaluateCapability(verdict.capabilities.entries, {
+      capability: requirement.capability,
+      ...(requirement.amount !== undefined
+        ? { amount: { value: requirement.amount, currency: requirement.currency as string } }
+        : {}),
+      ...(requirement.count !== undefined ? { count: requirement.count } : {}),
+    });
+    if (!decision.allowed) reject(prefix, decision.detail);
+  }
+
   for (const requirement of policy.layers ?? []) {
     const prefix = `layers.${requirement.layer}`;
     const required = requirement.required !== false;
@@ -348,6 +405,7 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
     "requireThresholdQuorum",
     "trustedQuorumSigners",
     "minQuorumSigners",
+    "requireCapability",
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) fail(`unknown field ${JSON.stringify(key)}; known fields are ${[...allowed].join(", ")}`);
@@ -396,6 +454,51 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
     const unique = new Set(signers as string[]);
     if (unique.size !== (signers as string[]).length) fail("trustedQuorumSigners cannot name a signer twice");
     policy.trustedQuorumSigners = [...unique];
+  }
+
+  if (raw.requireCapability !== undefined) {
+    const list = Array.isArray(raw.requireCapability) ? raw.requireCapability : [raw.requireCapability];
+    if (list.length === 0) fail("requireCapability cannot be an empty array: it would require nothing");
+    const requirements: CapabilityRequirement[] = [];
+    list.forEach((entry, index) => {
+      const where = `requireCapability[${index}]`;
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) fail(`${where} must be an object`);
+      const item = entry as Record<string, unknown>;
+      const allowedFields = new Set(["capability", "amount", "currency", "count", "minTrust"]);
+      for (const key of Object.keys(item)) {
+        if (!allowedFields.has(key)) fail(`${where}: unknown field ${JSON.stringify(key)}`);
+      }
+      if (typeof item.capability !== "string" || !CAPABILITY_NAME.test(item.capability)) {
+        fail(`${where}.capability must be a dotted capability name such as "payments.refund"`);
+      }
+      const requirement: CapabilityRequirement = { capability: item.capability as string };
+      if (item.amount !== undefined) {
+        if (typeof item.amount !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(item.amount)) {
+          fail(`${where}.amount must be a decimal string such as "5000.00"`);
+        }
+        if (typeof item.currency !== "string" || !/^[A-Z]{3}$/.test(item.currency)) {
+          fail(`${where}.currency must be a three-letter uppercase code, and is required with amount`);
+        }
+        requirement.amount = item.amount as string;
+        requirement.currency = item.currency as string;
+      } else if (item.currency !== undefined) {
+        fail(`${where}.currency belongs with amount`);
+      }
+      if (item.count !== undefined) {
+        if (typeof item.count !== "number" || !Number.isSafeInteger(item.count) || item.count < 0) {
+          fail(`${where}.count must be a non-negative integer`);
+        }
+        requirement.count = item.count as number;
+      }
+      if (item.minTrust !== undefined) {
+        if (item.minTrust !== "self-asserted" && item.minTrust !== "peer-attested" && item.minTrust !== "role-attested") {
+          fail(`${where}.minTrust must be self-asserted, peer-attested or role-attested`);
+        }
+        requirement.minTrust = item.minTrust as TrustLevel;
+      }
+      requirements.push(requirement);
+    });
+    policy.requireCapability = Array.isArray(raw.requireCapability) ? requirements : (requirements[0] as CapabilityRequirement);
   }
 
   if (raw.layers !== undefined) {
