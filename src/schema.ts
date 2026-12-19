@@ -2,6 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 import { isDid, isDidSeshat, roleOfFragment } from "./didseshat.js";
+import { CAPABILITY_NAME } from "./capabilities.js";
 import {
   KEY_ROLES,
   LAYER_KEYS,
@@ -141,6 +142,10 @@ class Checker {
  * (SECURITY-REVIEW-FUZZ 7).
  */
 const DECEPTIVE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/;
+
+/** A money amount: a decimal string, as every price and limit in this protocol is written. */
+const MONEY = /^\d+(?:\.\d{1,6})?$/;
+const CURRENCY_CODE = /^[A-Z]{3}$/;
 
 /** Whether a string is free of control characters, bidi overrides and lone surrogates. */
 export function isPlainText(value: string): boolean {
@@ -325,6 +330,39 @@ function checkC2(c: Checker, value: unknown, path: string): void {
     c.stringArray(limits.not_suitable_for, `${path}.declared_limitations.not_suitable_for`);
     c.stringArray(limits.known_biases, `${path}.declared_limitations.known_biases`);
     c.nullableStr(limits.training_cutoff, `${path}.declared_limitations.training_cutoff`, { iso: true });
+  }
+
+  if (layer.capabilities !== undefined) {
+    // The capability list is checked here so a passport carrying a malformed limit is refused at
+    // the door rather than at the moment somebody asks a question of it.
+    c.each(layer.capabilities, `${path}.capabilities`, (item, itemPath) => {
+      const capability = c.obj(item, itemPath);
+      if (!capability) return;
+      const name = capability.capability;
+      if (typeof name !== "string" || !CAPABILITY_NAME.test(name)) {
+        c.fail(`${itemPath}.capability`, 'must be a dotted capability name such as "payments.refund"');
+      }
+      if (capability.attested_note !== undefined) {
+        c.str(capability.attested_note, `${itemPath}.attested_note`);
+      }
+      if (capability.limits === undefined) return;
+      c.each(capability.limits, `${itemPath}.limits`, (limit, limitPath) => {
+        const l = c.obj(limit, limitPath);
+        if (!l) return;
+        if (l.kind === "amount") {
+          if (typeof l.max !== "string" || !MONEY.test(l.max)) {
+            c.fail(`${limitPath}.max`, 'must be a decimal string such as "5000.00"');
+          }
+          if (typeof l.currency !== "string" || !CURRENCY_CODE.test(l.currency)) {
+            c.fail(`${limitPath}.currency`, 'must be a three-letter uppercase code such as "EUR"');
+          }
+        } else if (l.kind === "count") {
+          c.count(l.max, `${limitPath}.max`);
+        } else {
+          c.fail(`${limitPath}.kind`, 'must be "amount" or "count"');
+        }
+      });
+    });
   }
 
   const base = c.obj(layer.base_model_disclosure, `${path}.base_model_disclosure`);

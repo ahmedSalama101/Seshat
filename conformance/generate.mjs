@@ -549,10 +549,72 @@ writeFileSync(
   )}\n`,
 );
 
+// 14. A capability list and the answers it gives (SPEC §6, §17.1).
+//
+// The vector is the decision table, because the decision is the whole feature: a limit nobody can
+// evaluate is a sentence, and "no stated limit" reading as "unlimited" is the failure this pins.
+const capabilityList = [
+  { capability: "payments.refund", limits: [{ kind: "amount", max: "5000.00", currency: "EUR" }] },
+  { capability: "payments.payout", limits: [{ kind: "amount", max: "10000.00", currency: "EUR" }, { kind: "count", max: 3 }] },
+  { capability: "files.share", limits: [{ kind: "count", max: 50 }] },
+  { capability: "contracts.sign" },
+];
+const capabilityCases = [
+  {
+    request: { capability: "payments.refund", amount: { value: "5000.00", currency: "EUR" } },
+    expected: { allowed: true, reason: "allowed" },
+  },
+  {
+    request: { capability: "payments.refund", amount: { value: "5000.01", currency: "EUR" } },
+    expected: { allowed: false, reason: "amount-exceeds-limit" },
+  },
+  {
+    request: { capability: "payments.refund", amount: { value: "10.00", currency: "USD" } },
+    expected: { allowed: false, reason: "amount-currency-mismatch" },
+  },
+  {
+    request: { capability: "contracts.sign", amount: { value: "1.00", currency: "EUR" } },
+    expected: { allowed: false, reason: "no-limit-stated" },
+  },
+  {
+    request: { capability: "contracts.sign" },
+    expected: { allowed: true, reason: "allowed" },
+  },
+  {
+    request: { capability: "payments.transfer", amount: { value: "1.00", currency: "EUR" } },
+    expected: { allowed: false, reason: "not-declared" },
+  },
+  {
+    request: { capability: "files.share", count: 50 },
+    expected: { allowed: true, reason: "allowed" },
+  },
+  {
+    request: { capability: "files.share", count: 51 },
+    expected: { allowed: false, reason: "count-exceeds-limit" },
+  },
+  {
+    request: { capability: "payments.payout", amount: { value: "10001.00", currency: "EUR" }, count: 1 },
+    expected: { allowed: false, reason: "amount-exceeds-limit" },
+  },
+];
+writeFileSync(
+  join(dir, "capability-limits.json"),
+  `${JSON.stringify(
+    {
+      kind: "capability-limits",
+      note: "a capability request is answered from the passport's own list. An amount above the stated maximum is refused; an amount in another currency says nothing about the limit; a capability with no stated limit cannot answer an amount question (that is a refusal, not permission); an undeclared capability is refused; and a count limit is checked separately from an amount limit",
+      capabilities: capabilityList,
+      cases: capabilityCases,
+    },
+    null,
+    2,
+  )}\n`,
+);
+
 // 14-18. The complete signed fixtures, written by their own module because they need real
 // identities, a rotated archive and three card provenances rather than one small object.
 const { writeFixtures } = await import("./fixtures.mjs");
 const impl = await import("../dist/src/index.js");
 const fixtures = await writeFixtures(impl, dir);
 
-process.stdout.write(`wrote 13 vectors and ${fixtures.length} complete fixtures to ${dir}\n`);
+process.stdout.write(`wrote 14 vectors and ${fixtures.length} complete fixtures to ${dir}\n`);

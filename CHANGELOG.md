@@ -9,6 +9,21 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: capabilities with limits the passport states
+
+A qualification says an agent passed an assessment; it does not answer "may this agent refund 5000",
+which is what a relying party asks before it lets an agent near money. C2 now carries an optional
+`capabilities` list: named actions in this protocol's own vocabulary (`payments.refund`), each with
+the limits its issuer attached (an amount in one currency, or a count). The answer is read from the
+passport, and a request carries only what it wants to do, so no caller can raise a limit by asking.
+
+No stated limit is a refusal, not permission: a capability with no amount limit cannot answer an
+amount question, and the refusal says which limit was missing. A limit in one currency says nothing
+about another. The trust of the list is the trust of the C2 layer that stated it, so a capability in
+a self-issued C2 is the agent's own declaration. `seshat capability --passport <p> --capability
+payments.refund --amount 5000 --currency EUR` answers it on the command line, and a policy can require
+one with `requireCapability`.
+
 ### Added: a payment receipt, and a price that says what it includes (work 0.2)
 
 The work loop recorded a price and nothing recorded that money moved, so a completion attestation
