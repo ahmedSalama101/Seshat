@@ -158,6 +158,83 @@ function checkEmbeddedC1(vector) {
 }
 
 const checks = {
+  "work-price-tax": (vector) => {
+    const problems = [];
+    const scaled = (value) => {
+      const [whole = "0", fraction = ""] = String(value).split(".");
+      return { units: BigInt(`${whole}${fraction}`), scale: fraction.length };
+    };
+    const roundToCents = (units, scale) => {
+      if (scale <= 2) return units * 10n ** BigInt(2 - scale);
+      const divisor = 10n ** BigInt(scale - 2);
+      const quotient = units / divisor;
+      return (units % divisor) * 2n >= divisor ? quotient + 1n : quotient;
+    };
+    const halfUp = (numerator, denominator) => {
+      const quotient = numerator / denominator;
+      return (numerator % denominator) * 2n >= denominator ? quotient + 1n : quotient;
+    };
+    const text = (cents) => `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
+    for (const { price, expected } of vector.cases) {
+      const amount = scaled(price.amount);
+      const amountCents = roundToCents(amount.units, amount.scale);
+      const treatment = price.tax?.treatment ?? "none";
+      let computed;
+      if (treatment === "none") {
+        computed = { treatment, rate: null, net: text(amountCents), tax: text(0n), total: text(amountCents) };
+      } else {
+        const rate = scaled(price.tax.rate);
+        if (treatment === "exclusive") {
+          const taxCents = roundToCents(amount.units * rate.units, amount.scale + rate.scale + 2);
+          computed = {
+            treatment,
+            rate: price.tax.rate,
+            net: text(amountCents),
+            tax: text(taxCents),
+            total: text(amountCents + taxCents),
+          };
+        } else {
+          const netCents = halfUp(
+            amount.units * 10n ** BigInt(rate.scale + 4),
+            10n ** BigInt(amount.scale) * (100n * 10n ** BigInt(rate.scale) + rate.units),
+          );
+          computed = {
+            treatment,
+            rate: price.tax.rate,
+            net: text(netCents),
+            tax: text(amountCents - netCents),
+            total: text(amountCents),
+          };
+        }
+      }
+      for (const key of ["treatment", "rate", "net", "tax", "total"]) {
+        if (computed[key] !== expected[key]) {
+          problems.push(`${price.amount} ${price.currency}: ${key} is ${JSON.stringify(computed[key])}, expected ${JSON.stringify(expected[key])}`);
+        }
+      }
+      const fromImpl = impl.priceBreakdown(price);
+      for (const key of ["treatment", "rate", "net", "tax", "total"]) {
+        if (fromImpl[key] !== expected[key]) {
+          problems.push(`${price.amount} ${price.currency}: the implementation's ${key} is ${JSON.stringify(fromImpl[key])}`);
+        }
+      }
+    }
+    return problems;
+  },
+  "payment-receipt-id": (vector) => {
+    const problems = [];
+    const canonical = canonicalize(vector.statement);
+    if (canonical !== vector.canonical) problems.push("canonical JSON differs from the vector");
+    const expected = `urn:seshat:receipt:${sha3(Buffer.from(canonical, "utf8"))}`;
+    if (expected !== vector.expected) problems.push(`the id is ${expected}, expected ${vector.expected}`);
+    if (impl.canonicalize(vector.statement) !== vector.canonical) {
+      problems.push("the implementation canonicalises the statement differently");
+    }
+    if (impl.receiptIdFor(vector.statement) !== vector.expected) {
+      problems.push("the implementation derives another receipt id");
+    }
+    return problems;
+  },
   "layer-hash": (vector) => {
     const problems = [];
     if (impl.hashOf(vector.payload) !== vector.expected) {

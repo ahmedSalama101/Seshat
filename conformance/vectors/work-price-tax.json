@@ -1,0 +1,87 @@
+{
+  "kind": "work-price-tax",
+  "note": "a price with a tax treatment is read as net, tax and total at two decimal places. `inclusive` means the amount contains the tax, `exclusive` means it is added on top, and a price with no tax member is `none` (that is what a work 0.1 agreement says). Rounding is half-up, applied once to the final figure",
+  "cases": [
+    {
+      "price": {
+        "amount": "1000.00",
+        "currency": "EGP",
+        "tax": {
+          "treatment": "exclusive",
+          "rate": "14"
+        }
+      },
+      "expected": {
+        "treatment": "exclusive",
+        "rate": "14",
+        "net": "1000.00",
+        "tax": "140.00",
+        "total": "1140.00"
+      }
+    },
+    {
+      "price": {
+        "amount": "1200.00",
+        "currency": "EUR",
+        "tax": {
+          "treatment": "inclusive",
+          "rate": "14"
+        }
+      },
+      "expected": {
+        "treatment": "inclusive",
+        "rate": "14",
+        "net": "1052.63",
+        "tax": "147.37",
+        "total": "1200.00"
+      }
+    },
+    {
+      "price": {
+        "amount": "99.99",
+        "currency": "USD",
+        "tax": {
+          "treatment": "inclusive",
+          "rate": "8.875"
+        }
+      },
+      "expected": {
+        "treatment": "inclusive",
+        "rate": "8.875",
+        "net": "91.84",
+        "tax": "8.15",
+        "total": "99.99"
+      }
+    },
+    {
+      "price": {
+        "amount": "49.95",
+        "currency": "GBP",
+        "tax": {
+          "treatment": "exclusive",
+          "rate": "20"
+        }
+      },
+      "expected": {
+        "treatment": "exclusive",
+        "rate": "20",
+        "net": "49.95",
+        "tax": "9.99",
+        "total": "59.94"
+      }
+    },
+    {
+      "price": {
+        "amount": "1200.00",
+        "currency": "EUR"
+      },
+      "expected": {
+        "treatment": "none",
+        "rate": null,
+        "net": "1200.00",
+        "tax": "0.00",
+        "total": "1200.00"
+      }
+    }
+  ]
+}

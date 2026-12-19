@@ -7,6 +7,28 @@ wire `1.1`. `VERSIONING.md` says which version means what.
 Releases before 0.4.0 were not tagged. Their record is the repository history and the reviews in
 `docs/`.
 
+## Unreleased
+
+### Added: a payment receipt, and a price that says what it includes (work 0.2)
+
+The work loop recorded a price and nothing recorded that money moved, so a completion attestation
+about a paid job and one about an unpaid job read the same. `SeshatPaymentReceipt` is a signed
+statement about a transfer that happened on somebody else's rail: `agreement_id`, `amount`,
+`currency`, `rail`, `external_ref`, `paid_at`, and a `state` that a reversal turns to `reversed`.
+The receipt carries the agreement, so one file verifies offline, and its id derives from the
+statement, so two parties co-signing a payment arrive at one id (`conformance/vectors/payment-receipt.json`).
+
+What a verifier can say is stated rather than implied: one party's signature is `peer-attested`
+and is that party's word; a rail whose card the verifier holds from its own configuration is
+`role-attested`, and even that proves only that the rail says a transfer exists. `external_ref` is
+never checked, and a payment nobody reversed on paper is not a payment that was not reversed.
+
+`price.tax` adds `inclusive`, `exclusive` or `none` with a rate, because an amount and a currency
+never said whether the number was gross or net. The arithmetic is exact on the decimal strings and
+rounds once, half-up (`conformance/vectors/work-price-tax.json`). Work objects are now version
+`0.2`; a 0.1 agreement still verifies unchanged, and a 0.1 agreement carrying the 0.2 tax member
+is refused instead of guessed at.
+
 ## 1.0.0
 
 ### Added: a complete quorum envelope vector

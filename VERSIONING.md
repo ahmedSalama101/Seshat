@@ -13,6 +13,7 @@ change looks like a breaking one, or the reverse.
 | --- | --- | --- |
 | `urn:seshat:schema:passport:v1.0` | `seshat_version` in every passport: `1.0` without selective layers, `1.1` with one | the passport document's shape changes incompatibly |
 | `seshat-tier-v1`, `seshat-tier-v2` | `seshat.commitment_version` in a tier credential | the commitment's derivation changes |
+| `seshat_work_version` | a work agreement or a payment receipt | the work objects' shape changes |
 | `seshat-tiers-v1` | `seshat.tier_scheme` | the tier vocabulary changes |
 | conformance vector ids | `conformance/*.json` | a computation changes; the old vector stays |
 | `did:seshat` method | `docs/DID-METHOD-SESHAT.md` | the DID document or resolution rules change |

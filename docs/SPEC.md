@@ -957,24 +957,25 @@ the smallest object that makes a passport useful before the registry exists: a t
 agreement both sides sign, and a completion attestation one of them issues about the other.
 
 It is a new Seshat credential type rather than a protocol pulled forward from elsewhere, and it
-is deliberately two-party: no consensus, no escrow, no settlement, no money.
+is deliberately two-party: no consensus, no escrow, no settlement. Money moves on somebody else's
+rail, and work 0.2 lets the parties, or the rail, sign a receipt saying that it did (§12.6).
 
 ### 12.1 `SeshatWorkAgreement`
 
 | Field | Meaning |
 | --- | --- |
-| `seshat_work_version` | `"0.1"` — the work objects version separately from the passport |
+| `seshat_work_version` | `"0.2"` — the work objects version separately from the passport. `"0.1"` is still read |
 | `type` | `"SeshatWorkAgreement"` |
 | `agreement_id` | `urn:seshat:agreement:` + SHA3-256 of the canonical terms, derived, never assigned |
 | `terms_hash` | SHA3-256 of the canonical `terms` |
-| `terms` | `client_did`, `worker_did`, `task {task_id, title, description}`, `acceptance_criteria[]`, `price {amount, currency}`, `deadline`, `created_at` |
+| `terms` | `client_did`, `worker_did`, `task {task_id, title, description}`, `acceptance_criteria[]`, `price {amount, currency, tax?}`, `deadline`, `created_at` |
 | `signatures` | one entry per party: `{did, kid, jws}`, where the JWS payload is the canonical terms |
 
 Rules:
 
 * `client_did` and `worker_did` MUST be different DIDs. One party cannot be both sides.
 * `price.amount` is a decimal string, never a float. `price.currency` is a three-letter
-  uppercase code.
+  uppercase code. `price.tax` is defined below.
 * Each party signs with its **assertion** key: an agreement is a commitment, and R-033
   already reserves the assertion key for commitments. The verification key signs claims
   about oneself, which is a different act.
@@ -984,6 +985,27 @@ Rules:
   a party that rotated keys after signing still verifies.
 * `agreement_id` MUST equal the id derived from the terms. An id that does not derive from
   the terms it travels with is a failure, not a warning.
+
+**Tax (work 0.2).** An amount and a currency never said whether the number was the gross or the
+net: two parties could sign `"1200.00 EUR"` and disagree about what was owed without either of
+them misreading the document. `price.tax` is `{treatment, rate?, label?}`:
+
+* `treatment` is `"inclusive"` (the amount contains the tax), `"exclusive"` (the tax is added on
+  top) or `"none"`.
+* `rate` is a percentage as a decimal string (`"14"`, `"8.875"`), required unless the treatment is
+  `"none"` and forbidden when it is.
+* `label` is an optional word such as `"VAT"`; nothing interprets it.
+
+A verifier reads the price out as net, tax and total (`priceBreakdown`), computing exactly on the
+decimal strings and rounding half-up once, to two decimals.
+`conformance/vectors/work-price-tax.json` pins that arithmetic, so an implementation in another
+language can match it rather than approximate it. A price with no `tax` member is read as `none`:
+nothing is inferred about a jurisdiction.
+
+**A 0.1 agreement MUST NOT carry `price.tax`.** The version is a promise about which members mean
+what, and an agreement carrying a 0.2 member under a 0.1 version is refused rather than guessed
+at. A 0.1 agreement without it verifies exactly as it did before: its terms hash to what it was
+signed under, so its id does not move.
 
 ### 12.2 `SeshatCompletionAttestation`
 
@@ -1061,7 +1083,9 @@ evidence — from their passports, or from the registry, which is where this bec
 
 * It does not prove the client is a real organisation: its DID is self-signed until S5.
 * It does not prove the work was done, or done well. The client's word is the evidence.
-* It does not move money, hold funds or settle anything. There is no payment rail here.
+* It does not move money, hold funds or settle anything. There is no payment rail here. A payment
+  receipt (§12.6) records that a party, or a rail, says a transfer happened; it does not make one
+  happen and cannot check one.
 * It does not make a loop impossible. It makes a loop worthless once the verifier can see it,
   and says so when it cannot (§12.4).
 * It does not count work that belongs to another DID. An attestation counts only where its `sub`
@@ -1070,6 +1094,77 @@ evidence — from their passports, or from the registry, which is where this bec
   but the verifier does not rely on the presenter having used the attaching route.
 * It does not make an unattested worker look worse: an empty work record is reported as
   "no completion attestations on record", not as a failure.
+
+### 12.6 `SeshatPaymentReceipt` (work 0.2)
+
+The agreement carries a price and nothing recorded that money moved: a completion attestation
+about a paid job and one about an unpaid job read the same. The receipt is the smallest object
+that records a payment without becoming a payment system. The parties, or the rail, sign a
+statement about a transfer that happened somewhere else.
+
+| Field | Meaning |
+| --- | --- |
+| `seshat_work_version` | `"0.2"` or later. Receipts do not exist in 0.1 |
+| `type` | `"SeshatPaymentReceipt"` |
+| `receipt_id` | `urn:seshat:receipt:` + SHA3-256 of the canonical `statement`, derived, never assigned |
+| `statement` | `agreement_id`, `agreement_hash`, `amount`, `currency`, `rail`, `external_ref`, `paid_at`, `state`, and `reversal_of` on a reversal |
+| `reverses` | on a reversal, the receipt it reverses, carried whole |
+| `agreement` | the signed agreement, carried whole, as the completion attestation carries it |
+| `signatures` | one entry per signer: `{did, kid, jws}` over the canonical `statement` |
+
+Rules:
+
+* The statement is what every signer signs, byte for byte, and `receipt_id` derives from the
+  statement alone. Two parties co-signing one payment therefore arrive at one id; an id that does
+  not derive from the statement it travels with is a failure, not a warning.
+  `conformance/vectors/payment-receipt.json` pins the derivation.
+* `amount` is a decimal string and `currency` MUST equal the agreement's `price.currency`: an
+  amount in another currency is not a payment of this price, whatever it is worth.
+* `amount` MAY be less than the price. A partial payment is a payment, and the receipt records
+  what moved rather than what was owed. Whether it covers the price is a reading the verifier
+  reports (`coversPrice`), never something issuance decides.
+* A party signs with its **assertion** key, as it signs the agreement: a payment statement is a
+  commitment. A rail is not an agent of this protocol, so its card's key roles are not
+  interpreted: any key in its archive that it held at `paid_at` is its signature.
+* `external_ref` is the rail's own identifier for the transfer, and it is **never checked**. The
+  protocol has no way to look it up; it is the handle a verifier takes to the rail itself.
+* `state` is `paid` or `reversed`. A receipt is a signed record of what happened, so its own
+  `state` is never edited: a reversal is a second receipt, `state: "reversed"`, naming
+  `reversal_of` and carrying the receipt it reverses in `reverses`. The effective state of the
+  payment is what a verifier derives from the reversal presented, and a reversal of a reversal is
+  refused.
+* A receipt with no signature is a claim by nobody. A signature by a DID that is neither a party
+  nor a rail the verifier accepts fails: a stranger's word about somebody else's payment is not
+  evidence about it.
+
+**What a verifier can honestly say.** The trust a receipt carries is the trust of its signers,
+and nothing more:
+
+| Signers | Trust | What it establishes |
+| --- | --- | --- |
+| the payer (client) alone | `peer-attested` | the payer says it paid |
+| the payee (worker) alone | `peer-attested` | the payee says it was paid |
+| both parties | `peer-attested` | the two parties agree the transfer happened. Agreement is not evidence that it did |
+| a rail whose card the verifier holds from its own configuration | `role-attested` | the party this verifier accepts as the rail says the transfer exists |
+| anything else | none | nothing about this payment |
+
+`role-attested` here is the same rule as §7.1: the level comes from where the verifier got the
+card, not from what the signature says about itself. A rail whose card the verifier did not
+configure is not a rail, whatever it signs. And even at `role-attested` the claim is bounded: the
+rail says a transfer exists. That is not proof that funds settled, that the rail is honest, or
+that the payment will not be charged back.
+
+**What the receipt does not do.**
+
+* It does not prove a payment was not reversed. Only a reversal that is presented can be read;
+  one nobody signed is invisible here, and a card payment can be charged back long after
+  `paid_at`.
+* It does not look anything up. `external_ref`, the rail's honesty and the amount that actually
+  arrived are all outside the protocol.
+* It raises nothing in the passport. A paid job is not a stronger C4, and a receipt cannot stand
+  in for the registry's C4 any more than a completion attestation can (§12.3).
+* It does not make an unpaid worker look worse. No receipt on record is "no payment recorded",
+  which is what it says.
 
 ## 13. Selective disclosure: tier without identity
 
