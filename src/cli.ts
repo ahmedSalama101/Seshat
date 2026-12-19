@@ -140,7 +140,8 @@ const CLI_VERSION = (() => {
 
 const USAGE = `seshat — Seshat ${CLI_VERSION}
 
-  seshat keygen  --out <dir>                          create an agent: did:seshat + three keys
+  seshat keygen  --out <dir> [--recovery]             create an agent: did:seshat + three keys
+                                                   (--recovery adds the optional recovery key)
   seshat issue   --keys <identity> --draft <draft>    issue a passport
               --status <entry | <list-id>#<index>>  where this DID's status lives (required)
               [--home-registry <did>]              the registry that speaks for this DID;
@@ -351,6 +352,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "outcome",
   "rail",
   "receipt",
+  "recovery",
   "policy",
   "paid-at",
   "proof",
@@ -675,7 +677,9 @@ interface Draft {
 
 async function cmdKeygen(args: Args): Promise<number> {
   const outDir = flagString(args, "out") ?? ".";
-  const identity = generateAgentIdentity();
+  // A recovery key is declared at issuance or never: adding one later is a change to C1 that only
+  // the assertion key could sign, which is the key it exists to replace (SPEC §3.2).
+  const identity = generateAgentIdentity({ recovery: flagBool(args, "recovery") });
   const path = join(outDir, "agent.keys.json");
   writeOut(path, JSON.stringify(keyFileFromIdentity(identity), null, 2));
   chmodSync(path, 0o600);
@@ -683,6 +687,9 @@ async function cmdKeygen(args: Args): Promise<number> {
   process.stdout.write(`did            ${identity.did}\n`);
   for (const role of ["verification", "assertion", "agreement"] as const) {
     process.stdout.write(`key ${role.padEnd(12)} ${identity.did}#${identity.keys[role].keyId}\n`);
+  }
+  if (identity.keys.recovery) {
+    process.stdout.write(`key recovery     ${identity.did}#${identity.keys.recovery.keyId} (signs a rotation and nothing else)\n`);
   }
   return 0;
 }

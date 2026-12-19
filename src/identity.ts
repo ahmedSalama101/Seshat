@@ -4,7 +4,7 @@
 import { keyTypeFor, roleOfFragment } from "./didseshat.js";
 import { newKeyPair } from "./keys.js";
 import { PassportError } from "./issue.js";
-import type { AgentKeyPair, C1CoreIdentity, KeyRecord, KeyRole } from "./types.js";
+import type { AgentKeyPair, AnyKeyRole, C1CoreIdentity, KeyRecord, KeyRole } from "./types.js";
 
 /**
  * Find a key by id in the archive, current or retired.
@@ -144,7 +144,7 @@ export function instantOf(iat: unknown): Date {
 }
 
 /** The key of a role that is current (no active_until). */
-export function currentKey(c1: C1CoreIdentity, role: KeyRole): KeyRecord | null {
+export function currentKey(c1: C1CoreIdentity, role: AnyKeyRole): KeyRecord | null {
   const current = c1.key_archive.filter(
     (entry) =>
       entry.role === role &&
@@ -157,7 +157,7 @@ export function currentKey(c1: C1CoreIdentity, role: KeyRole): KeyRecord | null 
 }
 
 /** Highest generation used so far for a role, so a new key never reuses an id. */
-function latestGeneration(c1: C1CoreIdentity, role: KeyRole): number {
+function latestGeneration(c1: C1CoreIdentity, role: AnyKeyRole): number {
   let max = 0;
   for (const entry of c1.key_archive) {
     if (entry.role !== role) continue;
@@ -169,8 +169,11 @@ function latestGeneration(c1: C1CoreIdentity, role: KeyRole): number {
 
 export interface RotateOptions {
   c1: C1CoreIdentity;
-  role: KeyRole;
-  /** The assertion key that authorises this rotation (R-033). */
+  role: AnyKeyRole;
+  /**
+   * The key that authorises this rotation: the current assertion key (R-033), or the recovery key
+   * when the assertion key is lost. Nothing else authorises a rotation.
+   */
   assertionKey: AgentKeyPair;
   now?: Date;
   reason?: string;
@@ -194,15 +197,27 @@ export function rotateKey(options: RotateOptions): RotationResult {
   const now = options.now ?? new Date();
   const rotatedAt = now.toISOString();
 
-  if (options.assertionKey.role !== "assertion") {
+  // An assertion key authorises a rotation (R-033). A recovery key may authorise one too, and only
+  // that: it exists so an agent whose assertion key is lost can be recovered, and every other
+  // signing path refuses it by name (SPEC §3).
+  if (options.assertionKey.role !== "assertion" && options.assertionKey.role !== "recovery") {
     throw new PassportError(
-      `a rotation must be authorised by an assertion key, got a ${options.assertionKey.role} key`,
+      `a rotation must be authorised by an assertion or recovery key, got a ${options.assertionKey.role} key`,
     );
   }
 
   const previous = currentKey(options.c1, options.role);
   if (!previous) {
     throw new PassportError(`there is no current ${options.role} key to rotate`);
+  }
+  // The authorising key has to be one this DID still holds. A revoked key authorises nothing,
+  // recovery key included: revoking the recovery key is how a leaked one is taken out of service.
+  const authorisingRecord = options.c1.key_archive.find((entry) => entry.key_id === options.assertionKey.keyId);
+  if (!authorisingRecord) {
+    throw new PassportError(`${options.assertionKey.keyId} is not a key of this DID, so it cannot authorise a rotation`);
+  }
+  if (authorisingRecord.revoked_at !== null) {
+    throw new PassportError(`${options.assertionKey.keyId} was revoked at ${authorisingRecord.revoked_at}, so it authorises nothing`);
   }
   // Rotating the assertion key means the authorising key is the one being retired.
   const authorisedBy = options.assertionKey.keyId;
@@ -237,6 +252,11 @@ export function rotateKey(options: RotateOptions): RotationResult {
       type: "Ed25519VerificationKey2020",
       public_key_multibase: newKey.publicKeyMultibase,
     };
+  } else if (options.role === "recovery") {
+    cryptographic_keys.recovery_key = {
+      type: "Ed25519VerificationKey2020",
+      public_key_multibase: newKey.publicKeyMultibase,
+    };
   } else {
     cryptographic_keys.key_agreement_key = {
       type: "X25519KeyAgreementKey2020",
@@ -257,7 +277,7 @@ export function rotateKey(options: RotateOptions): RotationResult {
         previous_key_multibase: previous.public_key_multibase,
         new_key_multibase: newKey.publicKeyMultibase,
         signed_by: authorisedBy,
-        reason: options.reason ?? "scheduled rotation",
+        reason: options.reason ?? (options.assertionKey.role === "recovery" ? "recovery" : "scheduled rotation"),
       },
     ],
     last_key_rotation: rotatedAt,
@@ -267,7 +287,7 @@ export function rotateKey(options: RotateOptions): RotationResult {
 }
 
 /** The role a key id names, or null when the fragment is not a key id. */
-export function roleForKeyId(keyId: string): KeyRole | null {
+export function roleForKeyId(keyId: string): AnyKeyRole | null {
   try {
     return roleOfFragment(keyId);
   } catch {

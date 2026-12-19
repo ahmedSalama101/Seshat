@@ -19,6 +19,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { PassportError } from "./issue.js";
+import { recoveryUse, type RecoveryUse } from "./recovery.js";
 import {
   loadOrCreateAdminToken,
   loadOrCreateRegistryIdentity,
@@ -358,6 +359,7 @@ export class SqliteRegistryStore implements RegistryBackend {
       passport_hash: record.passport_hash,
       credentials_hash: record.credentials_hash,
       status_list_index: record.status_list_index,
+      ...(recoveryUse(input.c1Credential) !== null ? { recovery: recoveryUse(input.c1Credential) as RecoveryUse } : {}),
     });
     return record;
   }

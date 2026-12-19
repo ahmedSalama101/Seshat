@@ -9,6 +9,22 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: an optional recovery key, and it can only do one thing
+
+An agent whose assertion key was lost could rotate nothing, and there was no route back. A DID may now
+declare a **recovery key** at issuance: Ed25519, in `cryptographic_keys.recovery_key` and in
+`key_archive`, signed into C1 like every other key, and unable to be added later by anyone else.
+
+It signs one thing, a rotation of the assertion key, recorded with `signed_by` naming the recovery
+key and `reason: "recovery"`. It signs no passport update, layer credential, agreement, completion
+attestation, payment receipt or DID document, and the tests prove each refusal. It can be revoked on
+its own by a C1 renewal that sets `revoked_at`, and a revoked key authorises nothing.
+
+Every use is recorded: a registry that registers a passport whose latest rotation was authorised by a
+recovery key writes the key id and rotation time into that registration's log entry, so a recovery is
+never silent. `seshat keygen --recovery` declares one. Agents that declare none are unchanged, and
+their key files and passports are byte-for-byte what they were.
+
 ### Added: optional service entries in the DID document, checked
 
 A `did:seshat` document could already be built with `service` entries and no verifier looked at
