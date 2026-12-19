@@ -27,7 +27,7 @@ import { checkDiscoveryDeadline, DiscoveryDeadlineExceeded } from "./discovery-d
 import { readTrustListMemory, saveTrustListMemory } from "./trust-list-memory.js";
 import { parseDiscoveryCommand } from "./discovery-command.js";
 import { isoText } from "./time.js";
-import { publishGossipConflict, startGossipMonitor, type GossipEndpoint, type GossipWatch } from "./gossip-monitor.js";
+import { publishGossipConflict, publishGossipProof, startGossipMonitor, type GossipEndpoint, type GossipWatch } from "./gossip-monitor.js";
 import { GossipStore } from "./gossip-store.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -269,6 +269,8 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
   seshat gossip status --dir <dir> --keys <key-file> --gossip-config <file> [--json]
   seshat gossip publish --dir <dir> --keys <key-file> --gossip-config <file> [--ca <pem>]
                      --publish-conflict --peer <did> --registry <did> --tree-size <n>
+                     --publish-proof --peer <did> --proof <proofs.json>
+                                                   send one held conflict, or one equivocation proof
   seshat monitor --registry <did@url>[,<did@url>]    compare the registries' signed logs and
               [--out <proofs.json>] [--state <f>]  output proofs only with independent subject cards
               [--trusted-cards <path>] [--ca <pem>] [--json]
@@ -351,6 +353,8 @@ export const KNOWN_FLAGS: readonly string[] = [
   "receipt",
   "policy",
   "paid-at",
+  "proof",
+  "publish-proof",
   "port",
   "allow-unsigned-reservations",
   "counterparty-attestations",
@@ -1159,12 +1163,20 @@ async function cmdMonitor(args: Args): Promise<number> {
 async function cmdGossip(args: Args): Promise<number> {
   const action = args.positional[0];
   if (action !== "serve" && action !== "status" && action !== "publish") throw new Error("gossip expects serve, status or publish");
-  if (action === "publish" && !flagBool(args, "publish-conflict")) {
-    throw new Error("gossip publish requires --publish-conflict for the specified evidence and peer");
+  const publishConflict = flagBool(args, "publish-conflict");
+  const publishProof = flagBool(args, "publish-proof");
+  if (action === "publish" && publishConflict === publishProof) {
+    throw new Error("gossip publish requires exactly one of --publish-conflict or --publish-proof, naming what is being sent and to which peer");
   }
   const dir = requireFlag(args, "dir");
   const identity = loadIdentity(requireFlag(args, "keys"));
-  const config = readJson(requireFlag(args, "gossip-config")) as { peers?: GossipEndpoint[]; watch?: GossipWatch[]; pollSeconds?: number };
+  const config = readJson(requireFlag(args, "gossip-config")) as {
+    peers?: GossipEndpoint[];
+    watch?: GossipWatch[];
+    pollSeconds?: number;
+    /** Serve held equivocation proofs to configured peers. On by default. */
+    shareProofs?: boolean;
+  };
   if (!Array.isArray(config?.peers) || !Array.isArray(config?.watch)) throw new Error("gossip config needs peers and watch arrays");
   if (action === "status") {
     const key = identity.keys.verification;
@@ -1172,11 +1184,35 @@ async function cmdGossip(args: Args): Promise<number> {
       peers: new Map(config.peers.map((peer) => [peer.did, peer])),
       watch: new Map(config.watch.map((entry) => [entry.did, entry.registryCard ?? null])) });
     const conflicts = store.conflicts();
-    if (flagBool(args, "json")) process.stdout.write(`${JSON.stringify({ conflicts }, null, 2)}\n`);
-    else if (conflicts.length === 0) process.stdout.write("no split-view evidence held\n");
-    else for (const conflict of conflicts) {
-      process.stdout.write(`${conflict.registry} at tree size ${conflict.tree_size}: ${conflict.reports.length} distinct signed roots\n`);
+    const proofs = store.proofs();
+    if (flagBool(args, "json")) process.stdout.write(`${JSON.stringify({ conflicts, proofs }, null, 2)}\n`);
+    else {
+      if (conflicts.length === 0) process.stdout.write("no split-view evidence held\n");
+      else for (const conflict of conflicts) {
+        process.stdout.write(`${conflict.registry} at tree size ${conflict.tree_size}: ${conflict.reports.length} distinct signed roots\n`);
+      }
+      if (proofs.length === 0) process.stdout.write("no equivocation proofs held\n");
+      else for (const proof of proofs) {
+        process.stdout.write(`proof about ${proof.subject}: observed by ${proof.observer} at ${proof.observed_at}, served ${store.sharingProofs() ? "to configured peers" : "to nobody (sharing is off)"}\n`);
+      }
     }
+    return 0;
+  }
+  if (action === "publish" && publishProof) {
+    const proofPath = requireFlag(args, "proof");
+    const peerDid = requireFlag(args, "peer");
+    const raw = readJson(proofPath) as { proofs?: unknown } | { type?: unknown };
+    // A monitor writes its proofs as a list or as one object; both are accepted, and anything else
+    // is refused rather than guessed at.
+    const candidate = Array.isArray((raw as { proofs?: unknown }).proofs)
+      ? ((raw as { proofs: unknown[] }).proofs[0] as { type?: unknown })
+      : raw;
+    if (candidate === null || typeof candidate !== "object" || (candidate as { type?: unknown }).type !== "SeshatEquivocationProof") {
+      throw new Error(`${proofPath} does not carry a SeshatEquivocationProof`);
+    }
+    await publishGossipProof({ dir, identity, peers: config.peers, watch: config.watch, ...caFromFlags(args),
+      publishProof: true, peerDid, proof: candidate as EquivocationProof });
+    process.stdout.write(`peer ${peerDid} acknowledged the proof\n`);
     return 0;
   }
   if (action === "publish") {
@@ -1197,6 +1233,7 @@ async function cmdGossip(args: Args): Promise<number> {
   if ((cert === null) !== (key === null)) throw new Error("--tls-cert and --tls-key go together");
   const monitor = await startGossipMonitor({ dir, identity, peers: config.peers, watch: config.watch,
     pollSeconds: config.pollSeconds, host, port, ...caFromFlags(args),
+    ...(config.shareProofs !== undefined ? { shareProofs: config.shareProofs } : {}),
     ...(cert && key ? { tls: { cert: readFileSync(cert), key: readFileSync(key) } } : {}),
     onNotice: (notice) => process.stderr.write(`${notice.kind.toUpperCase()} ${notice.source}: ${notice.detail}\n`),
   });

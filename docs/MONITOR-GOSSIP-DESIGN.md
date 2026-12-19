@@ -1,7 +1,9 @@
 # Monitor gossip: two views of one log
 
 Status: implemented. The running monitor pulls observations from configured peers and stores
-verified conflicts locally. It does not publish conflicts automatically.
+verified conflicts locally. It does not publish conflicts automatically. Equivocation proofs are
+exchanged and served by default; see "Carrying a proof, not only a head" below for what that means
+and how an operator turns it off.
 
 ## The gap it fills
 
@@ -202,8 +204,14 @@ key ID and public key, and never fetches a key based on what a message says.
    receiver, and no receiver adopts the sender's trust by receiving it.
 3. Stores it keyed by the subject and the two `(registry, tree_size)` pairs, so a duplicate arrives
    once and a second proof about the same pair does not overwrite the first.
-4. Serves it to its own peers. This is the one place a monitor relays, and the reason is in the next
-   section.
+4. Serves it to its own peers, by default. This is the one place a monitor relays, and the reason is
+   in the next section. Serving is on because the value of a proof is that it travels without anyone
+   asking, and because every receiver re-verifies it: the distributor is asking to be heard, not
+   trusted. An operator who does not want their monitor distributing accusations about registries it
+   does not run sets `"shareProofs": false` in the gossip config. The monitor still verifies and
+   holds what it receives, so the operator can hand a proof on deliberately with
+   `seshat gossip publish --publish-proof`; it simply does not offer them to peers on its own.
+   `seshat gossip status` prints, for every held proof, whether it is being served.
 
 ### Why a proof may be relayed and a head report may not
 

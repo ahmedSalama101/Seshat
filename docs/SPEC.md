@@ -2026,7 +2026,10 @@ operator may send one held conflict to one configured peer using `seshat gossip 
 The receiver verifies both heads independently before storing either. No sharing is triggered by the
 mere detection of a conflict.
 
-**Equivocation proofs are exchanged, and they are relayed.** A monitor may publish a
+**Equivocation proofs are exchanged, and they are relayed.** A monitor serves the proofs it has
+verified to its configured peers by default; an operator stops that with `"shareProofs": false` in
+the gossip configuration, and a monitor that stops serving still verifies and holds what it
+receives, so a proof can be handed on deliberately instead. A monitor may publish a
 `SeshatEquivocationProof` it holds to a configured peer, and a receiver that verifies it with its own
 anchors and its own registry cards stores it and serves it to its own peers. Relaying is safe here
 for the reason it is unsafe for a head report: a proof carries its evidence (two signed heads, two

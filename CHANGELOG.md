@@ -9,6 +9,27 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: monitors exchange equivocation proofs, not only head reports
+
+A monitor could prove that a DID had two homes and had no way to move that proof to the verifiers
+that needed it. A gossip message now carries a `SeshatEquivocationProof` with its subject, observer,
+observation time and the observer's signature. A receiver authenticates the peer, then re-verifies
+the proof against its **own** anchors and its **own** registry cards: a proof that verifies for the
+sender and not for the receiver is not evidence for the receiver, and no receiver adopts the
+sender's trust.
+
+A proof may be relayed where a head report may not, and the asymmetry is the design: a proof carries
+its evidence, so every receiver re-checks it and the carrier is never part of what a verifier trusts,
+while a relayed observation would make the carrier part of it. Monitors serve verified proofs to
+configured peers by default, and `"shareProofs": false` in the gossip config turns that off while
+still verifying and holding what arrives. `seshat gossip status` lists held proofs and whether they
+are being served; `seshat gossip publish --publish-proof` sends one deliberately.
+
+What it still cannot catch is written down in `docs/MONITOR-GOSSIP-DESIGN.md` and SPEC §16.6: a
+monitor hears only from its configured peers, nothing is pushed to verifiers, a single-view
+equivocation stays invisible, and a record written before possession statements were kept stays
+unprovable.
+
 ### Added: every verdict states how long it may be used
 
 A verdict answered what a passport was at one moment and said nothing about how long that answer
