@@ -225,11 +225,13 @@ export function aggregateQuorumSignature(options: {
 export function verifyQuorumSignature(options: {
   statement: string;
   signature: string;
-  groupPublicKey: Uint8Array<ArrayBuffer>;
+  groupPublicKey: Uint8Array<ArrayBufferLike>;
 }): boolean {
   if (options.groupPublicKey.length !== 32) return false;
+  const publicKey = new Uint8Array(new ArrayBuffer(options.groupPublicKey.length));
+  publicKey.set(options.groupPublicKey);
   try {
-    return FROST.verify(unb64u(options.signature), statementBytes(options.statement), options.groupPublicKey);
+    return FROST.verify(unb64u(options.signature), statementBytes(options.statement), publicKey);
   } catch {
     return false;
   }

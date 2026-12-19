@@ -298,6 +298,14 @@ export interface VerifyOptions {
    */
   trustedCardSource?: "registry-record" | "own-list";
   /**
+   * Group keys this verifier accepts for a FROST quorum, by multibase, with their retirement state.
+   *
+   * Configuration, never the passport: a group key declared by the passport it attests would vouch
+   * for itself. A verifier that accepts no group keys refuses every FROST envelope, which is the
+   * right default for one that has never been told which groups it trusts.
+   */
+  quorumGroups?: Record<string, { retired_at?: string | null }>;
+  /**
    * Where to fetch status lists from. When a credential declares one and this is absent,
    * verification fails: an unchecked credential is not a clean one.
    */
@@ -1134,16 +1142,32 @@ async function verifyPassportUnguarded(
   if (doc.passport_meta.threshold === undefined && doc.passport_signature === undefined) {
     skip("threshold-quorum", "no quorum signature: this passport is attested per layer only");
   } else {
-    const quorum = await verifyThresholdQuorum(doc, { cards: independentCards });
+    const quorum = await verifyThresholdQuorum(doc, { cards: independentCards, quorumGroups: options.quorumGroups });
     result.quorum = quorum;
     if (quorum.met) {
-      pass("threshold-quorum", `${quorum.counted.length} of ${quorum.k} required signature(s), all from declared signers`);
-    } else if (quorum.problems.some((problem) => !/quorum is not met|no shares/.test(problem))) {
+      // The scheme is named here, not only in the verdict object: an anonymous threshold and a set of
+      // named attestations must never read the same in a report (SPEC §20).
+      pass(
+        "threshold-quorum",
+        quorum.quorum_scheme === "frost"
+          ? "the group key signed the statement (frost: the names, and how many shares stood behind it, are not in the signature)"
+          : `${quorum.counted.length} of ${quorum.k} required signature(s), all from declared signers (counted)`,
+      );
+    } else if (quorum.problems.some(
+      (problem) =>
+        // An assurance nobody offered is not a failure: no shares, or a group key this verifier was
+        // never told to accept, leaves the passport attested per layer only. A contradiction - a
+        // retired key, another passport's statement, a signature that does not verify - fails.
+        !/quorum is not met|no shares|not a group key this verifier accepts/.test(problem),
+    )) {
       fail("threshold-quorum", quorum.problems.join("; "));
     } else {
       // Fewer than k is not a failure of the passport: it is the absence of an assurance, recorded
       // as skipped so a policy can refuse it and a reader can see it was not met.
-      const firstRefusal = quorum.rejected[0];
+      // The first thing that went wrong, whether it was a rejected share or a refusal that never got
+      // as far as a share: a group key this verifier does not accept has no rejected entry.
+      const firstRefusal =
+        quorum.rejected[0] ?? quorum.problems.find((problem) => !/quorum is not met|no shares/.test(problem));
       const detail = `${quorum.counted.length} of ${quorum.k} required signature(s): the quorum is not met`;
       skip("threshold-quorum", firstRefusal ? `${detail}; ${firstRefusal}` : detail);
     }

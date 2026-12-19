@@ -13,6 +13,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  aggregateQuorumSignature,
+  commitQuorumShare,
+  dealQuorumGroup,
+  QUORUM_SCHEME_FROST,
+  signQuorumShare,
+} from "../src/frost.js";
+import { publicKeyToMultibase } from "../src/didseshat.js";
+import { formatVerifyReport } from "../src/report.js";
+import type { FrostQuorumSignature } from "../src/types.js";
+import {
   assemblePassport,
   evaluateAcceptancePolicy,
   generateAgentIdentity,
@@ -322,4 +332,113 @@ test("a quorum share signed by a key the signer has rotated away from is refused
   );
   const quorum = refused.checks.find((check) => check.id === "threshold-quorum");
   assert.notEqual(quorum?.status, "pass", quorum?.detail);
+});
+
+// ---------------------------------------------------------------------------
+// The FROST scheme (SPEC §20, ADR 0007): one signature, no names, and the word that says so
+// ---------------------------------------------------------------------------
+
+/** A FROST envelope over a passport, from the first `count` participants of a dealt group. */
+function frostEnvelope(
+  passport: PassportEnvelope,
+  group: ReturnType<typeof dealQuorumGroup>,
+  count: number,
+): PassportEnvelope["passport_signature"] {
+  const statement = thresholdStatement(passport);
+  const signers = group.participants.slice(0, count);
+  const rounds = signers.map((participant) => commitQuorumShare(group, participant));
+  const commitments = rounds.map((round) => round.commitment);
+  const shares: Record<string, string> = {};
+  for (const [index, participant] of signers.entries()) {
+    shares[participant] = signQuorumShare({ group, participant, nonces: rounds[index].nonces, commitments, statement });
+  }
+  return {
+    scheme: QUORUM_SCHEME_FROST,
+    statement,
+    group_key: publicKeyToMultibase(group.groupPublicKey, "verification"),
+    signature: aggregateQuorumSignature({ group, commitments, shares, statement }),
+  };
+}
+
+const GROUP_ROSTER = ["monitor-a", "monitor-b", "monitor-c"];
+
+test("a FROST envelope verifies, and the verdict says frost rather than a count", async () => {
+  const { passport } = await fixture();
+  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const signed: PassportEnvelope = {
+    ...passport,
+    passport_meta: { ...passport.passport_meta, threshold: { k: 2, n: 3, signers: GROUP_ROSTER } },
+    passport_signature: frostEnvelope(passport, group, 2),
+  };
+  const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
+  const result = await verifyPassport(signed, {
+    ...OPTIONS,
+    trustedCards: passport.issuers,
+    trustedCardSource: "own-list",
+    quorumGroups: { [groupKey]: {} },
+  });
+  const check = result.checks.find((entry) => entry.id === "threshold-quorum");
+  assert.equal(check?.status, "pass", check?.detail);
+  assert.match(check?.detail ?? "", /frost/);
+  assert.doesNotMatch(check?.detail ?? "", /required signature/);
+  assert.equal(result.quorum?.quorum_scheme, "frost");
+  assert.deepEqual(result.quorum?.counted, [], "a FROST envelope names nobody");
+  assert.match(formatVerifyReport(result), /QUORUM\s+frost/);
+});
+
+test("a FROST envelope is refused when the verifier does not accept the group key", async () => {
+  const { passport } = await fixture();
+  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const signed: PassportEnvelope = {
+    ...passport,
+    passport_signature: frostEnvelope(passport, group, 2),
+  };
+  const result = await verifyPassport(signed, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const check = result.checks.find((entry) => entry.id === "threshold-quorum");
+  assert.equal(check?.status, "skipped", "an unaccepted group key is not a failure of the passport, it is an assurance nobody offered");
+  assert.match(check?.detail ?? "", /not a group key this verifier accepts/);
+  assert.equal(result.quorum?.met, false);
+});
+
+test("a FROST envelope under a retired group key is refused", async () => {
+  const { passport } = await fixture();
+  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const signed: PassportEnvelope = { ...passport, passport_signature: frostEnvelope(passport, group, 2) };
+  const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
+  const result = await verifyPassport(signed, {
+    ...OPTIONS,
+    trustedCards: passport.issuers,
+    trustedCardSource: "own-list",
+    quorumGroups: { [groupKey]: { retired_at: "2026-12-01T00:00:00.000Z" } },
+  });
+  assert.equal(result.quorum?.met, false);
+  assert.match(result.quorum?.problems.join(" ") ?? "", /retired at 2026-12-01/);
+});
+
+test("a FROST envelope over another statement is refused", async () => {
+  const { passport } = await fixture();
+  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const envelope = frostEnvelope(passport, group, 2) as FrostQuorumSignature;
+  const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
+  const result = await verifyPassport(
+    { ...passport, passport_signature: { ...envelope, statement: Buffer.from("another passport", "utf8").toString("base64url") } },
+    { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list", quorumGroups: { [groupKey]: {} } },
+  );
+  assert.equal(result.quorum?.met, false);
+  assert.match(result.quorum?.problems.join(" ") ?? "", /different statement/);
+});
+
+test("a signature that does not verify under the accepted group key is refused", async () => {
+  const { passport } = await fixture();
+  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const envelope = frostEnvelope(passport, group, 2) as FrostQuorumSignature;
+  const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
+  const other = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const result = await verifyPassport(
+    { ...passport, passport_signature: { ...envelope, signature: Buffer.alloc(64, 1).toString("base64url") } },
+    { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list", quorumGroups: { [groupKey]: {} } },
+  );
+  assert.equal(result.quorum?.met, false);
+  assert.match(result.quorum?.problems.join(" ") ?? "", /does not verify under the group key/);
+  assert.equal(publicKeyToMultibase(other.groupPublicKey, "verification") === groupKey, false);
 });
