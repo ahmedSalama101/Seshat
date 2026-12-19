@@ -29,6 +29,19 @@ def refusal(fn, check):
         raise AssertionError(f"expected refusal: {check}")
 
 
+# Vectors this implementation does not cover, and why. The list is self-retiring: a kind named here
+# that the runner then handles is an error, and so is a kind named here whose vector no longer exists,
+# so the map cannot outlive the gap it records. Every skip is printed, so a green run never reads as
+# "everything here is checked in both implementations".
+NOT_IMPLEMENTED = {
+    "quorum-frost": "the FROST threshold scheme (RFC 9591) needs a vetted Python implementation; the group arithmetic is not written here",
+    "quorum-frost-retired-key": "same: the FROST threshold scheme is not implemented here yet",
+    "quorum-frost-wrong-statement": "same: the FROST threshold scheme is not implemented here yet",
+    "quorum-frost-duplicate-share": "same: the FROST threshold scheme is not implemented here yet",
+    "quorum-frost-shortfall": "same: the FROST threshold scheme is not implemented here yet",
+}
+
+
 def run(v, *, strict=True):
     kind = v["kind"]
     if kind == "canonicalisation":
@@ -236,14 +249,35 @@ def main():
     if not files:
         parser.error("no JSON vectors found")
     failed = 0
+    skipped = []
+    seen = set()
     for p in files:
+        vector = json_loads(p.read_bytes())
+        kind = vector.get("kind")
+        seen.add(kind)
         try:
-            print(f"PASS {p.name}: {run(json_loads(p.read_bytes()), strict=not args.fixture_primitives)}")
-        except (ValueError, KeyError, TypeError, AssertionError, AttributeError) as err:
+            print(f"PASS {p.name}: {run(vector, strict=not args.fixture_primitives)}")
+        except ValueError as err:
+            if str(err) == f"Unknown kind: {kind}" and kind in NOT_IMPLEMENTED:
+                skipped.append(kind)
+                print(f"SKIP {p.name}: not implemented here - {NOT_IMPLEMENTED[kind]}")
+            else:
+                failed += 1
+                print(f"FAIL {p.name}: {type(err).__name__}: {err}")
+        except (KeyError, TypeError, AssertionError, AttributeError) as err:
             failed += 1
             print(f"FAIL {p.name}: {type(err).__name__}: {err}")
+    # The map is self-retiring in both directions: a kind it lists that this runner now handles, and a
+    # kind it lists whose vector has gone, are both errors rather than stale lines nobody reads.
+    stale = [kind for kind in NOT_IMPLEMENTED if kind not in skipped]
+    for kind in stale:
+        failed += 1
+        print(f"FAIL {kind}: listed as not implemented, but "
+              + ("the runner handles it now" if kind in seen else "no vector in the tree has that kind"))
     mode = "compatibility/scope-adjusted" if args.fixture_primitives else "strict"
-    print(f"{len(files) - failed}/{len(files)} PASS, {failed} FAIL ({mode})")
+    print(f"{len(files) - failed - len(skipped)}/{len(files)} PASS, {failed} FAIL, {len(skipped)} SKIP ({mode})")
+    if skipped:
+        print("not implemented here: " + ", ".join(sorted(set(skipped))) + " (see NOT_IMPLEMENTED)")
     return bool(failed)
 
 

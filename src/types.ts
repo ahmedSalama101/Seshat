@@ -539,12 +539,42 @@ export interface PassportEnvelope {
   /** Optional attestation from the creator that this agent is theirs (R-006). */
   creator_attestation: string | null;
   /**
-   * A quorum of signatures over the passport's own statement (SPEC §20). A quorum of ordinary
-   * signatures, not a threshold signature: each share is one signer's Ed25519 signature, and the
-   * verifier counts distinct declared signers.
+   * A quorum over the passport's own statement (SPEC §20), in one of two schemes, and the envelope
+   * says which: `counted` is one Ed25519 share per named signer, `frost` is one aggregate signature
+   * from a group key with no names at all.
    */
-  passport_signature?: { statement: string; shares: { kid: string; jws: string }[] } | null;
+  passport_signature?: QuorumSignature | null;
 }
+
+/**
+ * A counted quorum: one Ed25519 signature per named signer, over the same statement.
+ *
+ * It proves who signed. Two shares from one DID are one signer, so a single party cannot fill a
+ * quorum on its own.
+ */
+export interface CountedQuorumSignature {
+  statement: string;
+  shares: { kid: string; jws: string }[];
+}
+
+/**
+ * A threshold quorum: one FROST signature over the same statement (RFC 9591, Ed25519 ciphersuite).
+ *
+ * It proves the group key signed, and nothing about how many shares stood behind it or who held
+ * them: the threshold is a property of the key material and the ceremony, not of these bytes. A
+ * verifier that reads a count into it is reading something that is not there, which is why the
+ * verdict carries `quorum_scheme`.
+ */
+export interface FrostQuorumSignature {
+  scheme: "frost-ed25519-rfc9591";
+  statement: string;
+  /** Multibase of the 32-byte group public key. The verifier must already accept it. */
+  group_key: string;
+  /** base64url of the 64-byte Ed25519 signature. */
+  signature: string;
+}
+
+export type QuorumSignature = CountedQuorumSignature | FrostQuorumSignature;
 
 export interface AgentKeyPair {
   role: AnyKeyRole;

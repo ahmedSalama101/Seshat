@@ -118,6 +118,16 @@ export function formatVerifyReport(result: VerifyResult, options: { verbose?: bo
     for (const line of result.work.explanation) lines.push(`  · ${line}`);
   }
 
+  if (result.quorum && (result.quorum.k > 0 || result.quorum.met)) {
+    lines.push("");
+    const q = result.quorum;
+    lines.push(
+      q.quorum_scheme === "frost"
+        ? "QUORUM   frost - the group key signed; who signed, and how many shares stood behind it, are not in the signature"
+        : `QUORUM   counted - ${q.counted.length} of ${q.k} named signer(s)${q.met ? "" : " (not met)"}`,
+    );
+  }
+
   lines.push("");
   for (const line of formatPolicy(result.policy)) lines.push(line);
 

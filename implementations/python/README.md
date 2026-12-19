@@ -19,7 +19,12 @@ Python 3.10 or newer. The three dependencies are `cryptography` (Ed25519, X25519
 (canonical JSON) and `jsonschema` (the layer schemas). The runner prints one line per vector and a
 count, and exits non-zero if any vector fails.
 
-Every vector in the tree passes in strict mode (26 of 26 at the time of writing). There is also a
+Every vector in the tree that this implementation covers passes in strict mode, and the ones it does
+not cover are named in `seshat/conformance.py`'s `NOT_IMPLEMENTED` map with a reason and printed as
+`SKIP` on every run, so a green build never reads as "checked in both implementations". The map is
+self-retiring: a kind it lists that this runner then handles, or one whose vector has gone, is an
+error rather than a line nobody reads. At the time of writing that is the five FROST threshold
+vectors (RFC 9591), which need a vetted Python implementation of the group arithmetic. There is also a
 `--fixture-primitives` flag that relaxes the two checks that used to disagree with their fixtures
 before those fixtures were corrected; against the current tree it changes nothing.
 

@@ -39,6 +39,7 @@
     "trust-levels"
   ],
   "dependencies": {
+    "@noble/curves": "^2.5.1",
     "jose": "^6.3.1"
   },
   "devDependencies": {

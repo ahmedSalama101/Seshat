@@ -23,11 +23,12 @@
  */
 
 import { CompactSign, compactVerify, importJWK } from "jose";
+import { QUORUM_SCHEME_FROST, verifyQuorumSignature, type QuorumScheme } from "./frost.js";
 import { canonicalize } from "./canonical.js";
-import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
+import { isDidSeshat, keyIdFor, multibaseToPublicKey, parseKeyId, publicJwkFromMultibase, publicKeyToMultibase } from "./didseshat.js";
 import { decodeLayerCredential } from "./issue.js";
 import { verifyRegistryCard } from "./registry-card.js";
-import type { AgentKeyPair, PassportEnvelope } from "./types.js";
+import type { AgentKeyPair, FrostQuorumSignature, PassportEnvelope } from "./types.js";
 
 export interface ThresholdPolicy {
   k: number;
@@ -41,8 +42,16 @@ export interface ThresholdShare {
 }
 
 export interface ThresholdVerdict {
-  /** Whether at least k distinct declared signers signed this statement. */
+  /** Whether the quorum was met: k distinct signers counted, or a FROST signature verified. */
   met: boolean;
+  /**
+   * Which path answered, and the word a report must print.
+   *
+   * `counted` proves who signed; `frost` proves only that the group key signed. A reader who is not
+   * told which one they are holding will read a count into an anonymous threshold, so this is a
+   * field rather than a sentence.
+   */
+  quorum_scheme: QuorumScheme;
   k: number;
   n: number;
   /** Distinct declared signers whose share verified. */
@@ -111,7 +120,18 @@ async function cardKey(card: string, did: string): Promise<{ kid: string; multib
  */
 export async function verifyThresholdQuorum(
   passport: PassportEnvelope,
-  options: { /** Independently supplied signer cards, never cards from the passport. */ cards?: Record<string, string> } = {},
+  options: {
+    /** Independently supplied signer cards, never cards from the passport. */
+    cards?: Record<string, string>;
+    /**
+     * Group keys this verifier accepts, by multibase, with their retirement state.
+     *
+     * Configuration, not the passport: a group key belongs to a group of independent parties, and
+     * one declared by the passport would attest nothing but itself. A retired key stays in the map
+     * with its `retired_at`, so the answer can be "this key was retired" rather than "unknown key".
+     */
+    quorumGroups?: Record<string, QuorumGroupKey>;
+  } = {},
 ): Promise<ThresholdVerdict> {
   const problems: string[] = [];
   const statement = thresholdStatement(passport);
@@ -121,7 +141,11 @@ export async function verifyThresholdQuorum(
   const k = policy?.k ?? 0;
   const n = policy?.n ?? declared.length;
 
-  const verdict: ThresholdVerdict = { met: false, k, n, counted: [], rejected: [], statement, problems };
+  const verdict: ThresholdVerdict = { met: false, quorum_scheme: "counted", k, n, counted: [], rejected: [], statement, problems };
+
+  if (signature !== null && isFrostSignature(signature)) {
+    return verifyFrostQuorum({ statement, signature, options, k, n });
+  }
 
   if (policy === null && signature === null) {
     problems.push("no quorum signature: this passport is attested per layer only");
@@ -235,5 +259,78 @@ export async function verifyThresholdQuorum(
   if (!verdict.met) {
     problems.push(`${verdict.counted.length} of ${k} required signature(s): the quorum is not met`);
   }
+  return verdict;
+}
+
+/** One accepted group key. */
+export interface QuorumGroupKey {
+  /** When this key was retired, if it was. A retired key stays listed so the answer can say so. */
+  retired_at?: string | null;
+}
+
+function isFrostSignature(signature: NonNullable<PassportEnvelope["passport_signature"]>): signature is FrostQuorumSignature {
+  return (signature as { scheme?: unknown }).scheme === QUORUM_SCHEME_FROST;
+}
+
+/**
+ * The FROST path: one signature, one key, and no names to count.
+ *
+ * Everything a verifier can refuse is here: the statement it verifies is the one it computed from
+ * the passport, the group key must be one it already accepts, a retired key is refused, and the
+ * signature must verify. What it cannot do is look inside the signature, and it must not pretend to.
+ */
+function verifyFrostQuorum(options: {
+  statement: string;
+  signature: FrostQuorumSignature;
+  options: { quorumGroups?: Record<string, QuorumGroupKey> };
+  k: number;
+  n: number;
+}): ThresholdVerdict {
+  const { statement, signature } = options;
+  const problems: string[] = [];
+  const verdict: ThresholdVerdict = {
+    met: false,
+    quorum_scheme: "frost",
+    k: options.k,
+    n: options.n,
+    counted: [],
+    rejected: [],
+    statement,
+    problems,
+  };
+  if (signature.statement !== statement) {
+    problems.push("the envelope signs a different statement than this passport's, so it attests some other passport");
+    return verdict;
+  }
+  const group = options.options.quorumGroups?.[signature.group_key];
+  if (group === undefined) {
+    problems.push(`${signature.group_key}: not a group key this verifier accepts`);
+    return verdict;
+  }
+  if (typeof group.retired_at === "string" && group.retired_at.length > 0) {
+    problems.push(`${signature.group_key}: this group key was retired at ${group.retired_at}`);
+    return verdict;
+  }
+  let publicKey: Uint8Array;
+  try {
+    const decoded = multibaseToPublicKey(signature.group_key);
+    if (decoded.role !== "verification") {
+      problems.push(`${signature.group_key}: a group key is an Ed25519 key, not a ${decoded.role} key`);
+      return verdict;
+    }
+    publicKey = decoded.raw;
+  } catch (error) {
+    problems.push(`${signature.group_key}: ${(error as Error).message}`);
+    return verdict;
+  }
+  if (publicKeyToMultibase(publicKey, "verification") !== signature.group_key) {
+    problems.push(`${signature.group_key}: the key does not round-trip, so it is not canonical`);
+    return verdict;
+  }
+  if (!verifyQuorumSignature({ statement, signature: signature.signature, groupPublicKey: publicKey })) {
+    problems.push("the signature does not verify under the group key");
+    return verdict;
+  }
+  verdict.met = true;
   return verdict;
 }

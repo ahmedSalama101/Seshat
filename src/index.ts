@@ -32,10 +32,24 @@ export {
   signThresholdShare,
   thresholdStatement,
   verifyThresholdQuorum,
+  type QuorumGroupKey,
   type ThresholdPolicy,
   type ThresholdShare,
   type ThresholdVerdict,
 } from "./threshold.js";
+export {
+  aggregateQuorumSignature,
+  commitQuorumShare,
+  dealQuorumGroup,
+  QUORUM_SCHEME_FROST,
+  quorumStatement,
+  signQuorumShare,
+  verifyQuorumSignature,
+  type QuorumCommitment,
+  type QuorumGroup,
+  type QuorumNonces,
+  type QuorumScheme,
+} from "./frost.js";
 export {
   presentPassport,
   verifyPresentation,

@@ -53,6 +53,12 @@ a matching check there turns the build red instead of passing quietly.
 | `capability-limits.json` | the answer to a capability request comes from the passport: an amount above the stated maximum is refused, another currency does not transfer a limit, and a capability with no stated limit cannot answer an amount question |
 | `work-price-tax.json` | a price with a tax treatment is read as net, tax and total, exact on the decimal strings and rounded half-up once |
 | `payment-receipt.json` | a payment receipt id derives from its statement, so co-signing does not move it |
+| `quorum-envelope.json` | a complete passport whose quorum is three ordinary Ed25519 signatures over one statement: the statement bytes, a share per declared signer, and the counted set (wire-level) |
+| `quorum-frost.json` | a passport whose quorum is one FROST signature (RFC 9591, Ed25519) over the same statement, under a group key the verifier accepts from its own configuration. The signature is an ordinary Ed25519 signature, so an outside verifier checks it without knowing FROST (wire-level) |
+| `quorum-frost-retired-key.json` | the same envelope under a group key this verifier retired: refused, and named as a retirement rather than a shortfall (wire-level) |
+| `quorum-frost-wrong-statement.json` | an envelope whose statement is another passport's: refused, because the verifier computes the statement and never trusts the one carried (wire-level) |
+| `quorum-frost-duplicate-share.json` | one participant's commitments presented twice: refused while the signature is assembled, so no verifier ever sees it. The vector carries the group secret so a re-run can deal the same group (protocol-level) |
+| `quorum-frost-shortfall.json` | the limitation, as a fact: the same group secret dealt 3-of-3 and 2-of-3 gives one group key, and a two-share signature verifies under the 3-of-3 key. A verifier cannot see a shortfall, which is why a FROST verdict names its scheme and never claims a count (protocol-level) |
 | `credentials-hash.json` | `credentials_hash`, the value a registration is bound to, byte for byte |
 | `canonicalisation.json` | RFC 8785 where a language serialiser differs: `1.0`, `-0.0`, `1e-7`, `1e-6`, `1e+21`, a non-ASCII string, and a key order that only UTF-16 sorting produces |
 | `negative-tampered-layer.json` | a payload edited after signing must fail `layer-hash`. The reachable shape is an issuer that signed a credential whose `seshat.layer_hash` was computed over a different object (the `1.0`-versus-`1` failure `canonicalisation.json` pins): presenting the tampered payload with the original JWS fails `signature` first, and the vector carries both payloads and both hashes so a runner can check which failure it reaches |
@@ -64,6 +70,14 @@ a matching check there turns the build red instead of passing quietly.
 | `did-document-service.json` | optional `service` entries in a DID document: each id is this DID with a fragment that is unique in the document, `type` and `serviceEndpoint` follow DID Core, and the entries sit inside the proof, so an endpoint changed after signing does not verify |
 | `status-list-valid-and-negative.json` | a signed list whose bit 17 is set at the byte the specification names, and the same list with an expired lifetime, which must be refused |
 | `card-provenance.json` | one passport three ways: presenter-carried cards cap third-party layers at `peer-attested`, the verifier's own list lifts them to `role-attested`, and a card map with no declared source is ignored |
+
+## Two levels of vector
+
+Most vectors are **wire-level**: they state what an implementation computes or refuses from bytes that
+travel. A few are **protocol-level**: they pin a refusal or a property that belongs to the protocol
+running between parties rather than to anything a verifier sees, such as a coordinator refusing to
+count one participant twice. Each vector says which it is in a `level` field, so a reader knows
+whether failing it means "my verifier disagrees" or "my signing session disagrees".
 
 ## The negative vectors, and why they come first
 

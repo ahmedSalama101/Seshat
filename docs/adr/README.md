@@ -13,3 +13,4 @@ the implementation is held to.
 | [0004](0004-what-strong-means.md) | What `strong` means, and what it does not |
 | [0005](0005-openid-federation-downward-walk.md) | OpenID Federation mechanics, walked downward |
 | [0006](0006-conformance-as-contract.md) | The conformance suite is a contract, including its deprecated vectors |
+| [0007](0007-frost-threshold-quorum.md) | A threshold quorum is FROST over Ed25519, and the counted path stays |

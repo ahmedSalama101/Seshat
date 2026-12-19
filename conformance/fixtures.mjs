@@ -413,5 +413,167 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     },
   });
 
+  // 8. The threshold scheme (SPEC 20.5): one signature from a group key, and the cases a verifier
+  // can and cannot refuse. The group secret is fixed so the key and the signature are reproducible;
+  // it is throwaway test material, like every other key in these vectors.
+  const frostSecret = createHash("sha256").update("seshat conformance frost group v1").digest();
+  // The group secret is a scalar, and the library refuses one outside the group order. Clearing the
+  // top four bits of the last byte keeps it well inside the order and stays deterministic.
+  frostSecret[frostSecret.length - 1] &= 0x0f;
+  const frostRoster = ["monitor-a", "monitor-b", "monitor-c"];
+  const frostGroup = impl.dealQuorumGroup({
+    k: 2,
+    n: 3,
+    participants: frostRoster,
+    secret: new Uint8Array(frostSecret),
+  });
+  const frostKey = impl.publicKeyToMultibase(frostGroup.groupPublicKey, "verification");
+  const frostBase = {
+    ...quorumBase,
+    passport_meta: { ...quorumBase.passport_meta, threshold: { k: 2, n: 3, signers: frostRoster } },
+  };
+  const frostStatement = impl.quorumStatement(frostBase);
+  const frostSigners = frostRoster.slice(0, 2);
+  const frostRounds = frostSigners.map((participant) => impl.commitQuorumShare(frostGroup, participant));
+  const frostCommitments = frostRounds.map((round) => round.commitment);
+  const frostShares = {};
+  for (const [index, participant] of frostSigners.entries()) {
+    frostShares[participant] = impl.signQuorumShare({
+      group: frostGroup,
+      participant,
+      nonces: frostRounds[index].nonces,
+      commitments: frostCommitments,
+      statement: frostStatement,
+    });
+  }
+  const frostSignature = impl.aggregateQuorumSignature({
+    group: frostGroup,
+    commitments: frostCommitments,
+    shares: frostShares,
+    statement: frostStatement,
+  });
+  const frostEnvelope = {
+    scheme: impl.QUORUM_SCHEME_FROST,
+    statement: frostStatement,
+    group_key: frostKey,
+    signature: frostSignature,
+  };
+  const frostPassport = { ...frostBase, passport_signature: frostEnvelope };
+  const frostVerdict = await impl.verifyPassport(frostPassport, { now, quorumGroups: { [frostKey]: {} } });
+  write("quorum-frost.json", {
+    kind: "quorum-frost",
+    level: "wire",
+    now: now.toISOString(),
+    note: "a passport whose quorum is one FROST signature over the same statement the counted path signs. The group key is configuration the verifier already accepts, never a member of the passport: a passport that named its own group key would attest only itself. The signature is an ordinary RFC 8032 Ed25519 signature, so any Ed25519 verifier checks it without knowing FROST",
+    passport: frostPassport,
+    group_key: frostKey,
+    statement: frostStatement,
+    quorum_groups: { [frostKey]: {} },
+    expected: {
+      met: true,
+      quorum_scheme: "frost",
+      counted: [],
+      quorum_check: (frostVerdict.checks.find((check) => check.id === "threshold-quorum") ?? {}).status,
+      status: frostVerdict.status,
+    },
+  });
+
+  // 9. The same envelope under a group key the verifier has retired.
+  const retiredAt = "2026-02-01T00:00:00.000Z";
+  const retiredVerdict = await impl.verifyPassport(frostPassport, {
+    now,
+    quorumGroups: { [frostKey]: { retired_at: retiredAt } },
+  });
+  const retiredQuorum = await impl.verifyThresholdQuorum(frostPassport, {
+    quorumGroups: { [frostKey]: { retired_at: retiredAt } },
+  });
+  write("quorum-frost-retired-key.json", {
+    kind: "quorum-frost-retired-key",
+    level: "wire",
+    now: now.toISOString(),
+    note: "the same envelope, under a group key this verifier retired at the stated instant. A retired key authorises nothing, and the refusal is a failure rather than a shortfall: the passport presents an assurance that is explicitly out of service",
+    passport: frostPassport,
+    group_key: frostKey,
+    retired_at: retiredAt,
+    quorum_groups: { [frostKey]: { retired_at: retiredAt } },
+    expected: {
+      met: false,
+      quorum_scheme: "frost",
+      quorum_check: (retiredVerdict.checks.find((check) => check.id === "threshold-quorum") ?? {}).status,
+      problem: retiredQuorum.problems[0] ?? null,
+    },
+  });
+
+  // 10. The same signature under another passport's statement.
+  const otherStatement = Buffer.from("a different passport assembly", "utf8").toString("base64url");
+  const wrongPassport = {
+    ...frostBase,
+    passport_signature: { ...frostEnvelope, statement: otherStatement },
+  };
+  const wrongVerdict = await impl.verifyPassport(wrongPassport, { now, quorumGroups: { [frostKey]: {} } });
+  const wrongQuorum = await impl.verifyThresholdQuorum(wrongPassport, { quorumGroups: { [frostKey]: {} } });
+  write("quorum-frost-wrong-statement.json", {
+    kind: "quorum-frost-wrong-statement",
+    level: "wire",
+    now: now.toISOString(),
+    note: "an envelope whose statement is not this passport's. The verifier computes the statement from the passport and never trusts the one carried, so a signature over another assembly is a failure and not a shortfall: it attests some other passport",
+    passport: wrongPassport,
+    group_key: frostKey,
+    other_statement: otherStatement,
+    quorum_groups: { [frostKey]: {} },
+    expected: {
+      met: false,
+      quorum_scheme: "frost",
+      quorum_check: (wrongVerdict.checks.find((check) => check.id === "threshold-quorum") ?? {}).status,
+      problem: wrongQuorum.problems[0] ?? null,
+    },
+  });
+
+  // 11. A duplicate participant at assembly time (protocol-level, not a wire check).
+  write("quorum-frost-duplicate-share.json", {
+    kind: "quorum-frost-duplicate-share",
+    level: "protocol",
+    note: "one participant's round-one commitments presented twice, which is how a coordinator would try to count one signer as two. This is refused while the signature is assembled, before anything reaches the wire, so no verifier ever sees it. The vector carries the group secret because a re-run has to deal the same group; it is throwaway material",
+    group_secret: Buffer.from(frostSecret).toString("hex"),
+    policy: { min: 2, max: 3 },
+    roster: frostRoster,
+    participant: frostSigners[0],
+    statement: frostStatement,
+    nonces: frostRounds[0].nonces,
+    commitments: [frostCommitments[0], frostCommitments[0]],
+    expected: { aggregate: "refused" },
+  });
+
+  // 12. The limitation, pinned (protocol-level): a two-share signature verifies under a group key
+  // dealt 3-of-3, because the threshold is a property of the ceremony and not of the bytes.
+  const threeOfThree = impl.dealQuorumGroup({
+    k: 3,
+    n: 3,
+    participants: frostRoster,
+    secret: new Uint8Array(frostSecret),
+  });
+  const threeKey = impl.publicKeyToMultibase(threeOfThree.groupPublicKey, "verification");
+  write("quorum-frost-shortfall.json", {
+    kind: "quorum-frost-shortfall",
+    level: "protocol",
+    note: "the limitation, stated as a fact rather than a hope. The same group secret dealt 3-of-3 and 2-of-3 produces one group public key, and a signature aggregated from two shares verifies under the 3-of-3 key. A verifier therefore cannot see a shortfall, which is why a FROST verdict says quorum_scheme frost and never claims a count. The counted path is the only one that can see one",
+    group_secret: Buffer.from(frostSecret).toString("hex"),
+    roster: frostRoster,
+    policy_signed: { min: 2, max: 3 },
+    policy_declared: { min: 3, max: 3 },
+    statement: frostStatement,
+    signature: frostSignature,
+    group_key_2_of_3: frostKey,
+    group_key_3_of_3: threeKey,
+    expected: {
+      group_keys_equal: frostKey === threeKey,
+      verifies_under_declared_key: impl.verifyQuorumSignature({
+        statement: frostStatement,
+        signature: frostSignature,
+        groupPublicKey: threeOfThree.groupPublicKey,
+      }),
+    },
+  });
+
   return files;
 }
