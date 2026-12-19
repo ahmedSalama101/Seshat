@@ -4,6 +4,7 @@
 import { isDid, isDidSeshat, roleOfFragment } from "./didseshat.js";
 import { CAPABILITY_NAME } from "./capabilities.js";
 import {
+  ALL_KEY_ROLES,
   KEY_ROLES,
   LAYER_KEYS,
   SESHAT_SCHEMA_ID,
@@ -32,7 +33,7 @@ export interface ValidationResult {
 
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const SHA3_HEX = /^[0-9a-f]{64}$/;
-const KEY_ID = /^(verification|assertion|agreement)-\d+$/;
+const KEY_ID = /^(verification|assertion|agreement|recovery)-\d+$/;
 
 class Checker {
   readonly issues: ValidationIssue[] = [];
@@ -205,6 +206,14 @@ function checkC1(c: Checker, value: unknown, path: string): void {
       c.oneOf(ak.type, `${path}.cryptographic_keys.assertion_key.type`, ["Ed25519VerificationKey2020"]);
       c.str(ak.public_key_multibase, `${path}.cryptographic_keys.assertion_key.public_key_multibase`);
     }
+    if (keys.recovery_key !== undefined) {
+      // Optional, and Ed25519 like the other signing keys: it signs a rotation and nothing else.
+      const rk = c.obj(keys.recovery_key, `${path}.cryptographic_keys.recovery_key`);
+      if (rk) {
+        c.oneOf(rk.type, `${path}.cryptographic_keys.recovery_key.type`, ["Ed25519VerificationKey2020"]);
+        c.str(rk.public_key_multibase, `${path}.cryptographic_keys.recovery_key.public_key_multibase`);
+      }
+    }
     const kag = c.obj(keys.key_agreement_key, `${path}.cryptographic_keys.key_agreement_key`);
     if (kag) {
       c.oneOf(kag.type, `${path}.cryptographic_keys.key_agreement_key.type`, ["X25519KeyAgreementKey2020"]);
@@ -250,7 +259,7 @@ function checkC1(c: Checker, value: unknown, path: string): void {
     if (typeof entry.key_id === "string" && !KEY_ID.test(entry.key_id)) {
       c.fail(`${itemPath}.key_id`, "must be <role>-<generation>, e.g. verification-1");
     } else if (typeof entry.key_id === "string") {
-      c.oneOf(roleOfFragment(entry.key_id), `${itemPath}.role`, KEY_ROLES);
+      c.oneOf(roleOfFragment(entry.key_id), `${itemPath}.role`, ALL_KEY_ROLES);
       // A record whose role disagrees with its own id is how a verification key signs an update
       // proof: the fragment says "assertion", the role says "verification", and every reader picks
       // the one that suits it (SECURITY-REVIEW-DOCS 12).
@@ -288,7 +297,7 @@ function checkC1(c: Checker, value: unknown, path: string): void {
     const entry = c.obj(item, itemPath);
     if (!entry) return;
     c.str(entry.key_id, `${itemPath}.key_id`);
-    c.oneOf(entry.role, `${itemPath}.role`, KEY_ROLES);
+    c.oneOf(entry.role, `${itemPath}.role`, ALL_KEY_ROLES);
     c.str(entry.rotated_at, `${itemPath}.rotated_at`, { iso: true });
     c.str(entry.previous_key_multibase, `${itemPath}.previous_key_multibase`);
     c.str(entry.new_key_multibase, `${itemPath}.new_key_multibase`);

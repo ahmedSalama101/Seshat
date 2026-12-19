@@ -104,16 +104,40 @@ export function sampleC1(identity: AgentIdentity, profile: SampleProfile, now: D
         type: "Ed25519VerificationKey2020",
         public_key_multibase: identity.keys.assertion.publicKeyMultibase,
       },
+      // Carried only when the identity declared one: the recovery key is optional (SPEC §3).
+      ...(identity.keys.recovery
+        ? {
+            recovery_key: {
+              type: "Ed25519VerificationKey2020" as const,
+              public_key_multibase: identity.keys.recovery.publicKeyMultibase,
+            },
+          }
+        : {}),
     },
-    key_archive: KEY_ROLES.map((role) => ({
-      key_id: identity.keys[role].keyId,
-      role,
-      type: keyTypeFor(role) as "Ed25519VerificationKey2020" | "X25519KeyAgreementKey2020",
-      public_key_multibase: identity.keys[role].publicKeyMultibase,
-      active_from: createdAt,
-      active_until: null,
-      revoked_at: null,
-    })),
+    key_archive: [
+      ...KEY_ROLES.map((role) => ({
+        key_id: identity.keys[role].keyId,
+        role,
+        type: keyTypeFor(role) as "Ed25519VerificationKey2020" | "X25519KeyAgreementKey2020",
+        public_key_multibase: identity.keys[role].publicKeyMultibase,
+        active_from: createdAt,
+        active_until: null,
+        revoked_at: null,
+      })),
+      ...(identity.keys.recovery
+        ? [
+            {
+              key_id: identity.keys.recovery.keyId,
+              role: "recovery" as const,
+              type: "Ed25519VerificationKey2020" as const,
+              public_key_multibase: identity.keys.recovery.publicKeyMultibase,
+              active_from: createdAt,
+              active_until: null,
+              revoked_at: null,
+            },
+          ]
+        : []),
+    ],
     key_rotation_history: [],
     last_key_rotation: null,
   };
