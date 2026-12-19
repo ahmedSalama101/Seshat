@@ -291,6 +291,7 @@ export {
   type CapabilityReason,
   type CapabilityRequest,
 } from "./capabilities.js";
+export { recoveryUse, type RecoveryUse } from "./recovery.js";
 export { formatPolicy, formatVerifyReport, summarize, trustTable } from "./report.js";
 export {
   didDocumentForRegistration,

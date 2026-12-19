@@ -24,6 +24,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
+import { recoveryUse, type RecoveryUse } from "./recovery.js";
 import { authorizeRequest, consumePersistedNonce, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -449,6 +450,7 @@ export class RegistryStore implements RegistryBackend {
       passport_hash: record.passport_hash,
       credentials_hash: record.credentials_hash,
       status_list_index: record.status_list_index,
+      ...(recoveryUse(input.c1Credential) !== null ? { recovery: recoveryUse(input.c1Credential) as RecoveryUse } : {}),
     });
     this.touch();
     return record;

@@ -4,7 +4,7 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { importJWK, type CryptoKey as JoseKey } from "jose";
 import { didFromEntropy, keyFragment, publicKeyToMultibase } from "./didseshat.js";
-import { KEY_ROLES, type AgentIdentity, type AgentKeyPair, type Jwk, type KeyRole } from "./types.js";
+import { KEY_ROLES, type AgentIdentity, type AgentKeyPair, type AnyKeyRole, type Jwk, type KeyRole } from "./types.js";
 
 /** Version of the on-disk identity file. */
 export const KEY_FILE_VERSION = 2;
@@ -22,7 +22,15 @@ export interface AgentKeyFile {
       publicKeyJwk: Jwk;
       privateKeyJwk: Jwk;
     }
-  >;
+  > & {
+    /** Present only when the identity declared a recovery key (SPEC §3). */
+    recovery?: {
+      key_id: string;
+      public_key_multibase: string;
+      publicKeyJwk: Jwk;
+      privateKeyJwk: Jwk;
+    };
+  };
   created_at: string;
 }
 
@@ -38,7 +46,7 @@ function rawFromJwk(jwk: Jwk): Uint8Array {
 }
 
 /** A fresh keypair for one role, in one generation. */
-export function newKeyPair(role: KeyRole, generation: number): AgentKeyPair {
+export function newKeyPair(role: AnyKeyRole, generation: number): AgentKeyPair {
   const { publicKey, privateKey } =
     role === "agreement"
       ? generateKeyPairSync("x25519")
@@ -59,19 +67,23 @@ export function newKeyPair(role: KeyRole, generation: number): AgentKeyPair {
  * The DID cannot be recomputed from the keys, and the keys can be replaced without
  * touching the DID.
  */
-export function generateAgentIdentity(): AgentIdentity {
+export function generateAgentIdentity(options: { recovery?: boolean } = {}): AgentIdentity {
   const entropy = randomBytes(32);
-  const keys = {} as Record<KeyRole, AgentKeyPair>;
+  const keys = {} as AgentIdentity["keys"];
   for (const role of KEY_ROLES) {
     keys[role] = newKeyPair(role, 1);
   }
+  // A recovery key is generated only when it is asked for: a key nobody meant to have is another
+  // key to lose, and it is the one key that can authorise a rotation.
+  if (options.recovery === true) keys.recovery = newKeyPair("recovery", 1);
   return { did: didFromEntropy(entropy), entropy: entropy.toString("base64url"), keys };
 }
 
 export function keyFileFromIdentity(identity: AgentIdentity, now: Date = new Date()): AgentKeyFile {
   const keys = {} as AgentKeyFile["keys"];
-  for (const role of KEY_ROLES) {
-    const pair = identity.keys[role];
+  const roles: AnyKeyRole[] = identity.keys.recovery ? [...KEY_ROLES, "recovery"] : [...KEY_ROLES];
+  for (const role of roles) {
+    const pair = role === "recovery" ? (identity.keys.recovery as AgentKeyPair) : identity.keys[role];
     keys[role] = {
       key_id: pair.keyId,
       public_key_multibase: pair.publicKeyMultibase,
@@ -98,9 +110,10 @@ export function identityFromFile(file: AgentKeyFile): AgentIdentity {
   if (file.did !== did) {
     throw new Error(`key: stored did ${file.did} does not match its entropy (${did})`);
   }
-  const keys = {} as Record<KeyRole, AgentKeyPair>;
-  for (const role of KEY_ROLES) {
-    const stored = file.keys[role];
+  const keys = {} as AgentIdentity["keys"];
+  const roles: AnyKeyRole[] = file.keys.recovery ? [...KEY_ROLES, "recovery"] : [...KEY_ROLES];
+  for (const role of roles) {
+    const stored = role === "recovery" ? file.keys.recovery : file.keys[role];
     if (!stored) throw new Error(`key: key file is missing the ${role} key`);
     if (typeof stored.privateKeyJwk.d !== "string") {
       throw new Error(`key: the ${role} entry has no private key material`);
