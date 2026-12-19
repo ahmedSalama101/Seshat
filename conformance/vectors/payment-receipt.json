@@ -1,0 +1,16 @@
+{
+  "kind": "payment-receipt-id",
+  "note": "a payment receipt id is `urn:seshat:receipt:` + SHA3-256 of the RFC 8785 canonical JSON of the statement. The statement is what every signer signs, so the id does not move when a second party co-signs",
+  "statement": {
+    "agreement_id": "urn:seshat:agreement:8eb4da3896b8614a19514cfefea5877632bcde9964789f082cc2292dd4e45978",
+    "agreement_hash": "8eb4da3896b8614a19514cfefea5877632bcde9964789f082cc2292dd4e45978",
+    "amount": "1200.00",
+    "currency": "EUR",
+    "rail": "card",
+    "external_ref": "pi_3Q2abc",
+    "paid_at": "2026-12-19T10:00:00.000Z",
+    "state": "paid"
+  },
+  "canonical": "{\"agreement_hash\":\"8eb4da3896b8614a19514cfefea5877632bcde9964789f082cc2292dd4e45978\",\"agreement_id\":\"urn:seshat:agreement:8eb4da3896b8614a19514cfefea5877632bcde9964789f082cc2292dd4e45978\",\"amount\":\"1200.00\",\"currency\":\"EUR\",\"external_ref\":\"pi_3Q2abc\",\"paid_at\":\"2026-12-19T10:00:00.000Z\",\"rail\":\"card\",\"state\":\"paid\"}",
+  "expected": "urn:seshat:receipt:6c5a1ae7d5f8810861ab0c66be6b1a45420328a2f9d8318b443510083f23725d"
+}
