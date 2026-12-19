@@ -9,7 +9,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-3c873a.svg)](#install)
 [![Spec](https://img.shields.io/badge/spec-CC--BY--4.0-lightgrey.svg)](docs/SPEC.md)
 
-[Install](#install) · [Quick start](#quick-start) · [Concepts](#concepts) · [CLI](#command-line) · [Library](#library) · [Registry API](#registry-api) · [Conformance](#verification-and-conformance) · [Operations](#deployment-and-operations) · [Versioning](#versioning) · [Limits](#what-this-does-not-do) · [Licence](#licence)
+[Install](#install) · [Quick start](#quick-start) · [Concepts](#concepts) · [CLI](#command-line) · [Library](#library) · [Registry API](#registry-api) · [Conformance](#verification-and-conformance) · [Operations](#deployment-and-operations) · [Versioning](#versioning) · [Licence](#licence)
 
 </div>
 
@@ -239,6 +239,8 @@ Each agent holds three Ed25519 keys with separate jobs: `verification` signs cre
 
 The identifier committing to entropy rather than to a key is deliberate: a compromised key does not change the identity, and nothing in the identifier says which key belongs to it. The binding between a DID and a key is a C1 credential the DID signed about itself, which is why where a verifier got that card matters as much as whether its signature checks out.
 
+A key rotates with `seshat renew --rotate`, and the archive in C1 is what lets a signature made before the rotation still check out. A key that is already lost cannot be recovered: the move is to rotate before a key is lost, and to deactivate and register a new DID after a suspected compromise.
+
 ### The passport: seven layers, seven signers
 
 Every layer is its own compact JWS, and the key it is stored under names the role its signer must hold. A credential whose `seshat.issuer_role` is not the mandated role for its layer is still valid cryptographically, but it cannot reach `role-attested`.
@@ -359,7 +361,7 @@ There are no zero-knowledge proofs and no BBS+ here. SD-JWT hides claims from th
 
 Three rules, and the first is what makes the other two safe.
 
-1. **One home per DID.** A passport names the registry that speaks for its DID in the `seshat.home_registry` claim of its own C1, signed by the subject, because where an identity lives is a claim about the identity. A registry refuses a passport that names another registry as home, and verification refuses a DID document, served at the home, that names a different one.
+1. **One home per DID.** A passport names the registry that speaks for its DID in the `seshat.home_registry` claim of its own C1, signed by the subject, because where an identity lives is a claim about the identity. A registry refuses a passport that names another registry as home, and verification refuses a DID document, served at the home, that names a different one. Resolution follows the same rule: a `did:seshat` does not resolve from the identifier alone, so `seshat did resolve` is given a document source, and the home registry is the one that serves it.
 2. **A signed trust list per registry.** Each registry publishes a credential at `GET /trustlist`, signed with the key its own card publishes, naming the registries whose registrations it accepts, with a monotonic serial so a rolled-back list is caught. A verifier holds anchors and walks the lists from them, breadth first, to a bounded depth.
 3. **The walk goes down, not up.** Resolving from the leaf upward means fetching URLs an untrusted passport named, so a hostile passport would choose who the verifier contacts. Walking down, the only registries contacted are the ones a trusted registry named.
 
@@ -504,20 +506,7 @@ Two things carry a version, and they move separately.
 | release | `package.json`, git tags | the software changes |
 | wire | `seshat_version`, `seshat_work_version`, `seshat.commitment_version`, vector ids | the artifact's shape or a computation changes |
 
-A verifier should trust the wire version in the artifact and fall back to the package version only for "which build produced this". A wire change is a contract change: a new version tag in the artifact, the old derivation kept and documented as deprecated, the old vector kept in `conformance/`, and a CHANGELOG entry naming the release that removes it. [`VERSIONING.md`](VERSIONING.md) states what is covered (the CLI, the exported verifier API, the registry's HTTP routes, the store, the backup format) and what is not.
-
-## What this does not do
-
-Every item is a deliberate omission, stated so it cannot be discovered the hard way. [`docs/SPEC.md`](docs/SPEC.md) §10 lists each with what it would take.
-
-- **No recovery route for a lost key.** Rotation moves a key before it is lost; after, the identity is gone. The honest response to a suspected compromise is deactivate and register a new DID.
-- **Equivocation is provable, not prevented.** A DID holder can still register two passports at two homes, and a registry can still run two logs. A monitor can prove it when it sees both claims, and neither sees a view it was never shown.
-- **A malicious home registry can lie about its own registrations.** The trust chain says who vouches for a registry; it does not make the registry honest.
-- **One writer, no consensus.** Replicas serve signed checkpoints; there is no automatic failover, and a disconnected old primary must be fenced before promotion.
-- **No global resolvability.** A `did:seshat` cannot be resolved from the identifier alone; a resolver needs a document source, and the only one that exists is a registry you run.
-- **No threshold signature.** A quorum here is a set of ordinary Ed25519 signatures over one statement, counted by distinct signer. It is not one artifact any three of five can produce together.
-- **No zero-knowledge proofs, and no BBS+.**
-- **One implementation.** It agrees with its own vectors, which proves consistency, not correctness. Twelve adversarial review passes are evidence, not a proof, and there has been no external audit.
+A verifier should trust the wire version in the artifact and fall back to the package version only for "which build produced this". A wire change is a contract change: a new version tag in the artifact, the old derivation kept and documented as deprecated, the old vector kept in `conformance/`, and a CHANGELOG entry naming the release that removes it. [`VERSIONING.md`](VERSIONING.md) names what is covered: the CLI, the exported verifier API, the registry's HTTP routes, the store, and the backup format.
 
 ## Licence
 
