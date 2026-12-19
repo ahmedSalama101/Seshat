@@ -10,6 +10,7 @@ from .extensions import (bitstring, credentials_hash, credentials_object, decode
 from .passport import C1, C2, archive_key, check_payload_hash, layer_hash, passport_hash, verify_card_signature, verify_passport
 from .sd import decode_layer, verify_presentation
 from .quorum import quorum_statement
+from .frost import verify_frost_quorum, verify_quorum_signature
 from .work import evaluate_capability, price_breakdown, receipt_statement_id
 from .wire import canonical, claims, decode_multibase, instant, json_loads, jwk_key, sha3, verify, WireError
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -34,11 +35,8 @@ def refusal(fn, check):
 # so the map cannot outlive the gap it records. Every skip is printed, so a green run never reads as
 # "everything here is checked in both implementations".
 NOT_IMPLEMENTED = {
-    "quorum-frost": "the FROST threshold scheme (RFC 9591) needs a vetted Python implementation; the group arithmetic is not written here",
-    "quorum-frost-retired-key": "same: the FROST threshold scheme is not implemented here yet",
-    "quorum-frost-wrong-statement": "same: the FROST threshold scheme is not implemented here yet",
-    "quorum-frost-duplicate-share": "same: the FROST threshold scheme is not implemented here yet",
-    "quorum-frost-shortfall": "same: the FROST threshold scheme is not implemented here yet",
+    "quorum-frost-duplicate-share": "FROST signing shares are opaque packages only the producing library can consume, so this implementation cannot re-run the assembly; the refusal is pinned by the TypeScript tests",
+    "quorum-frost-shortfall": "same: it needs the signing session re-run from the group's material, which is not portable across FROST libraries",
 }
 
 
@@ -219,6 +217,26 @@ def run(v, *, strict=True):
         if strict:
             verify_card_signature(v["issuer_card"], issuer, check_key_time=True)
         return "signed list, increasing serial, and the issuer card's own signature and key time"
+    elif kind == "quorum-frost":
+        passport, groups = v["passport"], v["quorum_groups"]
+        expect(v["passport"]["passport_signature"]["scheme"] == "frost-ed25519-rfc9591")
+        verdict = verify_frost_quorum(passport, groups)
+        want = v["expected"]
+        expect(verdict["met"] == want["met"] and verdict["quorum_scheme"] == want["quorum_scheme"] and
+               verdict["counted"] == want["counted"])
+        # The signature is checked as an ordinary Ed25519 signature, which is the whole
+        # interoperability claim: a verifier that knows nothing about FROST accepts it.
+        verify_quorum_signature(verdict["statement"], passport["passport_signature"]["signature"], v["group_key"])
+        return "one Ed25519 signature verifies; the verdict names the frost scheme and counts nobody"
+    elif kind == "quorum-frost-retired-key":
+        verdict = verify_frost_quorum(v["passport"], v["quorum_groups"])
+        expect(verdict["met"] is False and v["retired_at"] in " ".join(verdict["problems"]))
+        return "a retired group key is refused, and the refusal names the instant"
+    elif kind == "quorum-frost-wrong-statement":
+        verdict = verify_frost_quorum(v["passport"], v["quorum_groups"])
+        expect(verdict["met"] is False and
+               any("different statement" in problem for problem in verdict["problems"]))
+        return "an envelope over another passport's statement is refused"
     elif kind == "work-price-tax":
         for case in v["cases"]:
             expect(price_breakdown(case["price"]) == case["expected"])
