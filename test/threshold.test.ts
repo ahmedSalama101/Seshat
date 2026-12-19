@@ -125,7 +125,7 @@ test("two of five is recorded as skipped, and a policy that asks for a quorum re
   assert.equal(check?.status, "skipped", "a missing assurance is not a failure of the passport");
   assert.match(check?.detail ?? "", /2 of 3 required/);
 
-  const decision = evaluateAcceptancePolicy(result, { requireThresholdQuorum: true });
+  const decision = evaluateAcceptancePolicy(result, { requireThresholdQuorum: true }, { now: NOW });
   assert.equal(decision.decision, "reject");
   assert.ok(decision.violations.some((violation) => violation.rule === "requireThresholdQuorum"), JSON.stringify(decision.violations));
 });
@@ -218,11 +218,11 @@ test("the relying party checks its own allowed signers, even when the verifier c
   const verdict = await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   assert.equal(verdict.checks.find((entry) => entry.id === "threshold-quorum")?.status, "pass");
   const restrictedPolicy = { requireThresholdQuorum: true, trustedQuorumSigners: [signers[0]!.did, signers[1]!.did, signers[4]!.did] };
-  const decision = evaluateAcceptancePolicy(verdict, restrictedPolicy);
+  const decision = evaluateAcceptancePolicy(verdict, restrictedPolicy, { now: NOW });
   assert.equal(decision.decision, "reject");
   assert.match(decision.violations[0]?.detail ?? "", /2 of 3 required signers are on the relying party's list/);
   const matchingPolicy = { ...restrictedPolicy, trustedQuorumSigners: signers.slice(0, 3).map((signer) => signer.did) };
-  assert.equal(evaluateAcceptancePolicy(verdict, matchingPolicy).decision, "accept");
+  assert.equal(evaluateAcceptancePolicy(verdict, matchingPolicy, { now: NOW }).decision, "accept");
 });
 
 test("the relying party's quorum minimum applies to counted shares and the declared k", async () => {
@@ -236,14 +236,14 @@ test("the relying party's quorum minimum applies to counted shares and the decla
   const policy = { trustedQuorumSigners: allowed, minQuorumSigners: 3 };
   const two = await verify(2, 2, 2);
   assert.equal(two.quorum?.met, true);
-  assert.equal(evaluateAcceptancePolicy(two, policy).decision, "reject");
+  assert.equal(evaluateAcceptancePolicy(two, policy, { now: NOW }).decision, "reject");
   const lowDeclared = await verify(2, 5, 3);
   assert.equal(lowDeclared.quorum?.counted.length, 3);
-  assert.match(evaluateAcceptancePolicy(lowDeclared, policy).violations.map((row) => row.detail).join(" "), /declares k=2/);
+  assert.match(evaluateAcceptancePolicy(lowDeclared, policy, { now: NOW }).violations.map((row) => row.detail).join(" "), /declares k=2/);
   const three = await verify(3, 5, 3);
-  assert.equal(evaluateAcceptancePolicy(three, policy).decision, "accept");
-  assert.equal(evaluateAcceptancePolicy(three, { minQuorumSigners: 4 }).decision, "reject");
-  const untrusted = evaluateAcceptancePolicy(three, { ...policy, trustedQuorumSigners: allowed.slice(1) });
+  assert.equal(evaluateAcceptancePolicy(three, policy, { now: NOW }).decision, "accept");
+  assert.equal(evaluateAcceptancePolicy(three, { minQuorumSigners: 4 }, { now: NOW }).decision, "reject");
+  const untrusted = evaluateAcceptancePolicy(three, { ...policy, trustedQuorumSigners: allowed.slice(1) }, { now: NOW });
   assert.equal(untrusted.decision, "reject");
   assert.match(untrusted.violations.find((row) => row.rule === "minQuorumSigners")?.detail ?? "", /2 counted signers/);
   assert.equal(parseAcceptancePolicy({ minQuorumSigners: 3 }).minQuorumSigners, 3);
@@ -257,11 +257,11 @@ test("JSON quorum policy accepts only booleans and counts the enabled rule", asy
   passport.passport_signature = { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 3)) };
   const verdict = await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const strict = parseAcceptancePolicy({ requireThresholdQuorum: true });
-  assert.equal(evaluateAcceptancePolicy(verdict, strict).decision, "accept");
-  assert.equal(evaluateAcceptancePolicy(verdict, { requireThresholdQuorum: true }).rules_checked, 2);
+  assert.equal(evaluateAcceptancePolicy(verdict, strict, { now: NOW }).decision, "accept");
+  assert.equal(evaluateAcceptancePolicy(verdict, { requireThresholdQuorum: true }, { now: NOW }).rules_checked, 3);
   const disabled = parseAcceptancePolicy({ requireThresholdQuorum: false });
   assert.equal(disabled.requireThresholdQuorum, false);
-  assert.equal(evaluateAcceptancePolicy(verdict, disabled).rules_checked, 1);
+  assert.equal(evaluateAcceptancePolicy(verdict, disabled, { now: NOW }).rules_checked, 2);
   assert.throws(() => parseAcceptancePolicy({ requireThresholdQuorum: "true" }), /requireThresholdQuorum must be true or false/);
 });
 
