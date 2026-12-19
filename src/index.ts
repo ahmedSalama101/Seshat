@@ -480,12 +480,17 @@ export {
 } from "./vouch.js";
 
 export {
+  GOSSIP_EQUIVOCATION_REPORT_TYPE,
   GOSSIP_HEAD_REPORT_TYPE,
+  signGossipEquivocationReport,
   signGossipHeadReport,
+  verifyGossipEquivocationReport,
   verifyGossipHeadReport,
+  type GossipEquivocationReport,
+  type GossipEquivocationVerdict,
   type GossipHeadReport,
   type GossipHeadVerdict,
   type GossipPeerKey,
 } from "./gossip.js";
 export { GossipStore, type GossipHeadPage, type GossipIngest, type GossipSplitView } from "./gossip-store.js";
-export { startGossipMonitor, publishGossipConflict, GOSSIP_HEADS_PATH, type GossipEndpoint, type GossipWatch, type GossipMonitorOptions } from "./gossip-monitor.js";
+export { startGossipMonitor, publishGossipConflict, publishGossipProof, GOSSIP_HEADS_PATH, type GossipEndpoint, type GossipWatch, type GossipMonitorOptions } from "./gossip-monitor.js";

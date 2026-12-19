@@ -8,7 +8,8 @@ import { createServer as createTlsServer } from "node:https";
 import { join } from "node:path";
 import { isDidSeshat, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
 import { GossipStore } from "./gossip-store.js";
-import { signGossipHeadReport, type GossipPeerKey } from "./gossip.js";
+import { signGossipEquivocationReport, signGossipHeadReport, type GossipPeerKey } from "./gossip.js";
+import type { EquivocationProof } from "./log.js";
 import { httpRequest, isLoopbackAddress } from "./http.js";
 import { PassportError } from "./issue.js";
 import { consumePersistedNonce, signRequest, verifyRequestSignature } from "./registry-auth.js";
@@ -40,7 +41,13 @@ export interface GossipMonitorOptions {
   ca?: string | string[];
   tls?: { cert: string | Buffer; key: string | Buffer };
   now?: () => Date;
-  onNotice?: (notice: { source: string; kind: "error" | "conflict"; detail: string }) => void;
+  onNotice?: (notice: { source: string; kind: "error" | "conflict" | "proof"; detail: string }) => void;
+  /**
+   * Serve held equivocation proofs to configured peers. On by default, because the value of a proof
+   * is that it travels without anyone asking; an operator can turn it off and hand proofs on
+   * deliberately instead.
+   */
+  shareProofs?: boolean;
 }
 
 function configuredOrigin(url: string, credentials: boolean): string {
@@ -55,12 +62,39 @@ function configuredOrigin(url: string, credentials: boolean): string {
   return parsed.origin;
 }
 
+/**
+ * A card fetcher for proof authorisation: the DID's card, from the registry that speaks for it.
+ *
+ * A proof counts only when the DID's own key authorised both registrations, so this reads the
+ * record the home registry publishes rather than trusting the proof's own claim. A registry this
+ * monitor does not watch answers nothing, and a failed fetch is a null card, which refuses the
+ * proof instead of accepting it unverified.
+ */
+function homeCardFetcher(
+  watches: ReadonlyMap<string, GossipWatch>,
+  options: { timeoutMs?: number; ca?: string | string[] },
+): (subject: string) => (home: string) => Promise<string | null> {
+  const transport = { maxRedirects: 0, timeoutMs: options.timeoutMs ?? 5000, ca: options.ca };
+  return (subject: string) => async (home: string): Promise<string | null> => {
+    const watch = watches.get(home);
+    if (!watch) return null;
+    try {
+      const response = await httpRequest(`${watch.url}/registry/${subject}`, { ...transport, maxBytes: 512 * 1024 });
+      if (response.status !== 200) return null;
+      const record = JSON.parse(response.body) as { c1_credential?: unknown };
+      return typeof record.c1_credential === "string" ? record.c1_credential : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
 function reply(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   response.end(JSON.stringify(body));
 }
 
-async function publicationBody(request: IncomingMessage): Promise<{ reports?: unknown }> {
+async function publicationBody(request: IncomingMessage): Promise<{ reports?: unknown; proofs?: unknown }> {
   const maxBytes = 64 * 1024;
   if (Number(request.headers["content-length"]) > maxBytes) throw new PassportError("gossip publication is too large");
   const chunks: Buffer[] = [];
@@ -71,9 +105,10 @@ async function publicationBody(request: IncomingMessage): Promise<{ reports?: un
     if (bytes > maxBytes) throw new PassportError("gossip publication is too large");
     chunks.push(buffer);
   }
-  const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { reports?: unknown } | null;
-  if (parsed === null || typeof parsed !== "object" || Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, "reports")) {
-    throw new PassportError("a publication must carry one report pair");
+  const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { reports?: unknown; proofs?: unknown } | null;
+  if (parsed === null || typeof parsed !== "object" || Object.keys(parsed).length !== 1 ||
+      (!Object.hasOwn(parsed, "reports") && !Object.hasOwn(parsed, "proofs"))) {
+    throw new PassportError("a publication must carry one report pair or one proof");
   }
   return parsed;
 }
@@ -119,6 +154,46 @@ export async function publishGossipConflict(options: Pick<GossipMonitorOptions, 
   }
 }
 
+/**
+ * Send one held equivocation proof to one configured peer.
+ *
+ * The proof is verified against this monitor's own trust before it is signed, so a monitor never
+ * becomes the carrier of a claim it did not check. Receipt does not cause a further send by itself:
+ * the receiver stores the proof and serves it in its own feed, which is where it travels onward.
+ */
+export async function publishGossipProof(options: Pick<GossipMonitorOptions, "dir" | "identity" | "peers" | "watch" | "ca" | "timeoutMs" | "now"> & {
+  publishProof: boolean;
+  peerDid: string;
+  proof: EquivocationProof;
+}): Promise<void> {
+  if (options.publishProof !== true) throw new PassportError("publishing a proof needs explicit operator approval");
+  const peer = options.peers.find((entry) => entry.did === options.peerDid);
+  if (!peer || options.peers.filter((entry) => entry.did === options.peerDid).length !== 1 || peer.did === options.identity.did) {
+    throw new PassportError("publication requires one specified configured peer");
+  }
+  const watches = new Map(options.watch.map((entry) => [entry.did, entry]));
+  const cards = Object.fromEntries(options.watch.filter((entry) => typeof entry.registryCard === "string").map((entry) => [entry.did, entry.registryCard as string]));
+  const report = await signGossipEquivocationReport({
+    observer: options.identity,
+    proof: options.proof,
+    cards,
+    trustedRegistries: new Set(watches.keys()),
+    didCardFor: homeCardFetcher(watches, { timeoutMs: options.timeoutMs, ca: options.ca })(options.proof.did),
+  });
+  const origin = configuredOrigin(peer.url, true);
+  const key = options.identity.keys.verification;
+  const body = { proofs: [report] };
+  const now = options.now?.() ?? new Date();
+  const authorization = await signRequest({ method: "POST", path: GOSSIP_HEADS_PATH, query: "", body,
+    registry: peer.did, iat: Math.floor(now.getTime() / 1000), nonce: randomUUID(), signerDid: options.identity.did, key });
+  const response = await httpRequest(`${origin}${GOSSIP_HEADS_PATH}`, { method: "POST",
+    headers: { authorization, "content-type": "application/json" }, body: JSON.stringify(body),
+    maxBytes: 4096, maxRedirects: 0, ca: options.ca, timeoutMs: options.timeoutMs });
+  if (response.status !== 200 || (JSON.parse(response.body) as { accepted?: unknown })?.accepted !== true) {
+    throw new PassportError(`peer did not acknowledge the proof (HTTP ${response.status})`);
+  }
+}
+
 export async function startGossipMonitor(options: GossipMonitorOptions): Promise<{
   url: string;
   store: GossipStore;
@@ -150,10 +225,13 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
     }
     watches.set(watch.did, { ...watch, url: configuredOrigin(watch.url, false) });
   }
+  const cardFromHome = homeCardFetcher(watches, { timeoutMs: options.timeoutMs, ca: options.ca });
   const store = new GossipStore({ dir: options.dir, peers, now,
+    ...(options.shareProofs !== undefined ? { shareProofs: options.shareProofs } : {}),
+    didCardFor: cardFromHome,
     observer: { did, keyId: key.keyId, publicKeyMultibase: key.publicKeyMultibase },
     watch: new Map([...watches].map(([id, watch]) => [id, watch.registryCard ?? null])) });
-  const notice = (source: string, kind: "error" | "conflict", detail: string) => options.onNotice?.({ source, kind, detail });
+  const notice = (source: string, kind: "error" | "conflict" | "proof", detail: string) => options.onNotice?.({ source, kind, detail });
   const cursorPath = join(options.dir, "gossip-peer-cursors.json");
   const cursors = (): Map<string, number> => {
     try {
@@ -201,7 +279,7 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
             ...transport, maxBytes: 1_500_000, headers: { authorization },
           });
           if (answer.status !== 200) throw new PassportError(`peer returned ${answer.status}`);
-          const page = JSON.parse(answer.body) as { reports?: unknown; cursor?: unknown; more?: unknown };
+          const page = JSON.parse(answer.body) as { reports?: unknown; cursor?: unknown; more?: unknown; proofs?: unknown };
           if (!Array.isArray(page.reports) || page.reports.length > PAGE_LIMIT || typeof page.more !== "boolean" ||
               typeof page.cursor !== "number" || !Number.isSafeInteger(page.cursor) || page.cursor < cursor ||
               ((page.more || page.reports.length > 0) && page.cursor === cursor)) throw new PassportError("invalid gossip page or cursor");
@@ -210,6 +288,21 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
             // rest of the page on them. Malformed reports for our own watch list fail the pull.
             if (report !== null && typeof report === "object" && typeof report.registry === "string" && !watches.has(report.registry)) continue;
             if ((await store.acceptPeer(peer.did, report)).outcome === "conflict") notice(peer.did, "conflict", `split view for ${report.registry} at tree size ${report.tree_size} retained locally`);
+          }
+          // Proofs are served whole by a peer that shares them, and each one is checked here against
+          // this monitor's own anchors and cards before it is stored or served onward.
+          if (Array.isArray(page.proofs)) {
+            for (const proof of page.proofs.slice(0, 64)) {
+              try {
+                const accepted = await store.acceptProof(peer.did, proof);
+                if (accepted.outcome === "accepted") {
+                  const subject = (proof as { subject?: unknown }).subject;
+                  notice(peer.did, "proof", `verified an equivocation proof about ${typeof subject === "string" ? subject : "an unnamed DID"}`);
+                }
+              } catch (error) {
+                notice(peer.did, "error", error instanceof Error ? error.message : "a peer sent a proof that does not verify");
+              }
+            }
           }
           if (page.cursor !== cursor) saveCursor(peer.did, page.cursor);
           cursor = page.cursor;
@@ -241,6 +334,11 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
             () => consumePersistedNonce(options.dir, nonce, deadline, time)),
         });
         if (!verdict.ok || verdict.did === null) return reply(response, 401, { error: "a configured peer must sign the request" });
+        if (publication && body?.proofs !== undefined) {
+          const imported = await store.acceptPublishedProofs(verdict.did, body.proofs);
+          if (imported.stored) notice(verdict.did, "proof", `published equivocation proof about ${imported.subject} retained locally`);
+          return reply(response, 200, { accepted: true });
+        }
         if (publication) {
           const imported = await store.acceptPublishedConflict(verdict.did, body?.reports);
           if (imported.stored) notice(verdict.did, "conflict",
