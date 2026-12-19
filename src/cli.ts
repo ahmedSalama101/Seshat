@@ -70,6 +70,7 @@ import {
   attachAttestation,
   cardsFromPassports,
   createWorkAgreement,
+  evaluateCapability,
   decodePaymentReceipt,
   describePaymentTrust,
   issueCompletionAttestation,
@@ -173,6 +174,8 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    checked, instead of reporting valid-unchecked
               [--require-fresh-live] [--verbose] [--json]
   seshat inspect <passport>                           print the claims, unverified
+  seshat capability --passport <p> --capability <name> [--amount <a> --currency <C>]
+                  [--count <n>] [--json]           may this passport do this, within its own limits
   seshat revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
   seshat demo                                         run the two-agent demo
   seshat work agree  --terms <f> --keys <id> --out <agreement.json>
@@ -312,7 +315,10 @@ export const KNOWN_FLAGS: readonly string[] = [
   "amount",
   "attestation",
   "ca",
+  "capability",
   "client",
+  "count",
+  "currency",
   "days",
   "db",
   "did",
@@ -1442,6 +1448,36 @@ async function cmdWorkPayment(args: Args): Promise<number> {
     process.stdout.write(`${mark}  ${check.id.padEnd(24)}${check.detail.split("\n")[0] ?? ""}\n`);
   }
   return verdict.valid ? 0 : 1;
+}
+
+async function cmdCapability(args: Args): Promise<number> {
+  const passport = readPassport(requireFlag(args, "passport"));
+  const capability = requireFlag(args, "capability");
+  const amount = flagString(args, "amount");
+  const currency = flagString(args, "currency");
+  const count = flagString(args, "count");
+  if (amount !== null && currency === null) {
+    process.stderr.write("--currency is required with --amount: an amount in no currency is not an amount\n");
+    return 1;
+  }
+  const verdict = await verifyPassport(passport);
+  const decision = evaluateCapability(verdict.capabilities.entries, {
+    capability,
+    ...(amount !== null ? { amount: { value: amount, currency: currency as string } } : {}),
+    ...(count !== null ? { count: Number(count) } : {}),
+  });
+  if (flagBool(args, "json")) {
+    process.stdout.write(`${JSON.stringify({ passport: verdict.status, layerTrust: verdict.capabilities.layerTrust, decision }, null, 2)}\n`);
+    return decision.allowed ? 0 : 1;
+  }
+  process.stdout.write(`CAPABILITY ${capability}\n`);
+  process.stdout.write(`passport   ${verdict.status}, capability list ${verdict.capabilities.present ? "present" : "absent"} (${verdict.capabilities.layerTrust ?? "no trust level"})\n`);
+  process.stdout.write(`answer     ${decision.allowed ? "allowed" : "refused"} (${decision.reason})\n`);
+  process.stdout.write(`reason     ${decision.detail}\n`);
+  if (!verdict.valid) {
+    process.stdout.write("note       the passport did not verify, so these limits are a claim by nobody\n");
+  }
+  return decision.allowed ? 0 : 1;
 }
 
 function c1FromPassport(passport: PassportEnvelope): C1CoreIdentity {
@@ -2610,6 +2646,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdRenew(args);
     case "verify":
       return await cmdVerify(args);
+    case "capability":
+      return await cmdCapability(args);
     case "inspect":
       return await cmdInspect(args);
     case "gossip":
