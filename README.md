@@ -65,7 +65,7 @@ node dist/src/cli.js registry serve --dir registry-data --port 8080
 
 ```
 registry listening on http://127.0.0.1:8080
-registry did     did:seshat:ce1a5cae…a2684f
+registry did     did:seshat:f14ef21f…9038d8
 status list      http://127.0.0.1:8080/statuslist
 store            registry-data (json file)
 rate limit       120 requests/minute per client, sliding window
@@ -92,23 +92,23 @@ node dist/src/cli.js issue --keys agents/quickstart/agent.keys.json \
 
 ```
 wrote agents/quickstart/agent.keys.json (mode 0600, keep it private)
-did            did:seshat:0685ce0b…394153
-key verification did:seshat:0685ce0b…394153#verification-1
-key assertion    did:seshat:0685ce0b…394153#assertion-1
-key agreement    did:seshat:0685ce0b…394153#agreement-1
+did            did:seshat:923b9599…56574a
+key verification did:seshat:923b9599…56574a#verification-1
+key assertion    did:seshat:923b9599…56574a#assertion-1
+key agreement    did:seshat:923b9599…56574a#agreement-1
 
-did      did:seshat:0685ce0b…394153
+did      did:seshat:923b9599…56574a
 index    0
 list     http://127.0.0.1:8080/statuslist
-home     did:seshat:ce1a5cae…a2684f (the registry that speaks for this DID)
+home     did:seshat:f14ef21f…9038d8 (the registry that speaks for this DID)
 wrote agents/quickstart/status.json
 
 wrote agents/quickstart/passport.json
-subject  did:seshat:0685ce0b…394153
+subject  did:seshat:923b9599…56574a
 layers   1 credential(s)
-hash     03f57741cb027e9c1485df50d10366b558901a7041b91fa22c372212906e61f3
+hash     f64ee3980296b7410f5f4b48d32d5c94f596f1fa811eda06d6e720a31bf39a14
 status   http://127.0.0.1:8080/statuslist#0
-home     did:seshat:ce1a5cae…a2684f (the registry that speaks for this DID)
+home     did:seshat:f14ef21f…9038d8 (the registry that speaks for this DID)
 ```
 
 The draft is [`quickstart/passport.draft.json`](quickstart/passport.draft.json): an agent name, a creator DID, and a `layers` map. An empty map means the passport carries only C1, the identity layer the agent signs about itself.
@@ -122,33 +122,35 @@ node dist/src/cli.js verify agents/quickstart/passport.json \
 
 ```
 VERDICT  VALID — weak identity: nothing outside the agent vouches for it
-SUBJECT  did:seshat:0685ce0b…394153
+SUBJECT  did:seshat:923b9599…56574a
 AGENT    Quickstart Agent 1.0.0
 CREATOR  did:seshat:000000000…000000
-ISSUED   2026-12-19T21:27:57.000Z
-VALID    2027-03-19T21:27:57.000Z
-HASH     03f57741cb027e9c1485df50d10366b558901a7041b91fa22c372212906e61f3
+ISSUED   2026-12-19T22:30:06.000Z
+VALID    2027-03-19T22:30:06.000Z
+USABLE   until 2026-12-19T22:31:07.000Z (60 s, default)
+HASH     f64ee3980296b7410f5f4b48d32d5c94f596f1fa811eda06d6e720a31bf39a14
 
 LAYER             ISSUER                      TRUST
-C1_core_identity  did:seshat:0685ce0b…394153  self-asserted (agent)
+C1_core_identity  did:seshat:923b9599b…56574a  self-asserted (agent)
 ```
 
-Below that line the report names every absent layer, the revocation policy it applied, and the reason for the verdict. The full output:
+`USABLE until` is part of the verdict, not a note: an answer about a passport is true for a stated window, and a consumer that keeps it past that instant has an answer of unknown age. Below the table the report names every absent layer, the revocation policy it applied, and the reason for the verdict. The full output:
 
 <details>
 <summary>Every check it ran</summary>
 
 ```
 VERDICT  VALID — weak identity: nothing outside the agent vouches for it
-SUBJECT  did:seshat:0685ce0b…394153
+SUBJECT  did:seshat:923b9599…56574a
 AGENT    Quickstart Agent 1.0.0
 CREATOR  did:seshat:000000000…000000
-ISSUED   2026-12-19T21:27:57.000Z
-VALID    2027-03-19T21:27:57.000Z
-HASH     03f57741cb027e9c1485df50d10366b558901a7041b91fa22c372212906e61f3
+ISSUED   2026-12-19T22:30:06.000Z
+VALID    2027-03-19T22:30:06.000Z
+USABLE   until 2026-12-19T22:31:07.000Z (60 s, default)
+HASH     f64ee3980296b7410f5f4b48d32d5c94f596f1fa811eda06d6e720a31bf39a14
 
 LAYER             ISSUER                      TRUST
-C1_core_identity  did:seshat:0685ce0b…394153  self-asserted (agent)
+C1_core_identity  did:seshat:923b9599b…56574a  self-asserted (agent)
 ABSENT   C2_technical_qualifications, C3_security_record, C4_economic_reputation, C5_affiliations, C6_scientific_record, C7_live_operational
 
 ANCHOR      none
@@ -166,12 +168,12 @@ WHY WEAK
 PASS  passport-meta      passport_meta is structurally valid
 PASS  envelope-format    Seshat 1.0 passport file
 PASS  layer-credentials  1 layer credential(s) verified
-PASS  passport-hash      passport_hash 03f57741cb027e9c… matches the layer credentials
-PASS  meta-consistency   valid until 2027-03-19T21:27:57.000Z
+PASS  passport-hash      passport_hash f64ee3980296b741… matches the layer credentials
+PASS  meta-consistency   valid until 2027-03-19T22:30:06.000Z
 PASS  cross-layer        1 layer(s) agree with C1 on when this identity existed, and name each other by DID
 SKIP  threshold-quorum   no quorum signature: this passport is attested per layer only
-PASS  registry-binding   home registry did:seshat:ce1a5cae…a2684f, as C1 signs it
-PASS  passport-expiry    passport valid until 2027-03-19T21:27:57.000Z
+PASS  registry-binding   home registry did:seshat:f14ef21f…9038d8, as C1 signs it
+PASS  passport-expiry    passport valid until 2027-03-19T22:30:06.000Z
 PASS  creator-binding    creator DID did:seshat:0000…0000 recorded, no attestation supplied
 SKIP  update-proof       first issue: nothing to chain from
 SKIP  revocation         no revocation list supplied; revocation was not checked
@@ -199,8 +201,8 @@ VERDICT   VALID online
 offline   VALID — weak identity: nothing outside the agent vouches for it (valid)
 subject   registered=true revoked=false deactivated=false
 binding   the passport presented is the one registered
-issuer    did:seshat:0685ce0b…394153 registered=true revoked=false role=-
-home      did:seshat:ce1a5cae…a2684f
+issuer    did:seshat:923b9599…56574a registered=true revoked=false role=-
+home      did:seshat:f14ef21f…9038d8
 ```
 
 `registry register` prints the record it stored: the DID, the kind, the status bit it holds, the hash over the exact credential bytes it received, and the URL its DID document is served at.
@@ -213,8 +215,8 @@ node dist/src/cli.js work demo
 
 ```
 1. Two identities, no network
-client                    did:seshat:4d78f102…83f765
-worker                    did:seshat:01f10a81…682e35
+client                    did:seshat:3f7b1426…8d7025
+worker                    did:seshat:db0a0473…6755cd
 identity strength         weak: layers are self-issued
 
 3. Both parties sign the same bytes
@@ -239,7 +241,7 @@ Each agent holds three Ed25519 keys with separate jobs: `verification` signs cre
 
 The identifier committing to entropy rather than to a key is deliberate: a compromised key does not change the identity, and nothing in the identifier says which key belongs to it. The binding between a DID and a key is a C1 credential the DID signed about itself, which is why where a verifier got that card matters as much as whether its signature checks out.
 
-A key rotates with `seshat renew --rotate`, and the archive in C1 is what lets a signature made before the rotation still check out. A key that is already lost cannot be recovered: the move is to rotate before a key is lost, and to deactivate and register a new DID after a suspected compromise.
+An agent can declare a **recovery key** at issuance with `seshat keygen --recovery`. It is signed into C1 like every other key, it cannot be added afterwards by anyone, and it signs exactly one thing: a rotation of the assertion key, recorded with `reason: recovery`. It signs no layer credential, agreement, attestation, receipt or DID document, and a registry that registers a passport whose last rotation came from a recovery key writes that key id and the rotation time into its log entry, so a recovery is never silent. An agent that declares none is unchanged, and a key that is lost without one has no route back.
 
 ### The passport: seven layers, seven signers
 
@@ -290,11 +292,21 @@ Per layer is a level. For the passport as a whole the verifier reports one of th
 
 One DID may not hold two of those three roles for the same passport, so one throwaway identity cannot be guild, guard and registry at once. `strong` describes the identity layers, not total trust in the agent. A verified completion attestation can lift C4 to `peer-attested`, never higher, and never lifts the passport's strength.
 
+### One passport, several signers
+
+A group that speaks as one can sign the same passport two ways, and the envelope says which.
+
+**Counted.** `passport_meta.threshold` declares `{ k, n, signers }` and `passport_signature` carries one Ed25519 share per signer over one statement: the passport's hash, version and validity. The verifier counts distinct declared signers, and refuses a second share from one signer, a share from an undeclared DID, or a share that does not verify. This is the path that keeps names.
+
+**FROST.** RFC 9591 with the Ed25519 ciphersuite produces one 64-byte signature that any RFC 8032 verifier already accepts, with no shares on the wire. The verdict says `quorum_scheme: frost`, and what it proves is that the group key signed this statement. It cannot prove how many shares stood behind the signature or which participants signed, because that is a property of the key material and the ceremony rather than of the bytes. A verifier that needs a shortfall or a name uses the counted path.
+
+The group key is the relying party's own configuration, never the passport: a passport that named its own group key would attest only itself. A verifier that accepts no group keys skips every FROST envelope, which is the right default for one that has never been told which groups it trusts.
+
 ### Verification
 
-`seshat verify` runs passport-level and per-layer checks: format, layer match, issuer, role, key resolution, signature, subject binding, layer hash, derived-from, schema, validity window, credential type, status list, card provenance, work record. A layer fails closed when its issuer's key cannot be resolved. Every check is reported `pass`, `fail` or `skipped`, and the check ids are a stable contract: match on the id and the status, not on the wording.
+`seshat verify` runs passport-level and per-layer checks: format, layer match, issuer, role, key resolution, signature, subject binding, layer hash, derived-from, schema, validity window, credential type, status list, card provenance, the quorum scheme, the DID document's service entries and the work record. A layer fails closed when its issuer's key cannot be resolved. Every check is reported `pass`, `fail` or `skipped`, and the check ids are a stable contract: match on the id and the status, not on the wording.
 
-The verdict is one of three, and the exit code matches it.
+Every verdict carries `verdict_window {checked_at, max_age_seconds, valid_until, basis}`. The default window is 60 seconds, the registry's own status-list refresh interval; a caller states its own with `maxVerdictAgeSeconds`, and the verdict records which of the two it got. An expired verdict is refused rather than read as stale: the policy evaluator rejects it under the `verdict_window` rule before it reads any other rule, and a verdict that states no window is rejected the same way, because an answer of unknown age is not an answer.
 
 | Verdict | Exit | Meaning |
 | --- | --- | --- |
@@ -331,7 +343,7 @@ An agreement is signed by both parties. A completion attestation is signed by th
 
 Work objects are at wire version `0.2`, which adds two things:
 
-- **A payment receipt.** `SeshatPaymentReceipt` is a signed statement about a transfer that already happened on someone else's rail: agreement, amount, currency, rail, external reference, time, and a state a reversal can turn to `reversed`. One party's signature is that party's word; a rail whose card the verifier holds from its own configuration is `role-attested`, and even that proves only that the rail says a transfer exists. `external_ref` is never checked, and a payment nobody reversed on paper is not a payment that was not reversed.
+- **A payment receipt.** `SeshatPaymentReceipt` is a signed statement about a transfer that already happened on someone else's rail: agreement, amount, currency, rail, external reference, time, and a state a reversal can turn to `reversed`. One party's signature is that party's word; a rail whose card the verifier holds from its own configuration is `role-attested`, and even that proves only that the rail says a transfer exists. `external_ref` is never checked, and a payment nobody reversed on record is not a payment that was not reversed.
 - **A price that says what it includes.** `price.tax` is `inclusive`, `exclusive` or `none`, with a rate. The arithmetic is exact on the decimal strings and rounds once, half-up, so "1200 EUR" stops being ambiguous.
 
 ```bash
@@ -340,7 +352,7 @@ node dist/src/cli.js work pay --agreement <agreement.json> --keys <party.keys.js
 node dist/src/cli.js work payment --receipt receipt.json
 ```
 
-No money is held, moved or settled here.
+No money is held, moved or settled here, and there is no escrow in the loop.
 
 ### Selective disclosure
 
@@ -355,17 +367,19 @@ node dist/src/cli.js present --keys <identity> --passport <passport.json> \
      --aud <verifier-did> --nonce <nonce> --disclose C2:claims,certifications
 ```
 
-There are no zero-knowledge proofs and no BBS+ here. SD-JWT hides claims from the verifier, not from the issuer or the subject.
+SD-JWT keeps the issuer and the subject visible, and two presentations of one credential are linkable. BBS+ is what would make them unlinkable, and it is not adopted: the maintained JavaScript library implements draft-06 of the CFRG draft, eight revisions behind, and the one that tracks the current draft calls itself a non-production reference with minimal testing. A credential format is a permanent wire commitment, so pinning one to a superseded draft is worse than not having it. [`docs/adr/0008-bbs-not-adopted-yet.md`](docs/adr/0008-bbs-not-adopted-yet.md) records the survey and what would change the decision.
 
 ### Federation
 
 Three rules, and the first is what makes the other two safe.
 
 1. **One home per DID.** A passport names the registry that speaks for its DID in the `seshat.home_registry` claim of its own C1, signed by the subject, because where an identity lives is a claim about the identity. A registry refuses a passport that names another registry as home, and verification refuses a DID document, served at the home, that names a different one. Resolution follows the same rule: a `did:seshat` does not resolve from the identifier alone, so `seshat did resolve` is given a document source, and the home registry is the one that serves it.
-2. **A signed trust list per registry.** Each registry publishes a credential at `GET /trustlist`, signed with the key its own card publishes, naming the registries whose registrations it accepts, with a monotonic serial so a rolled-back list is caught. A verifier holds anchors and walks the lists from them, breadth first, to a bounded depth.
+2. **A signed trust list per registry.** Each registry publishes a credential at `GET /trustlist`, signed with the key its own card publishes, naming the registries whose registrations it accepts, with a monotonic serial so a rolled-back list is caught. A verifier holds anchors and walks the lists from them, breadth first, to a bounded depth. There is no root above the anchors, because a root is the central authority this design exists to avoid.
 3. **The walk goes down, not up.** Resolving from the leaf upward means fetching URLs an untrusted passport named, so a hostile passport would choose who the verifier contacts. Walking down, the only registries contacted are the ones a trusted registry named.
 
-Disagreement is provable rather than prevented. Each registry keeps an append-only log of its registrations with signed tree heads, and `seshat monitor` compares two registries' logs; if both claim one DID, it writes a proof, and a verifier given that proof refuses the passport. A claim counts as evidence only when the registration was authorised by a key the DID holds, so a registry cannot refuse an honest DID by registering it once.
+Disagreement is provable rather than prevented. Each registry keeps an append-only log of its registrations with signed tree heads, and `seshat monitor` compares two registries' logs; if both claim one DID, it writes a proof, and a verifier given that proof refuses the passport. A claim counts as evidence only when the registration was authorised by a key the DID holds, so a registry cannot refuse an honest DID by registering it once. A monitor serves verified proofs to its configured peers, and every receiver re-checks a proof against its own anchors and its own cards, so the carrier is never part of what a verifier trusts. What a monitor can prove is bounded by what it was shown: it hears from its configured peers, nothing is pushed to verifiers, and a single-view equivocation stays invisible.
+
+A trust list says who vouches for a registry; it does not make the registry honest. A registry can lie about its own registrations, but only about DIDs homed with it and only to verifiers whose anchors name it, and removing it from one trust list ends that.
 
 ## Command line
 
@@ -373,7 +387,7 @@ Disagreement is provable rather than prevented. Each registry keeps an append-on
 
 | Command | What it does |
 | --- | --- |
-| `keygen`, `issue`, `renew` | create an identity, issue a passport from a draft, re-issue C1 and optionally rotate a key |
+| `keygen`, `issue`, `renew` | create an identity (`--recovery` declares a recovery key), issue a passport from a draft, re-issue C1 and optionally rotate a key |
 | `verify`, `inspect` | verify a passport with a policy of your own, or print its claims without trusting them |
 | `capability` | may this passport do this, within the limits it states |
 | `present` | make or verify a presentation: chosen layers, chosen claims, bound to an audience |
@@ -383,13 +397,13 @@ Disagreement is provable rather than prevented. Each registry keeps an append-on
 | `tier issue`, `tier verify` | vouch for a client's tier without naming it |
 | `work agree`, `attest`, `attach`, `verify` | the two-party work loop |
 | `work pay`, `reverse`, `payment` | payment receipts and their reversals |
-| `registry serve`, `register`, `verify`, `revoke`, `deactivate`, `status-entry`, `trustlist`, `backup`, `restore` | run a registry, and drive one |
-| `monitor`, `gossip serve`, `gossip status`, `gossip publish` | compare registries' logs, and carry a proven conflict to a peer |
+| `registry serve`, `register`, `verify`, `revoke`, `deactivate`, `status-entry`, `trustlist`, `backup`, `restore`, `promote` | run a registry, drive one, and promote a replica to primary |
+| `monitor`, `gossip serve`, `gossip status`, `gossip publish` | compare registries' logs, and carry a proven conflict or an equivocation proof to a peer |
 | `demo`, `work demo` | two agents, end to end, in one process |
 
 ## Library
 
-The package exports the verifier and the rest of the primitives from `src/index.ts`. `verifyPassport` takes the envelope as a string or an object and returns a result with the status, the strength, a headline a person can read, the per-layer verdicts and every check.
+The package exports the verifier and the rest of the primitives from `src/index.ts`. `verifyPassport` takes the envelope as a string or an object and returns a result with the status, the strength, a headline a person can read, the usable-until instant, the per-layer verdicts and every check.
 
 ```js
 import { readFile } from "node:fs/promises";
@@ -400,11 +414,13 @@ const verdict = await verifyPassport(passport, { allowUncheckedRevocation: true 
 
 console.log(verdict.status, "·", verdict.strength);
 console.log(verdict.headline);
+console.log("usable until", verdict.verdict_window.valid_until);
 ```
 
 ```
 valid-unchecked · weak
 VALID — weak identity: nothing outside the agent vouches for it
+usable until 2026-12-19T22:31:18.000Z
 ```
 
 The same surface also exports `verifyDidDocument`, `verifyTierCredential`, `verifyStatusList` and `verifyVouch`, the registry as a library, and the types each returns. A verdict may gain fields in a minor release; it does not lose them, and a check id does not change meaning.
@@ -424,24 +440,21 @@ The registry records DIDs, serves the cards and the status list a verifier needs
 | `POST /revoke`, `/revoke/self`, `/deactivate` | take a DID out of circulation |
 | `POST /status/reserve`, `/status/release` | reserve or release a status bit before registration |
 | `POST /vouch`, `/vouch/anchor` | record an issuer vouch |
+| `GET /replication/checkpoint` | a signed snapshot for replicas; off unless a replication token is configured |
 
 ```bash
 curl -s -X POST http://127.0.0.1:8080/verify \
   -H 'content-type: application/json' \
   -d "{\"passport\": $(cat agents/quickstart/passport.json)}" > verdict.json
 
-jq '{valid, offline: .offline | {status, strength}, registered: .registry.subject_registered}' \
-   verdict.json
+jq '{valid, status: .offline.status, strength: .offline.strength}' verdict.json
 ```
 
 ```json
 {
   "valid": true,
-  "offline": {
-    "status": "valid",
-    "strength": "weak"
-  },
-  "registered": true
+  "status": "valid",
+  "strength": "weak"
 }
 ```
 
@@ -451,19 +464,33 @@ The registry authenticates signed requests at the application layer. Reservation
 
 ## Verification and conformance
 
-Two things keep the wire honest.
+Three things keep the wire honest.
 
-**The conformance vectors** are 25 small files in [`conformance/vectors`](conformance/vectors) that state exactly what the protocol computes, with inputs and expected outputs side by side: hashes, a signature, the DID document signing input, the status list bit encoding, the tier commitment under both versions, a trust list and its serial, a registration possession proof, a payment receipt, a price with tax, the capability decision table. Three are negative cases. The runner uses nothing but Node's own `crypto` and `zlib`, so it checks the vectors rather than restating the library.
+**The conformance vectors** are 31 small files in [`conformance/vectors`](conformance/vectors) that state exactly what the protocol computes, with inputs and expected outputs side by side: hashes, a signature, the DID document signing input, the status list bit encoding, the tier commitment under both versions, a trust list and its serial, a registration possession proof, a payment receipt, a price with tax, the capability decision table, and five for the FROST threshold quorum. Some are negative cases. The runner uses nothing but Node's own `crypto` and `zlib`, so it checks the vectors rather than restating the library.
 
 ```bash
 npm run conformance
 ```
 
 ```
-25/25 vectors match
+31/31 vectors match
 ```
 
-**The test suite** is 646 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step.
+**A second implementation** in [`implementations/python`](implementations/python) implements the wire from the specification and the vectors alone, written by an author who did not read `src/`. CI installs it and runs it against the same vectors on Python 3.10 and 3.12, and diffs the schemas it ships against `docs/schemas`, so the two implementations cannot end up validating against different documents. A vector its runner does not know is an error there, not a skip.
+
+```bash
+python -m pip install ./implementations/python
+python -m seshat.conformance conformance/vectors
+```
+
+```
+29/31 PASS, 0 FAIL, 2 SKIP (strict)
+not implemented here: quorum-frost-duplicate-share, quorum-frost-shortfall (see NOT_IMPLEMENTED)
+```
+
+The two it skips are the protocol-level FROST vectors: a FROST signing session produces shares only the library that ran the ceremony can consume, so an implementation that did not perform it cannot re-run it. It prints them as `SKIP` with that reason on every run, so a green build never reads as "checked twice".
+
+**The test suite** is 686 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step.
 
 ```bash
 npm test              # build, then the whole suite
@@ -471,7 +498,7 @@ npm run typecheck
 npm run fuzz
 ```
 
-CI runs the typecheck, the tests and the conformance vectors on Node 20, 22 and 24, plus the fuzzer on fixed seeds, an image build, and a `docker compose` run; a nightly job fuzzes with a wider set of seeds.
+CI runs the typecheck, the tests and the conformance vectors on Node 20, 22 and 24, the Python implementation on 3.10 and 3.12, the fuzzer on fixed seeds, an image build, and a `docker compose` run; a nightly job fuzzes with a wider set of seeds.
 
 ## Deployment and operations
 
@@ -491,7 +518,7 @@ What an operator holds:
 | Backup | `seshat registry backup --dir <dir> --out <file>` runs under the serve lock, so it copies a moment that existed; `restore` refuses while a registry is live and verifies every digest before writing |
 | Health | `/health` says the process is up and what it holds; `/ready` answers 503 during a drain; `/metrics` publishes counters |
 | Shutdown | `SIGTERM` stops accepting, drains in flight up to `--drain-timeout`, and the store survives |
-| Replication | one writer and optional read-only replicas pinned to the primary's DID and key, serving signed checkpoints |
+| Replication | one writer and any number of read-only replicas pinned to the primary's DID and key, serving signed checkpoints; `seshat registry promote` needs the registry's signing key, and a disconnected old primary must be fenced or shut down before promotion |
 
 Measured on one pinned core at concurrency 32: about 6,500 requests per second on `/health`, 7,500 on `/statuslist`, and about 750 online verifications per second, with no errors ([`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). Those bound one process on one core; they are not a capacity plan.
 
