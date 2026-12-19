@@ -1326,11 +1326,21 @@ skipped`, so the omission is visible in the report rather than assumed away.
 ### 13.2 Why not BBS+ or an SD-JWT
 
 BBS+ would let the holder disclose arbitrary fields of a credential without revealing the
-issuer. It needs a pairing-friendly curve and a library this repository does not have, and
-adding one to a reference implementation whose whole claim is "you can read all of it" is a
-worse trade than the limitation it removes. An SD-JWT hides fields from the *verifier*, but
-the issuer is still named in the credential, which is exactly the field this phase has to
-hide.
+issuer, and unlinkably: two proofs from one signature cannot be tied together, by a verifier or by
+the issuer. It is not adopted, and the reason is not that it is hard.
+
+No implementation available here is both current with the CFRG draft and vetted. The maintained
+JavaScript library implements draft-06, eight revisions behind the current draft, and its protocol
+layer is unaudited; the one implementation that tracks the current draft describes itself as a
+non-production reference with minimal testing. A credential format version is a permanent wire
+commitment - credentials issued under it must stay checkable - so pinning one to a superseded draft
+is the worst of both worlds. `docs/adr/0008-bbs-not-adopted-yet.md` records the survey, what would
+change the decision, and what unlinkability would and would not cover.
+
+So selective disclosure is SD-JWT (§19), and it hides fields from the *verifier* while the issuer
+stays named in the credential. That is the limitation this phase lives with, stated rather than
+implied. When a vetted implementation of the current draft (or of the RFC) exists, a BBS format
+lands beside SD-JWT as its own credential format version, never replacing it.
 
 So the mechanism is a commitment plus an authority that already knows the answer. It buys the
 same verifier experience with primitives already present — and it costs what it looks like it
