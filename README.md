@@ -78,9 +78,9 @@ node dist/src/cli.js \
 
 node dist/src/cli.js \
   registry status-entry \
-  --url http://127.0.0.1:8080 \
   --keys qs/agent.keys.json \
-  --out qs/status.json
+  --out qs/status.json \
+  --url http://127.0.0.1:8080
 
 node dist/src/cli.js \
   issue \
@@ -161,13 +161,15 @@ A check that cannot run is `skipped`, never `pass`. The exit code carries the ve
 ```bash
 node dist/src/cli.js \
   registry register \
-  --url http://127.0.0.1:8080 \
-  --passport qs/passport.json \
-  --keys qs/agent.keys.json
+  --keys qs/agent.keys.json \
+  --url \
+  http://127.0.0.1:8080 \
+  --passport qs/passport.json
 
 node dist/src/cli.js \
   registry verify \
-  --url http://127.0.0.1:8080 \
+  --url \
+  http://127.0.0.1:8080 \
   --passport qs/passport.json
 ```
 
@@ -291,10 +293,12 @@ The limit lives on the passport and a request carries only what it wants to do, 
 ```bash
 node dist/src/cli.js \
   capability \
-  --passport qs/passport.json \
-  --capability payments.refund \
+  --passport \
+  qs/passport.json \
   --amount 5000 \
-  --currency EUR
+  --currency EUR \
+  --capability \
+  payments.refund
 ```
 
 The trust of the list is the trust of the C2 layer that stated it, so a capability in a self-issued C2 is the agent's own declaration.
@@ -336,7 +340,8 @@ An **SD-JWT presentation** shows part of a passport: the layers you choose, with
 node dist/src/cli.js \
   present \
   --keys identity.keys.json \
-  --passport qs/passport.json \
+  --passport \
+  qs/passport.json \
   --aud verifier-did \
   --nonce nonce \
   --disclose \
@@ -385,11 +390,12 @@ import { readFile }
 import { verifyPassport }
   from "./dist/src/index.js";
 
-const passport = await readFile(
+const file = await readFile(
   "qs/passport.json", "utf8");
 const verdict = await
-  verifyPassport(passport, {
-    allowUncheckedRevocation: true,
+  verifyPassport(file, {
+    allowUncheckedRevocation:
+      true,
   });
 
 console.log(verdict.status,
@@ -435,10 +441,10 @@ jq -n --slurpfile p \
   > body.json
 
 curl -s -X POST \
-  http://127.0.0.1:8080/verify \
   -H 'content-type:application/json' \
   -d @body.json \
-  > verdict.json
+  -o verdict.json \
+  http://127.0.0.1:8080/verify
 ```
 
 Three fields of `verdict.json`:
@@ -483,7 +489,7 @@ python -m seshat.conformance \
 29/31 PASS, 0 FAIL, 2 SKIP
   (strict)
 not implemented here:
-  quorum-frost-duplicate-share,
+  quorum-frost-duplicate-share
   quorum-frost-shortfall
   (see NOT_IMPLEMENTED)
 ```
