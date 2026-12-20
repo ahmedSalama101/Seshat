@@ -2,9 +2,10 @@
 // Copyright 2026 Ahmed Salama
 
 import { keyTypeFor, roleOfFragment } from "./didseshat.js";
+import { signRotation, type RotationEntry } from "./rotation.js";
 import { newKeyPair } from "./keys.js";
 import { PassportError } from "./issue.js";
-import type { AgentKeyPair, AnyKeyRole, C1CoreIdentity, KeyRecord, KeyRole } from "./types.js";
+import type { AgentKeyPair, AnyKeyRole, C1CoreIdentity, KeyRecord, KeyRole, KeyRotation } from "./types.js";
 
 /**
  * Find a key by id in the archive, current or retired.
@@ -264,22 +265,27 @@ export function rotateKey(options: RotateOptions): RotationResult {
     };
   }
 
+  // The entry is signed by the key that authorised it, before it is put in the history: a rotation
+  // that says `signed_by: recovery-1` carries a signature by that key, or it is not a recovery.
+  const entry: RotationEntry = {
+    key_id: previous.key_id,
+    role: options.role,
+    rotated_at: rotatedAt,
+    previous_key_multibase: previous.public_key_multibase,
+    new_key_multibase: newKey.publicKeyMultibase,
+    signed_by: authorisedBy,
+    reason: options.reason ?? (options.assertionKey.role === "recovery" ? "recovery" : "scheduled rotation"),
+  };
+  const signedEntry: KeyRotation = {
+    ...entry,
+    proof: { signature: signRotation(options.c1.did, entry, options.assertionKey) },
+  };
+
   const c1: C1CoreIdentity = {
     ...options.c1,
     cryptographic_keys,
     key_archive: archive,
-    key_rotation_history: [
-      ...options.c1.key_rotation_history,
-      {
-        key_id: previous.key_id,
-        role: options.role,
-        rotated_at: rotatedAt,
-        previous_key_multibase: previous.public_key_multibase,
-        new_key_multibase: newKey.publicKeyMultibase,
-        signed_by: authorisedBy,
-        reason: options.reason ?? (options.assertionKey.role === "recovery" ? "recovery" : "scheduled rotation"),
-      },
-    ],
+    key_rotation_history: [...options.c1.key_rotation_history, signedEntry],
     last_key_rotation: rotatedAt,
   };
 
