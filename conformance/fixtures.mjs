@@ -414,8 +414,10 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
   });
 
   // 8. The threshold scheme (SPEC 20.5): one signature from a group key, and the cases a verifier
-  // can and cannot refuse. The group secret is fixed so the key and the signature are reproducible;
-  // it is throwaway test material, like every other key in these vectors.
+  // can and cannot refuse. The group secret is fixed, so the group public key is reproducible, but
+  // FROST nonces and the dealer's higher coefficients are random: regenerating these vectors produces
+  // different signatures that are equally valid. CI checks the committed bytes (`run.mjs`), and
+  // `conformance:update` is the only thing that rewrites them.
   const frostSecret = createHash("sha256").update("seshat conformance frost group v1").digest();
   // The group secret is a scalar, and the library refuses one outside the group order. Clearing the
   // top four bits of the last byte keeps it well inside the order and stays deterministic.
@@ -459,7 +461,7 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     signature: frostSignature,
   };
   const frostPassport = { ...frostBase, passport_signature: frostEnvelope };
-  const frostVerdict = await impl.verifyPassport(frostPassport, { now, quorumGroups: { [frostKey]: {} } });
+  const frostVerdict = await impl.verifyPassport(frostPassport, { now, quorumGroups: { [frostKey]: { k: 2, n: 3 } } });
   write("quorum-frost.json", {
     kind: "quorum-frost",
     level: "wire",
@@ -468,7 +470,7 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     passport: frostPassport,
     group_key: frostKey,
     statement: frostStatement,
-    quorum_groups: { [frostKey]: {} },
+    quorum_groups: { [frostKey]: { k: 2, n: 3 } },
     expected: {
       met: true,
       quorum_scheme: "frost",
@@ -482,10 +484,10 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
   const retiredAt = "2026-02-01T00:00:00.000Z";
   const retiredVerdict = await impl.verifyPassport(frostPassport, {
     now,
-    quorumGroups: { [frostKey]: { retired_at: retiredAt } },
+    quorumGroups: { [frostKey]: { k: 2, n: 3, retired_at: retiredAt } },
   });
   const retiredQuorum = await impl.verifyThresholdQuorum(frostPassport, {
-    quorumGroups: { [frostKey]: { retired_at: retiredAt } },
+    quorumGroups: { [frostKey]: { k: 2, n: 3, retired_at: retiredAt } },
   });
   write("quorum-frost-retired-key.json", {
     kind: "quorum-frost-retired-key",
@@ -495,7 +497,7 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     passport: frostPassport,
     group_key: frostKey,
     retired_at: retiredAt,
-    quorum_groups: { [frostKey]: { retired_at: retiredAt } },
+    quorum_groups: { [frostKey]: { k: 2, n: 3, retired_at: retiredAt } },
     expected: {
       met: false,
       quorum_scheme: "frost",
@@ -510,8 +512,8 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     ...frostBase,
     passport_signature: { ...frostEnvelope, statement: otherStatement },
   };
-  const wrongVerdict = await impl.verifyPassport(wrongPassport, { now, quorumGroups: { [frostKey]: {} } });
-  const wrongQuorum = await impl.verifyThresholdQuorum(wrongPassport, { quorumGroups: { [frostKey]: {} } });
+  const wrongVerdict = await impl.verifyPassport(wrongPassport, { now, quorumGroups: { [frostKey]: { k: 2, n: 3 } } });
+  const wrongQuorum = await impl.verifyThresholdQuorum(wrongPassport, { quorumGroups: { [frostKey]: { k: 2, n: 3 } } });
   write("quorum-frost-wrong-statement.json", {
     kind: "quorum-frost-wrong-statement",
     level: "wire",
@@ -520,7 +522,7 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     passport: wrongPassport,
     group_key: frostKey,
     other_statement: otherStatement,
-    quorum_groups: { [frostKey]: {} },
+    quorum_groups: { [frostKey]: { k: 2, n: 3 } },
     expected: {
       met: false,
       quorum_scheme: "frost",

@@ -16,19 +16,19 @@
   "statement": "eyJwYXNzcG9ydF9oYXNoIjoiZTg1ZWNlYjA4MTliNGFhYzZiMjE3MTliYjQyZjA0OTY0MjliMWYyMjUzMThkNDllZDliMDgxZjMyOTNmMzgyYyIsInNlc2hhdF92ZXJzaW9uIjoiMS4wIiwidmFsaWRfdW50aWwiOiIyMDI2LTA2LTA4VDAwOjAwOjAwLjAwMFoifQ",
   "nonces": {
     "participant": "monitor-a",
-    "hiding": "KXoQrz5eIdv1WT7iOHP48MPwn_nrF1NTFhkpYsRVRQg",
-    "binding": "lqd4NLNV-B-tu4zLI84VM5eUWDTAACgYFbH5KfTLlg0"
+    "hiding": "Fa6bVhstDEVDgdJehpvq71adGwutJNp77ppZo5jqVA8",
+    "binding": "pjuyY-EErUV-tKZMY-_QdKCHi11PqIxfAAISVGmR-QQ"
   },
   "commitments": [
     {
       "participant": "monitor-a",
-      "hiding": "0amF4HRkbPSxkzWIoKViqNfpM0nYcj0aBaRBS2RIWvo",
-      "binding": "wJFKJDRi4NXBg-91FT8c2uNNmraJXY_Ekx9q5AHLo1A"
+      "hiding": "wvj_lIYrYw--McsJcz3YFnu2i9q9O-AwaZW-dQYQzXU",
+      "binding": "AuCQ5YpHMS0pzpmC2hVXoXeboCTnKztMFPo0FETmIeU"
     },
     {
       "participant": "monitor-a",
-      "hiding": "0amF4HRkbPSxkzWIoKViqNfpM0nYcj0aBaRBS2RIWvo",
-      "binding": "wJFKJDRi4NXBg-91FT8c2uNNmraJXY_Ekx9q5AHLo1A"
+      "hiding": "wvj_lIYrYw--McsJcz3YFnu2i9q9O-AwaZW-dQYQzXU",
+      "binding": "AuCQ5YpHMS0pzpmC2hVXoXeboCTnKztMFPo0FETmIeU"
     }
   ],
   "expected": {
