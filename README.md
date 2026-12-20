@@ -9,7 +9,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-3c873a.svg)](#install)
 [![Spec](https://img.shields.io/badge/spec-CC--BY--4.0-lightgrey.svg)](docs/SPEC.md)
 
-[Install](#install) · [Quick start](#quick-start) · [Concepts](#concepts) · [CLI](#command-line) · [Library](#library) · [Registry API](#registry-api) · [Conformance](#verification-and-conformance) · [Operations](#deployment-and-operations) · [Versioning](#versioning) · [Licence](#licence)
+[Install](#install) · [Quick start](#quick-start) · [Concepts](#concepts) · [CLI](#command-line) · [Registry API](#registry-api) · [Conformance](#verification-and-conformance) · [Operations](#deployment-and-operations)
 
 </div>
 
@@ -17,33 +17,26 @@ An agent that acts for someone has to answer three questions from a party that h
 
 Seshat makes the answer a file. A **passport** is a small JSON document of up to seven signed credentials, one per claim layer, that an agent carries and hands over. A **verifier** checks every signature, every key binding and every revocation bit, then says what the evidence is worth, per layer and for the passport as a whole. It needs no network unless it is asked to reach a registry, and no account at any point.
 
-| What it is | What it is not |
-| --- | --- |
-| A wire format, a CLI, a library, a registry and conformance vectors to implement against | A certificate authority, a reputation score, a payment rail, or proof that the party behind a key is who it claims |
+- **It is** a wire format, a CLI, a library, a registry and conformance vectors to implement against.
+- **It is not** a certificate authority, a reputation score, a payment rail, or proof that the party behind a key is who it claims.
 
 ## The shape of it
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 40, "rankSpacing": 55, "htmlLabels": true}}}%%
-flowchart TD
-  agent["Agent<br/>did:seshat, three keys"] --> passport
-  issuers["Issuers<br/>guild · guard · registry"] --> passport["Passport<br/>up to seven signed layers"]
-  passport --> verifier{"Verifier"}
-  registry["Home registry<br/>cards · status list"] --> verifier
-  verifier --> verdict["Verdict<br/>per layer, and a strength"]
+Five steps, in order:
 
-  classDef plain fill:#f6f8fa,stroke:#d0d7de,color:#1f2328
-  classDef accent fill:#f0f6ff,stroke:#1f6feb,stroke-width:1.5px,color:#0b3d91
-  class agent,issuers,passport,registry plain
-  class verifier,verdict accent
-```
+1. An **agent** holds a `did:seshat` and three keys, and signs C1 about itself.
+2. **Issuers** sign the other layers: a guild or a platform for qualifications, a guard for the security record, a registry for economic reputation, an authorised entity for affiliations, a science guild, a network monitor.
+3. The **passport** carries up to seven signed layers, and names the registry that speaks for its DID.
+4. A **verifier** checks every signature, key binding and revocation bit, and asks that home registry for cards and the status list when it can reach one.
+5. The **verdict** says what each layer is worth, and how strong the passport is.
 
 ## Install
 
 Node 20 or newer, and npm. One runtime dependency (`jose`), no services, no accounts, no database to install.
 
 ```bash
-git clone https://github.com/ahmedSalama101/Seshat.git
+git clone \
+  https://github.com/ahmedSalama101/Seshat.git
 cd Seshat
 npm ci
 npm run build
@@ -53,133 +46,110 @@ Every command below is `node dist/src/cli.js`, the same file the package's `sesh
 
 ## Quick start
 
-Two terminals: one serves a registry, the other drives an agent through it. This is a real run, and the outputs are what the commands printed. DIDs and hashes are shortened in them; the commands print them in full.
+Two terminals: one serves a registry, the other drives an agent through it. This is a real run. The outputs below are trimmed to the lines that matter, and long lines are wrapped so the page reads on a phone; DIDs and hashes are shortened. The commands print everything in full, on one line.
 
 ### 1. Start a registry
 
 It comes first because a passport has to say where its revocation bit lives, and only a registry can hand one out.
 
 ```bash
-node dist/src/cli.js registry serve --dir registry-data --port 8080
+node dist/src/cli.js \
+  registry serve \
+  --dir reg \
+  --port 8080
 ```
 
 ```
-registry listening on http://127.0.0.1:8080
-registry did     did:seshat:f14ef21f…9038d8
-status list      http://127.0.0.1:8080/statuslist
-store            registry-data (json file)
-rate limit       120 requests/minute per client, sliding window
-trust list       http://127.0.0.1:8080/trustlist (0 registries accepted)
-routes: GET /health /ready /metrics /did/seshat/<id> /statuslist /trustlist /card /card/<did>
-             /registry /registry/<did> /log /log/head /log/entry/<i> /vouches/<did> /ui /ui/agent/<did>
-             /replication/checkpoint (off: set --replication-token to serve checkpoints)
-        POST /register /verify /status/reserve /vouch /revoke/self
-        POST /revoke /deactivate /status/release /vouch/anchor (admin token)
+registry listening on
+  http://127.0.0.1:8080
+registry did
+  did:seshat:31d22e42…ee6176
 ```
+
+It then prints the status-list URL, the store, the rate limit, the trust list, and every route it serves; the [Registry API](#registry-api) table lists the routes.
 
 ### 2. Create an agent, reserve its bit, issue its passport
 
 ```bash
-node dist/src/cli.js keygen --out agents/quickstart
-node dist/src/cli.js registry status-entry --url http://127.0.0.1:8080 \
-     --keys agents/quickstart/agent.keys.json \
-     --out agents/quickstart/status.json
-node dist/src/cli.js issue --keys agents/quickstart/agent.keys.json \
-     --draft quickstart/passport.draft.json \
-     --status agents/quickstart/status.json \
-     --out agents/quickstart/passport.json
+mkdir -p qs
+
+node dist/src/cli.js \
+  keygen --out qs
+
+node dist/src/cli.js \
+  registry status-entry \
+  --url http://127.0.0.1:8080 \
+  --keys qs/agent.keys.json \
+  --out qs/status.json
+
+node dist/src/cli.js \
+  issue \
+  --keys qs/agent.keys.json \
+  --draft quickstart/passport.draft.json \
+  --status qs/status.json \
+  --out qs/passport.json
 ```
 
 ```
-wrote agents/quickstart/agent.keys.json (mode 0600, keep it private)
-did            did:seshat:923b9599…56574a
-key verification did:seshat:923b9599…56574a#verification-1
-key assertion    did:seshat:923b9599…56574a#assertion-1
-key agreement    did:seshat:923b9599…56574a#agreement-1
+wrote qs/agent.keys.json
+  (mode 0600, keep it private)
+did
+  did:seshat:432cc09a…d45387
 
-did      did:seshat:923b9599…56574a
 index    0
-list     http://127.0.0.1:8080/statuslist
-home     did:seshat:f14ef21f…9038d8 (the registry that speaks for this DID)
-wrote agents/quickstart/status.json
+wrote qs/status.json
 
-wrote agents/quickstart/passport.json
-subject  did:seshat:923b9599…56574a
+wrote qs/passport.json
 layers   1 credential(s)
-hash     f64ee3980296b7410f5f4b48d32d5c94f596f1fa811eda06d6e720a31bf39a14
-status   http://127.0.0.1:8080/statuslist#0
-home     did:seshat:f14ef21f…9038d8 (the registry that speaks for this DID)
+hash
+  5662308e…ed4f04
 ```
+
+`keygen` also prints one line per key: `#verification-1`, `#assertion-1`, `#agreement-1`. `status-entry` prints the DID, the index, the list URL and the home registry. `issue` prints the subject, the layer count, the hash, the status entry and the home.
 
 The draft is [`quickstart/passport.draft.json`](quickstart/passport.draft.json): an agent name, a creator DID, and a `layers` map. An empty map means the passport carries only C1, the identity layer the agent signs about itself.
 
 ### 3. Verify it against the list it points at
 
 ```bash
-node dist/src/cli.js verify agents/quickstart/passport.json \
-     --status-list-url http://127.0.0.1:8080
+node dist/src/cli.js \
+  verify qs/passport.json \
+  --status-list-url \
+  http://127.0.0.1:8080
 ```
 
 ```
-VERDICT  VALID — weak identity: nothing outside the agent vouches for it
-SUBJECT  did:seshat:923b9599…56574a
-AGENT    Quickstart Agent 1.0.0
-CREATOR  did:seshat:000000000…000000
-ISSUED   2026-12-19T22:30:06.000Z
-VALID    2027-03-19T22:30:06.000Z
-USABLE   until 2026-12-19T22:31:07.000Z (60 s, default)
-HASH     f64ee3980296b7410f5f4b48d32d5c94f596f1fa811eda06d6e720a31bf39a14
-
-LAYER             ISSUER                      TRUST
-C1_core_identity  did:seshat:923b9599b…56574a  self-asserted (agent)
+VERDICT  VALID
+SUBJECT
+  did:seshat:432cc09a…d45387
+USABLE   until
+  2026-12-20T06:13:38.000Z
+  (60 s, default)
 ```
 
-`USABLE until` is part of the verdict, not a note: an answer about a passport is true for a stated window, and a consumer that keeps it past that instant has an answer of unknown age. Below the table the report names every absent layer, the revocation policy it applied, and the reason for the verdict. The full output:
+`VALID` carries the qualifier the report prints with it: nothing outside the agent vouches for it, so the identity is weak. Below that header the report gives the agent name, the creator DID, the issue and expiry instants, the hash, one line per layer with its issuer and trust level, every absent layer, the revocation policy it applied, and the reason for the verdict.
+
+`USABLE until` is part of the verdict, not a note: an answer about a passport is true for a stated window, and a consumer that keeps it past that instant has an answer of unknown age.
 
 <details>
-<summary>Every check it ran</summary>
+<summary>Every check it ran, by id and status</summary>
 
 ```
-VERDICT  VALID — weak identity: nothing outside the agent vouches for it
-SUBJECT  did:seshat:923b9599…56574a
-AGENT    Quickstart Agent 1.0.0
-CREATOR  did:seshat:000000000…000000
-ISSUED   2026-12-19T22:30:06.000Z
-VALID    2027-03-19T22:30:06.000Z
-USABLE   until 2026-12-19T22:31:07.000Z (60 s, default)
-HASH     f64ee3980296b7410f5f4b48d32d5c94f596f1fa811eda06d6e720a31bf39a14
-
-LAYER             ISSUER                      TRUST
-C1_core_identity  did:seshat:923b9599b…56574a  self-asserted (agent)
-ABSENT   C2_technical_qualifications, C3_security_record, C4_economic_reputation, C5_affiliations, C6_scientific_record, C7_live_operational
-
-ANCHOR      none
-ATTESTERS   none (source none)
-POLICY      chain depth none, freshness none, oldest list 0 s, rollback memory none
-STATUS      local revocation list no, status lists checked, lists skipped no
-CARDS       caller-asserted: none
-
-WHY WEAK
-  · C2_technical_qualifications is not present
-  · C3_security_record is not present
-  · C4_economic_reputation is not present
-  · Treat every self-asserted claim as the agent's own account of itself.
-
-PASS  passport-meta      passport_meta is structurally valid
-PASS  envelope-format    Seshat 1.0 passport file
-PASS  layer-credentials  1 layer credential(s) verified
-PASS  passport-hash      passport_hash f64ee3980296b741… matches the layer credentials
-PASS  meta-consistency   valid until 2027-03-19T22:30:06.000Z
-PASS  cross-layer        1 layer(s) agree with C1 on when this identity existed, and name each other by DID
-SKIP  threshold-quorum   no quorum signature: this passport is attested per layer only
-PASS  registry-binding   home registry did:seshat:f14ef21f…9038d8, as C1 signs it
-PASS  passport-expiry    passport valid until 2027-03-19T22:30:06.000Z
-PASS  creator-binding    creator DID did:seshat:0000…0000 recorded, no attestation supplied
-SKIP  update-proof       first issue: nothing to chain from
-SKIP  revocation         no revocation list supplied; revocation was not checked
-PASS  status-lists       1 credential(s) checked against 1 status list(s)
-SKIP  live-freshness     C7 freshness not required by this verifier
-SKIP  work-record        no completion attestations on record
+PASS  passport-meta
+PASS  envelope-format
+PASS  layer-credentials
+PASS  passport-hash
+PASS  meta-consistency
+PASS  cross-layer
+SKIP  threshold-quorum
+PASS  registry-binding
+PASS  passport-expiry
+PASS  creator-binding
+SKIP  update-proof
+SKIP  revocation
+PASS  status-lists
+SKIP  live-freshness
+SKIP  work-record
 ```
 
 </details>
@@ -189,23 +159,25 @@ A check that cannot run is `skipped`, never `pass`. The exit code carries the ve
 ### 4. Register it, then let the registry answer
 
 ```bash
-node dist/src/cli.js registry register --url http://127.0.0.1:8080 \
-     --passport agents/quickstart/passport.json \
-     --keys agents/quickstart/agent.keys.json
-node dist/src/cli.js registry verify --url http://127.0.0.1:8080 \
-     --passport agents/quickstart/passport.json
+node dist/src/cli.js \
+  registry register \
+  --url http://127.0.0.1:8080 \
+  --passport qs/passport.json \
+  --keys qs/agent.keys.json
+
+node dist/src/cli.js \
+  registry verify \
+  --url http://127.0.0.1:8080 \
+  --passport qs/passport.json
 ```
 
 ```
 VERDICT   VALID online
-offline   VALID — weak identity: nothing outside the agent vouches for it (valid)
-subject   registered=true revoked=false deactivated=false
-binding   the passport presented is the one registered
-issuer    did:seshat:923b9599…56574a registered=true revoked=false role=-
-home      did:seshat:f14ef21f…9038d8
+subject   registered=true
+          revoked=false
 ```
 
-`registry register` prints the record it stored: the DID, the kind, the status bit it holds, the hash over the exact credential bytes it received, and the URL its DID document is served at.
+`registry verify` also prints the offline verdict, that the passport presented is the one registered, the issuer's record, and the home registry. `registry register` prints the record it stored: the DID, the kind, the status bit it holds, the hash over the exact credential bytes it received, and the URL its DID document is served at.
 
 ### 5. The two-party work loop, with no registry involved
 
@@ -215,16 +187,12 @@ node dist/src/cli.js work demo
 
 ```
 1. Two identities, no network
-client                    did:seshat:3f7b1426…8d7025
-worker                    did:seshat:db0a0473…6755cd
-identity strength         weak: layers are self-issued
-
-3. Both parties sign the same bytes
-after the worker signs    not valid yet
-after both sign           valid, both signatures check out
-
-5. The client attests completion
-attestation               valid
+client
+  did:seshat:28220a68…883576
+worker
+  did:seshat:54915e0f…6b467f
+identity strength
+  weak: layers are self-issued
 ```
 
 Two identities sign one agreement. The demo also shows an agreement refused while only one side has signed, and the worker refused when it tries to attest its own work. The attestation lands in the worker's passport as `peer-attested`: the client's key signed a statement that the work was done, which is not the same as a third party confirming it.
@@ -247,15 +215,13 @@ An agent can declare a **recovery key** at issuance with `seshat keygen --recove
 
 Every layer is its own compact JWS, and the key it is stored under names the role its signer must hold. A credential whose `seshat.issuer_role` is not the mandated role for its layer is still valid cryptographically, but it cannot reach `role-attested`.
 
-| Key | Claim layer | Role the signer must hold |
-| --- | --- | --- |
-| `C1_core_identity` | identity, keys, key archive | `agent` (required) |
-| `C2_technical_qualifications` | credentials, capabilities, declared limits, base model | `guild` or `platform` |
-| `C3_security_record` | security scores, incident counts, rollback rates | `guard` |
-| `C4_economic_reputation` | economic score, lifetime statistics, compliance | `registry` |
-| `C5_affiliations` | memberships, certifications, partnerships | `authorised-entity` |
-| `C6_scientific_record` | contributions, publications, hypotheses | `science-guild` |
-| `C7_live_operational` | availability, load, SLA, routing | `network-monitor` |
+- `C1_core_identity` — identity, keys, key archive. The signer must be the `agent`, and it is the one required layer.
+- `C2_technical_qualifications` — credentials, capabilities, declared limits, base model. The signer must hold `guild` or `platform`.
+- `C3_security_record` — security scores, incident counts, rollback rates. The signer must hold `guard`.
+- `C4_economic_reputation` — economic score, lifetime statistics, compliance. The signer must hold `registry`.
+- `C5_affiliations` — memberships, certifications, partnerships. The signer must hold `authorised-entity`.
+- `C6_scientific_record` — contributions, publications, hypotheses. The signer must hold `science-guild`.
+- `C7_live_operational` — availability, load, SLA, routing. The signer must hold `network-monitor`.
 
 Only C1 is required. An absent layer is visible as absent, and the verdict names it.
 
@@ -265,18 +231,14 @@ Only C1 is required. An absent layer is visible as absent, and the verdict names
 
 The level comes from the cryptographic relationship between issuer and subject, never from a role string alone.
 
-| Level | Rule |
-| --- | --- |
-| `self-asserted` | issuer is the subject: the agent's own account of itself, whatever role it names |
-| `peer-attested` | a different party signed it, but not in the role the layer mandates |
-| `role-attested` | a different party signed it in the mandated role |
+- `self-asserted` — the issuer is the subject: the agent's own account of itself, whatever role it names.
+- `peer-attested` — a different party signed it, but not in the role the layer mandates.
+- `role-attested` — a different party signed it in the mandated role.
 
 A level is only as good as the binding between that party's DID and the key that signed. A card that travelled inside the passport proves nothing about the DID it names, because anyone can mint a self-consistent card. So the verifier also records where each card came from.
 
-| Where the verifier got the issuer's card | Highest level the layer can reach |
-| --- | --- |
-| the passport's own `issuers` map | `peer-attested` |
-| a source the verifier trusts: a registry record, a configured list, the caller's trusted cards | `role-attested` |
+- The passport's own `issuers` map — the highest level the layer can reach is `peer-attested`.
+- A source the verifier trusts, meaning a registry record, a configured list, or the caller's trusted cards — `role-attested`.
 
 Offline, holding only the passport, no third-party layer is `role-attested`. A verifier that wants more holds the card itself: online by asking a registry that knows the issuer, offline by being given the card out of band (`--trusted-cards`).
 
@@ -284,11 +246,9 @@ Offline, holding only the passport, no third-party layer is `role-attested`. A v
 
 Per layer is a level. For the passport as a whole the verifier reports one of three words, and each says exactly one thing.
 
-| Word | What it means |
-| --- | --- |
-| `weak` | at least one of C2, C3 and C4 is missing, self-asserted, unverifiable, or attested by a party the verifier cannot identify. The verdict lists the reason per layer. |
-| `role-attested` | all three are present and role-attested, and the verifier was given no list of attesting parties to check. |
-| `strong` | the same, and every attesting party is on the verifier's own list of accepted attesters. |
+- `weak` — at least one of C2, C3 and C4 is missing, self-asserted, unverifiable, or attested by a party the verifier cannot identify. The verdict lists the reason per layer.
+- `role-attested` — all three are present and role-attested, and the verifier was given no list of attesting parties to check.
+- `strong` — the same, and every attesting party is on the verifier's own list of accepted attesters.
 
 One DID may not hold two of those three roles for the same passport, so one throwaway identity cannot be guild, guard and registry at once. `strong` describes the identity layers, not total trust in the agent. A verified completion attestation can lift C4 to `peer-attested`, never higher, and never lifts the passport's strength.
 
@@ -308,11 +268,9 @@ The group key is the relying party's own configuration, never the passport: a pa
 
 Every verdict carries `verdict_window {checked_at, max_age_seconds, valid_until, basis}`. The default window is 60 seconds, the registry's own status-list refresh interval; a caller states its own with `maxVerdictAgeSeconds`, and the verdict records which of the two it got. An expired verdict is refused rather than read as stale: the policy evaluator rejects it under the `verdict_window` rule before it reads any other rule, and a verdict that states no window is rejected the same way, because an answer of unknown age is not an answer.
 
-| Verdict | Exit | Meaning |
-| --- | --- | --- |
-| `valid` | `0` | every check passed, revocation included |
-| `valid-unchecked` | `2` | everything passed, revocation was not checked |
-| `invalid` | `1` | something failed |
+- `valid` — exit `0`: every check passed, revocation included.
+- `valid-unchecked` — exit `2`: everything passed, revocation was not checked.
+- `invalid` — exit `1`: something failed.
 
 A relying party's own requirements can be supplied with `--policy <file>`; a policy that refuses a passport the verifier accepted exits `3`, so "the cryptography is fine and I still do not accept this" is its own outcome rather than a lie about the signature.
 
@@ -331,8 +289,12 @@ A qualification says an agent passed an assessment. It does not answer "may this
 The limit lives on the passport and a request carries only what it wants to do, so no caller can raise a limit by asking. No stated limit is a refusal, not permission: a capability with no amount limit cannot answer an amount question, and the refusal names the missing limit. A limit in one currency says nothing about another.
 
 ```bash
-node dist/src/cli.js capability --passport <passport.json> \
-     --capability payments.refund --amount 5000 --currency EUR
+node dist/src/cli.js \
+  capability \
+  --passport qs/passport.json \
+  --capability payments.refund \
+  --amount 5000 \
+  --currency EUR
 ```
 
 The trust of the list is the trust of the C2 layer that stated it, so a capability in a self-issued C2 is the agent's own declaration.
@@ -347,9 +309,17 @@ Work objects are at wire version `0.2`, which adds two things:
 - **A price that says what it includes.** `price.tax` is `inclusive`, `exclusive` or `none`, with a rate. The arithmetic is exact on the decimal strings and rounds once, half-up, so "1200 EUR" stops being ambiguous.
 
 ```bash
-node dist/src/cli.js work pay --agreement <agreement.json> --keys <party.keys.json> \
-     --rail card --external-ref <tx-or-payment-id> --out receipt.json
-node dist/src/cli.js work payment --receipt receipt.json
+node dist/src/cli.js \
+  work pay \
+  --agreement agreement.json \
+  --keys party.keys.json \
+  --rail card \
+  --external-ref tx-id \
+  --out receipt.json
+
+node dist/src/cli.js \
+  work payment \
+  --receipt receipt.json
 ```
 
 No money is held, moved or settled here, and there is no escrow in the loop.
@@ -363,8 +333,14 @@ A **tier credential** answers one question: was this worker vouched for by a cli
 An **SD-JWT presentation** shows part of a passport: the layers you choose, with the claims you choose opened, and a key-binding proof for the audience and nonce.
 
 ```bash
-node dist/src/cli.js present --keys <identity> --passport <passport.json> \
-     --aud <verifier-did> --nonce <nonce> --disclose C2:claims,certifications
+node dist/src/cli.js \
+  present \
+  --keys identity.keys.json \
+  --passport qs/passport.json \
+  --aud verifier-did \
+  --nonce nonce \
+  --disclose \
+  C2:claims,certifications
 ```
 
 SD-JWT keeps the issuer and the subject visible, and two presentations of one credential are linkable. BBS+ is what would make them unlinkable, and it is not adopted: the maintained JavaScript library implements draft-06 of the CFRG draft, eight revisions behind, and the one that tracks the current draft calls itself a non-production reference with minimal testing. A credential format is a permanent wire commitment, so pinning one to a superseded draft is worse than not having it. [`docs/adr/0008-bbs-not-adopted-yet.md`](docs/adr/0008-bbs-not-adopted-yet.md) records the survey and what would change the decision.
@@ -385,42 +361,52 @@ A trust list says who vouches for a registry; it does not make the registry hone
 
 `node dist/src/cli.js --help` prints every command and flag. The groups:
 
-| Command | What it does |
-| --- | --- |
-| `keygen`, `issue`, `renew` | create an identity (`--recovery` declares a recovery key), issue a passport from a draft, re-issue C1 and optionally rotate a key |
-| `verify`, `inspect` | verify a passport with a policy of your own, or print its claims without trusting them |
-| `capability` | may this passport do this, within the limits it states |
-| `present` | make or verify a presentation: chosen layers, chosen claims, bound to an audience |
-| `chain verify` | check a history of passport versions: ordered, gap-free, one DID, with its Merkle root |
-| `did document`, `did resolve`, `did discover` | build and sign a DID document, resolve one, or look for a home within a configured trust scope |
-| `statuslist create`, `revoke`, `show`, `watch` | publish and read revocation status lists, and wait for a newer one |
-| `tier issue`, `tier verify` | vouch for a client's tier without naming it |
-| `work agree`, `attest`, `attach`, `verify` | the two-party work loop |
-| `work pay`, `reverse`, `payment` | payment receipts and their reversals |
-| `registry serve`, `register`, `verify`, `revoke`, `deactivate`, `status-entry`, `trustlist`, `backup`, `restore`, `promote` | run a registry, drive one, and promote a replica to primary |
-| `monitor`, `gossip serve`, `gossip status`, `gossip publish` | compare registries' logs, and carry a proven conflict or an equivocation proof to a peer |
-| `demo`, `work demo` | two agents, end to end, in one process |
+- `keygen`, `issue`, `renew` — create an identity (`--recovery` declares a recovery key), issue a passport from a draft, re-issue C1 and optionally rotate a key.
+- `verify`, `inspect` — verify a passport with a policy of your own, or print its claims without trusting them.
+- `capability` — may this passport do this, within the limits it states.
+- `present` — make or verify a presentation: chosen layers, chosen claims, bound to an audience.
+- `chain verify` — check a history of passport versions: ordered, gap-free, one DID, with its Merkle root.
+- `did document`, `did resolve`, `did discover` — build and sign a DID document, resolve one, or look for a home within a configured trust scope.
+- `statuslist create`, `revoke`, `show`, `watch` — publish and read revocation status lists, and wait for a newer one.
+- `tier issue`, `tier verify` — vouch for a client's tier without naming it.
+- `work agree`, `attest`, `attach`, `verify` — the two-party work loop.
+- `work pay`, `reverse`, `payment` — payment receipts and their reversals.
+- `registry serve`, `register`, `verify`, `revoke`, `deactivate`, `status-entry`, `trustlist`, `backup`, `restore`, `promote` — run a registry, drive one, and promote a replica to primary.
+- `monitor`, `gossip serve`, `gossip status`, `gossip publish` — compare registries' logs, and carry a proven conflict or an equivocation proof to a peer.
+- `demo`, `work demo` — two agents, end to end, in one process.
 
 ## Library
 
 The package exports the verifier and the rest of the primitives from `src/index.ts`. `verifyPassport` takes the envelope as a string or an object and returns a result with the status, the strength, a headline a person can read, the usable-until instant, the per-layer verdicts and every check.
 
 ```js
-import { readFile } from "node:fs/promises";
-import { verifyPassport } from "./dist/src/index.js"; // the package's entry point
+import { readFile }
+  from "node:fs/promises";
+import { verifyPassport }
+  from "./dist/src/index.js";
 
-const passport = await readFile("agents/quickstart/passport.json", "utf8");
-const verdict = await verifyPassport(passport, { allowUncheckedRevocation: true });
+const passport = await readFile(
+  "qs/passport.json", "utf8");
+const verdict = await
+  verifyPassport(passport, {
+    allowUncheckedRevocation: true,
+  });
 
-console.log(verdict.status, "·", verdict.strength);
+console.log(verdict.status,
+  "·", verdict.strength);
 console.log(verdict.headline);
-console.log("usable until", verdict.verdict_window.valid_until);
+console.log("usable until",
+  verdict.verdict_window
+    .valid_until);
 ```
 
 ```
 valid-unchecked · weak
-VALID — weak identity: nothing outside the agent vouches for it
-usable until 2026-12-19T22:31:18.000Z
+VALID — weak identity:
+  nothing outside the
+  agent vouches for it
+usable until
+  2026-12-20T06:13:57.000Z
 ```
 
 The same surface also exports `verifyDidDocument`, `verifyTierCredential`, `verifyStatusList` and `verifyVouch`, the registry as a library, and the types each returns. A verdict may gain fields in a minor release; it does not lose them, and a check id does not change meaning.
@@ -429,26 +415,33 @@ The same surface also exports `verifyDidDocument`, `verifyTierCredential`, `veri
 
 The registry records DIDs, serves the cards and the status list a verifier needs, verifies passports online, and publishes its trust list and its registration log. Registration is open by design: "registered" means "known here", not "vetted".
 
-| Route | Purpose |
-| --- | --- |
-| `GET /health`, `/ready`, `/metrics` | liveness, readiness (503 while draining), and counters as JSON or Prometheus text |
-| `GET /did/seshat/<id>` | the registered DID document |
-| `GET /statuslist`, `/trustlist`, `/card`, `/card/<did>` | the registry's status list, trust list, its own card, and the card it holds for a registered DID |
-| `GET /log`, `/log/head`, `/log/entry/<i>` | the registration log with signed tree heads and audit paths |
-| `GET /registry`, `/registry/<did>`, `/vouches/<did>` | records and vouches, without credential material |
-| `POST /register`, `/verify` | register a passport, or verify one online with the registry's own knowledge |
-| `POST /revoke`, `/revoke/self`, `/deactivate` | take a DID out of circulation |
-| `POST /status/reserve`, `/status/release` | reserve or release a status bit before registration |
-| `POST /vouch`, `/vouch/anchor` | record an issuer vouch |
-| `GET /replication/checkpoint` | a signed snapshot for replicas; off unless a replication token is configured |
+- `GET /health`, `/ready`, `/metrics` — liveness, readiness (503 while draining), and counters as JSON or Prometheus text.
+- `GET /did/seshat/<id>` — the registered DID document.
+- `GET /statuslist`, `/trustlist`, `/card`, `/card/<did>` — the registry's status list, trust list, its own card, and the card it holds for a registered DID.
+- `GET /log`, `/log/head`, `/log/entry/<i>` — the registration log with signed tree heads and audit paths.
+- `GET /registry`, `/registry/<did>`, `/vouches/<did>` — records and vouches, without credential material.
+- `POST /register`, `/verify` — register a passport, or verify one online with the registry's own knowledge.
+- `POST /revoke`, `/revoke/self`, `/deactivate` — take a DID out of circulation.
+- `POST /status/reserve`, `/status/release` — reserve or release a status bit before registration.
+- `POST /vouch`, `/vouch/anchor` — record an issuer vouch.
+- `GET /replication/checkpoint` — a signed snapshot for replicas; off unless a replication token is configured.
+
+Ask a registry that holds the passport about it:
 
 ```bash
-curl -s -X POST http://127.0.0.1:8080/verify \
-  -H 'content-type: application/json' \
-  -d "{\"passport\": $(cat agents/quickstart/passport.json)}" > verdict.json
+jq -n --slurpfile p \
+  qs/passport.json \
+  '{passport: $p[0]}' \
+  > body.json
 
-jq '{valid, status: .offline.status, strength: .offline.strength}' verdict.json
+curl -s -X POST \
+  http://127.0.0.1:8080/verify \
+  -H 'content-type:application/json' \
+  -d @body.json \
+  > verdict.json
 ```
+
+Three fields of `verdict.json`:
 
 ```json
 {
@@ -479,21 +472,28 @@ npm run conformance
 **A second implementation** in [`implementations/python`](implementations/python) implements the wire from the specification and the vectors alone, written by an author who did not read `src/`. CI installs it and runs it against the same vectors on Python 3.10 and 3.12, and diffs the schemas it ships against `docs/schemas`, so the two implementations cannot end up validating against different documents. A vector its runner does not know is an error there, not a skip.
 
 ```bash
-python -m pip install ./implementations/python
-python -m seshat.conformance conformance/vectors
+python -m pip install \
+  ./implementations/python
+
+python -m seshat.conformance \
+  conformance/vectors
 ```
 
 ```
-29/31 PASS, 0 FAIL, 2 SKIP (strict)
-not implemented here: quorum-frost-duplicate-share, quorum-frost-shortfall (see NOT_IMPLEMENTED)
+29/31 PASS, 0 FAIL, 2 SKIP
+  (strict)
+not implemented here:
+  quorum-frost-duplicate-share,
+  quorum-frost-shortfall
+  (see NOT_IMPLEMENTED)
 ```
 
 The two it skips are the protocol-level FROST vectors: a FROST signing session produces shares only the library that ran the ceremony can consume, so an implementation that did not perform it cannot re-run it. It prints them as `SKIP` with that reason on every run, so a green build never reads as "checked twice".
 
-**The test suite** is 686 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step.
+**The test suite** is 686 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite.
 
 ```bash
-npm test              # build, then the whole suite
+npm test
 npm run typecheck
 npm run fuzz
 ```
@@ -506,19 +506,21 @@ CI runs the typecheck, the tests and the conformance vectors on Node 20, 22 and 
 
 ```bash
 docker compose up -d --build
-curl -fsS --cacert deploy/tls/fullchain.pem https://registry.example.org:8443/health
+
+curl -fsS \
+  --cacert \
+  deploy/tls/fullchain.pem \
+  https://registry.example.org:8443/health
 ```
 
 What an operator holds:
 
-| Concern | How it works |
-| --- | --- |
-| Transport | `--tls-cert` and `--tls-key` serve HTTPS; `--require-https` refuses plain-HTTP registry endpoints; `--trusted-proxy` is the only way `X-Forwarded-For` is believed |
-| Store | a JSON file by default, or SQLite with `--db sqlite`, behind one interface |
-| Backup | `seshat registry backup --dir <dir> --out <file>` runs under the serve lock, so it copies a moment that existed; `restore` refuses while a registry is live and verifies every digest before writing |
-| Health | `/health` says the process is up and what it holds; `/ready` answers 503 during a drain; `/metrics` publishes counters |
-| Shutdown | `SIGTERM` stops accepting, drains in flight up to `--drain-timeout`, and the store survives |
-| Replication | one writer and any number of read-only replicas pinned to the primary's DID and key, serving signed checkpoints; `seshat registry promote` needs the registry's signing key, and a disconnected old primary must be fenced or shut down before promotion |
+- **Transport** — `--tls-cert` and `--tls-key` serve HTTPS; `--require-https` refuses plain-HTTP registry endpoints; `--trusted-proxy` is the only way `X-Forwarded-For` is believed.
+- **Store** — a JSON file by default, or SQLite with `--db sqlite`, behind one interface.
+- **Backup** — `seshat registry backup --dir <dir> --out <file>` runs under the serve lock, so it copies a moment that existed; `restore` refuses while a registry is live and verifies every digest before writing.
+- **Health** — `/health` says the process is up and what it holds; `/ready` answers 503 during a drain; `/metrics` publishes counters.
+- **Shutdown** — `SIGTERM` stops accepting, drains in flight up to `--drain-timeout`, and the store survives.
+- **Replication** — one writer and any number of read-only replicas pinned to the primary's DID and key, serving signed checkpoints; `seshat registry promote` needs the registry's signing key, and a disconnected old primary must be fenced or shut down before promotion.
 
 Measured on one pinned core at concurrency 32: about 6,500 requests per second on `/health`, 7,500 on `/statuslist`, and about 750 online verifications per second, with no errors ([`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). Those bound one process on one core; they are not a capacity plan.
 
@@ -528,10 +530,8 @@ Measured on one pinned core at concurrency 32: about 6,500 requests per second o
 
 Two things carry a version, and they move separately.
 
-| Version | Where it lives | Changes when |
-| --- | --- | --- |
-| release | `package.json`, git tags | the software changes |
-| wire | `seshat_version`, `seshat_work_version`, `seshat.commitment_version`, vector ids | the artifact's shape or a computation changes |
+- **release** — lives in `package.json` and the git tags; changes when the software changes.
+- **wire** — lives in `seshat_version`, `seshat_work_version`, `seshat.commitment_version` and the vector ids; changes when the artifact's shape or a computation changes.
 
 A verifier should trust the wire version in the artifact and fall back to the package version only for "which build produced this". A wire change is a contract change: a new version tag in the artifact, the old derivation kept and documented as deprecated, the old vector kept in `conformance/`, and a CHANGELOG entry naming the release that removes it. [`VERSIONING.md`](VERSIONING.md) names what is covered: the CLI, the exported verifier API, the registry's HTTP routes, the store, and the backup format.
 
