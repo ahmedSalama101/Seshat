@@ -55,6 +55,28 @@ export function withinTestDeadline<T>(
 
 const sockets = new WeakMap<Server, Set<Socket>>();
 
+/**
+ * Every server `listenForTest` started and has not seen close.
+ *
+ * A test file whose last act leaves a listening socket behind finishes its tests and then does not
+ * exit, which the runner reports as the whole file timing out - the symptom node 20 showed twice in
+ * CI. Tracking them lets a file close what it opened in `after()` and name it if it was still open,
+ * rather than leaving the next run to guess.
+ */
+const openServers = new Set<Server>();
+
+/** Close anything `listenForTest` started that is still listening, and return their descriptions. */
+export async function closeLeakedTestServers(): Promise<string[]> {
+  const leaked: string[] = [];
+  for (const server of [...openServers]) {
+    const address = server.address();
+    const where = typeof address === "object" && address ? `:${address.port}` : "";
+    leaked.push(`a test server${where} was still listening`);
+    await closeServerForTest(server).catch(() => undefined);
+  }
+  return leaked;
+}
+
 type TestServer = Server & { closeIdleConnections?: () => void; closeAllConnections?: () => void };
 
 function disconnect(server: TestServer): void {
@@ -73,6 +95,8 @@ export async function listenForTest(server: TestServer): Promise<void> {
   const listening = once(server, "listening", { signal: controller.signal });
   server.listen({ port: 0, host: "127.0.0.1", signal: controller.signal });
   await withinTestDeadline("test server listen", listening, { abort: () => controller.abort() });
+  openServers.add(server);
+  server.once("close", () => openServers.delete(server));
 }
 
 export function closeServerForTest(server: TestServer): Promise<void> {
