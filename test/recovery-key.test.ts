@@ -146,6 +146,69 @@ test("a passport built on a recovery-authorised rotation still verifies", async 
   assert.equal(verdict.status === "invalid", false, verdict.errors.join("; "));
 });
 
+test("a rotation relabelled as a recovery is not one, because the recovery key did not sign it", async () => {
+  const identity = withRecovery();
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  // An ordinary rotation, authorised by the assertion key, then edited to claim the recovery key
+  // authorised it. Before the entry carried a signature, this relabelling was invisible: the string
+  // was the whole claim, and the registry wrote it into its log.
+  const ordinary = rotateKey({
+    c1,
+    role: "verification",
+    assertionKey: identity.keys.assertion,
+    now: NOW,
+    newKey: { ...identity.keys.verification, keyId: "verification-2" },
+  });
+  const last = ordinary.c1.key_rotation_history[ordinary.c1.key_rotation_history.length - 1]!;
+  const relabelled: C1CoreIdentity = {
+    ...ordinary.c1,
+    key_rotation_history: [
+      ...ordinary.c1.key_rotation_history.slice(0, -1),
+      { ...last, signed_by: "recovery-1", reason: "recovery" },
+    ],
+  };
+  const credential = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: relabelled,
+    subjectDid: relabelled.did,
+    issuerDid: relabelled.did,
+    issuerRole: "agent",
+    issuerKey: identity.keys.verification,
+    now: NOW,
+  });
+  assert.equal(recoveryUse(credential), null, "a relabelled rotation is not a recovery");
+});
+
+test("a recovery rotation edited after signing is not a recovery either", async () => {
+  const identity = withRecovery();
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  const rotation = rotateKey({
+    c1,
+    role: "assertion",
+    assertionKey: identity.keys.recovery!,
+    now: NOW,
+    newKey: { ...identity.keys.assertion, keyId: "assertion-2" },
+  });
+  const last = rotation.c1.key_rotation_history[rotation.c1.key_rotation_history.length - 1]!;
+  const edited: C1CoreIdentity = {
+    ...rotation.c1,
+    key_rotation_history: [
+      ...rotation.c1.key_rotation_history.slice(0, -1),
+      { ...last, rotated_at: "2026-01-01T00:00:00.000Z" },
+    ],
+  };
+  const credential = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: edited,
+    subjectDid: edited.did,
+    issuerDid: edited.did,
+    issuerRole: "agent",
+    issuerKey: identity.keys.verification,
+    now: NOW,
+  });
+  assert.equal(recoveryUse(credential), null, "the signature covers the instant, so editing it breaks the claim");
+});
+
 test("recoveryUse reads only the latest rotation, and only a recovery-signed one", async () => {
   const identity = withRecovery();
   const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);

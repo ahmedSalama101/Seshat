@@ -12,6 +12,7 @@
 
 import { decodeLayerCredential } from "./issue.js";
 import { roleOfFragment } from "./didseshat.js";
+import { verifyRotation } from "./rotation.js";
 import type { C1CoreIdentity } from "./types.js";
 
 export interface RecoveryUse {
@@ -38,6 +39,13 @@ export function recoveryUse(c1Credential: string | null | undefined): RecoveryUs
     if (!last || typeof last.signed_by !== "string") return null;
     const role = roleOfFragment(last.signed_by);
     if (role !== "recovery") return null;
+    // A claim is not a use. The recovery key must have signed this entry, with the key the archive
+    // says is its own, or the rotation was authorised by something else and merely labelled.
+    const authorising = Array.isArray(c1.key_archive)
+      ? c1.key_archive.find((entry) => entry.key_id === last.signed_by)
+      : undefined;
+    if (!authorising || typeof authorising.public_key_multibase !== "string") return null;
+    if (!verifyRotation(c1.did, last, authorising.public_key_multibase)) return null;
     return { key_id: last.signed_by, rotated_at: typeof last.rotated_at === "string" ? last.rotated_at : "" };
   } catch {
     return null;
