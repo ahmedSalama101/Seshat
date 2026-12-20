@@ -144,7 +144,12 @@ export async function verifyThresholdQuorum(
   const verdict: ThresholdVerdict = { met: false, quorum_scheme: "counted", k, n, counted: [], rejected: [], statement, problems };
 
   if (signature !== null && isFrostSignature(signature)) {
-    return verifyFrostQuorum({ statement, signature, options, k, n });
+    return verifyFrostQuorum({
+      statement,
+      signature,
+      options,
+      declared: policy === null ? null : { k, n },
+    });
   }
 
   if (policy === null && signature === null) {
@@ -262,8 +267,20 @@ export async function verifyThresholdQuorum(
   return verdict;
 }
 
-/** One accepted group key. */
+/**
+ * One accepted group key.
+ *
+ * `k` and `n` are configuration, not something the envelope says. `passport_meta.threshold` is
+ * bearer-controlled and sits outside `passport_hash`, so reading the threshold from it let a FROST
+ * envelope declare 5-of-5 while a 2-of-3 group signed, or declare nothing at all and be counted as a
+ * quorum of zero. The group's threshold is a fact about the key and the ceremony that dealt it, so it
+ * is configured beside the key by whoever accepts it.
+ */
 export interface QuorumGroupKey {
+  /** How many shares the group's key material requires. Configured, never taken from the passport. */
+  k: number;
+  /** How many participants the group has. Configured, never taken from the passport. */
+  n: number;
   /** When this key was retired, if it was. A retired key stays listed so the answer can say so. */
   retired_at?: string | null;
 }
@@ -283,16 +300,17 @@ function verifyFrostQuorum(options: {
   statement: string;
   signature: FrostQuorumSignature;
   options: { quorumGroups?: Record<string, QuorumGroupKey> };
-  k: number;
-  n: number;
+  /** What the passport declares, used only to refuse a declaration that disagrees with the config. */
+  declared: { k: number; n: number } | null;
 }): ThresholdVerdict {
   const { statement, signature } = options;
   const problems: string[] = [];
   const verdict: ThresholdVerdict = {
     met: false,
     quorum_scheme: "frost",
-    k: options.k,
-    n: options.n,
+    // Filled from the accepted group key once it is found. Never from the passport.
+    k: 0,
+    n: 0,
     counted: [],
     rejected: [],
     statement,
@@ -309,6 +327,22 @@ function verifyFrostQuorum(options: {
   }
   if (typeof group.retired_at === "string" && group.retired_at.length > 0) {
     problems.push(`${signature.group_key}: this group key was retired at ${group.retired_at}`);
+    return verdict;
+  }
+  if (!Number.isInteger(group.k) || !Number.isInteger(group.n) || group.k < 1 || group.n < group.k) {
+    problems.push(
+      `${signature.group_key}: the configured threshold ${JSON.stringify({ k: group.k, n: group.n })} is not a quorum, so this key cannot be accepted`,
+    );
+    return verdict;
+  }
+  verdict.k = group.k;
+  verdict.n = group.n;
+  // A declaration that disagrees with the configuration is a failure rather than a note: the
+  // envelope is claiming a threshold this verifier's key does not have, and one of the two is lying.
+  if (options.declared !== null && (options.declared.k !== group.k || options.declared.n !== group.n)) {
+    problems.push(
+      `the passport declares a ${options.declared.k}-of-${options.declared.n} quorum, and ${signature.group_key} is configured as ${group.k}-of-${group.n}: a declared threshold that disagrees with the accepted key is a failure`,
+    );
     return verdict;
   }
   let publicKey: Uint8Array;

@@ -17,7 +17,7 @@
     "max": 3
   },
   "statement": "eyJwYXNzcG9ydF9oYXNoIjoiZTg1ZWNlYjA4MTliNGFhYzZiMjE3MTliYjQyZjA0OTY0MjliMWYyMjUzMThkNDllZDliMDgxZjMyOTNmMzgyYyIsInNlc2hhdF92ZXJzaW9uIjoiMS4wIiwidmFsaWRfdW50aWwiOiIyMDI2LTA2LTA4VDAwOjAwOjAwLjAwMFoifQ",
-  "signature": "HOnqVfaeVymq2Uawyl3V3yuVLEuhWimD2PzwA5RzVre9seuOv1wa6PBGNurqyeePI3QSBdCpWIojBXvwz5szBg",
+  "signature": "vSDSrPD3347Ac6OO-_FIWEtuz6Ec6GMk2C04ObyirLu6oh2fAuOrYgzDe6vc_jNXR1iIHvWdHoPNVQ8pDfivBw",
   "group_key_2_of_3": "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop",
   "group_key_3_of_3": "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop",
   "expected": {

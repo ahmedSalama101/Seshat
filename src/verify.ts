@@ -298,13 +298,16 @@ export interface VerifyOptions {
    */
   trustedCardSource?: "registry-record" | "own-list";
   /**
-   * Group keys this verifier accepts for a FROST quorum, by multibase, with their retirement state.
+   * Group keys this verifier accepts for a FROST quorum, by multibase, with their threshold and
+   * retirement state.
    *
    * Configuration, never the passport: a group key declared by the passport it attests would vouch
-   * for itself. A verifier that accepts no group keys refuses every FROST envelope, which is the
-   * right default for one that has never been told which groups it trusts.
+   * for itself, and `passport_meta.threshold` is bearer-controlled and outside `passport_hash`, so
+   * the k and n a verdict reports come from here. A verifier that accepts no group keys refuses
+   * every FROST envelope, which is the right default for one that has never been told which groups
+   * it trusts.
    */
-  quorumGroups?: Record<string, { retired_at?: string | null }>;
+  quorumGroups?: Record<string, { k: number; n: number; retired_at?: string | null }>;
   /**
    * Where to fetch status lists from. When a credential declares one and this is absent,
    * verification fails: an unchecked credential is not a clean one.

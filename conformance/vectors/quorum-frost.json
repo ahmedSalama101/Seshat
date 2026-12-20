@@ -37,13 +37,16 @@
       "scheme": "frost-ed25519-rfc9591",
       "statement": "eyJwYXNzcG9ydF9oYXNoIjoiZTg1ZWNlYjA4MTliNGFhYzZiMjE3MTliYjQyZjA0OTY0MjliMWYyMjUzMThkNDllZDliMDgxZjMyOTNmMzgyYyIsInNlc2hhdF92ZXJzaW9uIjoiMS4wIiwidmFsaWRfdW50aWwiOiIyMDI2LTA2LTA4VDAwOjAwOjAwLjAwMFoifQ",
       "group_key": "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop",
-      "signature": "HOnqVfaeVymq2Uawyl3V3yuVLEuhWimD2PzwA5RzVre9seuOv1wa6PBGNurqyeePI3QSBdCpWIojBXvwz5szBg"
+      "signature": "vSDSrPD3347Ac6OO-_FIWEtuz6Ec6GMk2C04ObyirLu6oh2fAuOrYgzDe6vc_jNXR1iIHvWdHoPNVQ8pDfivBw"
     }
   },
   "group_key": "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop",
   "statement": "eyJwYXNzcG9ydF9oYXNoIjoiZTg1ZWNlYjA4MTliNGFhYzZiMjE3MTliYjQyZjA0OTY0MjliMWYyMjUzMThkNDllZDliMDgxZjMyOTNmMzgyYyIsInNlc2hhdF92ZXJzaW9uIjoiMS4wIiwidmFsaWRfdW50aWwiOiIyMDI2LTA2LTA4VDAwOjAwOjAwLjAwMFoifQ",
   "quorum_groups": {
-    "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop": {}
+    "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop": {
+      "k": 2,
+      "n": 3
+    }
   },
   "expected": {
     "met": true,
