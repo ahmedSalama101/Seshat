@@ -22,7 +22,9 @@ Seshat makes the answer a file. A **passport** is a small JSON document of up to
 
 ## The shape of it
 
-Five steps, in order:
+![How a passport moves: the agent and its issuers sign layers into a passport, a verifier checks it against the home registry, and the verdict says what each layer is worth.](docs/assets/architecture.svg)
+
+The same thing in words:
 
 1. An **agent** holds a `did:seshat` and three keys, and signs C1 about itself.
 2. **Issuers** sign the other layers: a guild or a platform for qualifications, a guard for the security record, a registry for economic reputation, an authorised entity for affiliations, a science guild, a network monitor.
