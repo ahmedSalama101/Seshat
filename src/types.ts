@@ -186,6 +186,20 @@ export interface KeyRotation {
    */
   signed_by: string;
   reason: string;
+  /**
+   * The authorising key's signature over this entry (SPEC §3, §8.1).
+   *
+   * Optional in the type because rotations made before this existed carry none, and their
+   * passports must stay checkable. A rotation that claims the recovery key authorised it is not
+   * believed without one: see `recoveryUse`.
+   */
+  proof?: KeyRotationProof;
+}
+
+/** A signature by the key a rotation's `signed_by` names, over the entry itself. */
+export interface KeyRotationProof {
+  /** base64url of the 64-byte Ed25519 signature over the canonical statement. */
+  signature: string;
 }
 
 export interface C1CoreIdentity {
