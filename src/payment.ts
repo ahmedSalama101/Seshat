@@ -671,7 +671,20 @@ export interface PaymentRecordVerdict {
  * evidence, and a missing receipt is not a missing payment (it may simply not have been presented).
  */
 export function summarizePayments(verdicts: PaymentVerdict[]): PaymentRecordVerdict {
-  const valid = verdicts.filter((verdict) => verdict.valid);
+  const verified = verdicts.filter((verdict) => verdict.valid);
+  // One receipt is one payment, however many times it is presented. Counting the same receipt twice
+  // read a paid invoice as overpaid and listed it twice, which is arithmetic on a duplicate rather
+  // than on money.
+  const seen = new Set<string>();
+  const valid = verified.filter((verdict) => {
+    const id = verdict.receiptId;
+    if (id === null) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  const duplicates = verified.length - valid.length;
+  const failed = verdicts.length - verified.length;
   const byAgreement = new Map<string, AgreementPayment>();
   for (const verdict of valid) {
     const id = verdict.agreementId as string;
@@ -727,8 +740,11 @@ export function summarizePayments(verdicts: PaymentVerdict[]): PaymentRecordVerd
         `${entry.agreementId}: ${entry.state} (${entry.net} of ${entry.price ?? "?"} ${entry.currency ?? "?"})`,
       );
     }
-    if (valid.length < verdicts.length) {
-      explanation.push(`${verdicts.length - valid.length} receipt(s) did not verify and are not counted`);
+    if (failed > 0) {
+      explanation.push(`${failed} receipt(s) did not verify and are not counted`);
+    }
+    if (duplicates > 0) {
+      explanation.push(`${duplicates} receipt(s) were presented more than once and counted once`);
     }
   }
   return {
