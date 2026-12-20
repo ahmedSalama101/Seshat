@@ -12,6 +12,18 @@ node conformance/run.mjs # checks the vectors that are in the tree
 `generate.mjs` writes the files; `run.mjs` is the check. `run.mjs` uses nothing but Node's own
 `crypto` and `zlib`, so it is a check on the vectors rather than a restatement of the library.
 
+## Regenerating the vectors
+
+`npm run conformance:update` rewrites the files. Five of them - the FROST threshold vectors - are
+randomized by construction: a FROST signature depends on nonces, and the dealer's higher coefficients
+are random, so regenerating produces different but equally valid bytes every time.
+
+The update keeps the committed bytes for those five when the only differences are the randomized
+fields (`signature`, and anything inside `nonces`, `commitments` or `shares`), prints what it kept,
+and names any change outside that set before writing it. `--force` rewrites them anyway. So a
+regenerated tree stays clean, and a real edit to one of those files still shows up in the output
+rather than hiding in the noise.
+
 ## A second implementation, in Python
 
 `implementations/python/` is an implementation written from the specification and these vectors
