@@ -345,7 +345,11 @@ export interface PaymentVerdict {
    * accepts signed it. Never higher: a rail is not the registry, and money moving is not C4.
    */
   trust: TrustLevel | null;
-  /** Whether the amount matches or exceeds the price, in the agreement's currency. */
+  /**
+   * Whether the amount matches or exceeds the price's **total** - the net plus the tax where the
+   * price is exclusive - in the agreement's currency. The record reads the same number, so the two
+   * cannot disagree about what was owed.
+   */
   coversPrice: boolean | null;
   /** The agreement's price read out as net, tax and total (work 0.2). */
   price: PriceBreakdown | null;
@@ -469,18 +473,27 @@ export async function verifyPaymentReceipt(options: VerifyPaymentOptions): Promi
   } catch {
     verdict.price = null;
   }
-  try {
-    verdict.coversPrice = moneyToCents(statement.amount) >= moneyToCents(String(agreement.terms?.price?.amount ?? ""));
-  } catch {
+  // The price is compared as one number in both readings: the total, which is the net plus the tax
+  // where the price is exclusive. Comparing this against `price.amount` here and against `price.total`
+  // in the record made a receipt short by exactly the tax pass the check and read `partial` in the
+  // record, which is two answers to one question.
+  if (verdict.price === null) {
     verdict.coversPrice = null;
-  }
-  if (verdict.coversPrice === false) {
-    skip(
-      "covers-price",
-      `the receipt records ${statement.amount}, less than the agreed ${String(agreement.terms?.price?.amount)}: a partial payment is a payment, not the whole price`,
-    );
-  } else if (verdict.coversPrice === true) {
-    pass("covers-price", `covers the agreed ${String(agreement.terms?.price?.amount)} ${String(agreement.terms?.price?.currency)}`);
+    skip("covers-price", "the agreement's price could not be read as net, tax and total, so there is nothing to compare the receipt to");
+  } else {
+    try {
+      verdict.coversPrice = moneyToCents(statement.amount) >= moneyToCents(verdict.price.total);
+    } catch {
+      verdict.coversPrice = null;
+    }
+    if (verdict.coversPrice === false) {
+      skip(
+        "covers-price",
+        `the receipt records ${statement.amount}, less than the agreed ${verdict.price.total} (${verdict.price.net} net${verdict.price.tax === "0.00" ? "" : ` plus ${verdict.price.tax} tax`}): a partial payment is a payment, not the whole price`,
+      );
+    } else if (verdict.coversPrice === true) {
+      pass("covers-price", `covers the agreed ${verdict.price.total} ${statement.currency}`);
+    }
   }
 
   // A reversal is only readable when the receipt it reverses comes with it.
