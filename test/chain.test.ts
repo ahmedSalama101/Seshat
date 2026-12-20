@@ -305,3 +305,38 @@ for (const fixture of ["missing disclosure", "malformed disclosure", "unreadable
     assert.match(result.problems.join("; "), /version 0.*C2_technical_qualifications/);
   });
 }
+
+test("a recovery key appended after issuance breaks the chain", async () => {
+  const identity = generateAgentIdentity();
+  const first = await firstVersion(identity);
+  const later = new Date(NOW.getTime() + HOUR);
+  // The C1 the renewal carries, with a recovery key added that the first version never declared.
+  // Only the subject signs C1, so nothing in one passport refuses this; the history does.
+  const withRecovery = sampleC1(identity, SAMPLE_SCRIBE, later);
+  const second = await renewPassport({
+    previous: first,
+    c1: {
+      ...withRecovery,
+      cryptographic_keys: {
+        ...withRecovery.cryptographic_keys,
+        recovery_key: { type: "Ed25519VerificationKey2020", public_key_multibase: identity.keys.verification.publicKeyMultibase },
+      },
+    },
+    identity,
+    now: later,
+  });
+
+  const verdict = verifyPassportChain([first, second]);
+  assert.equal(verdict.valid, false);
+  assert.match(verdict.problems.join(" "), /declared at issuance, never added to a live DID/);
+
+  // The same two versions without the added key form a chain, so the refusal is the key and not the
+  // renewal.
+  const clean = await renewPassport({
+    previous: first,
+    c1: sampleC1(identity, SAMPLE_SCRIBE, later),
+    identity,
+    now: later,
+  });
+  assert.equal(verifyPassportChain([first, clean]).valid, true);
+});
