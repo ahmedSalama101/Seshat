@@ -13,11 +13,28 @@
  * The runner (`run.mjs`) is the thing that must pass; this script is how the files get written.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { join } from "node:path";
 
 const dir = join(process.cwd(), "conformance", "vectors");
+
+/**
+ * Vectors whose bytes are randomized by construction.
+ *
+ * A FROST signature depends on nonces and on the dealer's higher coefficients, so regenerating these
+ * produces different - equally valid - bytes every time. Rewriting them on every run churns the tree
+ * for no reason and hides a real edit inside the noise, so the committed bytes are kept unless the
+ * caller asks for a regeneration with `--force`.
+ */
+const RANDOMIZED = /^quorum-frost.*\.json$/;
+const force = process.argv.includes("--force");
+const before = new Map();
+try {
+  for (const name of readdirSync(dir)) before.set(name, readFileSync(join(dir, name), "utf8"));
+} catch {
+  // No vectors yet: nothing to keep.
+}
 mkdirSync(dir, { recursive: true });
 
 /** SHA3-256 of the UTF-8 bytes of a string, lowercase hex. */
@@ -617,4 +634,50 @@ const { writeFixtures } = await import("./fixtures.mjs");
 const impl = await import("../dist/src/index.js");
 const fixtures = await writeFixtures(impl, dir);
 
-process.stdout.write(`wrote 14 vectors and ${fixtures.length} complete fixtures to ${dir}\n`);
+// Keep the committed bytes for the randomized vectors unless asked to regenerate them - but only when
+// the difference really is confined to the randomized fields. A change anywhere else is written and
+// named, so a genuine edit cannot hide behind the noise.
+/** A path whose value is randomized: a signature, or anything inside a nonce, commitment or share. */
+const randomizedField = (path) =>
+  /(^|\.)signature$/.test(path) || /(^|\.)(nonces|commitments|shares)(\.|$)/.test(path);
+
+/** Every dotted path at which two JSON values differ, arrays compared by index. */
+function diffPaths(a, b, at = "", out = []) {
+  if (a === b) return out;
+  const bothObjects = a && b && typeof a === "object" && typeof b === "object";
+  if (!bothObjects) {
+    out.push(at === "" ? "(root)" : at);
+    return out;
+  }
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
+    diffPaths(a[key], b[key], at === "" ? key : `${at}.${key}`, out);
+  }
+  return out;
+}
+
+let kept = 0;
+if (!force) {
+  for (const name of readdirSync(dir)) {
+    if (!RANDOMIZED.test(name)) continue;
+    const held = before.get(name);
+    if (held === undefined) continue;
+    const written = readFileSync(join(dir, name), "utf8");
+    if (held === written) continue;
+    let changed;
+    try {
+      changed = diffPaths(JSON.parse(held), JSON.parse(written));
+    } catch {
+      changed = ["(unparseable)"];
+    }
+    if (changed.every(randomizedField)) {
+      writeFileSync(join(dir, name), held);
+      kept += 1;
+      process.stdout.write(`kept ${name}: only randomized fields differ (${changed.join(", ")}). Pass --force to rewrite.\n`);
+    } else {
+      process.stdout.write(`rewrote ${name}: fields changed outside the randomized set: ${changed.join(", ")}\n`);
+    }
+  }
+}
+
+process.stdout.write(`wrote 14 vectors and ${fixtures.length} complete fixtures to ${dir}${kept > 0 ? `, kept ${kept} randomized vector(s) as committed` : ""}\n`);
