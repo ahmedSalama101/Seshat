@@ -206,6 +206,13 @@ export function rotateKey(options: RotateOptions): RotationResult {
       `a rotation must be authorised by an assertion or recovery key, got a ${options.assertionKey.role} key`,
     );
   }
+  // A recovery key signs one thing: getting the assertion key back. Rotating anything else with it
+  // would make it a general-purpose authority, which is the one thing SPEC §3 says it is not.
+  if (options.assertionKey.role === "recovery" && options.role !== "assertion") {
+    throw new PassportError(
+      `a recovery key rotates the assertion key and nothing else, and this is a ${options.role} rotation`,
+    );
+  }
 
   const previous = currentKey(options.c1, options.role);
   if (!previous) {

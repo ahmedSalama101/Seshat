@@ -244,3 +244,24 @@ test("recoveryUse reads only the latest rotation, and only a recovery-signed one
   assert.equal(recoveryUse(null), null);
   assert.equal(recoveryUse("not a credential"), null);
 });
+
+test("a recovery key rotates the assertion key and nothing else", async () => {
+  const identity = withRecovery();
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  for (const role of ["verification", "agreement", "recovery"] as const) {
+    assert.throws(
+      () => rotateKey({ c1, role, assertionKey: identity.keys.recovery!, now: NOW }),
+      /rotates the assertion key and nothing else/,
+      `a recovery key must not authorise a ${role} rotation`,
+    );
+  }
+  // The one thing it does sign still works.
+  const rotated = rotateKey({
+    c1,
+    role: "assertion",
+    assertionKey: identity.keys.recovery!,
+    now: NOW,
+    newKey: { ...identity.keys.assertion, keyId: "assertion-2" },
+  });
+  assert.equal(rotated.newKey.keyId, "assertion-2");
+});
