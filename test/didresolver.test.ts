@@ -6,13 +6,13 @@
  * resolve it back, and refuse every document that does not prove itself.
  */
 
-import { listenForTest, closeServerForTest } from "./fixtures/io.js";
+import { listenForTest, closeServerForTest, closeLeakedTestServers } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
-import test from "node:test";
+import test, { after } from "node:test";
 import {
   assemblePassport,
   didDocumentFromC1,
@@ -32,6 +32,14 @@ import {
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+// This file starts real HTTP servers. If one is still listening when the last test ends, the process
+// outlives its tests and the runner reports the whole file as timed out - which is what node 20 did
+// twice in CI. Closing here turns that into a named failure instead of a 120-second silence.
+after(async () => {
+  const leaked = await closeLeakedTestServers();
+  assert.deepEqual(leaked, [], `servers left listening by this file: ${leaked.join("; ")}`);
+});
 
 async function agent(): Promise<{ identity: ReturnType<typeof generateAgentIdentity>; passport: PassportEnvelope; document: DidDocument }> {
   const identity = generateAgentIdentity();
