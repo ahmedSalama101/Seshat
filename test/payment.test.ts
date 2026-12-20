@@ -457,6 +457,28 @@ test("a 0.1 agreement cannot carry the 0.2 tax member, and a 0.1 agreement still
   assert.equal(verdict.coversPrice, true);
 });
 
+test("the same receipt presented twice reads as one payment, not as overpaid", async () => {
+  const p = await parties();
+  const receipt = await paidReceipt(p);
+  const verdict = await verifyPaymentReceipt({ receipt, ctx: { cards: p.cards }, now: NOW });
+  assert.equal(verdict.valid, true, verdict.errors.join("\n"));
+
+  const once = summarizePayments([verdict]);
+  const twice = summarizePayments([verdict, verdict]);
+  // The reading is the same in every number and in the state: one receipt is one payment.
+  assert.deepEqual(twice.agreements, once.agreements);
+  assert.equal(twice.valid, once.valid);
+  assert.equal(twice.agreements[0]?.state, "paid");
+  assert.notEqual(twice.agreements[0]?.state, "overpaid");
+  // The prose says what happened rather than counting a duplicate as a payment or as a failure: the
+  // second presentation is named, and it is not reported as a receipt that failed to verify.
+  assert.ok(
+    twice.explanation.some((line) => /presented more than once and counted once/.test(line)),
+    twice.explanation.join("\n"),
+  );
+  assert.ok(!twice.explanation.some((line) => /did not verify/.test(line)), twice.explanation.join("\n"));
+});
+
 test("a receipt short by exactly the tax does not cover an exclusive price, and the record agrees", async () => {
   const p = await parties();
   // 1200.00 net with 14% added on top: 1368.00 is owed. The receipt pays the net only.
