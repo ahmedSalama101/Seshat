@@ -457,6 +457,49 @@ test("a 0.1 agreement cannot carry the 0.2 tax member, and a 0.1 agreement still
   assert.equal(verdict.coversPrice, true);
 });
 
+test("a receipt short by exactly the tax does not cover an exclusive price, and the record agrees", async () => {
+  const p = await parties();
+  // 1200.00 net with 14% added on top: 1368.00 is owed. The receipt pays the net only.
+  const agreement = await signedAgreement(p, {
+    amount: "1200.00",
+    currency: "EUR",
+    tax: { treatment: "exclusive", rate: "14" },
+  });
+  const net = await issuePaymentReceipt({
+    agreement,
+    did: p.client.did,
+    key: p.client.keys.assertion,
+    rail: "card",
+    externalRef: "pi_net_only",
+    amount: "1200.00",
+    paidAt: NOW,
+  });
+  const netVerdict = await verifyPaymentReceipt({ receipt: net, ctx: { cards: p.cards }, now: NOW });
+  assert.equal(netVerdict.price?.total, "1368.00");
+  assert.equal(
+    netVerdict.coversPrice,
+    false,
+    "the covers-price check must compare against the total, the same number the record reads",
+  );
+  const netCheck = netVerdict.checks.find((check) => check.id === "covers-price");
+  assert.match(netCheck?.detail ?? "", /1368\.00/);
+  assert.equal(summarizePayments([netVerdict]).agreements[0]?.state, "partial");
+
+  // Paying the total covers it, and the record says so.
+  const full = await issuePaymentReceipt({
+    agreement,
+    did: p.client.did,
+    key: p.client.keys.assertion,
+    rail: "card",
+    externalRef: "pi_with_tax",
+    amount: "1368.00",
+    paidAt: NOW,
+  });
+  const fullVerdict = await verifyPaymentReceipt({ receipt: full, ctx: { cards: p.cards }, now: NOW });
+  assert.equal(fullVerdict.coversPrice, true);
+  assert.equal(summarizePayments([fullVerdict]).agreements[0]?.state, "paid");
+});
+
 test("a 0.1 agreement with no tax member still verifies unchanged", async () => {
   const p = await parties();
   const agreement = await signedAgreement(p);
