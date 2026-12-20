@@ -20,7 +20,7 @@
  */
 
 import { hashOf } from "./canonical.js";
-import { credentialsHash } from "./issue.js";
+import { credentialsHash, decodeLayerCredential } from "./issue.js";
 import { isDidSeshat } from "./didseshat.js";
 import { passportHashFrom } from "./issue.js";
 import { validateEnvelopeShell } from "./schema.js";
@@ -38,6 +38,15 @@ export interface ChainVersion {
   issuedAt: string | null;
   /** SHA3-256 over the credential JWTs as supplied; changes when the envelope or status entry does. */
   credentialsHash: string;
+  /**
+   * The recovery key's multibase in this version's C1, or null when it declares none.
+   *
+   * A recovery key is declared at issuance, because only the subject can add one and a subject that
+   * could add one to a live DID could hand itself a second route back after losing its assertion
+   * key. The chain is where that is checkable: a version that has one and a version before it that
+   * does not is a recovery key appended after issuance.
+   */
+  recoveryKey: string | null;
 }
 
 export interface ChainVerdict {
@@ -157,6 +166,7 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
     const previous = passport.passport_meta?.previous_version_hash;
     return {
       passportHash: computed.hash,
+      recoveryKey: recoveryKeyOf(passport),
       credentialsHash: credentialsHash(passport),
       declaredHash,
       previousHash: typeof previous === "string" ? previous : null,
@@ -221,6 +231,17 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
     }
   }
 
+  // A recovery key that appears in a later version was not declared at issuance.
+  for (let index = 1; index < ordered.length; index += 1) {
+    const before = ordered[index - 1] as ChainVersion;
+    const after = ordered[index] as ChainVersion;
+    if (after.recoveryKey !== null && before.recoveryKey === null) {
+      problems.push(
+        `version ${index + 1} declares a recovery key (${after.recoveryKey}) and the version before it declares none: a recovery key is declared at issuance, never added to a live DID`,
+      );
+    }
+  }
+
   const subjects = new Set(distinct.map((version) => version.subject).filter((subject): subject is string => subject !== null));
   if (subjects.size > 1) {
     problems.push(`the versions name ${subjects.size} different subjects, and a chain is one DID's history`);
@@ -276,4 +297,22 @@ export function rootFromAuditPath(passportHash: string, path: ChainStep[]): stri
     current = step.side === "left" ? hashPair(step.hash, current) : hashPair(current, step.hash);
   }
   return current;
+}
+
+/**
+ * The recovery key a version's C1 declares, or null.
+ *
+ * An unreadable C1 is null here rather than a problem: the version hash above already refuses it,
+ * and a chain verdict must not report the same defect twice with different words.
+ */
+function recoveryKeyOf(passport: PassportEnvelope): string | null {
+  try {
+    const credential = passport.credentials?.C1_core_identity;
+    if (typeof credential !== "string") return null;
+    const c1 = decodeLayerCredential(credential).layer as { cryptographic_keys?: { recovery_key?: { public_key_multibase?: unknown } } };
+    const key = c1?.cryptographic_keys?.recovery_key?.public_key_multibase;
+    return typeof key === "string" ? key : null;
+  } catch {
+    return null;
+  }
 }
