@@ -225,9 +225,11 @@ export {
 } from "./revocation.js";
 export {
   assertVerdictUsable,
+  DEFAULT_VERDICT_CLOCK_SKEW_SECONDS,
   DEFAULT_VERDICT_MAX_AGE_SECONDS,
   LIVE_FRESHNESS_SECONDS,
   verdictUsable,
+  verdictWindowProblem,
   verifyPassport,
   type CheckResult,
   type CheckStatus,

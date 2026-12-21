@@ -25,7 +25,7 @@ import { CAPABILITY_NAME, evaluateCapability } from "./capabilities.js";
 import { TRUST_RANK } from "./layers.js";
 import { LAYER_KEYS } from "./types.js";
 import type { IssuerRole, LayerKey, TrustLevel } from "./types.js";
-import { verdictUsable, type VerifyResult } from "./verify.js";
+import { verdictWindowProblem, type VerifyResult } from "./verify.js";
 
 /** What one layer must satisfy. A layer named here is required unless `required: false`. */
 export interface LayerRequirement {
@@ -175,14 +175,9 @@ export function evaluateAcceptancePolicy(
   // unusable: the status it answered has changed and nobody looked again. This comes before the
   // other rules because every one of them reads an answer that is only as good as its moment.
   rules += 1;
-  if (!verdictUsable(verdict, now)) {
-    const window = verdict.verdict_window;
-    reject(
-      "verdict_window",
-      window
-        ? `the verdict was reached at ${window.checked_at} and was usable until ${window.valid_until}; it cannot be used at ${now.toISOString()}, so the passport has to be verified again`
-        : "the verdict states no usable-until window, so it cannot be used: verify the passport again rather than trusting an answer of unknown age",
-    );
+  const windowProblem = verdictWindowProblem(verdict, now);
+  if (windowProblem !== null) {
+    reject("verdict_window", `${windowProblem}, so the passport has to be verified again`);
   }
 
   if (options.federated !== undefined) {
