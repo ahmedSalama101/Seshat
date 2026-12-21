@@ -25,6 +25,19 @@ export function withRegistryDirectoryLock<T>(dir: string, body: () => T, waitMs 
   const lock = join(dir, "registry.lock");
   const deadline = Date.now() + waitMs;
   let handle: number | null = null;
+  /**
+   * Wait for a held lock by sleeping, not by spinning.
+   *
+   * The loop used to retry `openSync` with nothing between attempts: a writer waiting on a busy
+   * directory burned a whole core for up to five seconds, and under a parallel test suite that is
+   * CPU taken from every other file. Two files timing out at 120 s in one session, in unrelated
+   * files, is what that looks like from outside. The sleep is synchronous because the whole API is
+   * - `Atomics.wait` on a shared cell is the one portable way to block without a callback.
+   */
+  const sleep = (ms: number): void => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  };
+  let waitedMs = 0;
   while (handle === null) {
     try {
       handle = openSync(lock, "wx");
@@ -50,6 +63,10 @@ export function withRegistryDirectoryLock<T>(dir: string, body: () => T, waitMs 
           `${lock} has been held for 5s: another process is writing to this registry directory`,
         );
       }
+      // Back off, and back off further the longer the wait: a burst of writers arriving together
+      // should not each wake on the same millisecond and collide again.
+      waitedMs += 2;
+      sleep(Math.min(50, 2 + Math.floor(waitedMs / 100)));
     }
   }
   try {
