@@ -9,6 +9,15 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: waiting for the registry write lock sleeps instead of spinning
+
+`withRegistryDirectoryLock` retried `openSync` with nothing between attempts, so a writer waiting on
+a busy directory burned a whole core for up to five seconds - measured at 4 992 ms of CPU in one
+five-second wait. Under the suite's file-level parallelism that is CPU taken from every other file,
+and it is the shape of the two 120 s file timeouts seen in one session in unrelated files. The wait
+now sleeps between attempts, with backoff, and the same wait costs 38 ms of CPU. The five-second
+deadline, the stale-lock takeover and the refusal are unchanged.
+
 ### Fixed: on the threshold scheme, the declared signer list is informational and says so
 
 `passport_meta.threshold.signers` is the counted path's list. On the FROST path a signature names
