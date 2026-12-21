@@ -1236,6 +1236,16 @@ Rules:
   `reversal_of` and carrying the receipt it reverses in `reverses`. The effective state of the
   payment is what a verifier derives from the reversal presented, and a reversal of a reversal is
   refused.
+* A reversal MAY NOT exceed the payment it reverses. A reversal records money going back, and money
+  cannot go back that was never paid: one larger than the payment it names fails with the check
+  `reversal-amount`, whatever signed it, and the record does not count it. A record handed only the
+  reversal still counts the payment the reversal carries, so the same payment presented that way
+  reads `reversed` rather than `unpaid` with a negative net.
+* The **receipt's** state is the signer's claim about its own act, because that is what a signature
+  can honestly carry. The **record's** state is a shared fact and is asserted only when both parties
+  signed or a rail this verifier was configured with signed; where only one side has, the record
+  says `claimed` and reports the arithmetic under `claim`, naming who made it. A record that said
+  `paid` on one signature would be that finding again with a new field.
 * A receipt with no signature is a claim by nobody. A signature by a DID that is neither a party
   nor a rail the verifier accepts fails: a stranger's word about somebody else's payment is not
   evidence about it.
