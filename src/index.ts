@@ -293,6 +293,7 @@ export {
   RECEIPT_ID_PREFIX,
   signPaymentReceipt,
   summarizePayments,
+  orderPaymentSignatures,
   validatePaymentStatement,
   verifyPaymentReceipt,
   type AgreementPayment,

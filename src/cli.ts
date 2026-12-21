@@ -1518,7 +1518,7 @@ async function cmdWorkPayment(args: Args): Promise<number> {
   process.stdout.write(`state     ${verdict.state ?? "?"}${verdict.reversalOf ? ` (reverses ${verdict.reversalOf})` : ""}\n`);
   process.stdout.write(`covers    ${verdict.coversPrice === null ? "?" : verdict.coversPrice ? "the agreed price" : "less than the agreed price"}\n`);
   process.stdout.write(`signed by ${verdict.attestedBy.join(", ") || "nobody"}\n`);
-  process.stdout.write(`trust     ${verdict.trust ?? "?"} — ${describePaymentTrust(verdict.trust)}\n`);
+  process.stdout.write(`trust     ${verdict.trust ?? "?"} — ${describePaymentTrust(verdict.trust, { attestedBy: verdict.attestedBy })}\n`);
   if (verdict.price && verdict.price.treatment !== "none") {
     process.stdout.write(`price     net ${verdict.price.net}, tax ${verdict.price.tax} (${verdict.price.rate}%), total ${verdict.price.total}\n`);
   }
