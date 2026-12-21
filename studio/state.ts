@@ -1,0 +1,941 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The six steps of a small job, run for real.
+ *
+ * This module is the whole workbench: it owns the two people, their agents' passports, the
+ * agreement, the completion attestation and the payment receipt, and it answers every question
+ * the page asks with a call into the library rather than with a stored answer. The page above it
+ * renders what is here; nothing here knows what HTML is.
+ *
+ * Two things are simulated, and the page says so on every screen that shows them:
+ *
+ *   - the payment rail. `simulated` is a label on a signed statement, and no money moves.
+ *   - the second person. Both participants run inside this one process, because the person
+ *     testing has one phone. Each still has its own keys and signs with them; what is missing is
+ *     a second device, not a second signature.
+ *
+ * Everything else is real: Ed25519 keys generated here, a registry started here, revocation bits
+ * reserved here, and verdicts computed by verifying signatures and status lists, never by reading
+ * a flag this module set.
+ */
+
+import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import {
+  assemblePassport,
+  attachAttestation,
+  cardsFromPassports,
+  createWorkAgreement,
+  decodeCompletionAttestation,
+  didDocumentForRegistration,
+  evaluateCapability,
+  generateAgentIdentity,
+  HttpStatusListFetcher,
+  issueCompletionAttestation,
+  issuePaymentReceipt,
+  PassportError,
+  priceBreakdown,
+  RegistryClient,
+  sampleC1,
+  sampleC2,
+  sampleC3,
+  sampleC4,
+  signPaymentReceipt,
+  signWorkAgreement,
+  startRegistryServer,
+  summarizePayments,
+  verifyCompletionAttestation,
+  verifyPassport,
+  verifyPaymentReceipt,
+  verifyWorkAgreement,
+  type AgentIdentity,
+  type Capability,
+  type CredentialStatus,
+  type LayerInput,
+  type PassportEnvelope,
+  type PaymentReceipt,
+  type PriceBreakdown,
+  type SampleProfile,
+  type VerifyResult,
+  type WorkAgreement,
+  type WorkTerms,
+} from "../src/index.js";
+import { loadOrCreateRegistryIdentity } from "../src/registry.js";
+import type { RunningRegistry } from "../src/registry.js";
+
+const DAY_MS = 86_400_000;
+const PASSPORT_VALID_SECONDS = 30 * 86_400;
+
+/** A refusal the page can show as a sentence. Everything else is a bug and propagates. */
+export class StudioRefused extends Error {
+  constructor(message: string, readonly detail: string[] = []) {
+    super(message);
+    this.name = "StudioRefused";
+  }
+}
+
+export interface PersonView {
+  role: "you" | "them";
+  /** A label on the page, not a protocol field: the wire format has no person name. */
+  person: string;
+  agentName: string;
+  did: string;
+  registered: boolean;
+  status: string | null;
+  strength: string | null;
+  layers: { layer: string; present: boolean; trust: string; issuer: string | null }[];
+  capabilities: { capability: string; limits: string }[];
+  work: { valid: number; present: number; bestTrust: string | null } | null;
+}
+
+export interface CheckView {
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface PaymentView {
+  receiptId: string;
+  amount: string;
+  currency: string;
+  rail: string;
+  externalRef: string;
+  paidAt: string;
+  coversPrice: boolean | null;
+  priceTotal: string | null;
+  trust: string | null;
+  /** The record as one signature leaves it: a claim, named as one. */
+  claim: { by: string[]; state: string; net: string } | null;
+  /** The record as both signatures leave it: a shared fact. */
+  settled: { state: string; settledBy: string | null; net: string } | null;
+  signatures: number;
+}
+
+export interface TermsView {
+  title: string;
+  description: string;
+  currency: string;
+  price: PriceBreakdown;
+  deadline: string;
+  agreementId: string;
+  termsHash: string;
+  signedByYou: boolean;
+  signedByThem: boolean;
+  bothSigned: boolean;
+  /** Why a half-signed agreement is not valid, in the library's own words. */
+  halfSignedDetail: string | null;
+}
+
+export interface AttestationView {
+  issued: boolean;
+  valid: boolean;
+  trust: string | null;
+  outcome: string | null;
+  quality: number | null;
+  issuerIsClient: boolean;
+  subjectIsWorker: boolean;
+  /** Why the worker's own attestation was refused, in a sentence. */
+  selfRefusal: string | null;
+  /** The same refusal in the library's words, kept because they are the evidence. */
+  selfRefusalRaw: string | null;
+}
+
+export interface ArtifactView {
+  name: string;
+  json: string;
+}
+
+/** Everything the page renders, and nothing the page has to compute. */
+export interface StudioView {
+  step: number;
+  registryUrl: string;
+  registryDid: string;
+  you: PersonView | null;
+  them: PersonView | null;
+  limit: { amount: string; currency: string } | null;
+  limitAsk: { value: string; allowed: boolean; detail: string } | null;
+  terms: TermsView | null;
+  attestation: AttestationView | null;
+  payment: PaymentView | null;
+  shareUrl: string | null;
+  shareToken: string | null;
+  artifacts: ArtifactView[];
+  cannotShow: string[];
+}
+
+/** The stranger's page: the same seven checks the command-line demo runs, from files alone. */
+export interface VerdictView {
+  generatedAt: string;
+  checks: CheckView[];
+  accepted: boolean;
+  you: PersonView | null;
+  them: PersonView | null;
+  terms: { title: string; agreementId: string; termsHash: string; deadline: string } | null;
+  payment: PaymentView | null;
+  artifacts: ArtifactView[];
+  cannotShow: string[];
+  registryUrl: string;
+}
+
+interface Participant {
+  role: "you" | "them";
+  person: string;
+  agentName: string;
+  profile: SampleProfile;
+  identity: AgentIdentity;
+  status: CredentialStatus | null;
+  passport: PassportEnvelope | null;
+  registered: boolean;
+}
+
+const YOU_NAME = "You";
+const THEM_NAME = "Nadia";
+
+function profileFor(agentName: string, creatorDid: string, domain: string): SampleProfile {
+  return {
+    name: agentName,
+    version: "1.0.0",
+    domain,
+    subdomain: domain,
+    languages: ["ar", "en"],
+    guild: "Cairo Agents Guild",
+    guildDid: creatorDid,
+    creatorDid,
+  };
+}
+
+function short(value: string | null): string {
+  if (!value) return "none";
+  return value.length > 30 ? `${value.slice(0, 16)}…${value.slice(-8)}` : value;
+}
+
+/** The last characters of an identifier: what a person actually compares. */
+function tailOf(value: string | null, length = 8): string {
+  if (!value) return "none";
+  return value.length > length ? `…${value.slice(-length)}` : value;
+}
+
+/**
+ * One job, from an empty process to a link a stranger can open.
+ *
+ * Every method below is one tap. Each refuses, in words, when it is asked for something the
+ * protocol will not do - a price above the stated limit, a signature from the wrong party, a
+ * worker vouching for its own work - so the page can show the refusal instead of hiding it.
+ */
+export class Studio {
+  private registry: RunningRegistry | null = null;
+  private ledger: AgentIdentity | null = null;
+  private guild: AgentIdentity | null = null;
+  private guard: AgentIdentity | null = null;
+  private issuerCards: Record<string, string> = {};
+  private client: RegistryClient | null = null;
+
+  private you: Participant | null = null;
+  private them: Participant | null = null;
+
+  private limit: { amount: string; currency: string } | null = null;
+  private limitAsk: { value: string; allowed: boolean; detail: string } | null = null;
+
+  private agreement: WorkAgreement | null = null;
+  private halfSignedDetail: string | null = null;
+  private attestation: string | null = null;
+  private attestationView: AttestationView | null = null;
+
+  private receipt: PaymentReceipt | null = null;
+  private claimVerdict: Awaited<ReturnType<typeof verifyPaymentReceipt>> | null = null;
+  private settledVerdict: Awaited<ReturnType<typeof verifyPaymentReceipt>> | null = null;
+
+  private shareToken: string | null = null;
+
+  private constructor(private readonly dir: string) {}
+
+  /** Start the registry this page runs on, and the three parties that sign for others. */
+  static async open(dir: string): Promise<Studio> {
+    const studio = new Studio(dir);
+    const registryDir = join(dir, "registry");
+    mkdirSync(registryDir, { recursive: true });
+    studio.registry = await startRegistryServer({ dir: registryDir, port: 0, rateLimit: false });
+    studio.ledger = loadOrCreateRegistryIdentity(registryDir);
+    studio.guild = generateAgentIdentity();
+    studio.guard = generateAgentIdentity();
+    studio.client = new RegistryClient(studio.registry.url);
+
+    const now = new Date();
+    const issuerCard = async (identity: AgentIdentity, name: string): Promise<string> => {
+      const passport = await assemblePassport({
+        subjectDid: identity.did,
+        now,
+        layers: [
+          {
+            layer: "C1_core_identity",
+            payload: sampleC1(identity, profileFor(name, identity.did, "general"), now),
+            issuerDid: identity.did,
+            issuerRole: "agent",
+            issuerKey: identity.keys.verification,
+          },
+        ],
+      });
+      return passport.credentials.C1_core_identity as string;
+    };
+    studio.issuerCards = {
+      [studio.guild.did]: await issuerCard(studio.guild, "Cairo Agents Guild"),
+      [studio.guard.did]: await issuerCard(studio.guard, "ClearSight Guard"),
+      [studio.ledger.did]: await issuerCard(studio.ledger, "The Ledger"),
+    };
+    return studio;
+  }
+
+  async close(): Promise<void> {
+    await this.registry?.close();
+    this.registry = null;
+  }
+
+  get registryUrl(): string {
+    return this.registry?.url ?? "";
+  }
+
+  get registryDid(): string {
+    return this.registry?.registryDid ?? "";
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 1: a passport with real keys, registered with a registry on this machine.
+
+  async createYourPassport(): Promise<void> {
+    if (this.you) throw new StudioRefused("You already have a passport. Nothing to do.");
+    const person = generateAgentIdentity();
+    const participant: Participant = {
+      role: "you",
+      person: YOU_NAME,
+      agentName: "Mishkat",
+      profile: profileFor("Mishkat", person.did, "procurement"),
+      identity: generateAgentIdentity(),
+      status: null,
+      passport: null,
+      registered: false,
+    };
+    participant.status = await this.reserve(participant.identity);
+    this.you = participant;
+    await this.register(participant, null);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 2: the guild issues the capability that says what the agent may spend.
+
+  async issueLimit(amountInput: string, currency: string): Promise<void> {
+    const you = this.requireYou();
+    const amount = normaliseMoney(amountInput);
+    if (!/^[A-Z]{3}$/.test(currency)) throw new StudioRefused("A currency is three capital letters, like EUR.");
+    if (BigInt(amount.replace(".", "")) <= 0n) throw new StudioRefused("A limit of zero allows nothing. Give it something to spend.");
+    const capabilities: Capability[] = [{ capability: "payments.pay", limits: [{ kind: "amount", max: amount, currency }] }];
+    await this.register(you, capabilities);
+    this.limit = { amount, currency };
+    this.limitAsk = null;
+  }
+
+  /** Ask the passport, not this module, whether an amount is allowed. */
+  async askLimit(valueInput: string): Promise<void> {
+    const you = this.requireYou();
+    const limit = this.limit;
+    if (!limit) throw new StudioRefused("There is no stated limit to test yet.");
+    const value = normaliseMoney(valueInput);
+    const verdict = await this.verifyAsStranger(you.passport as PassportEnvelope, new Date());
+    const decision = evaluateCapability(verdict.capabilities.entries, {
+      capability: "payments.pay",
+      amount: { value, currency: limit.currency },
+    });
+    this.limitAsk = { value, allowed: decision.allowed, detail: decision.detail };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 3: a job, terms both sides can read, and two signatures over the same bytes.
+
+  async proposeTerms(input: { title: string; description: string; price: string; days: string }): Promise<void> {
+    const you = this.requireYou();
+    if (this.agreement) throw new StudioRefused("The terms are already written. Start a new job to change them.");
+    const limit = this.limit;
+    if (!limit) throw new StudioRefused("Give your agent a spending limit before it commits to a price.");
+
+    const title = input.title.trim();
+    if (title.length < 3) throw new StudioRefused("Say what the job is in a few words, so both sides sign the same thing.");
+    if (title.length > 120) throw new StudioRefused("Keep the job title under 120 characters.");
+    const price = normaliseMoney(input.price);
+    const days = Number.parseInt(input.days, 10);
+    if (!Number.isFinite(days) || days < 1 || days > 90) throw new StudioRefused("A deadline is between 1 and 90 days from now.");
+
+    // The limit is not advice: an agent may not commit more than its passport says.
+    const verdict = await this.verifyAsStranger(you.passport as PassportEnvelope, new Date());
+    const decision = evaluateCapability(verdict.capabilities.entries, {
+      capability: "payments.pay",
+      amount: { value: price, currency: limit.currency },
+    });
+    if (!decision.allowed) {
+      throw new StudioRefused(
+        `Your passport allows up to ${limit.amount} ${limit.currency}, and this job is ${price} ${limit.currency}. ${decision.detail}`,
+      );
+    }
+
+    const them = await this.createWorker();
+    const now = new Date();
+    const terms: WorkTerms = {
+      client_did: you.identity.did,
+      worker_did: them.identity.did,
+      task: {
+        task_id: `task-${now.getTime().toString(36)}`,
+        title,
+        description: input.description.trim() || "As described in the title.",
+      },
+      acceptance_criteria: ["Delivered as agreed, in the form the client asked for"],
+      price: { amount: price, currency: limit.currency, tax: { treatment: "inclusive", rate: "14", label: "VAT" } },
+      deadline: new Date(now.getTime() + days * DAY_MS).toISOString(),
+      created_at: now.toISOString(),
+    };
+    this.agreement = createWorkAgreement(terms);
+  }
+
+  async signAsYou(): Promise<void> {
+    const you = this.requireYou();
+    const agreement = this.requireAgreement();
+    if (agreement.signatures.some((entry) => entry.did === you.identity.did)) {
+      throw new StudioRefused("You have signed these terms already.");
+    }
+    this.agreement = await signWorkAgreement({ agreement, did: you.identity.did, key: you.identity.keys.assertion });
+    this.halfSignedDetail = null;
+    const verdict = await verifyWorkAgreement(this.agreement, { cards: this.cards() });
+    if (!verdict.valid) {
+      this.halfSignedDetail = humanRefusal(verdict.errors[0] ?? "one signature is missing");
+    }
+  }
+
+  async signAsThem(): Promise<void> {
+    const you = this.requireYou();
+    const them = this.requireThem();
+    const agreement = this.requireAgreement();
+    if (!agreement.signatures.some((entry) => entry.did === you.identity.did)) {
+      throw new StudioRefused("Sign first: the other person cannot be asked to sign terms you have not signed.");
+    }
+    if (agreement.signatures.some((entry) => entry.did === them.identity.did)) {
+      throw new StudioRefused(`${them.person} has signed these terms already.`);
+    }
+    this.agreement = await signWorkAgreement({ agreement, did: them.identity.did, key: them.identity.keys.assertion });
+    const verdict = await verifyWorkAgreement(this.agreement, { cards: this.cards() });
+    if (!verdict.valid) {
+      throw new StudioRefused("The agreement still does not verify after both signatures.", verdict.errors);
+    }
+    this.halfSignedDetail = null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 4: the client says the work is done. The worker cannot say it about itself.
+
+  /** The worker's attempt, kept as a refusal the page shows rather than an error it hides. */
+  async trySelfAttestation(): Promise<void> {
+    const them = this.requireThem();
+    const agreement = this.requireSignedAgreement();
+    try {
+      await issueCompletionAttestation({
+        agreement,
+        clientDid: them.identity.did,
+        clientKey: them.identity.keys.verification,
+      });
+      // Reaching here would be a bug in the library, and the page says so.
+      throw new StudioRefused("The worker attested its own work and the library allowed it: that is a bug, and it is not shipped.");
+    } catch (error) {
+      if (error instanceof StudioRefused) throw error;
+      const detail = error instanceof PassportError ? error.message : String(error);
+      this.attestationView = {
+        issued: false,
+        valid: false,
+        trust: null,
+        outcome: null,
+        quality: null,
+        issuerIsClient: false,
+        subjectIsWorker: false,
+        selfRefusal: `${them.agentName} is the worker, and the terms name ${this.you?.agentName ?? "the client"} as the client: the library refuses an attestation from anyone but the client.`,
+        selfRefusalRaw: detail,
+      };
+    }
+  }
+
+  async attestCompletion(): Promise<void> {
+    const you = this.requireYou();
+    const them = this.requireThem();
+    const agreement = this.requireSignedAgreement();
+    const now = new Date();
+    const attestation = await issueCompletionAttestation({
+      agreement,
+      clientDid: you.identity.did,
+      clientKey: you.identity.keys.verification,
+      outcome: "completed",
+      qualityScore: 0.95,
+      now,
+    });
+    const verdict = await verifyCompletionAttestation({ attestation, ctx: { cards: this.cards() }, now });
+    if (!verdict.valid) {
+      throw new StudioRefused("The completion attestation the client just issued does not verify.", verdict.errors);
+    }
+    this.attestation = attestation;
+    them.passport = attachAttestation(them.passport as PassportEnvelope, attestation, {
+      cards: cardsFromPassports(you.passport as PassportEnvelope),
+    });
+    this.attestationView = {
+      issued: true,
+      valid: verdict.valid,
+      trust: verdict.trust,
+      outcome: verdict.outcome,
+      quality: 0.95,
+      issuerIsClient: verdict.issuer === you.identity.did,
+      subjectIsWorker: verdict.subject === them.identity.did,
+      selfRefusal: this.attestationView?.selfRefusal ?? null,
+      selfRefusalRaw: this.attestationView?.selfRefusalRaw ?? null,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 5: the client pays, and the record only becomes shared when both sign.
+
+  async pay(): Promise<void> {
+    const you = this.requireYou();
+    const agreement = this.requireSignedAgreement();
+    const receipt = await issuePaymentReceipt({
+      agreement,
+      did: you.identity.did,
+      key: you.identity.keys.assertion,
+      rail: "simulated",
+      externalRef: `sim-${new Date().toISOString().slice(0, 10)}-${Math.floor(Math.random() * 9000 + 1000)}`,
+      paidAt: new Date(),
+    });
+    const verdict = await verifyPaymentReceipt({ receipt, ctx: { cards: this.cards() }, now: new Date() });
+    if (!verdict.valid) throw new StudioRefused("The receipt the client just signed does not verify.", verdict.errors);
+    this.receipt = receipt;
+    this.claimVerdict = verdict;
+  }
+
+  async countersignPayment(): Promise<void> {
+    const them = this.requireThem();
+    const receipt = this.receipt;
+    if (!receipt) throw new StudioRefused("There is no receipt to co-sign yet.");
+    const signed = await signPaymentReceipt({ receipt, did: them.identity.did, key: them.identity.keys.assertion });
+    const verdict = await verifyPaymentReceipt({ receipt: signed, ctx: { cards: this.cards() }, now: new Date() });
+    if (!verdict.valid) throw new StudioRefused("The co-signed receipt does not verify.", verdict.errors);
+    this.receipt = signed;
+    this.settledVerdict = verdict;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 6: a link, and a stranger who runs the checks again from the files.
+
+  share(baseUrl: string): string {
+    if (!this.settledVerdict) throw new StudioRefused("Settle the payment first: a link that shows an unfinished job shows nothing worth opening.");
+    this.shareToken = this.shareToken ?? randomToken();
+    return `${baseUrl}/v/${this.shareToken}`;
+  }
+
+  /** Whether this token is the one link this job ever handed out. */
+  hasShare(token: string): boolean {
+    return this.shareToken !== null && token === this.shareToken;
+  }
+
+  shareUrl(baseUrl: string): string | null {
+    return this.shareToken ? `${baseUrl}/v/${this.shareToken}` : null;
+  }
+
+  /** The stranger's view, computed now, from the artifacts and a verifier configuration of its own. */
+  async verdict(): Promise<VerdictView> {
+    const you = this.requireYou();
+    const them = this.requireThem();
+    const agreement = this.requireSignedAgreement();
+    const receipt = this.receipt;
+    if (!receipt || !this.settledVerdict) throw new StudioRefused("Nothing to show yet: the job is not finished.");
+
+    const at = new Date();
+    const youVerdict = await this.verifyAsStranger(you.passport as PassportEnvelope, at);
+    const themVerdict = await this.verifyAsStranger(them.passport as PassportEnvelope, at);
+    const cards = this.cards();
+    const agreementVerdict = await verifyWorkAgreement(agreement, { cards });
+    const completionVerdict = await verifyCompletionAttestation({
+      attestation: this.attestation as string,
+      ctx: { cards },
+      now: at,
+    });
+    const paymentVerdict = await verifyPaymentReceipt({ receipt, ctx: { cards }, now: at });
+    const total = paymentVerdict.price?.total ?? receipt.statement.amount;
+    const spend = evaluateCapability(youVerdict.capabilities.entries, {
+      capability: "payments.pay",
+      amount: { value: total, currency: receipt.statement.currency },
+    });
+    const work = evaluateCapability(themVerdict.capabilities.entries, { capability: "documents.translate", count: 1 });
+
+    const bothSigned =
+      agreementVerdict.valid &&
+      agreementVerdict.signedBy.includes(agreement.terms.client_did) &&
+      agreementVerdict.signedBy.includes(agreement.terms.worker_did);
+    const completionIsTheClients =
+      completionVerdict.valid &&
+      completionVerdict.issuer === agreement.terms.client_did &&
+      completionVerdict.subject === agreement.terms.worker_did;
+    const passportOk = (verdict: VerifyResult): boolean => verdict.status !== "invalid";
+
+    const checks: CheckView[] = [
+      {
+        label: `${you.agentName}'s passport`,
+        ok: passportOk(youVerdict),
+        detail: `${youVerdict.status} · ${youVerdict.strength} · ${youVerdict.layers.filter((layer) => layer.present).length} layers · revocation bit checked`,
+      },
+      {
+        label: `${them.agentName}'s passport`,
+        ok: passportOk(themVerdict),
+        detail: `${themVerdict.status} · ${themVerdict.strength} · work record ${themVerdict.work.valid}/${themVerdict.work.present} verified`,
+      },
+      {
+        label: "The agreement both signed",
+        ok: bothSigned,
+        detail: bothSigned
+          ? `agreement ${tailOf(agreementVerdict.agreementId)} · terms ${tailOf(agreementVerdict.termsHash)} · signed by both parties`
+          : `the agreement does not verify: ${agreementVerdict.errors[0] ?? "one signature is missing"}`,
+      },
+      {
+        label: "The completion is the client's word",
+        ok: completionIsTheClients,
+        detail: completionIsTheClients
+          ? `${short(completionVerdict.issuer)} says ${short(completionVerdict.subject)} completed it (${completionVerdict.outcome})`
+          : `not the client's statement about the worker: ${completionVerdict.errors[0] ?? "signature or parties do not match"}`,
+      },
+      {
+        label: "The payment covers the price",
+        ok: paymentVerdict.valid && paymentVerdict.coversPrice === true,
+        detail: `${paymentVerdict.amount ?? "?"} ${paymentVerdict.currency ?? ""} paid against ${paymentVerdict.price?.total ?? "?"} owed${paymentVerdict.coversPrice === false ? ": short of the total, tax included" : ""}`,
+      },
+      { label: `${you.agentName} may commit this amount`, ok: spend.allowed, detail: spend.detail },
+      { label: `${them.agentName} may do this work`, ok: work.allowed, detail: work.detail },
+    ];
+
+    return {
+      generatedAt: at.toISOString(),
+      checks,
+      accepted: checks.every((check) => check.ok),
+      you: await this.personView(you),
+      them: await this.personView(them),
+      terms: {
+        title: agreement.terms.task.title,
+        agreementId: agreement.agreement_id,
+        termsHash: agreement.terms_hash,
+        deadline: agreement.terms.deadline,
+      },
+      payment: this.paymentView(),
+      artifacts: this.artifactViews(),
+      cannotShow: CANNOT_SHOW,
+      registryUrl: this.registryUrl,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // The page's view of the same state.
+
+  async view(baseUrl: string): Promise<StudioView> {
+    const you = this.you;
+    const them = this.them;
+    const agreement = this.agreement;
+    const bothSigned = agreement ? (await verifyWorkAgreement(agreement, { cards: this.cards() })).valid : false;
+    return {
+      step: this.step(),
+      registryUrl: this.registryUrl,
+      registryDid: this.registryDid,
+      you: you ? await this.personView(you) : null,
+      them: them ? await this.personView(them) : null,
+      limit: this.limit,
+      limitAsk: this.limitAsk,
+      terms: agreement
+        ? {
+            title: agreement.terms.task.title,
+            description: agreement.terms.task.description,
+            currency: agreement.terms.price.currency,
+            price: priceBreakdown(agreement.terms.price),
+            deadline: agreement.terms.deadline,
+            agreementId: agreement.agreement_id,
+            termsHash: agreement.terms_hash,
+            signedByYou: agreement.signatures.some((entry) => entry.did === you?.identity.did),
+            signedByThem: agreement.signatures.some((entry) => entry.did === them?.identity.did),
+            bothSigned,
+            halfSignedDetail: this.halfSignedDetail,
+          }
+        : null,
+      attestation: this.attestationView,
+      payment: this.paymentView(),
+      shareUrl: this.shareUrl(baseUrl),
+      shareToken: this.shareToken,
+      artifacts: this.artifactViews(),
+      cannotShow: CANNOT_SHOW,
+    };
+  }
+
+  /** Which step the page is on, without verifying anything: cheap enough to redirect with. */
+  step(): number {
+    if (!this.you) return 1;
+    if (!this.limit) return 2;
+    if (!this.agreement) return 3;
+    if (this.agreement.signatures.length < 2) return 3;
+    if (!this.attestation) return 4;
+    if (!this.settledVerdict) return 5;
+    if (!this.shareToken) return 6;
+    return 7;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Below this line: the library calls the steps above are made of.
+
+  private async createWorker(): Promise<Participant> {
+    const person = generateAgentIdentity();
+    const participant: Participant = {
+      role: "them",
+      person: THEM_NAME,
+      agentName: "Tawq",
+      profile: profileFor("Tawq", person.did, "translation"),
+      identity: generateAgentIdentity(),
+      status: null,
+      passport: null,
+      registered: false,
+    };
+    participant.status = await this.reserve(participant.identity);
+    await this.register(participant, [{ capability: "documents.translate", limits: [{ kind: "count", max: 5 }] }]);
+    this.them = participant;
+    return participant;
+  }
+
+  /** Reserve this agent's revocation bit: one bit per DID, spent once. */
+  private async reserve(identity: AgentIdentity): Promise<CredentialStatus> {
+    const client = this.client as RegistryClient;
+    const answer = await client.reserve(identity.did, { identity });
+    if (answer.status !== 200) {
+      throw new StudioRefused(`The registry refused a revocation bit: ${JSON.stringify(answer.body).slice(0, 200)}`);
+    }
+    const entry = answer.body.status_entry as CredentialStatus | undefined;
+    if (!entry) throw new StudioRefused("The registry reserved a bit but returned no status entry.");
+    return entry;
+  }
+
+  /**
+   * Build this agent's passport and register it.
+   *
+   * Called twice for the client: once with no C2 at all, and once the guild has issued the
+   * spending limit. The DID stays the same across both, which is the point - the keys and the
+   * identifier are the agent, and the layers are what it can currently show.
+   */
+  private async register(participant: Participant, capabilities: Capability[] | null): Promise<void> {
+    const guild = this.guild as AgentIdentity;
+    const guard = this.guard as AgentIdentity;
+    const ledger = this.ledger as AgentIdentity;
+    const now = new Date();
+    const layers: LayerInput[] = [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(participant.identity, participant.profile, now),
+        issuerDid: participant.identity.did,
+        issuerRole: "agent",
+        issuerKey: participant.identity.keys.verification,
+        credentialStatus: participant.status as CredentialStatus,
+        homeRegistry: this.registryDid,
+      },
+      {
+        layer: "C3_security_record",
+        payload: sampleC3(now),
+        issuerDid: guard.did,
+        issuerRole: "guard",
+        issuerKey: guard.keys.verification,
+        homeRegistry: this.registryDid,
+      },
+      {
+        layer: "C4_economic_reputation",
+        payload: sampleC4(),
+        issuerDid: ledger.did,
+        issuerRole: "registry",
+        issuerKey: ledger.keys.verification,
+        homeRegistry: this.registryDid,
+      },
+    ];
+    if (capabilities) {
+      layers.splice(1, 0, {
+        layer: "C2_technical_qualifications",
+        payload: { ...sampleC2(participant.profile, now), capabilities },
+        issuerDid: guild.did,
+        issuerRole: "guild",
+        issuerKey: guild.keys.verification,
+        homeRegistry: this.registryDid,
+      });
+    }
+    const passport = await assemblePassport({
+      subjectDid: participant.identity.did,
+      layers,
+      now,
+      issuerCards: this.issuerCards,
+      homeRegistry: this.registryDid,
+      validForSeconds: PASSPORT_VALID_SECONDS,
+    });
+    const document = await didDocumentForRegistration(passport, participant.identity);
+    const answer = await (this.client as RegistryClient).register({
+      passport,
+      didDocument: document,
+      kind: "agent",
+      identity: participant.identity,
+    });
+    if (answer.status !== 201) {
+      throw new StudioRefused(
+        `The registry refused the registration: ${answer.status} ${JSON.stringify(answer.body).slice(0, 200)}`,
+      );
+    }
+    participant.passport = passport;
+    participant.registered = true;
+  }
+
+  private cards(): Record<string, string> {
+    const you = this.you;
+    const them = this.them;
+    const passports = [you?.passport, them?.passport].filter((entry): entry is PassportEnvelope => Boolean(entry));
+    return cardsFromPassports(...passports);
+  }
+
+  /**
+   * A verifier that knows nothing but what it chose to trust: the registry it points at, the
+   * cards it holds for the three issuers, and the list of issuers it will take as attested.
+   * The same configuration the command-line demo gives its stranger.
+   */
+  private async verifyAsStranger(passport: PassportEnvelope, at: Date): Promise<VerifyResult> {
+    const statusLists = new HttpStatusListFetcher({ allowOrigins: new Set([new URL(this.registryUrl).origin]) });
+    return await verifyPassport(passport, {
+      statusLists,
+      knownRegistries: [this.registryDid],
+      trustedCards: this.issuerCards,
+      trustedCardSource: "own-list",
+      attestedIssuers: new Set([(this.guild as AgentIdentity).did, (this.guard as AgentIdentity).did, (this.ledger as AgentIdentity).did]),
+      now: at,
+    });
+  }
+
+  private async personView(participant: Participant): Promise<PersonView> {
+    const verdict = await this.verifyAsStranger(participant.passport as PassportEnvelope, new Date());
+    return {
+      role: participant.role,
+      person: participant.person,
+      agentName: participant.agentName,
+      did: participant.identity.did,
+      registered: participant.registered,
+      status: verdict.status,
+      strength: verdict.strength,
+      layers: verdict.layers.map((layer) => ({
+        layer: layer.layer,
+        present: layer.present,
+        trust: layer.trust ?? "absent",
+        issuer: layer.issuer,
+      })),
+      capabilities: verdict.capabilities.entries.map((entry) => ({
+        capability: entry.capability,
+        limits: (entry.limits ?? [])
+          .map((limit) => (limit.kind === "amount" ? `${limit.max} ${limit.currency}` : `${limit.max} time(s)`))
+          .join(", "),
+      })),
+      work: { valid: verdict.work.valid, present: verdict.work.present, bestTrust: verdict.work.bestTrust },
+    };
+  }
+
+  private paymentView(): PaymentView | null {
+    const receipt = this.receipt;
+    if (!receipt) return null;
+    const claimRecord = this.claimVerdict ? summarizePayments([this.claimVerdict]).agreements[0] : null;
+    const settledRecord = this.settledVerdict ? summarizePayments([this.settledVerdict]).agreements[0] : null;
+    const verdict = this.settledVerdict ?? this.claimVerdict;
+    return {
+      receiptId: receipt.receipt_id,
+      amount: receipt.statement.amount,
+      currency: receipt.statement.currency,
+      rail: receipt.statement.rail,
+      externalRef: receipt.statement.external_ref,
+      paidAt: receipt.statement.paid_at,
+      coversPrice: verdict?.coversPrice ?? null,
+      priceTotal: verdict?.price?.total ?? null,
+      trust: verdict?.trust ?? null,
+      claim: claimRecord?.claim
+        ? { by: claimRecord.claim.by, state: claimRecord.claim.state, net: claimRecord.claim.net }
+        : null,
+      settled: settledRecord?.settledBy
+        ? { state: settledRecord.state, settledBy: settledRecord.settledBy, net: settledRecord.net }
+        : null,
+      signatures: receipt.signatures.length,
+    };
+  }
+
+  private artifactViews(): ArtifactView[] {
+    const artifacts: ArtifactView[] = [];
+    const pretty = (value: unknown): string => JSON.stringify(value, null, 2);
+    if (this.you?.passport) artifacts.push({ name: "your passport (JSON)", json: pretty(this.you.passport) });
+    if (this.them?.passport) artifacts.push({ name: "their passport, with the completion (JSON)", json: pretty(this.them.passport) });
+    if (this.agreement) artifacts.push({ name: "the agreement both signed (JSON)", json: pretty(this.agreement) });
+    if (this.attestation) {
+      artifacts.push({ name: "the completion attestation, as signed (compact)", json: this.attestation });
+      artifacts.push({ name: "the completion attestation, as a payload (JSON)", json: pretty(decodeCompletionAttestation(this.attestation)) });
+    }
+    if (this.receipt) artifacts.push({ name: "the payment receipt (JSON)", json: pretty(this.receipt) });
+    return artifacts;
+  }
+
+  private requireYou(): Participant {
+    if (!this.you) throw new StudioRefused("Start at the top: create your passport first.");
+    return this.you;
+  }
+
+  private requireThem(): Participant {
+    if (!this.them) throw new StudioRefused("There is no second person yet: write the terms first, and their agent joins.");
+    return this.them;
+  }
+
+  private requireAgreement(): WorkAgreement {
+    if (!this.agreement) throw new StudioRefused("There are no terms yet.");
+    return this.agreement;
+  }
+
+  private requireSignedAgreement(): WorkAgreement {
+    const agreement = this.requireAgreement();
+    if (agreement.signatures.length < 2) {
+      throw new StudioRefused("Both people have to sign the terms before this step means anything.");
+    }
+    return agreement;
+  }
+}
+
+/** A failed check id, said in a sentence a person can act on. */
+function humanRefusal(error: string): string {
+  if (error.startsWith("signature:worker:")) return "the worker has not signed these terms yet";
+  if (error.startsWith("signature:client:")) return "the client has not signed these terms yet";
+  return error;
+}
+
+/** Money as the wire format wants it: a decimal string with two places, never a float. */
+export function normaliseMoney(input: string): string {
+  const cleaned = String(input).replace(/[^0-9.,]/g, "").replace(/,/g, ".").trim();
+  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) {
+    throw new StudioRefused("An amount is a number like 450 or 450.00.");
+  }
+  const [whole, fraction = ""] = cleaned.split(".");
+  return `${whole.replace(/^0+(?=\d)/, "")}.${(fraction + "00").slice(0, 2)}`;
+}
+
+function randomToken(): string {
+  return randomBytes(8).toString("hex");
+}
+
+/**
+ * What the page cannot show, in the words of a reader who does not trust it.
+ *
+ * The command-line demo prints the same kind of list, and it belongs on this page too: a demo
+ * that only lists what it proves is a sales page, not evidence.
+ */
+const CANNOT_SHOW: string[] = [
+  "That you and Nadia are two different people: both sets of keys live in this one process, because the person testing has one phone.",
+  "That money moved: the rail is simulated, and the receipt is a signed statement about a transfer rather than a transfer.",
+  "That the guild, the guard and the registry are independent organisations: this page started all three, and a real deployment would point at parties it does not run.",
+  "That the passport proves anything about a company: C1 is the agent's own word about itself. C2, C3 and C4 are the layers someone else signed.",
+  "That the work was any good: the client says so, and the client is one of the two parties to the deal.",
+  "That this link is published: it opens for anyone who can reach this machine, and for nobody else.",
+];
