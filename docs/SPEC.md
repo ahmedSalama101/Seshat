@@ -2115,6 +2115,16 @@ different roots are stored side by side. Different sizes alone are not a contrad
 A monitor neither relays peer reports nor serves known conflicting reports in its pull feed. The
 operator may send one held conflict to one configured peer using `seshat gossip publish --publish-conflict`.
 
+**A proof's claims are fetched only from origins the verifier was configured with.** A proof names
+the URL each of its claims lives at, and that URL is fetched. Left unchecked, a proof could name any
+address on any network and make the verifier request it, with the verifier as the unwitting client.
+So a claim is fetched only when its origin is the one this verifier holds for that registry DID -
+the endpoints a monitor watches, the anchors and walked chain of a federated verifier - and a claim
+for a registry the verifier knows by DID alone is not fetched at all: it can still verify if the
+caller supplies the card. Redirects are not followed, so a permitted origin cannot hand the request
+onward to another. This is a real narrowing: a verifier that lists a registry as trusted without
+naming its URL will now report the proof as unchecked rather than fetch it.
+
 **A page has a byte budget, not only a count limit.** A count limit is not a size limit: fifty heads
 can exceed a megabyte, and proofs were served on top of that with no budget at all, so a peer could
 hand out a page larger than any puller accepts - the pull failed, and that peer's feed stopped for

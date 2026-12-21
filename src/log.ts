@@ -489,6 +489,15 @@ async function possessionAuthorisesDID(options: {
   }
 }
 
+/** The origin of a URL, or null when it does not parse: same origin means same service here. */
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
 export async function verifyEquivocationProof(
   proof: EquivocationProof,
   options: {
@@ -510,6 +519,16 @@ export async function verifyEquivocationProof(
      * Omitted means "this verifier has no card for the DID", and then no claim is authorised.
      */
     didCardFor?: (homeRegistryDid: string) => Promise<string | null>;
+    /**
+     * The URL this verifier has configured for each registry it watches, by DID.
+     *
+     * A proof names the URL its claims live at, and that URL is fetched. Left unchecked, a proof
+     * could name any address on any network and make the verifier request it - the classic SSRF,
+     * with the verifier as the unwitting client. So a claim is fetched only from the origin
+     * configured here for that registry DID, and a claim for a registry this verifier does not
+     * watch is not fetched at all: it can still verify if the caller supplies the card.
+     */
+    registryOrigins?: ReadonlyMap<string, string>;
   } = {},
 ): Promise<EquivocationVerdict> {
   const errors: string[] = [];
@@ -539,6 +558,17 @@ export async function verifyEquivocationProof(
       errors.push(`${label} names no registry URL`);
       continue;
     }
+    // Where the claim says it lives is not where it may be fetched from. Only the origin this
+    // verifier configured for that registry is allowed, and only for a registry it watches.
+    if (options.registryOrigins !== undefined) {
+      const configured = options.registryOrigins.get(claim.registry);
+      const claimOrigin = originOf(claim.url);
+      const configuredOrigin = configured === undefined ? null : originOf(configured);
+      if (claimOrigin === null || configuredOrigin === null || claimOrigin !== configuredOrigin) {
+        errors.push(`${label}: the claim's URL is not the origin configured for ${claim.registry}, so it is not fetched`);
+        continue;
+      }
+    }
     if (claim.entry?.did !== proof.did) {
       errors.push(`${label} is about ${String(claim.entry?.did)}, not ${proof.did}`);
       continue;
@@ -557,6 +587,7 @@ export async function verifyEquivocationProof(
       try {
         const response = await httpRequest(`${claim.url.replace(/\/+$/, "")}/card`, {
           accept: "application/json",
+          maxRedirects: 0,
           ...(options.ca !== undefined ? { ca: options.ca } : {}),
           ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
         });
@@ -631,6 +662,7 @@ export async function verifyEquivocationProof(
       const response = await httpRequest(
         `${claim.url.replace(/\/+$/, "")}/registry/${encodeURIComponent(proof.did)}`,
         {
+          maxRedirects: 0,
           accept: "application/json",
           ...(options.ca !== undefined ? { ca: options.ca } : {}),
           ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
@@ -933,6 +965,9 @@ export async function monitorRegistries(options: MonitorOptions): Promise<Monito
     const candidate: EquivocationProof = { type: EQUIVOCATION_PROOF_TYPE, did, claims: [claimOf(first), claimOf(second)] };
     const verdict = await verifyEquivocationProof(candidate, {
       trustedRegistries,
+      // This monitor fetched these logs from the endpoints it was configured with, so those are
+      // the only origins a claim may name. A proof that points elsewhere is refused unfetched.
+      registryOrigins: new Map(options.registries.map((entry) => [entry.did, entry.url])),
       didCardFor: async () => card,
       ca: options.ca,
       timeoutMs: options.timeoutMs,
@@ -1010,6 +1045,8 @@ export async function checkEquivocationEvidence(options: {
    * handing a hostile registry a veto (tenth pass).
    */
   didCardFor?: (homeRegistryDid: string) => Promise<string | null>;
+  /** The URL configured for each registry this verifier knows, by DID: a claim is fetched only from it. */
+  registryOrigins?: ReadonlyMap<string, string>;
 }): Promise<EquivocationCheckResult> {
   if (options.proofs.length === 0) {
     return {
@@ -1032,6 +1069,7 @@ export async function checkEquivocationEvidence(options: {
       await verifyEquivocationProof(proof, {
         ...(options.trustedRegistries !== undefined ? { trustedRegistries: options.trustedRegistries } : {}),
         ...(options.didCardFor !== undefined ? { didCardFor: options.didCardFor } : {}),
+        ...(options.registryOrigins !== undefined ? { registryOrigins: options.registryOrigins } : {}),
         ...(options.cards ? { cards: options.cards } : {}),
         ...(options.ca !== undefined ? { ca: options.ca } : {}),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),

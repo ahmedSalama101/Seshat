@@ -206,6 +206,22 @@ test("a DID registered at two registries is caught by a monitor, and the proof v
     assert.equal(verdict.valid, true, verdict.errors.join("; "));
     assert.deepEqual(verdict.registries.sort(), [a.registryDid, b.registryDid].sort());
 
+    // A verifier that knows where each registry lives fetches from there, and still verifies.
+    const configured = new Map([[a.registryDid, a.url], [b.registryDid, b.url]]);
+    const constrained = await verifyEquivocationProof(proof, { registryOrigins: configured });
+    assert.equal(constrained.valid, true, constrained.errors.join("; "));
+
+    // The URL a claim names is not an address the verifier will visit on the proof's word: a proof
+    // that points both claims somewhere else is refused before anything is fetched.
+    const elsewhere = new Map([
+      [a.registryDid, "https://elsewhere.invalid"],
+      [b.registryDid, "https://elsewhere.invalid"],
+    ]);
+    const redirected = await verifyEquivocationProof(proof, { registryOrigins: elsewhere });
+    assert.equal(redirected.valid, false);
+    assert.equal(redirected.errors.filter((error) => /is not the origin configured for/.test(error)).length, 2,
+      redirected.errors.join("; "));
+
     // A verifier holding it refuses the passport, whichever home it presents.
     const refusedA = await verifyFederatedPassport(atA, {
       anchors: [endpointOf(a), endpointOf(b)],
@@ -256,7 +272,9 @@ test("evidence about another DID does not refuse this one, and a forged proof is
     const proof = monitor.findings[0] as EquivocationProof;
 
     const other = await verifyFederatedPassport(innocent, {
-      anchors: [endpointOf(a)],
+      // Both registries are anchors, not only trusted DIDs: a verifier fetches a proof's claims only
+      // from origins it was configured with, so a registry it knows by DID alone cannot be fetched.
+      anchors: [endpointOf(a), endpointOf(b)],
       // Both registries have to be ones this verifier accepts, or the proof is a stranger's word
       // (SECURITY-REVIEW-2 1). Here the verifier watches both, which is what a monitor's client does.
       trustedRegistries: [endpointOf(a).did, endpointOf(b).did],
@@ -281,7 +299,7 @@ test("evidence about another DID does not refuse this one, and a forged proof is
 
     // And a forged proof does not refuse anything: it is skipped, with the reason.
     const stillFine = await verifyFederatedPassport(innocent, {
-      anchors: [endpointOf(a)],
+      anchors: [endpointOf(a), endpointOf(b)],
       equivocationProofs: [forged],
       now: NOW,
     });
