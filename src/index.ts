@@ -520,5 +520,14 @@ export {
   type GossipHeadVerdict,
   type GossipPeerKey,
 } from "./gossip.js";
-export { GossipStore, type GossipHeadPage, type GossipIngest, type GossipSplitView } from "./gossip-store.js";
+export {
+  GossipStore,
+  MAX_FEED_BYTES,
+  MAX_FEED_PROOF_BYTES,
+  MIN_FEED_BYTES,
+  PULLER_PAGE_MAX_BYTES,
+  type GossipHeadPage,
+  type GossipIngest,
+  type GossipSplitView,
+} from "./gossip-store.js";
 export { startGossipMonitor, publishGossipConflict, publishGossipProof, GOSSIP_HEADS_PATH, type GossipEndpoint, type GossipWatch, type GossipMonitorOptions } from "./gossip-monitor.js";

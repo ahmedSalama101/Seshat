@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createServer as createTlsServer } from "node:https";
 import { join } from "node:path";
 import { isDidSeshat, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
-import { GossipStore } from "./gossip-store.js";
+import { GossipStore, PULLER_PAGE_MAX_BYTES } from "./gossip-store.js";
 import { signGossipEquivocationReport, signGossipHeadReport, type GossipPeerKey } from "./gossip.js";
 import type { EquivocationProof } from "./log.js";
 import { httpRequest, isLoopbackAddress } from "./http.js";
@@ -276,7 +276,7 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
           const authorization = await signRequest({ method: "GET", path: GOSSIP_HEADS_PATH, query, body: null,
             registry: peer.did, iat: Math.floor(now().getTime() / 1000), nonce: randomUUID(), signerDid: did, key });
           const answer = await httpRequest(`${peer.url}${GOSSIP_HEADS_PATH}?${query}`, {
-            ...transport, maxBytes: 1_500_000, headers: { authorization },
+            ...transport, maxBytes: PULLER_PAGE_MAX_BYTES, headers: { authorization },
           });
           if (answer.status !== 200) throw new PassportError(`peer returned ${answer.status}`);
           const page = JSON.parse(answer.body) as { reports?: unknown; cursor?: unknown; more?: unknown; proofs?: unknown };
