@@ -174,6 +174,22 @@ function commitmentsFor(list: QuorumCommitment[]): NonceCommitments[] {
 }
 
 /** One participant's signature share over a statement, given everyone's round-one commitments. */
+/**
+ * The nonce pairs this process has already signed with.
+ *
+ * A FROST signature is safe only while each nonce pair signs once. Sign the same pair over two
+ * different statements and the two shares together give away the signing share - the arithmetic is
+ * elementary and the attacker needs nothing but the two signatures. Verification cannot see it:
+ * each signature is valid on its own, and the damage is to the signer, not to the reader. So the
+ * refusal has to be where the nonces are used, which is here.
+ *
+ * Keyed by the nonce object itself, because that is what identifies the pair: two sessions that
+ * happen to draw the same bytes are two objects, and two uses of one object are the reuse. This is
+ * a guard inside one process, and the protocol does not pretend otherwise: a signer that keeps its
+ * nonces across restarts has to keep its own record, and SPEC 20.5 says so.
+ */
+const spentNonces = new WeakSet<QuorumNonces>();
+
 export function signQuorumShare(options: {
   group: QuorumGroup;
   participant: string;
@@ -181,6 +197,11 @@ export function signQuorumShare(options: {
   commitments: QuorumCommitment[];
   statement: string;
 }): string {
+  if (spentNonces.has(options.nonces)) {
+    throw new Error(
+      `${options.participant}: these nonces have already signed once; a nonce pair that signs twice leaks the signing share, so a second signature from it is refused`,
+    );
+  }
   const secret = secretFor(options.group, options.participant);
   const share = FROST.signShare(
     secret,
@@ -189,6 +210,7 @@ export function signQuorumShare(options: {
     commitmentsFor(options.commitments),
     statementBytes(options.statement),
   );
+  spentNonces.add(options.nonces);
   return b64u(share);
 }
 

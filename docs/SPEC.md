@@ -2732,6 +2732,12 @@ configuration (§20.5). An unaccepted group key leaves the passport
 attested per layer only, recorded as `skipped`: an assurance nobody offered is not a contradiction. A
 retired key, another passport's statement or a signature that does not verify is a failure.
 
+**Nonces sign once.** A signer's nonce pair is good for exactly one signature. Two shares over one
+pair, for any two statements, together give away that signer's share - and each signature verifies on
+its own, so no verifier can see it happen. A signer therefore refuses a second signature from a pair
+it has already used, in the implementation that holds the pair, and a signer that keeps nonces across
+restarts has to keep its own record: the protocol cannot enforce it from outside the signer.
+
 **What it proves, and what it cannot.** A FROST envelope proves that the group key signed this
 statement. It does not prove how many shares stood behind the signature, which participants signed, or
 that the group's k-of-n ceremony was honest. That is not a gap to be closed in a later version: the
