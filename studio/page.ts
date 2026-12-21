@@ -250,9 +250,13 @@ function cannotShowBlock(lines: string[]): string {
 function paymentBlock(payment: PaymentView): string {
   const claim = payment.claim;
   const settled = payment.settled;
+  // "Paid" and "Owed" against the price, never "net": the terms block above already uses "net" for
+  // net of tax, and a receipt's net is net of reversals. Two meanings on one screen is a reader
+  // deciding one of the numbers is wrong.
   return `<div class="money">
-      <div><div class="k">Net</div><div class="v">${esc(payment.amount)} ${esc(payment.currency)}</div></div>
-      <div><div class="k">Price total</div><div class="v">${esc(payment.priceTotal ?? "?")} ${esc(payment.currency)}</div></div>
+      <div><div class="k">Paid</div><div class="v">${esc(payment.amount)} ${esc(payment.currency)}</div></div>
+      <div><div class="k">Owed</div><div class="v">${esc(payment.priceTotal ?? "?")} ${esc(payment.currency)}</div></div>
+      ${payment.reversed === null ? "" : `<div><div class="k">Reversals</div><div class="v">${esc(payment.reversed)} ${esc(payment.currency)}</div></div>`}
     </div>
     <div class="kv"><span class="k">Rail</span><span class="v">${esc(payment.rail)} · ${esc(payment.externalRef)}</span></div>
     <p class="hint strong" style="margin-top:10px">The rail is simulated: no money moved, and the receipt is a signed statement about a transfer rather than a transfer.</p>
@@ -260,12 +264,12 @@ function paymentBlock(payment: PaymentView): string {
     <div class="kv"><span class="k">Signatures on it</span><span class="v plain">${payment.signatures}</span></div>
     <div class="kv"><span class="k">One signature</span><span class="v plain">${
       claim
-        ? `${esc(claim.state)}: claimed by the ${esc(claim.by.join(" and the "))}, net ${esc(claim.net)} ${esc(payment.currency)} · not settled, because only one side signed`
+        ? `${esc(claim.state)}: claimed by the ${esc(claim.by.join(" and the "))}, ${esc(claim.net)} ${esc(payment.currency)} after reversals · not settled, because only one side signed`
         : "no record"
     }</span></div>
     <div class="kv"><span class="k">Both signatures</span><span class="v plain">${
       settled
-        ? `${esc(settled.state)}, settled by ${esc(settled.settledBy === "rail" ? "the rail" : "both parties")}, net ${esc(settled.net)} ${esc(payment.currency)}`
+        ? `${esc(settled.state)}, settled by ${esc(settled.settledBy === "rail" ? "the rail" : "both parties")}, ${esc(settled.net)} ${esc(payment.currency)} after reversals`
         : "not yet: the worker has not signed"
     }</span></div>`;
 }
@@ -273,7 +277,7 @@ function paymentBlock(payment: PaymentView): string {
 function termsBlock(terms: TermsView): string {
   return `<div class="money">
       <div><div class="k">Net</div><div class="v">${esc(terms.price.net)} ${esc(terms.currency)}</div></div>
-      <div><div class="k">${esc(terms.price.treatment === "inclusive" ? "VAT included" : "Tax")}</div><div class="v">${esc(terms.price.tax)} ${esc(terms.currency)}</div></div>
+      <div><div class="k">${esc(terms.price.treatment === "inclusive" && terms.price.rate ? `VAT ${terms.price.rate}%` : "Tax")}</div><div class="v">${esc(terms.price.tax)} ${esc(terms.currency)}</div></div>
     </div>
     <div class="kv"><span class="k">Total owed</span><span class="v">${esc(terms.price.total)} ${esc(terms.currency)}</span></div>
     <div class="kv"><span class="k">Deadline</span><span class="v">${esc(readableDate(terms.deadline))}</span></div>

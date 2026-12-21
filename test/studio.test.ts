@@ -99,6 +99,13 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     const settled = await page(base);
     assert.match(settled, /settled by both parties/);
     assert.match(settled, /Step 6 of 6/);
+    // One word per meaning: the receipt says Paid and Owed against the price, and "net" is left to
+    // the terms block where it means net of tax. A reversal row exists only when one was presented.
+    assert.match(settled, /<div class="k">Paid<\/div>/);
+    assert.match(settled, /<div class="k">Owed<\/div>/);
+    assert.match(settled, /<div class="k">VAT 14%<\/div>/);
+    assert.doesNotMatch(settled, /<div class="k">Net<\/div>[\s\S]{0,400}<div class="k">Paid/, "the receipt block must not be labelled Net");
+    assert.doesNotMatch(settled, /Reversals/, "no reversal was presented, so there is no reversals row");
 
     // 7. The link, and the page a stranger opens.
     await tap(base, "/share");
