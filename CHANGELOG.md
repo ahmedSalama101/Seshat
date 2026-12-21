@@ -9,6 +9,15 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: a gossip sweep has an outbound fetch budget
+
+Checking a proof costs up to four requests, and a peer may send a page of proofs, so one peer's page
+could spend a whole sweep and leave every peer after it unread. One budget is created per sweep and
+spent by everything that reaches out in it - registry head reads, peer page pulls, card reads and
+claim checks - defaulting to 128 fetches, configurable with `maxFetchesPerSweep`. A peer that runs
+into an exhausted budget is told so in a notice and waits for the next sweep; the sweep finishes
+rather than failing, and the peers after it are still read.
+
 ### Fixed: a proof's claim URL is fetched only from a configured origin
 
 A proof names the URL its claims live at, and verification fetched it, requiring only that it be

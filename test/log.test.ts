@@ -217,6 +217,13 @@ test("a DID registered at two registries is caught by a monitor, and the proof v
       [a.registryDid, "https://elsewhere.invalid"],
       [b.registryDid, "https://elsewhere.invalid"],
     ]);
+    // A sweep's fetch budget is spent by every request verification makes, so one peer's page of
+    // proofs cannot spend a whole sweep and leave the peers after it unread.
+    const spent = await verifyEquivocationProof(proof, { registryOrigins: configured, budget: { remaining: 0 } });
+    assert.equal(spent.valid, false);
+    assert.equal(spent.errors.filter((error) => /outbound fetch budget for this sweep is spent/.test(error)).length, 2,
+      spent.errors.join("; "));
+
     const redirected = await verifyEquivocationProof(proof, { registryOrigins: elsewhere });
     assert.equal(redirected.valid, false);
     assert.equal(redirected.errors.filter((error) => /is not the origin configured for/.test(error)).length, 2,

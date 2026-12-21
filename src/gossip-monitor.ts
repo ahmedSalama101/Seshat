@@ -8,6 +8,7 @@ import { createServer as createTlsServer } from "node:https";
 import { join } from "node:path";
 import { isDidSeshat, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
 import { GossipStore, PULLER_PAGE_MAX_BYTES } from "./gossip-store.js";
+import { spendFetch, type FetchBudget } from "./log.js";
 import { signGossipEquivocationReport, signGossipHeadReport, type GossipPeerKey } from "./gossip.js";
 import type { EquivocationProof } from "./log.js";
 import { httpRequest, isLoopbackAddress } from "./http.js";
@@ -19,6 +20,14 @@ import type { AgentIdentity } from "./types.js";
 export const GOSSIP_HEADS_PATH = "/gossip/heads";
 const PAGE_LIMIT = 50;
 const MAX_PAGES_PER_PEER = 5;
+/**
+ * How many outbound requests one sweep may make, across every registry and every peer.
+ *
+ * A peer can send a page of proofs, and every proof costs up to four requests to check: a card and
+ * a registry record for each of two claims. Without a shared budget one peer's page can spend a
+ * whole sweep and the peers after it in the loop are simply not read.
+ */
+const MAX_FETCHES_PER_SWEEP = 128;
 
 export interface GossipEndpoint extends GossipPeerKey { url: string }
 export interface GossipWatch {
@@ -48,6 +57,8 @@ export interface GossipMonitorOptions {
    * deliberately instead.
    */
   shareProofs?: boolean;
+  /** How many outbound requests one sweep may make. Defaults to 128. */
+  maxFetchesPerSweep?: number;
 }
 
 function configuredOrigin(url: string, credentials: boolean): string {
@@ -72,12 +83,13 @@ function configuredOrigin(url: string, credentials: boolean): string {
  */
 function homeCardFetcher(
   watches: ReadonlyMap<string, GossipWatch>,
-  options: { timeoutMs?: number; ca?: string | string[] },
+  options: { timeoutMs?: number; ca?: string | string[]; budget?: FetchBudget },
 ): (subject: string) => (home: string) => Promise<string | null> {
   const transport = { maxRedirects: 0, timeoutMs: options.timeoutMs ?? 5000, ca: options.ca };
   return (subject: string) => async (home: string): Promise<string | null> => {
     const watch = watches.get(home);
     if (!watch) return null;
+    if (!spendFetch(options.budget)) return null;
     try {
       const response = await httpRequest(`${watch.url}/registry/${subject}`, { ...transport, maxBytes: 512 * 1024 });
       if (response.status !== 200) return null;
@@ -225,8 +237,10 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
     }
     watches.set(watch.did, { ...watch, url: configuredOrigin(watch.url, false) });
   }
-  const cardFromHome = homeCardFetcher(watches, { timeoutMs: options.timeoutMs, ca: options.ca });
-  const store = new GossipStore({ dir: options.dir, peers, now,
+  // One budget for the sweep, reset at its start and spent by every request it makes.
+  const budget: FetchBudget = { remaining: options.maxFetchesPerSweep ?? MAX_FETCHES_PER_SWEEP };
+  const cardFromHome = homeCardFetcher(watches, { timeoutMs: options.timeoutMs, ca: options.ca, budget });
+  const store = new GossipStore({ dir: options.dir, peers, now, fetchBudget: budget,
     ...(options.shareProofs !== undefined ? { shareProofs: options.shareProofs } : {}),
     didCardFor: cardFromHome,
     // A proof's claims are fetched only from the origins this monitor was configured with, never
@@ -258,9 +272,11 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
   let stopping = false;
   let running: Promise<void> | null = null;
   async function sweep(): Promise<void> {
+    budget.remaining = options.maxFetchesPerSweep ?? MAX_FETCHES_PER_SWEEP;
     for (const [registry, watch] of watches) {
       if (stopping) return;
       try {
+        if (!spendFetch(budget)) { notice(registry, "error", "the outbound fetch budget for this sweep is spent; this registry waits for the next sweep"); continue; }
         const response = await httpRequest(`${watch.url}/log/head`, { ...transport, maxBytes: 16_384 });
         if (response.status !== 200) throw new PassportError(`registry head request returned ${response.status}`);
         const value = JSON.parse(response.body) as { head?: unknown };
@@ -275,6 +291,9 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
       try {
         let cursor = cursors().get(peer.did) ?? 0;
         for (let pages = 0; pages < MAX_PAGES_PER_PEER && !stopping; pages += 1) {
+          // Out of budget: stop with this peer and let the ones after it be read, rather than
+          // spending the rest of the sweep on one feed.
+          if (!spendFetch(budget)) { notice(peer.did, "error", "the outbound fetch budget for this sweep is spent; the rest of this peer's feed waits for the next sweep"); break; }
           const query = `since=${cursor}`;
           const authorization = await signRequest({ method: "GET", path: GOSSIP_HEADS_PATH, query, body: null,
             registry: peer.did, iat: Math.floor(now().getTime() / 1000), nonce: randomUUID(), signerDid: did, key });
