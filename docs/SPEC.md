@@ -2707,7 +2707,14 @@ default for one that has never been told which groups it trusts.
 
 **What the verifier checks.** In order: the statement is the one it computed from the passport, never
 one carried in the envelope; the group key is one it accepts; that key is not retired; the signature
-verifies under it as an ordinary Ed25519 signature. An unaccepted group key leaves the passport
+verifies under it as an ordinary Ed25519 signature.
+
+The structural checks on a declared `passport_meta.threshold` run **before** the scheme is chosen, so
+a FROST envelope is held to the same shape as a counted one: `k` at least 1, `n` at least `k`, a
+declared signer list that is as long as `n` and names nobody twice, and never the passport subject. A
+declaration that is not a quorum is not made into one by a FROST signature beside it. A FROST
+envelope names nobody, so an **empty** signer list is not a disagreement there: the group's size is
+configuration (§20.5). An unaccepted group key leaves the passport
 attested per layer only, recorded as `skipped`: an assurance nobody offered is not a contradiction. A
 retired key, another passport's statement or a signature that does not verify is a failure.
 

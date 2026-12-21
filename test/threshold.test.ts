@@ -409,6 +409,51 @@ test("a FROST envelope verifies, and the verdict says frost rather than a count"
   assert.match(formatVerifyReport(result), /QUORUM\s+frost/);
 });
 
+test("a FROST envelope is held to the same structural checks as a counted one", async () => {
+  const { passport, identity } = await fixture();
+  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
+  const options = { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" as const,
+    quorumGroups: { [groupKey]: { k: 2, n: 3 } } };
+
+  // The valid envelope still verifies, so these are checks and not a wall.
+  const good = frostSigned(passport, group, 2);
+  assert.equal((await verifyPassport(good, options)).quorum?.met, true);
+
+  // A declaration that is not a quorum is not made into one by a FROST signature beside it.
+  const wrongN = {
+    ...good,
+    passport_meta: { ...good.passport_meta, threshold: { k: 2, n: 5, signers: [identity.did, "monitor-b"] } },
+  };
+  const shortSigners = await verifyPassport(wrongN, options);
+  assert.equal(shortSigners.quorum?.met, false);
+  assert.match(shortSigners.quorum?.problems.join(" ") ?? "", /declares n=5 but names 2 signer/);
+
+  const duplicate = {
+    ...good,
+    passport_meta: { ...good.passport_meta, threshold: { k: 2, n: 2, signers: ["monitor-a", "monitor-a"] } },
+  };
+  const doubled = await verifyPassport(duplicate, options);
+  assert.equal(doubled.quorum?.met, false);
+  assert.match(doubled.quorum?.problems.join(" ") ?? "", /names the same signer twice/);
+
+  const subjectIsSigner = {
+    ...good,
+    passport_meta: { ...good.passport_meta, threshold: { k: 2, n: 2, signers: [identity.did, "monitor-b"] } },
+  };
+  const withSubject = await verifyPassport(subjectIsSigner, options);
+  assert.equal(withSubject.quorum?.met, false);
+  assert.match(withSubject.quorum?.problems.join(" ") ?? "", /the passport subject cannot be a quorum signer/);
+
+  const notAQuorum = {
+    ...good,
+    passport_meta: { ...good.passport_meta, threshold: { k: 4, n: 3, signers: ["monitor-a", "monitor-b", "monitor-c"] } },
+  };
+  const impossible = await verifyPassport(notAQuorum, options);
+  assert.equal(impossible.quorum?.met, false);
+  assert.match(impossible.quorum?.problems.join(" ") ?? "", /not a quorum/);
+});
+
 test("a FROST envelope is refused when the verifier does not accept the group key", async () => {
   const { passport } = await fixture();
   const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
