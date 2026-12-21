@@ -1546,18 +1546,22 @@ async function cmdCapability(args: Args): Promise<number> {
     ...(amount !== null ? { amount: { value: amount, currency: currency as string } } : {}),
     ...(count !== null ? { count: Number(count) } : {}),
   });
+  // The exit code follows the verdict, not only the answer. A capability list in a passport that did
+  // not verify is a claim by nobody, and a caller that scripts `seshat capability` and reads the exit
+  // code was told "allowed" about it.
+  const answered = verdict.valid;
   if (flagBool(args, "json")) {
-    process.stdout.write(`${JSON.stringify({ passport: verdict.status, layerTrust: verdict.capabilities.layerTrust, decision }, null, 2)}\n`);
-    return decision.allowed ? 0 : 1;
+    process.stdout.write(`${JSON.stringify({ passport: verdict.status, answered, layerTrust: verdict.capabilities.layerTrust, decision }, null, 2)}\n`);
+    return answered && decision.allowed ? 0 : 1;
   }
   process.stdout.write(`CAPABILITY ${capability}\n`);
   process.stdout.write(`passport   ${verdict.status}, capability list ${verdict.capabilities.present ? "present" : "absent"} (${verdict.capabilities.layerTrust ?? "no trust level"})\n`);
   process.stdout.write(`answer     ${decision.allowed ? "allowed" : "refused"} (${decision.reason})\n`);
   process.stdout.write(`reason     ${decision.detail}\n`);
-  if (!verdict.valid) {
-    process.stdout.write("note       the passport did not verify, so these limits are a claim by nobody\n");
+  if (!answered) {
+    process.stdout.write("note       the passport did not verify, so these limits are a claim by nobody: the answer is not one, and the exit code says so\n");
   }
-  return decision.allowed ? 0 : 1;
+  return answered && decision.allowed ? 0 : 1;
 }
 
 function c1FromPassport(passport: PassportEnvelope): C1CoreIdentity {
