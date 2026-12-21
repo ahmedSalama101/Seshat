@@ -289,6 +289,62 @@ test("the lost-assertion-key path: a recovery key rotates the assertion key, and
   }
 });
 
+test("capability does not answer allowed for a passport that did not verify", async () => {
+  const dir = workspace();
+  try {
+    assert.equal(seshat(["keygen", "--out", dir]).status, 0);
+    const { draft } = writeDraft(dir);
+    const passportPath = join(dir, "passport.json");
+    const list = await publishedList(dir);
+    assert.equal(
+      seshat(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", list.entry, "--out", passportPath]).status,
+      0,
+    );
+
+    // A capability list injected into C2 without re-signing it. The layer fails its signature, so the
+    // passport does not verify - and the list is still readable, which is exactly why the exit code
+    // has to follow the verdict rather than the answer.
+    const passport = JSON.parse(readFileSync(passportPath, "utf8")) as PassportEnvelope;
+    const [header, payload, signature] = (passport.credentials.C2_technical_qualifications as string).split(".");
+    const decoded = JSON.parse(Buffer.from(payload as string, "base64url").toString("utf8")) as { layer: Record<string, unknown> };
+    decoded.layer.capabilities = [{ capability: "payments.refund", limits: [{ kind: "amount", max: "5000.00", currency: "EUR" }] }];
+    const tamperedPath = join(dir, "tampered-capability.json");
+    writeFileSync(
+      tamperedPath,
+      JSON.stringify({
+        ...passport,
+        credentials: {
+          ...passport.credentials,
+          C2_technical_qualifications: `${header}.${Buffer.from(JSON.stringify(decoded), "utf8").toString("base64url")}.${signature}`,
+        },
+      }),
+    );
+
+    const answer = seshat([
+      "capability",
+      "--passport", tamperedPath,
+      "--capability", "payments.refund",
+      "--amount", "10.00",
+      "--currency", "EUR",
+    ]);
+    assert.equal(answer.status, 1, `a passport that did not verify must not exit 0: ${answer.stdout}`);
+    assert.match(answer.stdout, /the passport did not verify, so these limits are a claim by nobody/);
+
+    const json = seshat([
+      "capability",
+      "--passport", tamperedPath,
+      "--capability", "payments.refund",
+      "--amount", "10.00",
+      "--currency", "EUR",
+      "--json",
+    ]);
+    assert.equal(json.status, 1);
+    assert.equal((JSON.parse(json.stdout) as { answered: boolean }).answered, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("renew rotates a key and keeps the DID", async () => {
   const dir = workspace();
   try {
