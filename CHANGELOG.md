@@ -9,6 +9,16 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: the Python verifier answers a FROST envelope through its own verifier
+
+The Python implementation had no quorum groups and sent every threshold envelope down the counted
+path, so a FROST passport came back `skipped` there while the TypeScript verifier reported `frost`.
+Its green conformance job therefore said nothing about agreement on a threshold envelope. It now
+takes `quorum_groups`, verifies the FROST scheme through the same `verify_passport` a relying party
+calls, and refuses a threshold signature under a scheme it does not know. The FROST vectors are
+checked through `verify_passport` in both implementations and against the same expected verdict, not
+through the threshold helper alone.
+
 ### Fixed: the scheme member cannot downgrade a threshold signature, and the CLI can name a group key
 
 `scheme` sits in the envelope outside anything signed, so flipping it turned a FROST signature into
