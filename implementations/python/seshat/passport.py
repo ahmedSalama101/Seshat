@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .schema import validate
 from .sd import decode_layer
+from .frost import SCHEME as FROST_SCHEME, verify_frost_quorum
 from .quorum import verify_quorum
 from .extensions import disclosure, disclosure_digest, status_bit, status_claims, window
 from .wire import (b64, canonical, claims, decode_multibase, digest, instant, is_did,
@@ -257,7 +258,7 @@ def _cross_layer(bodies):
 def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_source=None, static_revocations=None,
                     status_lists=None, known_registries=None, seen_serials=None, status_publishers=None,
                     require_revocation=False, allow_unchecked_status=False, max_status_age=None,
-                    live_freshness=False, attested_issuers=None):
+                    live_freshness=False, attested_issuers=None, quorum_groups=None):
     """Verify the implemented non-selective profile; no network fetches occur here."""
     now = time.time() if now is None else now
     cards = (trusted_cards or {}) if trusted_card_source in ("own-list", "registry-record") else {}
@@ -398,8 +399,31 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
             result.checks["status-lists"] = "pass"
         _cross_layer(bodies)
         result.checks["cross-layer"] = "pass"
-        result.quorum = verify_quorum(passport, subject, trusted_cards=cards, now=now)
-        result.checks["threshold-quorum"] = "pass" if result.quorum and result.quorum["met"] else "skipped"
+        # The threshold scheme answers through the same verifier. Reading a FROST envelope with the
+        # counted path found no shares and called the answer "skipped", so a green run here said
+        # nothing about the scheme: two implementations that disagree about a v2 envelope both pass.
+        envelope = passport.get("passport_signature") or {}
+        if isinstance(envelope, dict) and envelope.get("scheme") == FROST_SCHEME:
+            result.quorum = verify_frost_quorum(passport, quorum_groups)
+            problems = " ".join(result.quorum["problems"])
+            refusals = " ".join(result.quorum.get("refusals") or [])
+            if result.quorum["met"]:
+                result.checks["threshold-quorum"] = "pass"
+            elif problems and "not a group key this verifier accepts" not in problems:
+                result.checks["threshold-quorum"] = "fail"
+            elif refusals:
+                result.checks["threshold-quorum"] = "skipped"
+            else:
+                result.checks["threshold-quorum"] = "skipped"
+        elif isinstance(envelope, dict) and ("group_key" in envelope or ("signature" in envelope and "shares" not in envelope)):
+            # A threshold signature under a scheme this build does not know is not a weaker quorum.
+            result.quorum = {"met": False, "quorum_scheme": "frost", "counted": [], "k": 0, "n": 0,
+                             "problems": [f"the envelope carries a threshold signature under scheme {envelope.get('scheme')!r}, which this build does not know"],
+                             "refusals": []}
+            result.checks["threshold-quorum"] = "fail"
+        else:
+            result.quorum = verify_quorum(passport, subject, trusted_cards=cards, now=now)
+            result.checks["threshold-quorum"] = "pass" if result.quorum and result.quorum["met"] else "skipped"
         checked = (result.checks["revocation"] == "pass" or result.checks["status-lists"] == "pass")
         require(not require_revocation or checked, "revocation-required")
         trusted = {k: v == "trusted" for k, v in result.issuer_sources.items()}

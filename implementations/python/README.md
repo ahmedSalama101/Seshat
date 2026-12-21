@@ -43,8 +43,11 @@ verifier's edge.
 That last one is checked the way the scheme intends: an aggregate FROST signature is an ordinary
 RFC 8032 Ed25519 signature, so this implementation verifies it with `cryptography` and no FROST code
 at all. It is a real cross-implementation check of the bytes, and it is why the retired-key and
-wrong-statement cases can be refused here without a threshold library. Re-running a signing session
-is a different thing and is not claimed: see the note on the skip map above.
+wrong-statement cases can be refused here without a threshold library. The FROST vectors are checked
+through `verify_passport` - the verifier a relying party actually calls - with the group key passed
+as configuration, so what is pinned is the verdict a reader would see and not only the helper's
+opinion. Re-running a signing session is a different thing and is not claimed: see the note on the
+skip map above.
 
 ## What it does not cover
 
