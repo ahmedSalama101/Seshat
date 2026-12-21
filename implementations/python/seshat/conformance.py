@@ -218,24 +218,30 @@ def run(v, *, strict=True):
             verify_card_signature(v["issuer_card"], issuer, check_key_time=True)
         return "signed list, increasing serial, and the issuer card's own signature and key time"
     elif kind == "quorum-frost":
-        passport, groups = v["passport"], v["quorum_groups"]
-        expect(v["passport"]["passport_signature"]["scheme"] == "frost-ed25519-rfc9591")
-        verdict = verify_frost_quorum(passport, groups)
-        want = v["expected"]
-        expect(verdict["met"] == want["met"] and verdict["quorum_scheme"] == want["quorum_scheme"] and
-               verdict["counted"] == want["counted"])
+        # Through verify_passport, the way a relying party reads a passport - not through the
+        # threshold helper alone. The helper agreeing with the vector said nothing about the
+        # verifier, which is where the two implementations disagreed.
+        passport, groups, want = v["passport"], v["quorum_groups"], v["expected"]
+        expect(passport["passport_signature"]["scheme"] == "frost-ed25519-rfc9591")
+        now = instant(v["now"])
+        r = verify_passport(passport, now=now, quorum_groups=groups)
+        expect(r.checks["threshold-quorum"] == want["quorum_check"] and r.verdict == want["status"] and
+               r.quorum["met"] == want["met"] and r.quorum["quorum_scheme"] == want["quorum_scheme"] and
+               r.quorum["counted"] == want["counted"])
         # The signature is checked as an ordinary Ed25519 signature, which is the whole
         # interoperability claim: a verifier that knows nothing about FROST accepts it.
-        verify_quorum_signature(verdict["statement"], passport["passport_signature"]["signature"], v["group_key"])
+        verify_quorum_signature(r.quorum["statement"], passport["passport_signature"]["signature"], v["group_key"])
         return "one Ed25519 signature verifies; the verdict names the frost scheme and counts nobody"
     elif kind == "quorum-frost-retired-key":
-        verdict = verify_frost_quorum(v["passport"], v["quorum_groups"])
-        expect(verdict["met"] is False and v["retired_at"] in " ".join(verdict["problems"]))
+        r = verify_passport(v["passport"], now=instant(v["now"]), quorum_groups=v["quorum_groups"])
+        expect(r.quorum["met"] is False and v["retired_at"] in " ".join(r.quorum["problems"]) and
+               r.checks["threshold-quorum"] == v["expected"]["quorum_check"])
         return "a retired group key is refused, and the refusal names the instant"
     elif kind == "quorum-frost-wrong-statement":
-        verdict = verify_frost_quorum(v["passport"], v["quorum_groups"])
-        expect(verdict["met"] is False and
-               any("different statement" in problem for problem in verdict["problems"]))
+        r = verify_passport(v["passport"], now=instant(v["now"]), quorum_groups=v["quorum_groups"])
+        expect(r.quorum["met"] is False and
+               any("different statement" in problem for problem in r.quorum["problems"]) and
+               r.checks["threshold-quorum"] == v["expected"]["quorum_check"])
         return "an envelope over another passport's statement is refused"
     elif kind == "work-price-tax":
         for case in v["cases"]:
