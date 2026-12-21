@@ -2115,6 +2115,14 @@ different roots are stored side by side. Different sizes alone are not a contrad
 A monitor neither relays peer reports nor serves known conflicting reports in its pull feed. The
 operator may send one held conflict to one configured peer using `seshat gossip publish --publish-conflict`.
 
+**A sweep has a fetch budget.** Checking a proof costs up to four requests - a card and a registry
+record for each of two claims - and a peer may send a page of proofs, so one peer's page could spend
+a whole sweep's worth of outbound requests and leave every peer after it unread. One budget is
+created per sweep and spent by everything that reaches out during it: registry head reads, peer page
+pulls, card reads and claim checks. A peer that runs into an exhausted budget is told so in a notice
+and waits for the next sweep rather than being skipped in silence, and the sweep finishes instead of
+failing. The default is 128 fetches per sweep, configurable with `maxFetchesPerSweep`.
+
 **A proof's claims are fetched only from origins the verifier was configured with.** A proof names
 the URL each of its claims lives at, and that URL is fetched. Left unchecked, a proof could name any
 address on any network and make the verifier request it, with the verifier as the unwitting client.

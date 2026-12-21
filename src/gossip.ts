@@ -6,7 +6,7 @@ import { canonicalize } from "./canonical.js";
 import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
 import { PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
-import { TREE_HEAD_TYPE, verifyEquivocationProof, verifyTreeHead, type EquivocationProof, type EquivocationVerdict } from "./log.js";
+import { TREE_HEAD_TYPE, verifyEquivocationProof, verifyTreeHead, type EquivocationProof, type EquivocationVerdict, type FetchBudget } from "./log.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { isDateSeconds } from "./time.js";
 import type { AgentIdentity } from "./types.js";
@@ -216,6 +216,8 @@ export async function verifyGossipEquivocationReport(report: unknown, options: {
   didCardFor?: (homeRegistryDid: string) => Promise<string | null>;
   /** The URL configured for each watched registry, by DID: a claim is fetched only from it. */
   registryOrigins?: ReadonlyMap<string, string>;
+  /** The sweep's remaining outbound fetches. */
+  budget?: FetchBudget;
   now?: Date;
 }): Promise<GossipEquivocationVerdict> {
   try {
@@ -256,6 +258,7 @@ export async function verifyGossipEquivocationReport(report: unknown, options: {
       ...(options.trustedRegistries !== undefined ? { trustedRegistries: options.trustedRegistries } : {}),
       ...(options.didCardFor !== undefined ? { didCardFor: options.didCardFor } : {}),
       ...(options.registryOrigins !== undefined ? { registryOrigins: options.registryOrigins } : {}),
+      ...(options.budget !== undefined ? { budget: options.budget } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
     });
     if (!verdict.valid) throw new PassportError(`the carried proof does not verify for this receiver: ${verdict.errors.join("; ")}`);
