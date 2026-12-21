@@ -9,6 +9,15 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: a FROST envelope is held to the same structural checks as a counted one
+
+The threshold's structural checks - `k` at least 1, `n` at least `k`, a signer list as long as `n`
+with no repeats, and the subject never a signer - sat after the point where the FROST path returned,
+so a FROST envelope skipped all of them. They now run before the scheme is chosen, and both paths are
+held to the same shape. A FROST envelope names nobody, so an empty signer list is not a disagreement
+there: the group's size is configuration, and a declared threshold that disagrees with the configured
+group key is still a failure.
+
 ### Fixed: the payment trust line names who signed, and signatures have a total order
 
 The trust line said "the other party has not confirmed it" even when both parties had signed - wrong

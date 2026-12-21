@@ -141,36 +141,40 @@ export async function verifyThresholdQuorum(
   const k = policy?.k ?? 0;
   const n = policy?.n ?? declared.length;
 
-  const verdict: ThresholdVerdict = { met: false, quorum_scheme: "counted", k, n, counted: [], rejected: [], statement, problems };
-
-  if (signature !== null && isFrostSignature(signature)) {
-    return verifyFrostQuorum({
-      statement,
-      signature,
-      options,
-      declared: policy === null ? null : { k, n },
-    });
-  }
+  const frost = signature !== null && isFrostSignature(signature);
+  const verdict: ThresholdVerdict = { met: false, quorum_scheme: frost ? "frost" : "counted", k, n, counted: [], rejected: [], statement, problems };
 
   if (policy === null && signature === null) {
     problems.push("no quorum signature: this passport is attested per layer only");
     return verdict;
   }
-  if (policy === null) {
+  if (policy === null && !frost) {
     problems.push("a passport_signature is present but passport_meta.threshold does not say who the signers are");
     return verdict;
   }
-  if (!Number.isInteger(k) || k < 1 || !Number.isInteger(n) || n < k) {
-    problems.push(`threshold is ${JSON.stringify({ k, n })}, which is not a quorum: k must be at least 1 and n at least k`);
-    return verdict;
-  }
-  if (declared.length !== n) {
-    problems.push(`threshold declares n=${n} but names ${declared.length} signer(s)`);
-    return verdict;
-  }
-  if (new Set(declared).size !== declared.length) {
-    problems.push("threshold names the same signer twice");
-    return verdict;
+
+  // The structural checks belong to the threshold, not to one way of answering it: a declaration
+  // that is not a quorum is not a quorum because a FROST signature arrived beside it. This runs
+  // before the dispatch, so both paths are held to the same shape (finding 7).
+  if (policy !== null) {
+    if (!Number.isInteger(k) || k < 1 || !Number.isInteger(n) || n < k) {
+      problems.push(`threshold is ${JSON.stringify({ k, n })}, which is not a quorum: k must be at least 1 and n at least k`);
+      return verdict;
+    }
+    // A FROST envelope names nobody, so an empty signer list is not a disagreement there: the
+    // group's size is configuration. A list that is present is held to the same rules as a counted
+    // one, and a counted quorum with no names at all is refused.
+    const namesSigners = declared.length > 0;
+    if (!frost || namesSigners) {
+      if (declared.length !== n) {
+        problems.push(`threshold declares n=${n} but names ${declared.length} signer(s)`);
+        return verdict;
+      }
+      if (new Set(declared).size !== declared.length) {
+        problems.push("threshold names the same signer twice");
+        return verdict;
+      }
+    }
   }
   let subjectDid: string | null = null;
   try {
@@ -185,6 +189,18 @@ export async function verifyThresholdQuorum(
   }
   if (declared.includes(subjectDid)) {
     problems.push(`${subjectDid}: the passport subject cannot be a quorum signer`);
+    return verdict;
+  }
+
+  if (frost && signature !== null && isFrostSignature(signature)) {
+    return verifyFrostQuorum({
+      statement,
+      signature,
+      options,
+      declared: policy === null ? null : { k, n },
+      problems,
+      verdict,
+    });
   }
   if (signature === null) {
     problems.push(`no shares: 0 of ${k} required`);
@@ -302,20 +318,14 @@ function verifyFrostQuorum(options: {
   options: { quorumGroups?: Record<string, QuorumGroupKey> };
   /** What the passport declares, used only to refuse a declaration that disagrees with the config. */
   declared: { k: number; n: number } | null;
+  /** The structural problems already found, which the caller has decided are not fatal. */
+  problems: string[];
+  /** The verdict the caller started, so one shape of answer comes back either way. */
+  verdict: ThresholdVerdict;
 }): ThresholdVerdict {
   const { statement, signature } = options;
-  const problems: string[] = [];
-  const verdict: ThresholdVerdict = {
-    met: false,
-    quorum_scheme: "frost",
-    // Filled from the accepted group key once it is found. Never from the passport.
-    k: 0,
-    n: 0,
-    counted: [],
-    rejected: [],
-    statement,
-    problems,
-  };
+  const { problems, verdict } = options;
+  verdict.quorum_scheme = "frost";
   if (signature.statement !== statement) {
     problems.push("the envelope signs a different statement than this passport's, so it attests some other passport");
     return verdict;
