@@ -459,7 +459,8 @@ test("a 0.1 agreement cannot carry the 0.2 tax member, and a 0.1 agreement still
 
 test("the same receipt presented twice reads as one payment, not as overpaid", async () => {
   const p = await parties();
-  const receipt = await paidReceipt(p);
+  // Both parties sign: a record says paid only when its state is a shared fact (finding 4).
+  const receipt = await signPaymentReceipt({ receipt: await paidReceipt(p), did: p.worker.did, key: p.worker.keys.assertion });
   const verdict = await verifyPaymentReceipt({ receipt, ctx: { cards: p.cards }, now: NOW });
   assert.equal(verdict.valid, true, verdict.errors.join("\n"));
 
@@ -505,7 +506,10 @@ test("a receipt short by exactly the tax does not cover an exclusive price, and 
   );
   const netCheck = netVerdict.checks.find((check) => check.id === "covers-price");
   assert.match(netCheck?.detail ?? "", /1368\.00/);
-  assert.equal(summarizePayments([netVerdict]).agreements[0]?.state, "partial");
+  // One signature is one side's claim: the record says so rather than asserting a state (finding 4).
+  const netRecord = summarizePayments([netVerdict]).agreements[0];
+  assert.equal(netRecord?.state, "claimed");
+  assert.equal(netRecord?.claim?.state, "partial");
 
   // Paying the total covers it, and the record says so.
   const full = await issuePaymentReceipt({
@@ -519,7 +523,9 @@ test("a receipt short by exactly the tax does not cover an exclusive price, and 
   });
   const fullVerdict = await verifyPaymentReceipt({ receipt: full, ctx: { cards: p.cards }, now: NOW });
   assert.equal(fullVerdict.coversPrice, true);
-  assert.equal(summarizePayments([fullVerdict]).agreements[0]?.state, "paid");
+  const fullRecord = summarizePayments([fullVerdict]).agreements[0];
+  assert.equal(fullRecord?.state, "claimed");
+  assert.equal(fullRecord?.claim?.state, "paid");
 });
 
 test("a 0.1 agreement with no tax member still verifies unchanged", async () => {
@@ -538,9 +544,11 @@ test("a 0.1 agreement with no tax member still verifies unchanged", async () => 
 test("the payment record nets receipts against reversals", async () => {
   const p = await parties();
   const agreement = await signedAgreement(p);
-  const first = await paidReceipt(p, { agreement, amount: "600.00" });
-  const second = await paidReceipt(p, { agreement, amount: "600.00", externalRef: "pi_second" });
-  const reversal = await issuePaymentReceipt({
+  const coSign = async (receipt: PaymentReceipt): Promise<PaymentReceipt> =>
+    await signPaymentReceipt({ receipt, did: p.worker.did, key: p.worker.keys.assertion });
+  const first = await coSign(await paidReceipt(p, { agreement, amount: "600.00" }));
+  const second = await coSign(await paidReceipt(p, { agreement, amount: "600.00", externalRef: "pi_second" }));
+  const reversal = await coSign(await issuePaymentReceipt({
     agreement,
     did: p.client.did,
     key: p.client.keys.assertion,
@@ -550,7 +558,7 @@ test("the payment record nets receipts against reversals", async () => {
     paidAt: new Date(NOW.getTime() + DAY),
     state: "reversed",
     reverses: second,
-  });
+  }));
   const verdicts = await Promise.all(
     [first, second, reversal].map((receipt) => verifyPaymentReceipt({ receipt, ctx: { cards: p.cards }, now: NOW })),
   );
@@ -562,6 +570,112 @@ test("the payment record nets receipts against reversals", async () => {
   assert.equal(entry.reversed, "600.00");
   assert.equal(entry.net, "600.00");
   assert.equal(entry.state, "partial");
+});
+
+// --- finding 3: the reversal bound, and a reversal read on its own -------------
+
+test("a reversal larger than the payment it reverses is refused, at any signature count", async () => {
+  const p = await parties();
+  const receipt = await paidReceipt(p);
+  const over = await issuePaymentReceipt({
+    agreement: receipt.agreement,
+    did: p.client.did,
+    key: p.client.keys.assertion,
+    rail: "card",
+    externalRef: "re_over",
+    amount: "9999.00",
+    paidAt: new Date(NOW.getTime() + DAY),
+    state: "reversed",
+    reverses: receipt,
+  });
+  const alone = await verifyPaymentReceipt({ receipt: over, ctx: { cards: p.cards }, now: NOW });
+  assert.equal(alone.valid, false);
+  assert.ok(failedChecks(alone.checks).includes("reversal-amount"), alone.errors.join("\n"));
+  assert.equal(alone.state, null, "an over-reversal is not a state of this payment");
+
+  // The bound is about the amount, not about who signed: both parties signing does not make it legal.
+  const coSigned = await signPaymentReceipt({ receipt: over, did: p.worker.did, key: p.worker.keys.assertion });
+  const both = await verifyPaymentReceipt({ receipt: coSigned, ctx: { cards: p.cards }, now: NOW });
+  assert.equal(both.valid, false);
+  assert.ok(failedChecks(both.checks).includes("reversal-amount"));
+
+  // And the record does not count it either.
+  const record = summarizePayments([both]);
+  assert.equal(record.valid, 0);
+  assert.equal(record.agreements.length, 0);
+});
+
+test("a payment presented as its reversal alone reads as reversed, not as unpaid", async () => {
+  const p = await parties();
+  const receipt = await paidReceipt(p);
+  const reversal = await issuePaymentReceipt({
+    agreement: receipt.agreement,
+    did: p.client.did,
+    key: p.client.keys.assertion,
+    rail: "card",
+    externalRef: "re_alone",
+    paidAt: new Date(NOW.getTime() + DAY),
+    state: "reversed",
+    reverses: receipt,
+  });
+  const verdict = await verifyPaymentReceipt({ receipt: reversal, ctx: { cards: p.cards }, now: NOW });
+  assert.equal(verdict.valid, true, verdict.errors.join("\n"));
+
+  // Only the reversal is presented, and it carries the payment it reverses.
+  const record = summarizePayments([verdict]);
+  const entry = record.agreements[0];
+  assert.equal(entry?.state, "claimed", "one signature is a claim, never the record's state");
+  assert.equal(entry?.claim?.state, "reversed");
+  assert.equal(entry?.claim?.paid, "1200.00", "the payment the reversal carries is counted, not assumed away");
+  assert.equal(entry?.claim?.net, "0.00", "a reversal cannot leave the record with a negative net");
+});
+
+// --- finding 4: what the record may assert, and what it may only report as a claim ---
+
+test("a record says paid only when both parties signed, and otherwise says whose claim it is", async () => {
+  const p = await parties();
+  const receipt = await paidReceipt(p);
+
+  const oneSide = summarizePayments([await verifyPaymentReceipt({ receipt, ctx: { cards: p.cards }, now: NOW })]);
+  const claim = oneSide.agreements[0];
+  assert.equal(claim?.state, "claimed");
+  assert.equal(claim?.settledBy, null);
+  assert.deepEqual(claim?.claim?.by, ["client"]);
+  assert.equal(claim?.claim?.state, "paid");
+  assert.equal(claim?.net, "0.00", "the record's own arithmetic is untouched by a claim");
+  assert.ok(
+    oneSide.explanation.some((line) => /claimed paid by client .*not settled/.test(line)),
+    oneSide.explanation.join("\n"),
+  );
+
+  const both = await signPaymentReceipt({ receipt, did: p.worker.did, key: p.worker.keys.assertion });
+  const settled = summarizePayments([await verifyPaymentReceipt({ receipt: both, ctx: { cards: p.cards }, now: NOW })]);
+  const entry = settled.agreements[0];
+  assert.equal(entry?.state, "paid");
+  assert.equal(entry?.settledBy, "both-parties");
+  assert.equal(entry?.claim, null);
+});
+
+test("a configured rail settles the record on its own signature", async () => {
+  const p = await parties();
+  const rail = generateAgentIdentity();
+  const receipt = await paidReceipt(p);
+  const withRail: PaymentReceipt = {
+    ...receipt,
+    signatures: [...receipt.signatures, await forgeSignature(receipt.statement, rail.keys.assertion, rail.did)],
+  };
+  const verdict = await verifyPaymentReceipt({
+    receipt: withRail,
+    ctx: { cards: p.cards },
+    railCards: { [rail.did]: await cardFor(rail) },
+    now: NOW,
+  });
+  assert.equal(verdict.valid, true, verdict.errors.join("\n"));
+  assert.equal(verdict.settledBy, "rail");
+  const entry = summarizePayments([verdict]).agreements[0];
+  assert.equal(entry?.state, "paid");
+  assert.equal(entry?.settledBy, "rail");
+  assert.equal(entry?.claim, null);
 });
 
 test("an unverified receipt is not counted in the record", async () => {

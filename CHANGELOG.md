@@ -9,6 +9,21 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: a reversal is bounded by the payment it reverses, and the record states only what is shared
+
+Two faults in one shape. A reversal's amount was unbounded, so a 9999 reversal against a 1368
+payment read `reversed`, and the same payment presented as its reversal alone read `unpaid` with a
+negative net. And the payment record asserted `paid` or `reversed` on one signature, which a
+signature cannot honestly carry.
+
+A reversal larger than the payment it names now fails the check `reversal-amount` at any signature
+count and is not counted by the record. A record handed only a reversal counts the payment the
+reversal carries, so it reads `reversed` with a net of zero rather than `unpaid`. And the record's
+state is asserted only when the state is a shared fact - both parties signed, or a rail the verifier
+was configured with - reported as `settledBy`. Where only one side has signed the record says
+`claimed` and puts the arithmetic under `claim`, naming who made it; `state` never says paid or
+reversed on one signature. A receipt's own state is still its signer's claim.
+
 ### Fixed: a gossip sweep has an outbound fetch budget
 
 Checking a proof costs up to four requests, and a peer may send a page of proofs, so one peer's page
