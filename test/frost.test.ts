@@ -45,6 +45,29 @@ function signWith(group: ReturnType<typeof dealQuorumGroup>, count: number, stat
   return { commitments, shares, signature: aggregateQuorumSignature({ group, commitments, shares, statement }) };
 }
 
+test("a nonce pair signs once, and a second signature from it is refused", () => {
+  const group = dealQuorumGroup({ k: 2, n: 3, participants: ROSTER });
+  const signers = group.participants.slice(0, 2);
+  const rounds = signers.map((participant) => commitQuorumShare(group, participant));
+  const commitments = rounds.map((round) => round.commitment);
+  signQuorumShare({ group, participant: signers[0]!, nonces: rounds[0]!.nonces, commitments, statement: STATEMENT });
+
+  // The same nonces over a different statement is the attack: two shares over one nonce pair give
+  // away the signing share, and both signatures verify, so a verifier can never see it.
+  assert.throws(
+    () => signQuorumShare({ group, participant: signers[0]!, nonces: rounds[0]!.nonces, commitments, statement: `${STATEMENT}x` }),
+    /these nonces have already signed once/,
+  );
+  // Even over the same statement: reuse is reuse, and the guard does not try to be clever about it.
+  assert.throws(
+    () => signQuorumShare({ group, participant: signers[0]!, nonces: rounds[0]!.nonces, commitments, statement: STATEMENT }),
+    /these nonces have already signed once/,
+  );
+  // The other participant's pair is untouched: the guard is per pair, not per group.
+  const share = signQuorumShare({ group, participant: signers[1]!, nonces: rounds[1]!.nonces, commitments, statement: STATEMENT });
+  assert.ok(share.length > 0);
+});
+
 test("a 2-of-3 group produces one signature that any Ed25519 verifier accepts", () => {
   const group = dealQuorumGroup({ k: 2, n: 3, participants: ROSTER });
   const { signature } = signWith(group, 2);

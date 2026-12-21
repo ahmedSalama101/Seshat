@@ -9,6 +9,14 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: a FROST nonce pair signs once, and a second signature from it is refused
+
+Reusing a nonce pair across two statements leaks the signing share - the arithmetic is elementary,
+the attacker needs only the two signatures, and both verify on their own, so nothing a reader checks
+can see it. `signQuorumShare` now refuses a second signature from a pair it has already used, keyed
+by the nonce object itself, and SPEC 20.5 says plainly that a signer keeping nonces across restarts
+has to keep its own record: the protocol cannot enforce this from outside the signer.
+
 ### Fixed: waiting for the registry write lock sleeps instead of spinning
 
 `withRegistryDirectoryLock` retried `openSync` with nothing between attempts, so a writer waiting on
