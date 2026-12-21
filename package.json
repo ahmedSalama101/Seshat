@@ -25,6 +25,7 @@
     "test": "npm run build && node --test --test-timeout 120000 dist/test/*.test.js",
     "demo": "npm run build && node dist/demo/agents.js",
     "demo:work": "npm run build && node dist/demo/work.js",
+    "demo:two-owners": "npm run build && node dist/demo/two-owners.js",
     "conformance": "npm run build && node conformance/run.mjs",
     "conformance:update": "npm run build && node conformance/generate.mjs",
     "fuzz": "npm run build && node dist/src/fuzz/cli.js"
