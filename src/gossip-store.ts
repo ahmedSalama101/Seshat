@@ -120,6 +120,7 @@ export class GossipStore {
   private readonly maxFeedBytes: number;
   private readonly maxProofBytes: number;
   private readonly shareProofs: boolean;
+  private readonly registryOrigins?: ReadonlyMap<string, string>;
   private readonly didCardFor?: (subjectDid: string) => (homeRegistryDid: string) => Promise<string | null>;
   private readonly clock: () => Date;
 
@@ -145,6 +146,14 @@ export class GossipStore {
      * another's.
      */
     didCardFor?: (subjectDid: string) => (homeRegistryDid: string) => Promise<string | null>;
+    /**
+     * The URL configured for each watched registry, by DID.
+     *
+     * A proof names the URL its claims live at and that URL is fetched. Constraining the fetch to
+     * the origin configured here is what stops a peer's proof from making this monitor request an
+     * address of the peer's choosing.
+     */
+    registryOrigins?: ReadonlyMap<string, string>;
     now?: () => Date;
   }) {
     this.dir = options.dir;
@@ -164,6 +173,7 @@ export class GossipStore {
     this.maxProofBytes = boundedPositive(options.maxProofBytes ?? MAX_FEED_PROOF_BYTES, MAX_FEED_PROOF_BYTES, "held-proof bytes");
     this.shareProofs = options.shareProofs !== false;
     if (options.didCardFor !== undefined) this.didCardFor = options.didCardFor;
+    if (options.registryOrigins !== undefined) this.registryOrigins = new Map(options.registryOrigins);
     this.clock = options.now ?? (() => new Date());
   }
 
@@ -270,6 +280,7 @@ export class GossipStore {
       cards: Object.fromEntries([...this.watch].filter(([, card]) => typeof card === "string") as [string, string][]),
       trustedRegistries: new Set(this.watch.keys()),
       ...(this.didCardFor !== undefined ? { didCardFor: this.didCardFor(snapshotSubject(report)) } : {}),
+      ...(this.registryOrigins !== undefined ? { registryOrigins: this.registryOrigins } : {}),
       now: this.clock(),
     });
     if (!verified.valid || verified.report === null) throw new PassportError(verified.errors.join("; "));
@@ -299,6 +310,7 @@ export class GossipStore {
       peer: this.peers.get(peerDid) as GossipPeerKey,
       trustedRegistries: new Set(this.watch.keys()),
       ...(this.didCardFor !== undefined ? { didCardFor: this.didCardFor(snapshotSubject(raw[0])) } : {}),
+      ...(this.registryOrigins !== undefined ? { registryOrigins: this.registryOrigins } : {}),
       now: this.clock(),
     });
     return { stored: outcome.outcome === "accepted", subject: verified.report?.subject ?? "" };

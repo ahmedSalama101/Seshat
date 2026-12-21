@@ -169,6 +169,8 @@ export async function signGossipEquivocationReport(options: {
   cards?: Record<string, string>;
   trustedRegistries?: Set<string> | string[];
   didCardFor?: (homeRegistryDid: string) => Promise<string | null>;
+  /** The URL configured for each watched registry, by DID: a claim is fetched only from it. */
+  registryOrigins?: ReadonlyMap<string, string>;
   observedAt?: Date;
 }): Promise<GossipEquivocationReport> {
   if (!isDidSeshat(options.observer.did)) throw new PassportError("the observer must name a did:seshat DID");
@@ -177,6 +179,7 @@ export async function signGossipEquivocationReport(options: {
     ...(options.cards !== undefined ? { cards: options.cards } : {}),
     ...(options.trustedRegistries !== undefined ? { trustedRegistries: options.trustedRegistries } : {}),
     ...(options.didCardFor !== undefined ? { didCardFor: options.didCardFor } : {}),
+    ...(options.registryOrigins !== undefined ? { registryOrigins: options.registryOrigins } : {}),
     now: options.observedAt ?? new Date(),
   });
   if (!verdict.valid) throw new PassportError(`the proof does not verify, so this monitor will not sign it: ${verdict.errors.join("; ")}`);
@@ -211,6 +214,8 @@ export async function verifyGossipEquivocationReport(report: unknown, options: {
   cards?: Record<string, string>;
   trustedRegistries?: Set<string> | string[];
   didCardFor?: (homeRegistryDid: string) => Promise<string | null>;
+  /** The URL configured for each watched registry, by DID: a claim is fetched only from it. */
+  registryOrigins?: ReadonlyMap<string, string>;
   now?: Date;
 }): Promise<GossipEquivocationVerdict> {
   try {
@@ -250,6 +255,7 @@ export async function verifyGossipEquivocationReport(report: unknown, options: {
       ...(options.cards !== undefined ? { cards: options.cards } : {}),
       ...(options.trustedRegistries !== undefined ? { trustedRegistries: options.trustedRegistries } : {}),
       ...(options.didCardFor !== undefined ? { didCardFor: options.didCardFor } : {}),
+      ...(options.registryOrigins !== undefined ? { registryOrigins: options.registryOrigins } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
     });
     if (!verdict.valid) throw new PassportError(`the carried proof does not verify for this receiver: ${verdict.errors.join("; ")}`);
