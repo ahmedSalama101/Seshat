@@ -9,6 +9,31 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: a gossip feed page has a byte budget
+
+A count limit is not a size limit. Fifty heads can exceed a megabyte, and proofs were served on top
+of that with no budget, so a peer could hand out a page larger than any puller accepts: the pull
+failed, the failure surfaced as an "error" notice, and that peer's feed stopped for every sweep
+afterwards while looking idle from both ends.
+
+A page now serialises to at most `MAX_FEED_BYTES` (512 KiB), proofs take at most
+`MAX_FEED_PROOF_BYTES` (a quarter of it, served first so a report burst cannot crowd them out), and
+the puller reads `PULLER_PAGE_MAX_BYTES` - the page maximum plus envelope slack - from the same
+constant, so the two cannot drift apart. A store holds no more proof bytes than that share and
+refuses a proof past it with the existing quota notice, so everything it holds is served in one page
+and proofs still need no cursor. A report that does not fit moves to the next page with the cursor;
+`MIN_FEED_BYTES` keeps a page large enough that one report always fits.
+
+### Fixed: the verdict window is bounded on both sides
+
+A window with only an upper bound is a one-way door: a clock that steps backwards puts the reader's
+`now` before `checked_at`, `valid_until` is still satisfied, and a verdict reached last week answers
+the question again. `verdict_window` now carries `clock_skew_seconds` (30 by default) and
+`not_before`, and a verdict is usable only between them. A verdict that states no `not_before` still
+gets the lower bound, computed from its own `checked_at`, so an artifact written before the field
+existed is not exempt. The refusal names which bound failed: a reader whose clock trails the verdict
+hears that, not that the verdict expired.
+
 ### Decided: BBS+ is not adopted yet, and the boundary is written down
 
 Selective disclosure stays SD-JWT, with the issuer visible. No implementation available here is both
