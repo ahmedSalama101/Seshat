@@ -9,6 +9,17 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: the scheme member cannot downgrade a threshold signature, and the CLI can name a group key
+
+`scheme` sits in the envelope outside anything signed, so flipping it turned a FROST signature into
+"no shares, quorum not met" instead of a threshold signature nobody verified. An envelope shaped like
+a threshold signature under a scheme this build does not know is now a failure.
+
+And the CLI could not accept a FROST envelope at all: the group key is configuration and `seshat
+verify` had no way to state one, so the command line reported "0 of 2 required signature(s)" about a
+signature it had never checked. `--quorum-group <key>=<k>-of-<n>[@<retired-at>]` states it,
+repeatable or comma-separated, and a malformed value is refused by name.
+
 ### Fixed: a FROST nonce pair signs once, and a second signature from it is refused
 
 Reusing a nonce pair across two statements leaks the signing share - the arithmetic is elementary,
