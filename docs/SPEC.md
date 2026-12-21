@@ -2627,6 +2627,12 @@ point of the requirement is that a passport is not the agent's word alone.
 signers named and `k` at least 1 and at most `n`. The passport declares who may vouch for it; a
 relying party decides whether it trusts that set, the same way it decides whether to trust a registry.
 
+**This is the counted path's list.** On the threshold scheme (§20.5) the same member is
+**informational**: carried for a human reader, never used to decide who signed or whether a quorum
+was reached. The participants there are established by the group key and the verified threshold
+signature alone, and a verifier MUST NOT read names out of a field the bearer controls into an answer
+about a group.
+
 ### 20.3 What the verifier counts
 
 | Check | What it holds |
@@ -2697,6 +2703,14 @@ signature:
   "signature": "<base64url of the 64-byte Ed25519 signature>"
 }
 ```
+
+**What the declared signer list is worth here: nothing.** `passport_meta.threshold.signers` is
+informational on this path. It is not a statement of who signed - a FROST signature names nobody - and
+a verifier MUST NOT use it to decide participants, to count a quorum, or to describe the signers. The
+participants are the members of the group whose key verified, established by configuration and by the
+signature alone. `k` and `n` in the same member are read only to notice that they disagree with the
+configured group key, which is a failure (§20.5, and finding 6 of the tenth review); they are never
+the threshold the answer reports.
 
 **Where the group key comes from.** The relying party's own configuration, never the passport. A group
 key belongs to a group of independent parties; declared inside one member's card it would make that
