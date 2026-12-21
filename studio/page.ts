@@ -320,7 +320,7 @@ function stepOneBody(view: StudioView): string {
       <span class="who">${esc(you.agentName)}</span>
       <span class="did">${esc(you.did)}</span>
     </div>
-    <div class="kv"><span class="k">Verdict on the passport</span><span class="v plain">${esc(you.status ?? "?")} · ${esc(you.strength ?? "?")} · ${you.layers.filter((layer) => layer.present).length} layers · revocation bit checked</span></div>
+    <div class="kv"><span class="k">Verdict on the passport</span><span class="v plain">${esc(you.status ?? "?")} · ${esc(you.strength ?? "?")} · ${you.layers.filter((layer) => layer.present).length} layers · ${esc(you.revocation)}</span></div>
     ${layerRows(you)}
     <p class="hint">The verdict says ${esc(you.strength ?? "?")}: C1 is the agent's own word about itself, and C2 is not there yet. The next step is what changes that.</p>
     <p class="hint">Mishkat is the agent. The wire format names agents, not people, so the DID is the only identity here: the name on the screen is a label for you.</p>`;
@@ -442,7 +442,7 @@ function stepFourBody(view: StudioView): string {
   return `<div class="kv"><span class="k">Attested by</span><span class="v plain">${esc(view.you?.agentName ?? "the client")}, about ${esc(view.them?.agentName ?? "the worker")} · ${esc(attestation.trust ?? "?")}</span></div>
     <div class="kv"><span class="k">Outcome</span><span class="v plain">${esc(attestation.outcome ?? "?")} · quality ${attestation.quality ?? "?"}</span></div>
     <div class="kv"><span class="k">Is it the client's statement about the worker?</span><span class="v plain">${attestation.issuerIsClient && attestation.subjectIsWorker ? "yes" : "no"}</span></div>
-    <p class="hint">Peer-attested means another party said it, not an authority: a client is not the registry, so this can never become C4. ${esc(view.them?.agentName ?? "Tawq")}'s passport now carries ${view.them?.work?.valid ?? 0} verified completion and its strength does not move.</p>
+    <p class="hint">Peer-attested means another party said it, not an authority: a client is not the registry, so this can never become C4. ${esc(view.them?.agentName ?? "Tawq")}'s passport now carries ${view.them?.work?.valid ?? 0} verified completion. Its strength, read from the verdict before and after: ${esc(attestation.strengthBefore ?? "?")} then ${esc(attestation.strengthAfter ?? "?")}.</p>
     ${refused}`;
 }
 
