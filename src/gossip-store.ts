@@ -12,6 +12,40 @@ import { withRegistryDirectoryLock } from "./registry.js";
 const STORE_FILE = "gossip-heads.json";
 const MAX_PAGE = 50;
 
+/**
+ * The largest page a feed may serialise to, in bytes.
+ *
+ * A count limit is not a size limit: 50 heads, each with an 8 KiB head and a 16 KiB signature,
+ * already exceed a megabyte, and proofs were served on top of that with no budget at all. A peer
+ * could then hand out a page larger than any puller accepts, the pull failed, and that peer's feed
+ * stopped for every sweep afterwards - a stall that looks like an idle peer from both ends.
+ */
+export const MAX_FEED_BYTES = 512 * 1024;
+
+/**
+ * The share of a page that proofs may take, and the most a store will hold.
+ *
+ * A fixed share of the same constant the puller's cap is built from, so "a page always fits"
+ * follows from arithmetic rather than from an estimate of how big a proof is. A store that holds no
+ * more than this serves everything it holds in one page, which is why proofs need no cursor.
+ */
+export const MAX_FEED_PROOF_BYTES = Math.floor(MAX_FEED_BYTES / 4);
+
+/**
+ * The smallest page a store may be configured for.
+ *
+ * Above the largest a single report can be - an 8 KiB head and a 16 KiB signature, plus the
+ * envelope - so one report always fits and a page can never be too small to make progress. Without
+ * that floor a tiny budget would leave the cursor stuck on the same report for ever.
+ */
+export const MIN_FEED_BYTES = 64 * 1024;
+
+/**
+ * The most a puller will read from a peer in one page: the server's maximum page plus room for the
+ * envelope and headers. Imported by the monitor so the two numbers cannot drift apart.
+ */
+export const PULLER_PAGE_MAX_BYTES = MAX_FEED_BYTES + 64 * 1024;
+
 interface SavedReport {
   report: Readonly<GossipHeadReport>;
   anchorDigest: string | null;
@@ -83,6 +117,8 @@ export class GossipStore {
   private readonly perRegistry: number;
   private readonly evidenceHeads: number;
   private readonly maxProofs: number;
+  private readonly maxFeedBytes: number;
+  private readonly maxProofBytes: number;
   private readonly shareProofs: boolean;
   private readonly didCardFor?: (subjectDid: string) => (homeRegistryDid: string) => Promise<string | null>;
   private readonly clock: () => Date;
@@ -95,6 +131,10 @@ export class GossipStore {
     maxReportsPerRegistry?: number;
     maxEvidenceHeads?: number;
     maxProofs?: number;
+    /** The most one page may serialise to. Cannot exceed `MAX_FEED_BYTES`, the page a puller accepts. */
+    maxFeedBytes?: number;
+    /** The most held proofs may take. Cannot exceed the page's proof share. */
+    maxProofBytes?: number;
     /** Serve held proofs to configured peers. On by default; an operator can turn it off. */
     shareProofs?: boolean;
     /**
@@ -117,6 +157,11 @@ export class GossipStore {
     this.evidenceHeads = boundedPositive(options.maxEvidenceHeads ?? 128, 512, "evidence heads");
     if (this.evidenceHeads < 2) throw new PassportError("the evidence quota must hold at least two heads");
     this.maxProofs = boundedPositive(options.maxProofs ?? 32, 256, "held proofs");
+    // Both are bounded by the constants the puller's cap is built from: a store that could be
+    // configured past them could hand out a page no puller accepts, which is the stall itself.
+    this.maxFeedBytes = boundedPositive(options.maxFeedBytes ?? MAX_FEED_BYTES, MAX_FEED_BYTES, "feed page bytes");
+    if (this.maxFeedBytes < MIN_FEED_BYTES) throw new PassportError(`a feed page must be at least ${MIN_FEED_BYTES} bytes, so one report always fits`);
+    this.maxProofBytes = boundedPositive(options.maxProofBytes ?? MAX_FEED_PROOF_BYTES, MAX_FEED_PROOF_BYTES, "held-proof bytes");
     this.shareProofs = options.shareProofs !== false;
     if (options.didCardFor !== undefined) this.didCardFor = options.didCardFor;
     this.clock = options.now ?? (() => new Date());
@@ -179,13 +224,35 @@ export class GossipStore {
     if (state.evidenceQuotaReached) throw new PassportError("gossip feed held: split-view evidence quota reached");
     const local = state.observations.filter((entry) => entry.source === "local" && entry.cursor > since &&
       this.watch.has(entry.report.registry));
-    const page = local.slice(0, limit);
-    const more = local.length > page.length;
+    // Proofs first, within their fixed share: a report burst must not crowd them out, and a proof
+    // page is served whole or not at all.
+    const proofs: Readonly<GossipEquivocationReport>[] = [];
+    let proofBytes = 0;
+    if (this.shareProofs) {
+      for (const entry of state.proofs) {
+        const size = Buffer.byteLength(JSON.stringify(entry.report), "utf8") + 1;
+        if (proofBytes + size > this.maxProofBytes) break;
+        proofs.push(entry.report);
+        proofBytes += size;
+      }
+    }
+    const envelope = Buffer.byteLength(JSON.stringify({ reports: [], cursor: since, more: true, proofs }), "utf8");
+    const reportsBudget = this.maxFeedBytes - envelope;
+    const candidates = local.slice(0, limit);
+    const reports: Readonly<GossipHeadReport>[] = [];
+    let reportBytes = 0;
+    for (const entry of candidates) {
+      const size = Buffer.byteLength(JSON.stringify(entry.report), "utf8") + 1;
+      if (reportBytes + size > reportsBudget) break;
+      reports.push(entry.report);
+      reportBytes += size;
+    }
+    const more = local.length > reports.length;
     return {
-      reports: page.map((entry) => entry.report),
-      cursor: more ? page[page.length - 1]!.cursor : state.cursor,
+      reports,
+      cursor: more ? candidates[reports.length - 1]!.cursor : state.cursor,
       more,
-      proofs: this.shareProofs ? state.proofs.map((entry) => entry.report) : [],
+      proofs,
     };
   }
 
@@ -212,6 +279,12 @@ export class GossipStore {
       const state = this.read();
       if (state.proofs.some((entry) => entry.digest === digest)) return { outcome: "duplicate" };
       if (state.proofs.length >= this.maxProofs) throw new PassportError("the held-proof quota is full; existing proofs were kept");
+      // Bytes as well as count: many small proofs fit the count and would still overflow a page,
+      // which is the stall this quota exists to prevent.
+      const held = state.proofs.reduce((sum, entry) => sum + Buffer.byteLength(JSON.stringify(entry.report), "utf8") + 1, 0);
+      if (held + Buffer.byteLength(JSON.stringify(snapshot), "utf8") + 1 > this.maxProofBytes) {
+        throw new PassportError("the held-proof quota is full; existing proofs were kept");
+      }
       state.proofs.push({ report: snapshot, receivedAt: this.clock().toISOString(), digest });
       this.write(state);
       return { outcome: "accepted" };

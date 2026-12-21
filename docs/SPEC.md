@@ -2114,6 +2114,16 @@ different roots are stored side by side. Different sizes alone are not a contrad
 
 A monitor neither relays peer reports nor serves known conflicting reports in its pull feed. The
 operator may send one held conflict to one configured peer using `seshat gossip publish --publish-conflict`.
+
+**A page has a byte budget, not only a count limit.** A count limit is not a size limit: fifty heads
+can exceed a megabyte, and proofs were served on top of that with no budget at all, so a peer could
+hand out a page larger than any puller accepts - the pull failed, and that peer's feed stopped for
+every sweep afterwards while looking idle from both ends. A page therefore serialises to at most
+512 KiB, proofs take at most a quarter of it, and a puller reads up to the page maximum plus envelope
+slack from the same constant. A store holds no more proof bytes than that share, so everything it
+holds is served in one page - which is why proofs need no cursor. Proofs are served before reports
+within their share, a report that does not fit moves to the next page with the cursor, and a proof
+arriving past the byte quota is refused with the quota notice rather than silently dropped.
 The receiver verifies both heads independently before storing either. No sharing is triggered by the
 mere detection of a conflict.
 
