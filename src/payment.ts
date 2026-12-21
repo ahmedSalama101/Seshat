@@ -338,8 +338,20 @@ export interface PaymentVerdict {
   /** The payment's state once a presented reversal is applied. Null when the receipt is invalid. */
   state: PaymentState | null;
   reversalOf: string | null;
+  /** What the receipt being reversed was for, so a record handed only the reversal can count it. */
+  reversesAmount: string | null;
   /** Who signed: `client` (the payer), `worker` (the payee), `rail`. Only verified signers appear. */
   attestedBy: string[];
+  /**
+   * Whether this receipt's own state is a shared fact rather than one side's claim.
+   *
+   * A signature can honestly carry what its signer did. It cannot carry that the other party agreed,
+   * so a receipt signed by one party says what that party says. Two parties signing, or a rail this
+   * verifier was configured with, is what makes the state something the record may assert.
+   */
+  settled: boolean;
+  /** What made it shared: `both-parties`, `rail`, or null when only one side has signed. */
+  settledBy: "both-parties" | "rail" | null;
   /**
    * `peer-attested` when only the parties signed, `role-attested` when a rail this verifier
    * accepts signed it. Never higher: a rail is not the registry, and money moving is not C4.
@@ -388,7 +400,10 @@ export async function verifyPaymentReceipt(options: VerifyPaymentOptions): Promi
     receiptState: null,
     state: null,
     reversalOf: null,
+    reversesAmount: null,
     attestedBy: [],
+    settled: false,
+    settledBy: null,
     trust: null,
     coversPrice: null,
     price: null,
@@ -513,8 +528,19 @@ export async function verifyPaymentReceipt(options: VerifyPaymentOptions): Promi
       } else if (original.statement.agreement_id !== statement.agreement_id) {
         fail("reversal", "the reversal and the receipt it reverses are about different agreements");
       } else {
+        const paidCents = moneyToCents(original.statement.amount);
         reversalAmount = moneyToCents(statement.amount);
-        pass("reversal", `reverses ${original.receipt_id} (${statement.amount} of ${original.statement.amount})`);
+        verdict.reversesAmount = original.statement.amount;
+        // A reversal gives back money that was paid: one that gives back more is not a reversal of
+        // this payment, whatever it says. The bound is checked before any state is read from it.
+        if (reversalAmount > paidCents) {
+          fail(
+            "reversal-amount",
+            `the reversal records ${statement.amount}, more than the ${original.statement.amount} it says was paid: a reversal cannot exceed the payment it reverses`,
+          );
+        } else {
+          pass("reversal", `reverses ${original.receipt_id} (${statement.amount} of ${original.statement.amount})`);
+        }
       }
     }
   } else if (receipt.reverses !== undefined) {
@@ -597,6 +623,12 @@ export async function verifyPaymentReceipt(options: VerifyPaymentOptions): Promi
     verdict.attestedBy = [...attested];
     if (attested.has("rail")) {
       verdict.trust = "role-attested";
+      verdict.settled = true;
+      verdict.settledBy = "rail";
+    } else if (attested.has("client") && attested.has("worker")) {
+      verdict.trust = "peer-attested";
+      verdict.settled = true;
+      verdict.settledBy = "both-parties";
     } else if (attested.has("client") || attested.has("worker")) {
       verdict.trust = "peer-attested";
     }
@@ -623,6 +655,8 @@ export async function verifyPaymentReceipt(options: VerifyPaymentOptions): Promi
   if (!verdict.valid) {
     verdict.state = null;
     verdict.trust = null;
+    verdict.settled = false;
+    verdict.settledBy = null;
   }
   return verdict;
 }
@@ -647,13 +681,35 @@ export interface AgreementPayment {
   /** The agreed price, and what it covers after tax. */
   price: string | null;
   breakdown: PriceBreakdown | null;
-  /** Sum of valid paid receipts. */
+  /** Sum of the paid receipts whose state is a shared fact: both parties, or a configured rail. */
   paid: string;
-  /** Sum of valid reversals presented. */
+  /** Sum of the reversals whose state is a shared fact. */
   reversed: string;
-  /** paid minus reversed. */
+  /** paid minus reversed, never below zero: a reversal cannot give back more than was paid. */
   net: string;
-  state: "unpaid" | "partial" | "paid" | "overpaid" | "reversed";
+  /**
+   * The record's state, and only ever a shared fact.
+   *
+   * `claimed` is not a state of the payment: it says that the arithmetic below is one party's claim
+   * and that the record will not assert it. Nothing in this record says paid or reversed on one
+   * signature - a signature can honestly carry what its signer did, not that the other side agreed.
+   */
+  state: "unpaid" | "partial" | "paid" | "overpaid" | "reversed" | "claimed";
+  /**
+   * The arithmetic as the side that signed it claims it, when no shared fact exists. Named `claim`
+   * so a reader cannot mistake it for the record's state.
+   */
+  claim: {
+    by: string[];
+    paid: string;
+    reversed: string;
+    net: string;
+    state: "partial" | "paid" | "overpaid" | "reversed";
+  } | null;
+  /** What made this a shared fact, or null when it is still a claim. */
+  settledBy: "both-parties" | "rail" | null;
+  /** A reversal larger than the payment it reverses, when one was presented. */
+  overReversal: string | null;
   receipts: string[];
 }
 
@@ -685,60 +741,133 @@ export function summarizePayments(verdicts: PaymentVerdict[]): PaymentRecordVerd
   });
   const duplicates = verified.length - valid.length;
   const failed = verdicts.length - verified.length;
-  const byAgreement = new Map<string, AgreementPayment>();
-  for (const verdict of valid) {
+
+  interface Running {
+    entry: AgreementPayment;
+    settledPaid: bigint;
+    settledReversed: bigint;
+    claimPaid: bigint;
+    claimReversed: bigint;
+    claimants: Set<string>;
+    settled: Set<"both-parties" | "rail">;
+  }
+  const byAgreement = new Map<string, Running>();
+  const running = (verdict: PaymentVerdict): Running => {
     const id = verdict.agreementId as string;
-    let entry = byAgreement.get(id);
-    if (!entry) {
-      entry = {
-        agreementId: id,
-        currency: verdict.currency,
-        price: null,
-        breakdown: verdict.price,
-        paid: "0.00",
-        reversed: "0.00",
-        net: "0.00",
-        state: "unpaid",
-        receipts: [],
+    let state = byAgreement.get(id);
+    if (!state) {
+      state = {
+        entry: {
+          agreementId: id,
+          currency: verdict.currency,
+          price: null,
+          breakdown: verdict.price,
+          paid: "0.00",
+          reversed: "0.00",
+          net: "0.00",
+          state: "unpaid",
+          claim: null,
+          settledBy: null,
+          overReversal: null,
+          receipts: [],
+        },
+        settledPaid: 0n,
+        settledReversed: 0n,
+        claimPaid: 0n,
+        claimReversed: 0n,
+        claimants: new Set<string>(),
+        settled: new Set<"both-parties" | "rail">(),
       };
-      byAgreement.set(id, entry);
+      byAgreement.set(id, state);
     }
-    entry.price = verdict.price?.total ?? entry.price;
-    entry.receipts.push(verdict.receiptId ?? "?");
-  }
+    state.entry.price = verdict.price?.total ?? state.entry.price;
+    state.entry.breakdown = state.entry.breakdown ?? verdict.price;
+    state.entry.receipts.push(verdict.receiptId ?? "?");
+    return state;
+  };
+
+  // What was handed to this record, so the payment a reversal carries is not counted twice when the
+  // payment itself was presented too.
+  const presented = new Set(valid.map((verdict) => verdict.receiptId).filter((id): id is string => id !== null));
   for (const verdict of valid) {
-    const entry = byAgreement.get(verdict.agreementId as string);
-    if (!entry) continue;
-    const amount = moneyToCents(verdict.amount ?? "0");
-    if (verdict.receiptState === "paid") {
-      entry.paid = centsToMoney(moneyToCents(entry.paid) + amount);
-    } else if (verdict.receiptState === "reversed" && verdict.state !== null) {
-      entry.reversed = centsToMoney(moneyToCents(entry.reversed) + amount);
+    const state = running(verdict);
+    // A reversal carries the payment it reverses, so a record handed only the reversal can still
+    // count what was paid. Without this the same payment presented as its reversal alone read
+    // "unpaid" with a negative net, which is the arithmetic of a payment that never happened.
+    const carried = verdict.reversalOf !== null && presented.has(verdict.reversalOf) ? 0n : moneyToCents(verdict.reversesAmount ?? "0");
+    const paidAmount = verdict.receiptState === "reversed"
+      ? carried
+      : verdict.receiptState === "paid" ? moneyToCents(verdict.amount ?? "0") : 0n;
+    const reversedAmount = verdict.receiptState === "reversed" && verdict.state !== null
+      ? moneyToCents(verdict.amount ?? "0")
+      : 0n;
+    if (verdict.receiptState === "reversed" && verdict.reversesAmount !== null && verdict.amount !== null &&
+        moneyToCents(verdict.amount) > moneyToCents(verdict.reversesAmount)) {
+      state.entry.overReversal = verdict.amount;
+    }
+    if (verdict.settled) {
+      state.settledPaid += paidAmount;
+      state.settledReversed += reversedAmount;
+      if (verdict.settledBy !== null) state.settled.add(verdict.settledBy);
+    } else {
+      state.claimPaid += paidAmount;
+      state.claimReversed += reversedAmount;
+      for (const who of verdict.attestedBy) state.claimants.add(who);
     }
   }
+
+  const readState = (paid: bigint, reversed: bigint, price: bigint | null): "unpaid" | "partial" | "paid" | "overpaid" | "reversed" => {
+    const net = paid - reversed > 0n ? paid - reversed : 0n;
+    if (paid === 0n) return "unpaid";
+    if (net === 0n) return "reversed";
+    if (price === null) return "partial";
+    if (net >= price) return net > price ? "overpaid" : "paid";
+    return "partial";
+  };
+
   const explanation: string[] = [];
-  for (const entry of byAgreement.values()) {
-    const paid = moneyToCents(entry.paid);
-    const reversed = moneyToCents(entry.reversed);
-    const net = paid - reversed;
-    entry.net = centsToMoney(net);
+  for (const { entry, settledPaid, settledReversed, claimPaid, claimReversed, claimants, settled } of byAgreement.values()) {
     const price = entry.price === null ? null : moneyToCents(entry.price);
-    if (paid === 0n) entry.state = "unpaid";
-    else if (price === null) entry.state = "partial";
-    else if (net >= price) entry.state = net > price ? "overpaid" : "paid";
-    else if (net === 0n) entry.state = "reversed";
-    else entry.state = "partial";
+    const net = settledPaid - settledReversed;
+    entry.paid = centsToMoney(settledPaid);
+    entry.reversed = centsToMoney(settledReversed);
+    entry.net = centsToMoney(net > 0n ? net : 0n);
+    if (settled.size > 0) {
+      entry.settledBy = settled.has("rail") ? "rail" : "both-parties";
+      entry.state = readState(settledPaid, settledReversed, price);
+      entry.claim = null;
+    } else if (claimPaid > 0n || claimReversed > 0n) {
+      const claimNet = claimPaid - claimReversed;
+      entry.state = "claimed";
+      entry.claim = {
+        by: [...claimants].sort(),
+        paid: centsToMoney(claimPaid),
+        reversed: centsToMoney(claimReversed),
+        net: centsToMoney(claimNet > 0n ? claimNet : 0n),
+        state: readState(claimPaid, claimReversed, price) as "partial" | "paid" | "overpaid" | "reversed",
+      };
+    }
   }
+
   if (verdicts.length === 0) {
     explanation.push("no payment receipts on record");
   } else if (valid.length === 0) {
     explanation.push(`${verdicts.length} payment receipt(s) present, none verified`);
   } else {
     explanation.push(`${valid.length} verified payment receipt(s) over ${byAgreement.size} agreement(s)`);
-    for (const entry of byAgreement.values()) {
-      explanation.push(
-        `${entry.agreementId}: ${entry.state} (${entry.net} of ${entry.price ?? "?"} ${entry.currency ?? "?"})`,
-      );
+    for (const entry of [...byAgreement.values()].map((state) => state.entry)) {
+      if (entry.state === "claimed" && entry.claim !== null) {
+        explanation.push(
+          `${entry.agreementId}: claimed ${entry.claim.state} by ${entry.claim.by.join(", ")} (${entry.claim.net} of ${entry.price ?? "?"} ${entry.currency ?? "?"}), not settled: one side signed it`,
+        );
+      } else {
+        explanation.push(
+          `${entry.agreementId}: ${entry.state} (${entry.net} of ${entry.price ?? "?"} ${entry.currency ?? "?"}${entry.settledBy === null ? "" : `, settled by the ${entry.settledBy === "rail" ? "rail" : "two parties"}`})`,
+        );
+      }
+      if (entry.overReversal !== null) {
+        explanation.push(`${entry.agreementId}: a reversal of ${entry.overReversal} exceeds the payment it reverses and is not counted as a reversal`);
+      }
     }
     if (failed > 0) {
       explanation.push(`${failed} receipt(s) did not verify and are not counted`);
@@ -749,7 +878,7 @@ export function summarizePayments(verdicts: PaymentVerdict[]): PaymentRecordVerd
   }
   return {
     receipts: verdicts,
-    agreements: [...byAgreement.values()],
+    agreements: [...byAgreement.values()].map((state) => state.entry),
     valid: valid.length,
     explanation,
   };
