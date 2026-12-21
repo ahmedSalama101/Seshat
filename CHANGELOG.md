@@ -9,6 +9,16 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: a proof's claim URL is fetched only from a configured origin
+
+A proof names the URL its claims live at, and verification fetched it, requiring only that it be
+http(s). A peer's proof could therefore make a verifier request any address on any network, and
+redirects were followed on top of that. A claim is now fetched only when its origin is the one the
+verifier holds for that registry DID - the endpoints a monitor watches, the anchors and walked chain
+of a federated verifier - and never for a registry it knows by DID alone. Redirects are off. A
+verifier that lists a registry as trusted without naming its URL now reports the proof as unchecked
+rather than fetching it.
+
 ### Fixed: a gossip feed page has a byte budget
 
 A count limit is not a size limit. Fifty heads can exceed a megabyte, and proofs were served on top
