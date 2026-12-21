@@ -47,7 +47,7 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     assert.match(afterPassport, /Step 2 of 6/);
     // Three layers before the guild issues the capability, and the verdict says weak: C2 is
     // missing and C1 is the agent's own word about itself.
-    assert.match(afterPassport, /valid · weak · 3 layers · revocation bit checked/);
+    assert.match(afterPassport, /valid · weak · 3 layers · revocation: status-lists pass/);
 
     // 2. The limit is a real capability, and the passport answers for it.
     assert.equal((await tap(base, "/limit", { amount: "500.00", currency: "EUR" })).status, 303);
@@ -58,7 +58,7 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     const allowed = await page(base);
     assert.match(allowed, /Allowed/);
     // The capability arrived as a fourth layer, the DID did not move, and the passport is strong.
-    assert.match(allowed, /valid · strong · 4 layers · revocation bit checked/);
+    assert.match(allowed, /valid · strong · 4 layers · revocation: status-lists pass/);
 
     // 3. A price above the limit is refused before anything is signed.
     await tap(base, "/terms", { title: "Translate a product sheet", price: "900.00", days: "3" });

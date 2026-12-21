@@ -87,6 +87,8 @@ export interface PersonView {
   status: string | null;
   strength: string | null;
   layers: { layer: string; present: boolean; trust: string; issuer: string | null }[];
+  /** What the revocation check answered, in its own words: never an adjective about work. */
+  revocation: string;
   capabilities: { capability: string; limits: string }[];
   work: { valid: number; present: number; bestTrust: string | null } | null;
 }
@@ -134,6 +136,9 @@ export interface TermsView {
 export interface AttestationView {
   issued: boolean;
   valid: boolean;
+  /** The worker's strength before and after the attestation was attached, read from verdicts. */
+  strengthBefore: string | null;
+  strengthAfter: string | null;
   trust: string | null;
   outcome: string | null;
   quality: number | null;
@@ -451,6 +456,8 @@ export class Studio {
       this.attestationView = {
         issued: false,
         valid: false,
+        strengthBefore: null,
+        strengthAfter: null,
         trust: null,
         outcome: null,
         quality: null,
@@ -479,13 +486,17 @@ export class Studio {
     if (!verdict.valid) {
       throw new StudioRefused("The completion attestation the client just issued does not verify.", verdict.errors);
     }
+    const before = (await this.verifyAsStranger(them.passport as PassportEnvelope, now)).strength;
     this.attestation = attestation;
     them.passport = attachAttestation(them.passport as PassportEnvelope, attestation, {
       cards: cardsFromPassports(you.passport as PassportEnvelope),
     });
+    const after = (await this.verifyAsStranger(them.passport as PassportEnvelope, now)).strength;
     this.attestationView = {
       issued: true,
       valid: verdict.valid,
+      strengthBefore: before,
+      strengthAfter: after,
       trust: verdict.trust,
       outcome: verdict.outcome,
       quality: 0.95,
@@ -581,16 +592,23 @@ export class Studio {
       completionVerdict.subject === agreement.terms.worker_did;
     const passportOk = (verdict: VerifyResult): boolean => verdict.status !== "invalid";
 
+    const youRevocation = revocationLine(youVerdict);
+    const themRevocation = revocationLine(themVerdict);
+    const workLine = (verdict: VerifyResult): string =>
+      verdict.work.present === 0
+        ? "no completion attestation on record"
+        : `work record ${verdict.work.valid} of ${verdict.work.present} verified${verdict.work.bestTrust === null ? "" : ` (${verdict.work.bestTrust})`}`;
+
     const checks: CheckView[] = [
       {
         label: `${you.agentName}'s passport`,
-        ok: passportOk(youVerdict),
-        detail: `${youVerdict.status} · ${youVerdict.strength} · ${youVerdict.layers.filter((layer) => layer.present).length} layers · revocation bit checked`,
+        ok: passportOk(youVerdict) && youRevocation.checked,
+        detail: `${youVerdict.status} · ${youVerdict.strength} · ${youVerdict.layers.filter((layer) => layer.present).length} layers · ${youRevocation.text}`,
       },
       {
         label: `${them.agentName}'s passport`,
-        ok: passportOk(themVerdict),
-        detail: `${themVerdict.status} · ${themVerdict.strength} · work record ${themVerdict.work.valid}/${themVerdict.work.present} verified`,
+        ok: passportOk(themVerdict) && themRevocation.checked,
+        detail: `${themVerdict.status} · ${themVerdict.strength} · ${workLine(themVerdict)} · ${themRevocation.text}`,
       },
       {
         label: "The agreement both signed",
@@ -609,7 +627,9 @@ export class Studio {
       {
         label: "The payment covers the price",
         ok: paymentVerdict.valid && paymentVerdict.coversPrice === true,
-        detail: `${paymentVerdict.amount ?? "?"} ${paymentVerdict.currency ?? ""} paid against ${paymentVerdict.price?.total ?? "?"} owed${paymentVerdict.coversPrice === false ? ": short of the total, tax included" : ""}`,
+        detail: paymentVerdict.price === null
+          ? `the agreement's price could not be read as net, tax and total, so there is nothing to compare ${paymentVerdict.amount ?? "?"} ${paymentVerdict.currency ?? ""} against`
+          : `${paymentVerdict.amount ?? "?"} ${paymentVerdict.currency ?? ""} paid against ${paymentVerdict.price.total} owed${paymentVerdict.coversPrice === false ? ": short of the total, tax included" : ""}`,
       },
       { label: `${you.agentName} may commit this amount`, ok: spend.allowed, detail: spend.detail },
       { label: `${them.agentName} may do this work`, ok: work.allowed, detail: work.detail },
@@ -826,6 +846,7 @@ export class Studio {
       registered: participant.registered,
       status: verdict.status,
       strength: verdict.strength,
+      revocation: revocationLine(verdict).text,
       layers: verdict.layers.map((layer) => ({
         layer: layer.layer,
         present: layer.present,
@@ -910,6 +931,23 @@ export class Studio {
 }
 
 /** A failed check id, said in a sentence a person can act on. */
+/**
+ * What the revocation check actually returned, in its own words.
+ *
+ * The line used to read "revocation bit checked" whatever happened: an adjective about work,
+ * printed whether or not the work ran. On a page whose claim is that every line comes from a
+ * verdict, the line says which check answered and what it said, and a check that did not run is a
+ * line that says so - and a passport line that says so is not a pass.
+ */
+function revocationLine(verdict: VerifyResult): { checked: boolean; text: string } {
+  const list = verdict.checks.find((check) => check.id === "status-lists");
+  const revocation = verdict.checks.find((check) => check.id === "revocation");
+  const answered = [list, revocation].find((check) => check !== undefined && check.status === "pass");
+  if (answered !== undefined) return { checked: true, text: `revocation: ${answered.id} ${answered.status}` };
+  const why = (list ?? revocation)?.detail ?? "no revocation or status-list check ran";
+  return { checked: false, text: `revocation: not checked - ${why.split(";")[0] ?? why}` };
+}
+
 function humanRefusal(error: string): string {
   if (error.startsWith("signature:worker:")) return "the worker has not signed these terms yet";
   if (error.startsWith("signature:client:")) return "the client has not signed these terms yet";
