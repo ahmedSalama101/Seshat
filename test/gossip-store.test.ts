@@ -12,7 +12,8 @@ test("a monitor has an independent report and evidence store", () => {
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
-async function fixture(t: TestContext, anchored = true, maxEvidenceHeads = 8, maxReportsPerRegistry = 8) {
+async function fixture(t: TestContext, anchored = true, maxEvidenceHeads = 8, maxReportsPerRegistry = 8,
+  extra: { maxFeedBytes?: number; maxProofBytes?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seshat-gossip-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const observer = seshat.generateAgentIdentity();
@@ -25,7 +26,7 @@ async function fixture(t: TestContext, anchored = true, maxEvidenceHeads = 8, ma
   const pin = (identity: seshat.AgentIdentity) => ({ did: identity.did, keyId: identity.keys.verification.keyId,
     publicKeyMultibase: identity.keys.verification.publicKeyMultibase });
   const options = { dir, observer: pin(observer), peers: new Map([[remote.did, pin(remote)]]), now: () => NOW,
-    watch: new Map([[registry.did, anchored ? card : null]]), maxEvidenceHeads, maxReportsPerRegistry };
+    watch: new Map([[registry.did, anchored ? card : null]]), maxEvidenceHeads, maxReportsPerRegistry, ...extra };
   const make = async (size: number, root: string, source: "local" | "peer" = "local") => {
     const head = await seshat.signTreeHead({ registryDid: registry.did, key: registry.keys.verification, treeSize: size,
       root: root.repeat(64), now: NOW });
@@ -89,4 +90,33 @@ test("the local feed is paged and bounded, independent of peer receipts", async 
   assert.equal(first.more, true);
   assert.deepEqual(first.reports, [local], "older observations were evicted");
   assert.deepEqual(store.feed(first.cursor).reports, [later]);
+});
+
+test("a page is bounded by bytes, and a report that does not fit moves to the next page", async (t) => {
+  const { open, make } = await fixture(t, true, 8, 64, { maxFeedBytes: seshat.MIN_FEED_BYTES });
+  const store = open();
+  for (let size = 1; size <= 50; size += 1) await store.acceptLocal(await make(size, "a"));
+  const page = store.feed(0);
+  assert.ok(page.reports.length > 0, "one report always fits, so the cursor can always move");
+  assert.ok(page.reports.length < 50, "the budget, not the count limit, decides how many fit");
+  assert.ok(Buffer.byteLength(JSON.stringify(page), "utf8") <= seshat.MIN_FEED_BYTES,
+    "the page fits the budget it was configured with");
+  assert.equal(page.more, true);
+  const rest = store.feed(page.cursor);
+  assert.equal(page.reports.length + rest.reports.length, 50, "nothing is lost between pages");
+});
+
+test("a store cannot be configured past the page a puller accepts, or below one report", async (t) => {
+  const { open: overPage } = await fixture(t, true, 8, 8, { maxFeedBytes: seshat.MAX_FEED_BYTES + 1 });
+  assert.throws(() => overPage(), /feed page bytes must be between 1 and/);
+  const { open: tinyPage } = await fixture(t, true, 8, 8, { maxFeedBytes: seshat.MIN_FEED_BYTES - 1 });
+  assert.throws(() => tinyPage(), /a feed page must be at least/);
+  const { open: overProofs } = await fixture(t, true, 8, 8, { maxProofBytes: seshat.MAX_FEED_PROOF_BYTES + 1 });
+  assert.throws(() => overProofs(), /held-proof bytes must be between 1 and/);
+});
+
+test("the puller's cap is at least the largest page a store may serve", () => {
+  assert.ok(seshat.PULLER_PAGE_MAX_BYTES > seshat.MAX_FEED_BYTES,
+    "a page at the server's maximum must fit inside what the puller will read");
+  assert.ok(seshat.MAX_FEED_PROOF_BYTES < seshat.MAX_FEED_BYTES, "proofs take a share of the page, not all of it");
 });
