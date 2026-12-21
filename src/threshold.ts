@@ -148,6 +148,13 @@ export async function verifyThresholdQuorum(
     problems.push("no quorum signature: this passport is attested per layer only");
     return verdict;
   }
+  if (signature !== null && !frost && looksLikeThresholdSignature(signature)) {
+    const named = (signature as { scheme?: unknown }).scheme;
+    problems.push(
+      `the envelope carries a threshold signature under scheme ${JSON.stringify(named)}, which this build does not know: it is not a set of shares, so it is not read as a weaker quorum either`,
+    );
+    return verdict;
+  }
   if (policy === null && !frost) {
     problems.push("a passport_signature is present but passport_meta.threshold does not say who the signers are");
     return verdict;
@@ -304,6 +311,21 @@ export interface QuorumGroupKey {
 
 function isFrostSignature(signature: NonNullable<PassportEnvelope["passport_signature"]>): signature is FrostQuorumSignature {
   return (signature as { scheme?: unknown }).scheme === QUORUM_SCHEME_FROST;
+}
+
+/**
+ * Whether an envelope is shaped like a threshold signature, whatever it calls itself.
+ *
+ * `scheme` sits outside anything signed: it is a plain member of the envelope, and no signature
+ * covers it. Flipping it therefore used to be a downgrade - the FROST signature stopped being read
+ * as one, the counted path found no shares, and the answer became "no quorum met" instead of "this
+ * is a threshold signature nobody verified". A field no signature covers must not be able to change
+ * what a reader is told, so a signature-shaped envelope under an unknown scheme is refused rather
+ * than read as something weaker.
+ */
+function looksLikeThresholdSignature(signature: NonNullable<PassportEnvelope["passport_signature"]>): boolean {
+  const candidate = signature as unknown as Record<string, unknown>;
+  return "group_key" in candidate || ("signature" in candidate && !("shares" in candidate));
 }
 
 /**
