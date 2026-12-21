@@ -409,49 +409,42 @@ test("a FROST envelope verifies, and the verdict says frost rather than a count"
   assert.match(formatVerifyReport(result), /QUORUM\s+frost/);
 });
 
-test("a FROST envelope is held to the same structural checks as a counted one", async () => {
+test("a FROST envelope's declared signer list decides nothing, and nonsense in it changes nothing", async () => {
   const { passport, identity } = await fixture();
   const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
   const options = { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" as const,
     quorumGroups: { [groupKey]: { k: 2, n: 3 } } };
 
-  // The valid envelope still verifies, so these are checks and not a wall.
   const good = frostSigned(passport, group, 2);
-  assert.equal((await verifyPassport(good, options)).quorum?.met, true);
+  const valid = await verifyPassport(good, options);
+  assert.equal(valid.quorum?.met, true);
 
-  // A declaration that is not a quorum is not made into one by a FROST signature beside it.
-  const wrongN = {
+  // Names that are not DIDs, one of them twice, and the subject among them: on the threshold scheme
+  // this member is informational, so a FROST envelope carries it and the verdict does not move. If a
+  // later change starts reading these names - for shape, for a count, for the report - this fails.
+  const nonsense = {
     ...good,
-    passport_meta: { ...good.passport_meta, threshold: { k: 2, n: 5, signers: [identity.did, "monitor-b"] } },
+    passport_meta: { ...good.passport_meta, threshold: { k: 2, n: 3, signers: ["not-a-did", "not-a-did", identity.did] } },
   };
-  const shortSigners = await verifyPassport(wrongN, options);
-  assert.equal(shortSigners.quorum?.met, false);
-  assert.match(shortSigners.quorum?.problems.join(" ") ?? "", /declares n=5 but names 2 signer/);
+  const ignored = await verifyPassport(nonsense, options);
+  assert.equal(ignored.quorum?.met, true, ignored.quorum?.problems.join("; "));
+  assert.equal(ignored.quorum?.quorum_scheme, "frost");
+  assert.deepEqual(ignored.quorum?.counted, [], "a FROST envelope names nobody, whatever the passport says");
+  assert.deepEqual(ignored.quorum?.rejected, []);
+  assert.equal(ignored.quorum?.k, 2, "the threshold is the configured one");
+  assert.equal(ignored.quorum?.n, 3);
+  assert.equal(formatVerifyReport(ignored), formatVerifyReport(valid), "the same verdict, word for word");
 
-  const duplicate = {
+  // k and n in that member are still compared with the configured group key: a declaration that
+  // disagrees is a failure, which is where a FROST threshold is actually decided (finding 6).
+  const disagrees = {
     ...good,
-    passport_meta: { ...good.passport_meta, threshold: { k: 2, n: 2, signers: ["monitor-a", "monitor-a"] } },
+    passport_meta: { ...good.passport_meta, threshold: { k: 5, n: 5, signers: ["not-a-did"] } },
   };
-  const doubled = await verifyPassport(duplicate, options);
-  assert.equal(doubled.quorum?.met, false);
-  assert.match(doubled.quorum?.problems.join(" ") ?? "", /names the same signer twice/);
-
-  const subjectIsSigner = {
-    ...good,
-    passport_meta: { ...good.passport_meta, threshold: { k: 2, n: 2, signers: [identity.did, "monitor-b"] } },
-  };
-  const withSubject = await verifyPassport(subjectIsSigner, options);
-  assert.equal(withSubject.quorum?.met, false);
-  assert.match(withSubject.quorum?.problems.join(" ") ?? "", /the passport subject cannot be a quorum signer/);
-
-  const notAQuorum = {
-    ...good,
-    passport_meta: { ...good.passport_meta, threshold: { k: 4, n: 3, signers: ["monitor-a", "monitor-b", "monitor-c"] } },
-  };
-  const impossible = await verifyPassport(notAQuorum, options);
-  assert.equal(impossible.quorum?.met, false);
-  assert.match(impossible.quorum?.problems.join(" ") ?? "", /not a quorum/);
+  const refused = await verifyPassport(disagrees, options);
+  assert.equal(refused.quorum?.met, false);
+  assert.match(refused.quorum?.problems.join(" ") ?? "", /declares a 5-of-5 quorum/);
 });
 
 test("a FROST envelope is refused when the verifier does not accept the group key", async () => {

@@ -157,15 +157,16 @@ export async function verifyThresholdQuorum(
   // that is not a quorum is not a quorum because a FROST signature arrived beside it. This runs
   // before the dispatch, so both paths are held to the same shape (finding 7).
   if (policy !== null) {
-    if (!Number.isInteger(k) || k < 1 || !Number.isInteger(n) || n < k) {
+    if (!frost && (!Number.isInteger(k) || k < 1 || !Number.isInteger(n) || n < k)) {
       problems.push(`threshold is ${JSON.stringify({ k, n })}, which is not a quorum: k must be at least 1 and n at least k`);
       return verdict;
     }
-    // A FROST envelope names nobody, so an empty signer list is not a disagreement there: the
-    // group's size is configuration. A list that is present is held to the same rules as a counted
-    // one, and a counted quorum with no names at all is refused.
-    const namesSigners = declared.length > 0;
-    if (!frost || namesSigners) {
+    // The declared signer list belongs to the counted path. On the threshold scheme it is
+    // informational - a FROST signature names nobody, and the participants are the group whose key
+    // verified - so validating it there would make a field that decides nothing look like evidence.
+    // Its k and n are still compared with the configured group key, which is where a FROST
+    // threshold is decided.
+    if (!frost) {
       if (declared.length !== n) {
         problems.push(`threshold declares n=${n} but names ${declared.length} signer(s)`);
         return verdict;
@@ -187,7 +188,7 @@ export async function verifyThresholdQuorum(
     problems.push("the passport subject could not be identified; no quorum can be counted");
     return verdict;
   }
-  if (declared.includes(subjectDid)) {
+  if (!frost && declared.includes(subjectDid)) {
     problems.push(`${subjectDid}: the passport subject cannot be a quorum signer`);
     return verdict;
   }
