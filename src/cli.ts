@@ -168,6 +168,8 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    so an offline run can reach role-attested
               [--counterparty-attestations <f|dir>] the other side's completion attestations, so
                                                    a loop of attestations can be seen at all
+              [--quorum-group <key>=<k>-of-<n>]     a FROST group key this verifier accepts, and
+                                                   the threshold it was dealt; repeat or comma-separate
               [--registry <did@url>[,<did@url>...]] [--max-chain-depth <n>]
               [--seen-serials <file>]              verify against the DID's home registry,
                                                    reached through the registries you trust
@@ -373,6 +375,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "once",
   "wait",
   "trusted-cards",
+  "quorum-group",
   "public-url",
   "quality",
   "rate-limit",
@@ -935,6 +938,39 @@ function decisionExitCode(decision: PolicyDecision): number {
   return decision.decision === "accept" ? 0 : 3;
 }
 
+/**
+ * `--quorum-group <group-key>=<k>-of-<n>[@<retired-at>]`, repeatable.
+ *
+ * The group key is configuration, never something a passport supplies, so a CLI that cannot be told
+ * one can never accept a FROST envelope: the library verifies what the command line could not name.
+ * A retired key is listed with its date, so the answer can say the key was retired rather than that
+ * it is unknown.
+ */
+function loadQuorumGroups(value: string | null): Record<string, { k: number; n: number; retired_at?: string | null }> | null {
+  if (value === null) return null;
+  const groups: Record<string, { k: number; n: number; retired_at?: string | null }> = {};
+  for (const entry of value.split(",").map((item) => item.trim()).filter((item) => item.length > 0)) {
+    const [key, rest] = entry.split("=");
+    const [spec, retired] = (rest ?? "").split("@");
+    const match = /^(\d+)-of-(\d+)$/.exec((spec ?? "").trim());
+    if (key === undefined || key.length === 0 || match === null) {
+      throw new Error(`--quorum-group ${entry}: expected <group-key>=<k>-of-<n>[@<retired-at>]`);
+    }
+    const k = Number(match[1]);
+    const n = Number(match[2]);
+    if (!Number.isInteger(k) || !Number.isInteger(n) || k < 1 || n < k) {
+      throw new Error(`--quorum-group ${entry}: ${k}-of-${n} is not a threshold: k must be at least 1 and at most n`);
+    }
+    if (groups[key] !== undefined) throw new Error(`--quorum-group ${entry}: ${key} is listed twice`);
+    if (retired !== undefined && !Number.isFinite(Date.parse(retired))) {
+      throw new Error(`--quorum-group ${entry}: ${retired} is not a date`);
+    }
+    groups[key] = { k, n, ...(retired !== undefined ? { retired_at: new Date(retired).toISOString() } : {}) };
+  }
+  if (Object.keys(groups).length === 0) throw new Error("--quorum-group needs at least one group");
+  return groups;
+}
+
 async function cmdVerify(args: Args): Promise<number> {
   const path = args.positional[0];
   if (!path) throw new Error("verify needs a passport file");
@@ -983,6 +1019,7 @@ async function cmdVerify(args: Args): Promise<number> {
   const policy = loadAcceptancePolicy(args);
   const trustedCardsFlag = flagString(args, "trusted-cards");
   const trusted = trustedCardsFlag === null ? null : loadTrustedCards(trustedCardsFlag);
+  const quorumGroups = loadQuorumGroups(flagString(args, "quorum-group"));
   const counterpartFlag = flagString(args, "counterparty-attestations");
   const counterpart = counterpartFlag === null ? null : loadCounterpartyAttestations(counterpartFlag);
   const at = new Date();
@@ -1001,6 +1038,7 @@ async function cmdVerify(args: Args): Promise<number> {
       : {}),
     ...(counterpart !== null ? { counterpartAttestations: counterpart.attestations } : {}),
     ...(knownRegistries.length > 0 ? { knownRegistries } : {}),
+    ...(quorumGroups !== null ? { quorumGroups } : {}),
     ...(statusUrl
       // The CA reaches the status-list fetch too: a list the passport names over https, behind a
       // private authority, is the normal case for a verifier that was given one.

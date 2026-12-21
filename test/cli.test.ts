@@ -345,6 +345,36 @@ test("capability does not answer allowed for a passport that did not verify", as
   }
 });
 
+test("the command line can accept a FROST group key, and says so when it has none", async () => {
+  const dir = workspace();
+  try {
+    // The wire vector is the honest input here: a real FROST envelope, its group key, and the
+    // threshold that key was dealt. The library verifies it; the command line has to be able to
+    // name the key, or the CLI can never accept what the library can.
+    const vector = JSON.parse(readFileSync(join(process.cwd(), "conformance/vectors/quorum-frost.json"), "utf8")) as {
+      passport: unknown;
+      quorum_groups: Record<string, { k: number; n: number }>;
+    };
+    const passportPath = join(dir, "frost.json");
+    writeFileSync(passportPath, JSON.stringify(vector.passport));
+    const [key, threshold] = Object.entries(vector.quorum_groups)[0] as [string, { k: number; n: number }];
+
+    const accepted = seshat(["verify", passportPath, "--quorum-group", `${key}=${threshold.k}-of-${threshold.n}`]);
+    assert.match(accepted.stdout, /QUORUM\s+frost/, accepted.stdout);
+    assert.match(accepted.stdout, /PASS\s+threshold-quorum/, accepted.stdout);
+
+    const unconfigured = seshat(["verify", passportPath]);
+    assert.match(unconfigured.stdout, /not a group key this verifier accepts/, unconfigured.stdout);
+
+    // A malformed configuration is refused by name rather than silently ignored.
+    const bad = seshat(["verify", passportPath, "--quorum-group", `${key}=3-of-2`]);
+    assert.notEqual(bad.status, 0);
+    assert.match(`${bad.stdout}${bad.stderr}`, /is not a threshold/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("renew rotates a key and keeps the DID", async () => {
   const dir = workspace();
   try {

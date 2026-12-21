@@ -447,6 +447,30 @@ test("a FROST envelope's declared signer list decides nothing, and nonsense in i
   assert.match(refused.quorum?.problems.join(" ") ?? "", /declares a 5-of-5 quorum/);
 });
 
+test("flipping the scheme byte downgrades nothing: an unknown scheme is a failure", async () => {
+  const { passport } = await fixture();
+  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
+  const options = { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" as const,
+    quorumGroups: { [groupKey]: { k: 2, n: 3 } } };
+  const good = frostSigned(passport, group, 2);
+  assert.equal((await verifyPassport(good, options)).quorum?.met, true);
+
+  // `scheme` is a member of the envelope that no signature covers, so flipping it must not change
+  // what a reader is told: it cannot turn a threshold signature into "no shares, quorum not met".
+  for (const scheme of ["frost-ed25519-v2", undefined, 42]) {
+    const flipped = {
+      ...good,
+      passport_signature: { ...(good.passport_signature as unknown as Record<string, unknown>), scheme },
+    } as PassportEnvelope;
+    const result = await verifyPassport(flipped, options);
+    const check = result.checks.find((entry) => entry.id === "threshold-quorum");
+    assert.equal(check?.status, "fail", `scheme ${JSON.stringify(scheme)} must fail, not be counted as zero shares`);
+    assert.match(result.quorum?.problems.join(" ") ?? "", /which this build does not know/);
+    assert.doesNotMatch(result.quorum?.problems.join(" ") ?? "", /0 of \d+ required/);
+  }
+});
+
 test("a FROST envelope is refused when the verifier does not accept the group key", async () => {
   const { passport } = await fixture();
   const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
