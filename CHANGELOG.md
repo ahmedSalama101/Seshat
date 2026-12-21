@@ -9,6 +9,20 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: on the threshold scheme, the declared signer list is informational and says so
+
+`passport_meta.threshold.signers` is the counted path's list. On the FROST path a signature names
+nobody, so the participants are the group whose key verified and nothing else - and validating that
+list there would make a field that decides nothing look like evidence. It is now stated as
+informational in SPEC 20.2 and 20.5, the FROST path does not validate it, and a test pins the
+consequence: a FROST envelope declaring names that are not DIDs, one of them twice, and the subject
+among them verifies to exactly the same verdict as the valid one, with no signers counted. `k` and `n`
+in the same member are still compared with the configured group key, which is where a FROST threshold
+is decided.
+
+This corrects part of the previous change: that PR held the FROST path to the counted path's
+signer-list rules, which went further than the finding justified.
+
 ### Fixed: a FROST envelope is held to the same structural checks as a counted one
 
 The threshold's structural checks - `k` at least 1, `n` at least `k`, a signer list as long as `n`
