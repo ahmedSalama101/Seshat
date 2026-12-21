@@ -244,6 +244,15 @@ def run(v, *, strict=True):
                r.checks["threshold-quorum"] == v["expected"]["quorum_check"])
         return "an envelope over another passport's statement is refused"
     elif kind == "work-price-tax":
+        # The same refusals as the TypeScript side: a price one verifier accepts and the other
+        # refuses is a disagreement about whether the agreement exists.
+        for entry in v.get("refused", []):
+            try:
+                price_breakdown(entry["price"])
+            except WireError:
+                pass
+            else:
+                raise AssertionError(f"accepted a price that must be refused: {entry['why']}")
         for case in v["cases"]:
             expect(price_breakdown(case["price"]) == case["expected"])
         return f"{len(v['cases'])} prices read as net, tax and total, exact on the decimal strings"

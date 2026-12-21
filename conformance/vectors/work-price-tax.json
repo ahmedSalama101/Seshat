@@ -1,6 +1,6 @@
 {
   "kind": "work-price-tax",
-  "note": "a price with a tax treatment is read as net, tax and total at two decimal places. `inclusive` means the amount contains the tax, `exclusive` means it is added on top, and a price with no tax member is `none` (that is what a work 0.1 agreement says). Rounding is half-up, applied once to the final figure",
+  "note": "a price with a tax treatment is read as net, tax and total at two decimal places. `inclusive` means the amount contains the tax, `exclusive` means it is added on top, and a price with no tax member is `none` (that is what a work 0.1 agreement says). Rounding is half-up, applied once to the final figure. `refused` lists prices both implementations must refuse: the shapes are pinned, not left to each language's number parser",
   "cases": [
     {
       "price": {
@@ -82,6 +82,69 @@
         "tax": "0.00",
         "total": "1200.00"
       }
+    }
+  ],
+  "refused": [
+    {
+      "price": {
+        "amount": "1e5",
+        "currency": "EUR"
+      },
+      "why": "exponent notation"
+    },
+    {
+      "price": {
+        "amount": "-5.00",
+        "currency": "EUR"
+      },
+      "why": "a negative amount"
+    },
+    {
+      "price": {
+        "amount": " 12.00",
+        "currency": "EUR"
+      },
+      "why": "surrounding whitespace"
+    },
+    {
+      "price": {
+        "amount": "12.3456789",
+        "currency": "EUR"
+      },
+      "why": "more than six decimal places"
+    },
+    {
+      "price": {
+        "amount": "12.00",
+        "currency": "EUR",
+        "tax": {
+          "treatment": "exclusive",
+          "rate": "150"
+        }
+      },
+      "why": "a rate above 100 percent"
+    },
+    {
+      "price": {
+        "amount": "12.00",
+        "currency": "EUR",
+        "tax": {
+          "treatment": "exclusive",
+          "rate": "14.5.2"
+        }
+      },
+      "why": "a malformed rate"
+    },
+    {
+      "price": {
+        "amount": "12.00",
+        "currency": "EUR",
+        "tax": {
+          "treatment": "none",
+          "rate": "14"
+        }
+      },
+      "why": "a rate with a none treatment"
     }
   ]
 }

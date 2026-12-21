@@ -524,13 +524,27 @@ const taxCases = [
     expected: { treatment: "none", rate: null, net: "1200.00", tax: "0.00", total: "1200.00" },
   },
 ];
+// Prices both implementations must refuse, for the same reason. Two verifiers that disagree about
+// whether a price is well formed disagree about whether the agreement exists, so the shapes are
+// pinned rather than left to whatever each language's number parser happens to accept: `Decimal`
+// takes "-5", "1e5" and " 12 " and JavaScript's regexes do not.
+const refusedPrices = [
+  { price: { amount: "1e5", currency: "EUR" }, why: "exponent notation" },
+  { price: { amount: "-5.00", currency: "EUR" }, why: "a negative amount" },
+  { price: { amount: " 12.00", currency: "EUR" }, why: "surrounding whitespace" },
+  { price: { amount: "12.3456789", currency: "EUR" }, why: "more than six decimal places" },
+  { price: { amount: "12.00", currency: "EUR", tax: { treatment: "exclusive", rate: "150" } }, why: "a rate above 100 percent" },
+  { price: { amount: "12.00", currency: "EUR", tax: { treatment: "exclusive", rate: "14.5.2" } }, why: "a malformed rate" },
+  { price: { amount: "12.00", currency: "EUR", tax: { treatment: "none", rate: "14" } }, why: "a rate with a none treatment" },
+];
 writeFileSync(
   join(dir, "work-price-tax.json"),
   `${JSON.stringify(
     {
       kind: "work-price-tax",
-      note: "a price with a tax treatment is read as net, tax and total at two decimal places. `inclusive` means the amount contains the tax, `exclusive` means it is added on top, and a price with no tax member is `none` (that is what a work 0.1 agreement says). Rounding is half-up, applied once to the final figure",
+      note: "a price with a tax treatment is read as net, tax and total at two decimal places. `inclusive` means the amount contains the tax, `exclusive` means it is added on top, and a price with no tax member is `none` (that is what a work 0.1 agreement says). Rounding is half-up, applied once to the final figure. `refused` lists prices both implementations must refuse: the shapes are pinned, not left to each language's number parser",
       cases: taxCases,
+      refused: refusedPrices,
     },
     null,
     2,
