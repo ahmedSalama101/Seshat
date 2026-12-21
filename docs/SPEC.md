@@ -652,12 +652,24 @@ Every verdict therefore carries `verdict_window`:
 | `checked_at` | when the verification ran |
 | `max_age_seconds` | how long this answer may be relied on |
 | `valid_until` | `checked_at` plus `max_age_seconds` |
+| `clock_skew_seconds` | how far a reader's clock may trail `checked_at` (default 30) |
+| `not_before` | `checked_at` minus `clock_skew_seconds`: the earliest instant the verdict may be used |
 | `basis` | `default` or `caller`: which of the two set the window |
 
 The default window is 60 seconds, the registry's own status-list refresh default (§14): a stored
 verdict should not outlive the point at which the registry would have republished the list it read.
 A caller that needs another window passes `maxVerdictAgeSeconds`, and the verdict records that the
 window was the caller's rather than this implementation's.
+
+**The window is bounded on both sides.** An upper bound alone is a one-way door: a clock that
+steps backwards puts the reader's `now` before `checked_at`, the upper bound is still satisfied, and
+a verdict reached last week answers the question again. So a verdict is usable only between
+`not_before` and `valid_until`. The lower bound carries `clock_skew_seconds` of slack, which is
+enough for honest skew between two machines and far short of the step a clock correction makes; a
+verdict that states no `not_before` still gets the check, from its own `checked_at`, so an artifact
+written before this field existed is not exempt from it. A reader whose clock trails the verdict says
+so in the refusal rather than reporting the verdict as expired, because the two are different faults
+and only one of them is fixed by verifying again.
 
 **An expired verdict is unusable, not stale.** `assertVerdictUsable` throws past `valid_until`, and
 the policy evaluator refuses such a verdict under the rule `verdict_window` before it reads any other
