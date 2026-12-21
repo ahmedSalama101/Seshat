@@ -18,10 +18,12 @@ import {
   canonicalize,
   cardsFromPassports,
   createWorkAgreement,
+  describePaymentTrust,
   generateAgentIdentity,
   hashOf,
   issuePaymentReceipt,
   moneyToCents,
+  orderPaymentSignatures,
   priceBreakdown,
   receiptIdFor,
   SAMPLE_SCRIBE,
@@ -570,6 +572,47 @@ test("the payment record nets receipts against reversals", async () => {
   assert.equal(entry.reversed, "600.00");
   assert.equal(entry.net, "600.00");
   assert.equal(entry.state, "partial");
+});
+
+// --- finding 5: the trust line, and a total order on signatures ----------------
+
+test("the trust line does not say the other party has not confirmed it when both signed", () => {
+  const one = describePaymentTrust("peer-attested", { attestedBy: ["client"] });
+  assert.match(one, /the other party has not confirmed it/);
+  const both = describePaymentTrust("peer-attested", { attestedBy: ["client", "worker"] });
+  assert.doesNotMatch(both, /the other party has not confirmed it/);
+  assert.match(both, /both parties/);
+  // Both parties agreeing is agreement, not evidence: the line says so rather than letting a reader
+  // read "both signed" as "it happened".
+  assert.match(both, /not evidence that the transfer happened/);
+  assert.match(describePaymentTrust("role-attested", { attestedBy: ["client", "worker", "rail"] }), /rail/);
+  assert.match(describePaymentTrust(null), /no signature that could establish anything/);
+});
+
+test("signatures are kept in one order whatever order they were made in", async () => {
+  const p = await parties();
+  const rail = generateAgentIdentity();
+  const second = generateAgentIdentity();
+  const base = await paidReceipt(p);
+  const railSignature = await forgeSignature(base.statement, rail.keys.assertion, rail.did);
+  const secondSignature = await forgeSignature(base.statement, second.keys.assertion, second.did);
+  const workerSignature = await forgeSignature(base.statement, p.worker.keys.assertion, p.worker.did);
+  const clientSignature = base.signatures[0]!;
+
+  const order = (signatures: { did: string }[]): string[] => signatures.map((entry) => entry.did);
+  const one = orderPaymentSignatures([clientSignature, railSignature, workerSignature, secondSignature], p.client.did, p.worker.did);
+  const other = orderPaymentSignatures([secondSignature, workerSignature, clientSignature, railSignature], p.client.did, p.worker.did);
+  assert.deepEqual(order(one), [p.client.did, p.worker.did, ...[rail.did, second.did].sort()],
+    "client first, then the worker, then the rails by DID");
+  assert.deepEqual(order(one), order(other), "the order does not depend on the order they arrived in");
+
+  // And the signing path uses it: the worker signing first still leaves the client first.
+  const clientLast = await signPaymentReceipt({
+    receipt: { ...base, signatures: [workerSignature] },
+    did: p.client.did,
+    key: p.client.keys.assertion,
+  });
+  assert.deepEqual(order(clientLast.signatures), [p.client.did, p.worker.did]);
 });
 
 // --- finding 3: the reversal bound, and a reversal read on its own -------------
