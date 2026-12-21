@@ -9,6 +9,18 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: the payment trust line names who signed, and signatures have a total order
+
+The trust line said "the other party has not confirmed it" even when both parties had signed - wrong
+in the one place a reader is deciding whether to trust a file. It now takes the signers: one party
+gives the old line, both give "both parties to the agreement say so; two parties agreeing is not
+evidence that the transfer happened, and no rail has spoken".
+
+The signature order was a comparator that named the client and returned 0 for everything else, so
+the worker and any rail stayed in whatever order they arrived in and two receipts with the same
+signers were not the same bytes. `orderPaymentSignatures` orders client, then worker, then rails by
+DID, and the signing path uses it.
+
 ### Fixed: a reversal is bounded by the payment it reverses, and the record states only what is shared
 
 Two faults in one shape. A reversal's amount was unbounded, so a 9999 reversal against a 1368

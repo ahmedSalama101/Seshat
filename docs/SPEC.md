@@ -1261,6 +1261,10 @@ and nothing more:
 | a rail whose card the verifier holds from its own configuration | `role-attested` | the party this verifier accepts as the rail says the transfer exists |
 | anything else | none | nothing about this payment |
 
+A receipt's signatures are kept in one order - the client, then the worker, then any rail, each
+group by DID - so the same set of signers always serialises the same way and two receipts that say
+the same thing are the same bytes.
+
 `role-attested` here is the same rule as §7.1: the level comes from where the verifier got the
 card, not from what the signature says about itself. A rail whose card the verifier did not
 configure is not a rail, whatever it signs. And even at `role-attested` the claim is bounded: the
