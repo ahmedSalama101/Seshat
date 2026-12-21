@@ -498,6 +498,26 @@ function originOf(url: string): string | null {
   }
 }
 
+/**
+ * How many outbound requests a sweep may make.
+ *
+ * Verification fetches: a claim's card and its registry record, twice over, for every proof a peer
+ * sends. A peer that sends a page of proofs could therefore spend a whole sweep's worth of requests
+ * on itself and leave every other peer unread. One budget, spent by everything that reaches out
+ * during a sweep, bounds that without anyone having to reason about the arithmetic.
+ */
+export interface FetchBudget {
+  remaining: number;
+}
+
+/** Spend one fetch from the budget, or report that there is none left. */
+export function spendFetch(budget: FetchBudget | undefined): boolean {
+  if (budget === undefined) return true;
+  if (budget.remaining <= 0) return false;
+  budget.remaining -= 1;
+  return true;
+}
+
 export async function verifyEquivocationProof(
   proof: EquivocationProof,
   options: {
@@ -529,6 +549,8 @@ export async function verifyEquivocationProof(
      * watch is not fetched at all: it can still verify if the caller supplies the card.
      */
     registryOrigins?: ReadonlyMap<string, string>;
+    /** The sweep's remaining outbound fetches; spent by every request this check makes. */
+    budget?: FetchBudget;
   } = {},
 ): Promise<EquivocationVerdict> {
   const errors: string[] = [];
@@ -584,6 +606,10 @@ export async function verifyEquivocationProof(
 
     let card = options.cards?.[claim.registry];
     if (card === undefined) {
+      if (!spendFetch(options.budget)) {
+        errors.push(`${label}: the outbound fetch budget for this sweep is spent, so this claim was not checked`);
+        continue;
+      }
       try {
         const response = await httpRequest(`${claim.url.replace(/\/+$/, "")}/card`, {
           accept: "application/json",
@@ -659,6 +685,10 @@ export async function verifyEquivocationProof(
     // and require the hashes to agree. Without this a log entry is a statement about itself, and
     // anybody can write one saying they registered somebody else's DID (SECURITY-REVIEW-2 1).
     try {
+      if (!spendFetch(options.budget)) {
+        errors.push(`${label}: the outbound fetch budget for this sweep is spent, so the registration was not checked`);
+        continue;
+      }
       const response = await httpRequest(
         `${claim.url.replace(/\/+$/, "")}/registry/${encodeURIComponent(proof.did)}`,
         {

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { verifyGossipEquivocationReport, verifyGossipHeadReport, type GossipEquivocationReport, type GossipHeadReport, type GossipPeerKey } from "./gossip.js";
 import { canonicalize } from "./canonical.js";
 import { PassportError } from "./issue.js";
+import type { FetchBudget } from "./log.js";
 import { withRegistryDirectoryLock } from "./registry.js";
 
 const STORE_FILE = "gossip-heads.json";
@@ -121,6 +122,7 @@ export class GossipStore {
   private readonly maxProofBytes: number;
   private readonly shareProofs: boolean;
   private readonly registryOrigins?: ReadonlyMap<string, string>;
+  private readonly fetchBudget?: FetchBudget;
   private readonly didCardFor?: (subjectDid: string) => (homeRegistryDid: string) => Promise<string | null>;
   private readonly clock: () => Date;
 
@@ -154,6 +156,8 @@ export class GossipStore {
      * address of the peer's choosing.
      */
     registryOrigins?: ReadonlyMap<string, string>;
+    /** The sweep's outbound fetch budget, shared with everything else that reaches out. */
+    fetchBudget?: FetchBudget;
     now?: () => Date;
   }) {
     this.dir = options.dir;
@@ -174,6 +178,7 @@ export class GossipStore {
     this.shareProofs = options.shareProofs !== false;
     if (options.didCardFor !== undefined) this.didCardFor = options.didCardFor;
     if (options.registryOrigins !== undefined) this.registryOrigins = new Map(options.registryOrigins);
+    if (options.fetchBudget !== undefined) this.fetchBudget = options.fetchBudget;
     this.clock = options.now ?? (() => new Date());
   }
 
@@ -281,6 +286,7 @@ export class GossipStore {
       trustedRegistries: new Set(this.watch.keys()),
       ...(this.didCardFor !== undefined ? { didCardFor: this.didCardFor(snapshotSubject(report)) } : {}),
       ...(this.registryOrigins !== undefined ? { registryOrigins: this.registryOrigins } : {}),
+      ...(this.fetchBudget !== undefined ? { budget: this.fetchBudget } : {}),
       now: this.clock(),
     });
     if (!verified.valid || verified.report === null) throw new PassportError(verified.errors.join("; "));
@@ -311,6 +317,7 @@ export class GossipStore {
       trustedRegistries: new Set(this.watch.keys()),
       ...(this.didCardFor !== undefined ? { didCardFor: this.didCardFor(snapshotSubject(raw[0])) } : {}),
       ...(this.registryOrigins !== undefined ? { registryOrigins: this.registryOrigins } : {}),
+      ...(this.fetchBudget !== undefined ? { budget: this.fetchBudget } : {}),
       now: this.clock(),
     });
     return { stored: outcome.outcome === "accepted", subject: verified.report?.subject ?? "" };
