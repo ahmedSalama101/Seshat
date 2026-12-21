@@ -169,7 +169,9 @@ amount question, and the refusal says which limit was missing. A limit in one cu
 about another. The trust of the list is the trust of the C2 layer that stated it, so a capability in
 a self-issued C2 is the agent's own declaration. `seshat capability --passport <p> --capability
 payments.refund --amount 5000 --currency EUR` answers it on the command line, and a policy can require
-one with `requireCapability`.
+one with `requireCapability`. The answer only counts when the passport verified: a capability list
+inside a passport that did not verify is a claim by nobody, so the command says so and exits non-zero
+rather than reporting "allowed" to a script reading its exit code.
 
 ### Added: a payment receipt, and a price that says what it includes (work 0.2)
 
