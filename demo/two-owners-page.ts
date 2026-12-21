@@ -59,6 +59,10 @@ export interface PageModel {
     coversPrice: boolean | null;
     priceTotal: string | null;
     trust: string | null;
+    /** The record as one signature leaves it: a claim, named as one. */
+    claim: { state: string; by: string[]; claimState: string | null; net: string | null } | null;
+    /** The record as both signatures leave it: a shared fact. */
+    settled: { state: string; settledBy: string | null; net: string | null } | null;
   };
   runs: RunView[];
   passports: PassportView[];
@@ -231,12 +235,15 @@ export function renderPage(model: PageModel): string {
       <div><div class="k">Net</div><div class="v">${esc(money.net)} ${esc(money.currency)}</div></div>
       <div><div class="k">${esc(money.label)}${money.rate ? ` ${esc(money.rate)}%` : ""}</div><div class="v">${esc(money.tax)} ${esc(money.currency)}</div></div>
       <div><div class="k">Total owed</div><div class="v">${esc(money.total)} ${esc(money.currency)}</div></div>
-      <div><div class="k">Paid</div><div class="v">${esc(model.payment.amount)} ${esc(model.payment.currency)}</div></div>
+      <div><div class="k">Receipt says</div><div class="v">${esc(model.payment.amount)} ${esc(model.payment.currency)}</div></div>
     </div>
     <div class="kv"><span class="k">Rail</span><span class="v">${esc(model.payment.rail)} · ${esc(model.payment.externalRef)}</span></div>
     <p class="blurb" style="margin:10px 0 0">The rail is simulated: no money moved, and the receipt is a signed statement about a transfer rather than a transfer.</p>
     <div class="kv"><span class="k">Receipt</span><span class="v">${esc(model.payment.receiptId)}</span></div>
     <div class="kv"><span class="k">Signed by</span><span class="v">the client, with its assertion key · ${esc(model.payment.trust ?? "peer-attested")}</span></div>
+    <p class="blurb" style="margin:14px 0 0"><strong>The same receipt, read two ways.</strong> A signature can honestly carry what its signer did, not that the other party agreed. So the payment record says <em>paid</em> only when both parties signed, or a rail this verifier was configured with signed; on one signature it says the record is a claim, and whose.</p>
+    <div class="kv"><span class="k">One signature</span><span class="v">${model.payment.claim === null ? "no record" : `${esc(model.payment.claim.state)}${model.payment.claim.claimState ? `: ${esc(model.payment.claim.claimState)} by the ${esc(model.payment.claim.by.join(" and the "))}` : ""}${model.payment.claim.net ? `, net ${esc(model.payment.claim.net)} ${esc(model.payment.currency)}` : ""} · not settled, because only one side signed`}</span></div>
+    <div class="kv"><span class="k">Both signatures</span><span class="v">${model.payment.settled === null ? "no record" : `${esc(model.payment.settled.state)}${model.payment.settled.settledBy ? `, settled by the ${esc(model.payment.settled.settledBy === "rail" ? "rail" : "two parties")}` : ""}${model.payment.settled.net ? `, net ${esc(model.payment.settled.net)} ${esc(model.payment.currency)}` : ""}`}</span></div>
   </div>
 
   <h2>The agreement<span class="sub">Both parties signed these exact terms; the id is derived from them, so it cannot point at other terms.</span></h2>

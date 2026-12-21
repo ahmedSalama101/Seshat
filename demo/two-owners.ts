@@ -23,6 +23,8 @@ import {
   assemblePassport,
   attachAttestation,
   cardsFromPassports,
+  signPaymentReceipt,
+  summarizePayments,
   createWorkAgreement,
   decodeCompletionAttestation,
   didDocumentForRegistration,
@@ -484,6 +486,20 @@ export async function runTwoOwnersDemo(): Promise<number> {
   });
   printChecks(honest.view.checks);
   say("VERDICT", honest.view.accepted ? "ACCEPTED" : "REFUSED");
+
+  // One signature is a claim; two are a settlement. The page shows both, because the difference is
+  // the protocol's, not the demo's: a receipt's own state is what its signer says, and the record
+  // says paid only when the state is shared by both parties or by a configured rail.
+  const claimRecord = summarizePayments([honest.payment]).agreements[0] ?? null;
+  const coSigned = await signPaymentReceipt({ receipt, did: workerAgent.did, key: workerAgent.keys.assertion });
+  const settledVerdict = await verifyPaymentReceipt({
+    receipt: coSigned,
+    ctx: { cards: cardsFromPassports(clientPassport, workerWithEvidence) },
+    now: new Date(),
+  });
+  const settledRecord = summarizePayments([settledVerdict]).agreements[0] ?? null;
+  say("one signature", `${claimRecord?.state ?? "?"}${claimRecord?.claim ? `: ${claimRecord.claim.state} by ${claimRecord.claim.by.join(", ")}, not settled` : ""}`);
+  say("two signatures", `${settledRecord?.state ?? "?"}${settledRecord?.settledBy ? `, settled by the ${settledRecord.settledBy === "rail" ? "rail" : "two parties"}` : ""}`);
   say("strength", `Mishkat ${honest.client.strength}, Tawq ${honest.worker.strength} (${honest.client.strengthRule ?? "?"})`);
 
   // -------------------------------------------------------------------------
@@ -607,6 +623,17 @@ export async function runTwoOwnersDemo(): Promise<number> {
       coversPrice: honest.payment.coversPrice,
       priceTotal: honest.payment.price?.total ?? price.total,
       trust: honest.payment.trust,
+      claim: claimRecord === null ? null : {
+        state: claimRecord.state,
+        by: claimRecord.claim?.by ?? [],
+        claimState: claimRecord.claim?.state ?? null,
+        net: claimRecord.claim?.net ?? null,
+      },
+      settled: settledRecord === null ? null : {
+        state: settledRecord.state,
+        settledBy: settledRecord.settledBy,
+        net: settledRecord.net,
+      },
     },
     runs: [honest.view, thinRun.view, shortRun.view],
     passports: [
@@ -627,6 +654,14 @@ export async function runTwoOwnersDemo(): Promise<number> {
   rule("Result");
   const expectations: [string, boolean][] = [
     ["the honest run is accepted", honest.view.accepted],
+    [
+      "one signature is a claim and two are a settlement",
+      claimRecord?.state === "claimed" &&
+        claimRecord.claim?.state === "paid" &&
+        claimRecord.claim.by.join(",") === "client" &&
+        settledRecord?.state === "paid" &&
+        settledRecord.settledBy === "both-parties",
+    ],
     ["Mishkat's passport is strong, not merely valid", honest.client.strength === "strong"],
     ["Tawq's passport carries the completion as evidence", honest.worker.work.valid === 1],
     ["break one is refused", !thinRun.view.accepted],
