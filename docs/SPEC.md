@@ -2732,6 +2732,19 @@ configuration (§20.5). An unaccepted group key leaves the passport
 attested per layer only, recorded as `skipped`: an assurance nobody offered is not a contradiction. A
 retired key, another passport's statement or a signature that does not verify is a failure.
 
+**The scheme member is not signed, so it cannot downgrade.** `scheme` sits in the envelope and no
+signature covers it. Flipping it used to be a downgrade: the FROST signature stopped being read as
+one, the counted path found no shares, and the answer became "no quorum met" instead of "here is a
+threshold signature nobody verified". An envelope shaped like a threshold signature - it carries a
+`group_key`, or a `signature` and no `shares` - under a scheme this build does not know is now a
+failure, not a weaker quorum.
+
+**A verifier has to be able to name a group key.** The key is configuration, so every surface that
+verifies has to accept it: the API takes `quorumGroups`, and `seshat verify` takes
+`--quorum-group <key>=<k>-of-<n>[@<retired-at>]`, repeatable or comma-separated. Without it the
+command line can never accept a FROST envelope, and a verifier that cannot accept what the library
+can verify is not a verifier of this scheme.
+
 **Nonces sign once.** A signer's nonce pair is good for exactly one signature. Two shares over one
 pair, for any two statements, together give away that signer's share - and each signature verifies on
 its own, so no verifier can see it happen. A signer therefore refuses a second signature from a pair
