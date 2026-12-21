@@ -292,17 +292,25 @@ export function evaluateAcceptancePolicy(
       reject(prefix, `the passport states no capability list, so ${requirement.capability} cannot be confirmed`);
       continue;
     }
-    if (requirement.minTrust !== undefined) {
-      rules += 1;
-      const level = verdict.capabilities.layerTrust;
-      if (level === null) {
-        reject(`${prefix}.minTrust`, `the capability list carries no trust level, so ${requirement.minTrust} cannot be confirmed`);
-        continue;
-      }
-      if (TRUST_RANK[level] < TRUST_RANK[requirement.minTrust]) {
-        reject(`${prefix}.minTrust`, `the capability list is ${level}, and this policy requires at least ${requirement.minTrust}`);
-        continue;
-      }
+    // A capability list in a self-issued C2 is the agent's own declaration: it can mint whatever
+    // limits it likes. So the default is that a self-asserted list does not answer a relying party's
+    // requirement at all - a policy that wants to accept one has to say `minTrust: "self-asserted"`
+    // explicitly, which is a decision someone made rather than one nobody made.
+    const minimum = requirement.minTrust ?? "peer-attested";
+    rules += 1;
+    const level = verdict.capabilities.layerTrust;
+    if (level === null) {
+      reject(`${prefix}.minTrust`, `the capability list carries no trust level, so ${minimum} cannot be confirmed`);
+      continue;
+    }
+    if (TRUST_RANK[level] < TRUST_RANK[minimum]) {
+      reject(
+        `${prefix}.minTrust`,
+        requirement.minTrust === undefined
+          ? `the capability list is ${level}, and a self-issued list cannot answer this requirement: the agent sets its own limits. A policy that means to accept one says minTrust: "self-asserted"`
+          : `the capability list is ${level}, and this policy requires at least ${minimum}`,
+      );
+      continue;
     }
     const decision = evaluateCapability(verdict.capabilities.entries, {
       capability: requirement.capability,

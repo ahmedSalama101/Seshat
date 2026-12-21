@@ -168,21 +168,23 @@ test("a passport with no capability list reads as present: false, not as unlimit
 
 test("a policy can require a capability, and reads the limit from the passport", async () => {
   const verdict = await verifyPassport(await passportWith(LIMITS));
+  // The passport's C2 is self-issued, so the policy has to say it means to trust the agent's own
+  // declaration. Without that, the requirement is not answered at all (see the test below).
   const policy = parseAcceptancePolicy({
     name: "refunds up to five thousand",
-    requireCapability: { capability: "payments.refund", amount: "4000.00", currency: "EUR" },
+    requireCapability: { capability: "payments.refund", amount: "4000.00", currency: "EUR", minTrust: "self-asserted" },
   });
   const accepted = evaluateAcceptancePolicy(verdict, policy, { now: NOW });
   assert.equal(accepted.decision, "accept", JSON.stringify(accepted.violations));
 
   const tooBig = parseAcceptancePolicy({
-    requireCapability: { capability: "payments.refund", amount: "6000.00", currency: "EUR" },
+    requireCapability: { capability: "payments.refund", amount: "6000.00", currency: "EUR", minTrust: "self-asserted" },
   });
   const refused = evaluateAcceptancePolicy(verdict, tooBig, { now: NOW });
   assert.equal(refused.decision, "reject");
   assert.match(refused.violations[0]?.detail ?? "", /above the passport's stated limit/);
 
-  const missing = parseAcceptancePolicy({ requireCapability: { capability: "payments.transfer" } });
+  const missing = parseAcceptancePolicy({ requireCapability: { capability: "payments.transfer", minTrust: "self-asserted" } });
   assert.equal(evaluateAcceptancePolicy(verdict, missing, { now: NOW }).decision, "reject");
 });
 
@@ -194,8 +196,27 @@ test("a capability requirement with an amount but no currency is refused when th
 
 test("the policy requirement cannot raise a limit the passport does not state", async () => {
   const verdict = await verifyPassport(await passportWith([{ capability: "payments.refund" }]));
-  const policy = parseAcceptancePolicy({ requireCapability: { capability: "payments.refund", amount: "1.00", currency: "EUR" } });
+  const policy = parseAcceptancePolicy({
+    requireCapability: { capability: "payments.refund", amount: "1.00", currency: "EUR", minTrust: "self-asserted" },
+  });
   const decision = evaluateAcceptancePolicy(verdict, policy, { now: NOW });
   assert.equal(decision.decision, "reject");
   assert.match(decision.violations[0]?.detail ?? "", /states no amount limit/);
+});
+
+test("a self-issued capability list does not answer a requirement unless the policy says so", async () => {
+  const verdict = await verifyPassport(await passportWith(LIMITS));
+  // No minTrust: the list is the agent's own declaration, and an agent can mint whatever limits it
+  // likes, so the default refuses rather than accepting the agent's word about itself.
+  const implicit = parseAcceptancePolicy({ requireCapability: { capability: "payments.refund", amount: "1.00", currency: "EUR" } });
+  const refused = evaluateAcceptancePolicy(verdict, implicit, { now: NOW });
+  assert.equal(refused.decision, "reject");
+  assert.match(refused.violations[0]?.detail ?? "", /self-issued list cannot answer this requirement/);
+  assert.match(refused.violations[0]?.detail ?? "", /minTrust: "self-asserted"/);
+
+  // The same requirement, with the decision made explicitly, is answered from the passport.
+  const explicit = parseAcceptancePolicy({
+    requireCapability: { capability: "payments.refund", amount: "1.00", currency: "EUR", minTrust: "self-asserted" },
+  });
+  assert.equal(evaluateAcceptancePolicy(verdict, explicit, { now: NOW }).decision, "accept");
 });
