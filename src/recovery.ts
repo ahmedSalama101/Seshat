@@ -46,6 +46,10 @@ export function recoveryUse(c1Credential: string | null | undefined): RecoveryUs
       : undefined;
     if (!authorising || typeof authorising.public_key_multibase !== "string") return null;
     if (!verifyRotation(c1.did, last, authorising.public_key_multibase)) return null;
+    // A revoked key authorises nothing, but a rotation it signed before it was revoked still
+    // happened: the signature is judged at the instant it was made, as every signature here is.
+    const revokedAt = authorising.revoked_at;
+    if (typeof revokedAt === "string" && revokedAt <= last.rotated_at) return null;
     return { key_id: last.signed_by, rotated_at: typeof last.rotated_at === "string" ? last.rotated_at : "" };
   } catch {
     return null;
