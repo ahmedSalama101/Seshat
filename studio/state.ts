@@ -111,6 +111,8 @@ export interface PaymentView {
   claim: { by: string[]; state: string; net: string } | null;
   /** The record as both signatures leave it: a shared fact. */
   settled: { state: string; settledBy: string | null; net: string } | null;
+  /** What was reversed, when a reversal was presented: the row only exists when it does. */
+  reversed: string | null;
   signatures: number;
 }
 
@@ -861,6 +863,9 @@ export class Studio {
         : null,
       settled: settledRecord?.settledBy
         ? { state: settledRecord.state, settledBy: settledRecord.settledBy, net: settledRecord.net }
+        : null,
+      reversed: (settledRecord ?? claimRecord)?.reversed && (settledRecord ?? claimRecord)?.reversed !== "0.00"
+        ? (settledRecord ?? claimRecord)?.reversed ?? null
         : null,
       signatures: receipt.signatures.length,
     };
