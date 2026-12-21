@@ -5,6 +5,8 @@ the vectors, not from this repository's TypeScript. Amounts are `Decimal` from t
 nothing else: a float never touches a price, and the rounding rule is applied once, to the figure
 the vector pins.
 """
+import re
+
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from .wire import canonical, require, sha3, WireError
@@ -13,8 +15,17 @@ CENTS = Decimal("0.01")
 TREATMENTS = ("inclusive", "exclusive", "none")
 
 
-def _decimal(text, field):
-    require(isinstance(text, str) and text, "invalidPrice", f"{field} must be a decimal string")
+# The same two shapes the TypeScript verifier accepts, written here rather than left to `Decimal`.
+# `Decimal` takes "-5", "1e5", " 12 " and "1.2345678", so a price this implementation accepted could
+# be one the other refused: two verifiers disagreeing about whether an agreement's price is well
+# formed is a disagreement about whether the agreement exists.
+AMOUNT = re.compile(r"^\d+(?:\.\d{1,6})?$")
+TAX_RATE = re.compile(r"^\d{1,3}(?:\.\d{1,4})?$")
+
+
+def _decimal(text, field, pattern):
+    require(isinstance(text, str) and pattern.match(text) is not None, "invalidPrice",
+            f"{field} must be a decimal string such as \"1200.00\"")
     try:
         value = Decimal(text)
     except InvalidOperation:
@@ -30,7 +41,7 @@ def _money(value):
 def price_breakdown(price):
     """Read a price out as net, tax and total. No `tax` member reads as `none`."""
     require(isinstance(price, dict), "invalidPrice", "price must be an object")
-    amount = _decimal(price.get("amount"), "amount")
+    amount = _decimal(price.get("amount"), "amount", AMOUNT)
     tax = price.get("tax")
     if tax is None:
         return dict(treatment="none", rate=None, net=_money(amount), tax=_money(Decimal(0)),
@@ -44,8 +55,8 @@ def price_breakdown(price):
         return dict(treatment="none", rate=None, net=_money(amount), tax=_money(Decimal(0)),
                     total=_money(amount))
     require(rate_text is not None, "invalidPrice", "rate is required unless the treatment is none")
-    rate = _decimal(rate_text, "rate")
-    require(rate >= 0, "invalidPrice", "rate cannot be negative")
+    rate = _decimal(rate_text, "rate", TAX_RATE)
+    require(rate <= 100, "invalidPrice", "rate cannot exceed 100 percent")
     share = rate / Decimal(100)
     if treatment == "exclusive":
         net = amount
@@ -92,7 +103,7 @@ def evaluate_capability(capabilities, request):
             return False, "no-limit-stated"
         if amount.get("currency") != limit.get("currency"):
             return False, "amount-currency-mismatch"
-        if _decimal(amount.get("value"), "amount") > _decimal(limit.get("max"), "limit"):
+        if _decimal(amount.get("value"), "amount", AMOUNT) > _decimal(limit.get("max"), "limit", AMOUNT):
             return False, "amount-exceeds-limit"
     count = request.get("count")
     if count is not None:

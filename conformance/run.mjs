@@ -159,6 +159,18 @@ function checkEmbeddedC1(vector) {
 
 const checks = {
   "work-price-tax": (vector) => {
+    // Both implementations have to refuse the same prices: a verifier that accepts a price the other
+    // refuses disagrees about whether the agreement exists at all.
+    const refusedProblems = [];
+    for (const entry of vector.refused ?? []) {
+      try {
+        impl.priceBreakdown(entry.price);
+        refusedProblems.push(`accepted a price that must be refused (${entry.why})`);
+      } catch {
+        // Refused, as it must be.
+      }
+    }
+    if (refusedProblems.length > 0) return refusedProblems;
     const problems = [];
     const scaled = (value) => {
       const [whole = "0", fraction = ""] = String(value).split(".");
