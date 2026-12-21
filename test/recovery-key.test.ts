@@ -22,6 +22,7 @@ import {
   issuePaymentReceipt,
   recoveryUse,
   rotateKey,
+  revokeKey,
   sampleC1,
   SAMPLE_SCRIBE,
   signUpdateProof,
@@ -264,4 +265,53 @@ test("a recovery key rotates the assertion key and nothing else", async () => {
     newKey: { ...identity.keys.assertion, keyId: "assertion-2" },
   });
   assert.equal(rotated.newKey.keyId, "assertion-2");
+});
+
+test("a recovery key can be revoked on its own, and then authorises nothing", async () => {
+  const identity = withRecovery();
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  const revoked = revokeKey({ c1, keyId: "recovery-1", now: NOW });
+  const entry = revoked.c1.key_archive.find((row) => row.key_id === "recovery-1");
+  assert.equal(entry?.revoked_at, NOW.toISOString());
+  assert.equal(revoked.c1.cryptographic_keys.recovery_key, undefined, "the published member goes with it");
+  // The other keys are untouched: revoking the recovery key is how a leaked one is retired without
+  // disturbing the assertion key it exists to protect.
+  assert.equal(revoked.c1.cryptographic_keys.assertion_key.public_key_multibase, c1.cryptographic_keys.assertion_key.public_key_multibase);
+  assert.throws(() => revokeKey({ c1: revoked.c1, keyId: "recovery-1", now: NOW }), /already revoked/);
+  assert.throws(() => revokeKey({ c1, keyId: "recovery-9", now: NOW }), /not a key of this DID/);
+  // And it can no longer authorise a rotation.
+  assert.throws(
+    () => rotateKey({ c1: revoked.c1, role: "assertion", assertionKey: identity.keys.recovery!, now: NOW }),
+    /revoked at/,
+  );
+});
+
+test("a rotation signed by a recovery key after it was revoked is not a recovery", async () => {
+  const identity = withRecovery();
+  const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
+  const rotation = rotateKey({
+    c1,
+    role: "assertion",
+    assertionKey: identity.keys.recovery!,
+    now: NOW,
+    newKey: { ...identity.keys.assertion, keyId: "assertion-2" },
+  });
+  // The archive says the key was revoked before the rotation it signed, which a subject can write
+  // into its own C1: the signature still verifies, and the claim still does not hold.
+  const revoked: C1CoreIdentity = {
+    ...rotation.c1,
+    key_archive: rotation.c1.key_archive.map((row) =>
+      row.key_id === "recovery-1" ? { ...row, revoked_at: "2026-01-01T00:00:00.000Z" } : row,
+    ),
+  };
+  const credential = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: revoked,
+    subjectDid: revoked.did,
+    issuerDid: revoked.did,
+    issuerRole: "agent",
+    issuerKey: identity.keys.verification,
+    now: NOW,
+  });
+  assert.equal(recoveryUse(credential), null);
 });
