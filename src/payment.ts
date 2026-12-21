@@ -76,6 +76,19 @@ export interface PaymentStatement {
   reversal_of?: string;
 }
 
+/**
+ * Order a receipt's signatures: client, then worker, then any rail, each group by DID.
+ *
+ * A total order, so the same set of signatures always serialises the same way. The comparator this
+ * replaced named only the client and returned 0 for everything else, which left the rest in
+ * whatever order they arrived in - two receipts with the same signers were not the same bytes.
+ */
+export function orderPaymentSignatures<T extends { did: string }>(signatures: readonly T[], clientDid: string, workerDid: string): T[] {
+  const rank = (did: string): number => did === clientDid ? 0 : did === workerDid ? 1 : 2;
+  return [...signatures].sort((a, b) =>
+    rank(a.did) - rank(b.did) || (a.did < b.did ? -1 : a.did > b.did ? 1 : 0));
+}
+
 /** One signer's signature over the canonical statement. */
 export interface PaymentSignature {
   did: string;
@@ -297,11 +310,11 @@ export async function signPaymentReceipt(options: SignPaymentReceiptOptions): Pr
     throw new PassportError(`${options.did} has already signed this receipt`);
   }
   const signature = await signStatement(receipt.statement, options.did, options.key);
-  const signatures = [...receipt.signatures, signature].sort((a, b) => {
-    if (a.did === receipt.agreement.terms.client_did) return -1;
-    if (b.did === receipt.agreement.terms.client_did) return 1;
-    return 0;
-  });
+  const signatures = orderPaymentSignatures(
+    [...receipt.signatures, signature],
+    receipt.agreement.terms.client_did,
+    receipt.agreement.terms.worker_did,
+  );
   return { ...receipt, signatures };
 }
 
@@ -662,12 +675,23 @@ export async function verifyPaymentReceipt(options: VerifyPaymentOptions): Promi
 }
 
 /** What a receipt's trust level lets a verifier say, in words, without overstating it. */
-export function describePaymentTrust(level: TrustLevel | null): string {
+export function describePaymentTrust(
+  level: TrustLevel | null,
+  options: {
+    /** Who signed, from the verdict: the line says which parties spoke rather than assuming one. */
+    attestedBy?: readonly string[];
+  } = {},
+): string {
+  const bothParties = (options.attestedBy ?? []).includes("client") && (options.attestedBy ?? []).includes("worker");
   switch (level) {
     case "role-attested":
       return "the rail this verifier accepts says the transfer exists; it is not proof that funds settled";
     case "peer-attested":
-      return "a party to the agreement says so; the other party has not confirmed it and no rail has";
+      // Both parties signing is agreement, not evidence: saying "the other party has not confirmed
+      // it" when both have is wrong in the one place a reader is deciding whether to trust the file.
+      return bothParties
+        ? "both parties to the agreement say so; two parties agreeing is not evidence that the transfer happened, and no rail has spoken"
+        : "a party to the agreement says so; the other party has not confirmed it and no rail has";
     case "self-asserted":
       return "signed by the payer about itself: nothing here is confirmed by anyone else";
     default:
