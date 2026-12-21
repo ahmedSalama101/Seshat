@@ -14,6 +14,7 @@ import test from "node:test";
 import {
   assemblePassport,
   assertVerdictUsable,
+  DEFAULT_VERDICT_CLOCK_SKEW_SECONDS,
   DEFAULT_VERDICT_MAX_AGE_SECONDS,
   evaluateAcceptancePolicy,
   generateAgentIdentity,
@@ -23,6 +24,7 @@ import {
   sampleC4,
   SAMPLE_SCRIBE,
   verdictUsable,
+  verdictWindowProblem,
   verifyPassport,
   type PassportEnvelope,
   type VerifyResult,
@@ -116,4 +118,47 @@ test("a policy evaluated against a verdict of unknown age is rejected", async ()
   const decision = evaluateAcceptancePolicy(stripped as unknown as VerifyResult, parseAcceptancePolicy({}), { now: NOW });
   assert.equal(decision.decision, "reject");
   assert.equal(decision.violations[0]?.rule, "verdict_window");
+});
+
+test("the window is bounded below, so a clock that steps backwards cannot reuse a verdict", async () => {
+  const verdict = await verifyPassport(await passport(), { now: NOW });
+  assert.equal(verdict.verdict_window.clock_skew_seconds, DEFAULT_VERDICT_CLOCK_SKEW_SECONDS);
+  assert.equal(
+    verdict.verdict_window.not_before,
+    new Date(NOW.getTime() - DEFAULT_VERDICT_CLOCK_SKEW_SECONDS * 1000).toISOString(),
+  );
+
+  // The upper bound alone would accept this: a clock that stepped back an hour still reads a time
+  // before `valid_until`, so a verdict from an hour ago would answer today's question.
+  const steppedBack = new Date(NOW.getTime() - 3600 * 1000);
+  assert.equal(verdictUsable(verdict, steppedBack), false);
+  assert.match(verdictWindowProblem(verdict, steppedBack) ?? "", /is behind it/);
+  assert.throws(() => assertVerdictUsable(verdict, steppedBack), /clock reading .* is behind it/);
+
+  const policy = parseAcceptancePolicy({ name: "any valid passport" });
+  const decision = evaluateAcceptancePolicy(verdict, policy, { now: steppedBack });
+  assert.equal(decision.decision, "reject");
+  assert.equal(decision.violations[0]?.rule, "verdict_window");
+  assert.match(decision.violations[0]?.detail ?? "", /is behind it/);
+});
+
+test("the lower bound leaves room for ordinary skew between two machines", async () => {
+  const verdict = await verifyPassport(await passport(), { now: NOW });
+  const justBehind = new Date(NOW.getTime() - (DEFAULT_VERDICT_CLOCK_SKEW_SECONDS - 1) * 1000);
+  assert.equal(verdictUsable(verdict, justBehind), true);
+  assert.equal(verdictUsable(verdict, NOW), true);
+});
+
+test("a stored verdict written before the lower bound existed still gets one", async () => {
+  const verdict = await verifyPassport(await passport(), { now: NOW });
+  const older = {
+    ...verdict,
+    verdict_window: { ...verdict.verdict_window },
+  } as VerifyResult;
+  const window = older.verdict_window as unknown as Record<string, unknown>;
+  delete window.not_before;
+  delete window.clock_skew_seconds;
+
+  assert.equal(verdictUsable(older, new Date(NOW.getTime() - 3600 * 1000)), false);
+  assert.equal(verdictUsable(older, NOW), true);
 });

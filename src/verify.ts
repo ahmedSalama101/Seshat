@@ -163,6 +163,10 @@ export interface VerdictWindow {
   max_age_seconds: number;
   /** `checked_at` plus `max_age_seconds`: the instant after which the verdict is unusable. */
   valid_until: string;
+  /** How far this verifier's clock may trail `checked_at` and still call the verdict usable. */
+  clock_skew_seconds: number;
+  /** `checked_at` minus `clock_skew_seconds`: the earliest instant the verdict may be used. */
+  not_before: string;
   /** Where the window came from: the caller's option, or this implementation's default. */
   basis: "default" | "caller";
 }
@@ -178,6 +182,16 @@ export interface VerdictWindow {
 export const DEFAULT_VERDICT_MAX_AGE_SECONDS = 60;
 
 /**
+ * How far a reader's clock may sit behind `checked_at` before the verdict is refused.
+ *
+ * A window with only an upper bound is a one-way door: a clock that steps backwards puts `now`
+ * before `checked_at`, the upper bound is still satisfied, and a verdict from last week becomes
+ * usable again. Thirty seconds is enough for honest skew between two machines and far short of the
+ * step a clock correction makes.
+ */
+export const DEFAULT_VERDICT_CLOCK_SKEW_SECONDS = 30;
+
+/**
  * Whether a verdict may still be used at `now`.
  *
  * A verdict with no window is **not** usable: an artifact that cannot say how long it is good for
@@ -188,10 +202,43 @@ export function verdictUsable(
   verdict: { verdict_window?: VerdictWindow | null } | null | undefined,
   now: Date = new Date(),
 ): boolean {
+  return verdictWindowProblem(verdict, now) === null;
+}
+
+/**
+ * Why a verdict cannot be used at `now`, or `null` when it can.
+ *
+ * Two bounds, not one. `valid_until` stops a verdict being used after its moment has passed;
+ * `not_before` stops it being used before that moment arrived, which is what a clock that steps
+ * backwards would otherwise allow.
+ */
+export function verdictWindowProblem(
+  verdict: { verdict_window?: VerdictWindow | null } | null | undefined,
+  now: Date = new Date(),
+): string | null {
   const window = verdict?.verdict_window;
-  if (!window || typeof window.valid_until !== "string") return false;
+  if (!window || typeof window.valid_until !== "string") {
+    return "the verdict states no usable-until window, so it cannot be used: verify the passport again rather than trusting an answer of unknown age";
+  }
   const until = Date.parse(window.valid_until);
-  return Number.isFinite(until) && now.getTime() <= until;
+  const checkedAt = Date.parse(window.checked_at);
+  const statedNotBefore = typeof window.not_before === "string" ? Date.parse(window.not_before) : NaN;
+  const skew = Number.isFinite(window.clock_skew_seconds) && window.clock_skew_seconds >= 0
+    ? window.clock_skew_seconds
+    : DEFAULT_VERDICT_CLOCK_SKEW_SECONDS;
+  // A verdict written before `not_before` existed still gets the lower bound, from its own
+  // `checked_at`: the check must not depend on the stored artifact having the new field.
+  const notBefore = Number.isFinite(statedNotBefore)
+    ? statedNotBefore
+    : Number.isFinite(checkedAt) ? checkedAt - skew * 1000 : NaN;
+
+  if (Number.isFinite(notBefore) && now.getTime() < notBefore) {
+    return `this verdict was reached at ${window.checked_at} and cannot be used before ${new Date(notBefore).toISOString()}; the clock reading ${now.toISOString()} is behind it, so verify the passport again`;
+  }
+  if (!Number.isFinite(until) || now.getTime() > until) {
+    return `this verdict was reached at ${window.checked_at} and was usable until ${window.valid_until}; it cannot be used at ${now.toISOString()}: verify the passport again`;
+  }
+  return null;
 }
 
 /**
@@ -204,16 +251,9 @@ export function assertVerdictUsable(
   verdict: { verdict_window?: VerdictWindow | null } | null | undefined,
   now: Date = new Date(),
 ): void {
-  if (verdictUsable(verdict, now)) return;
-  const window = verdict?.verdict_window;
-  if (!window) {
-    throw new PassportError(
-      "this verdict states no usable-until window, so it cannot be used: verify the passport again rather than trusting an answer of unknown age",
-    );
-  }
-  throw new PassportError(
-    `this verdict was reached at ${window.checked_at} and was usable until ${window.valid_until}; it cannot be used at ${now.toISOString()}: verify the passport again`,
-  );
+  const problem = verdictWindowProblem(verdict, now);
+  if (problem === null) return;
+  throw new PassportError(problem);
 }
 
 export interface VerifyResult {
@@ -817,6 +857,8 @@ function verdictWindowFor(now: Date, options: VerifyOptions): VerdictWindow {
     checked_at: checkedAt.toISOString(),
     max_age_seconds: maxAge,
     valid_until: new Date(checkedAt.getTime() + maxAge * 1000).toISOString(),
+    clock_skew_seconds: DEFAULT_VERDICT_CLOCK_SKEW_SECONDS,
+    not_before: new Date(checkedAt.getTime() - DEFAULT_VERDICT_CLOCK_SKEW_SECONDS * 1000).toISOString(),
     basis: stated === undefined ? "default" : "caller",
   };
 }
