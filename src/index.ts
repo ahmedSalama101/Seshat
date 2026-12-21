@@ -175,7 +175,17 @@ export {
   trustLevelFor,
   trustOutranks,
 } from "./layers.js";
-export { currentKey, findKey, roleForKeyId, rotateKey, type RotateOptions, type RotationResult } from "./identity.js";
+export {
+  currentKey,
+  findKey,
+  roleForKeyId,
+  rotateKey,
+  revokeKey,
+  type RevokeKeyOptions,
+  type RevokeKeyResult,
+  type RotateOptions,
+  type RotationResult,
+} from "./identity.js";
 export {
   assemblePassport,
   credentialsHash,

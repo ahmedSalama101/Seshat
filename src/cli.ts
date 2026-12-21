@@ -97,6 +97,7 @@ import {
   presentPassport,
   renewPassport,
   rotateKey,
+  revokeKey,
   sampleC1,
   statusEntry,
   validateLayers,
@@ -150,7 +151,10 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    cannot be revoked, and no registry will take it
               --out <passport.json> [--days N]
   seshat renew   --keys <identity> --passport <p>     re-issue C1 (keeps other layers as signed)
-              --out <p2> [--rotate verification|assertion|agreement] [--out-keys <f>]
+              --out <p2> [--rotate verification|assertion|agreement|recovery] [--out-keys <f>]
+              [--authorised-by assertion|recovery]  who signs the rotation; recovery is the
+                                                   lost-assertion-key path and rotates nothing else
+              [--revoke recovery]                  take the recovery key out of service
               [--status <entry.json | <list-id>#<index>>]  where this DID's status lives
               [--home-registry <did>]              keeps the one the previous C1 named unless
                                                    given
@@ -312,6 +316,7 @@ Exit codes for verify: 0 valid, 2 valid but revocation not checked, 1 invalid or
  */
 export const KNOWN_FLAGS: readonly string[] = [
   "allow-unchecked-revocation",
+  "authorised-by",
   "allow-local",
   "allow-no-challenge",
   "admin-port",
@@ -838,15 +843,46 @@ async function cmdRenew(args: Args): Promise<number> {
   const previousC1 = decodeLayerCredential(previous.credentials.C1_core_identity as string).layer as C1CoreIdentity;
 
   let c1 = previousC1;
+
+  // Taking a key out of service (SPEC §3). The recovery key is what this is for: it is the one key
+  // that cannot be rotated away by an assertion key the agent no longer holds, so a leaked one has
+  // to be retired on its own without disturbing the others.
+  const revokeRole = flagString(args, "revoke");
+  if (revokeRole !== undefined && revokeRole !== null) {
+    if (revokeRole !== "recovery") throw new Error(`--revoke must be recovery, got ${revokeRole}`);
+    const target = c1.key_archive.find((entry) => entry.role === "recovery" && entry.revoked_at === null);
+    if (!target) throw new Error("this DID has no live recovery key to revoke");
+    const revoked = revokeKey({ c1, keyId: target.key_id });
+    c1 = revoked.c1;
+    const { recovery: _retired, ...remainingKeys } = identity.keys;
+    identity = { ...identity, keys: remainingKeys as typeof identity.keys };
+    const keysOut = flagString(args, "out-keys") ?? keysPath;
+    writeOut(keysOut, JSON.stringify(keyFileFromIdentity(identity), null, 2));
+    chmodSync(keysOut, 0o600);
+    process.stdout.write(`revoked  ${identity.did}#${target.key_id} at ${new Date().toISOString()}\n`);
+    process.stdout.write(`wrote ${keysOut}\n`);
+  }
+
   if (rotateRole) {
-    if (rotateRole !== "verification" && rotateRole !== "assertion" && rotateRole !== "agreement") {
-      throw new Error(`--rotate must be verification, assertion or agreement, got ${rotateRole}`);
+    if (rotateRole !== "verification" && rotateRole !== "assertion" && rotateRole !== "agreement" && rotateRole !== "recovery") {
+      throw new Error(`--rotate must be verification, assertion, agreement or recovery, got ${rotateRole}`);
+    }
+    // Who authorises this rotation. The recovery key exists for the case where the assertion key is
+    // gone, and it authorises an assertion rotation and nothing else (SPEC §3).
+    const authorisedBy = flagString(args, "authorised-by") ?? "assertion";
+    if (authorisedBy !== "assertion" && authorisedBy !== "recovery") {
+      throw new Error(`--authorised-by must be assertion or recovery, got ${authorisedBy}`);
+    }
+    const authorisingKey = authorisedBy === "recovery" ? identity.keys.recovery : identity.keys.assertion;
+    if (!authorisingKey) throw new Error(`this identity has no ${authorisedBy} key to authorise the rotation with`);
+    if (authorisedBy === "recovery" && rotateRole !== "assertion") {
+      throw new Error("a recovery key rotates the assertion key and nothing else");
     }
     const result = rotateKey({
       c1,
       role: rotateRole,
-      assertionKey: identity.keys.assertion,
-      reason: flagString(args, "reason") ?? "scheduled rotation",
+      assertionKey: authorisingKey,
+      reason: flagString(args, "reason") ?? (authorisedBy === "recovery" ? "recovery" : "scheduled rotation"),
     });
     c1 = result.c1;
     identity = { ...identity, keys: { ...identity.keys, [rotateRole]: result.newKey } };

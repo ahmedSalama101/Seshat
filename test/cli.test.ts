@@ -228,6 +228,67 @@ test("issue then verify from the terminal, with all three exit codes", async () 
   }
 });
 
+test("the lost-assertion-key path: a recovery key rotates the assertion key, and can be revoked", async () => {
+  const dir = workspace();
+  try {
+    assert.equal(seshat(["keygen", "--out", dir, "--recovery"]).status, 0);
+    const { draft } = writeDraft(dir);
+    const passportPath = join(dir, "passport.json");
+    const list = await publishedList(dir);
+    assert.equal(
+      seshat(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", list.entry, "--out", passportPath]).status,
+      0,
+    );
+
+    // The recovery path: the assertion key does not authorise this rotation, the recovery key does.
+    const recoveredPath = join(dir, "passport.recovered.json");
+    const recovered = seshat([
+      "renew",
+      "--keys", join(dir, "agent.keys.json"),
+      "--passport", passportPath,
+      "--out", recoveredPath,
+      "--rotate", "assertion",
+      "--authorised-by", "recovery",
+    ]);
+    assert.equal(recovered.status, 0, recovered.stderr);
+    const recoveredC1 = decodeLayerCredential(
+      (JSON.parse(readFileSync(recoveredPath, "utf8")) as PassportEnvelope).credentials.C1_core_identity as string,
+    ).layer as {
+      did: string;
+      key_archive: { key_id: string; revoked_at: string | null }[];
+      cryptographic_keys: { recovery_key?: unknown };
+      key_rotation_history: { signed_by: string; reason: string; proof?: { signature: string } }[];
+    };
+    const last = recoveredC1.key_rotation_history[recoveredC1.key_rotation_history.length - 1]!;
+    assert.equal(last.signed_by, "recovery-1");
+    assert.equal(last.reason, "recovery");
+    assert.ok(last.proof?.signature, "the rotation carries a signature by the recovery key");
+
+    // And the recovery key can be taken out of service on its own, without touching the others.
+    const revokedPath = join(dir, "passport.retired.json");
+    const revoked = seshat([
+      "renew",
+      "--keys", join(dir, "agent.keys.json"),
+      "--passport", recoveredPath,
+      "--out", revokedPath,
+      "--revoke", "recovery",
+    ]);
+    assert.equal(revoked.status, 0, revoked.stderr);
+    assert.match(revoked.stdout, /revoked +did:seshat:[0-9a-f]{64}#recovery-1/);
+    const retiredC1 = decodeLayerCredential(
+      (JSON.parse(readFileSync(revokedPath, "utf8")) as PassportEnvelope).credentials.C1_core_identity as string,
+    ).layer as {
+      key_archive: { key_id: string; revoked_at: string | null }[];
+      cryptographic_keys: { recovery_key?: unknown; assertion_key: unknown };
+    };
+    assert.equal(retiredC1.cryptographic_keys.recovery_key, undefined, "the published member goes with it");
+    assert.ok(retiredC1.key_archive.find((row) => row.key_id === "recovery-1")?.revoked_at);
+    assert.ok(retiredC1.cryptographic_keys.assertion_key, "the assertion key is untouched");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("renew rotates a key and keeps the DID", async () => {
   const dir = workspace();
   try {
