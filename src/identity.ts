@@ -299,6 +299,51 @@ export function rotateKey(options: RotateOptions): RotationResult {
   return { c1, newKey };
 }
 
+export interface RevokeKeyOptions {
+  c1: C1CoreIdentity;
+  /** The archive entry to take out of service. */
+  keyId: string;
+  now?: Date;
+}
+
+export interface RevokeKeyResult {
+  c1: C1CoreIdentity;
+}
+
+/**
+ * Take one key out of service (SPEC §3).
+ *
+ * The recovery key is the key this exists for: it is the one that cannot be rotated away by an
+ * assertion key the agent no longer holds, so a leaked one has to be retired without disturbing the
+ * others. Revoking is a change to C1, and only the subject signs C1, so the caller has to be the
+ * subject with its verification key in hand - the same authority every other C1 change needs.
+ *
+ * A revoked key authorises nothing: `rotateKey` refuses it, and a rotation that claims it is
+ * refused by `recoveryUse`. What revocation does not do is erase the signatures the key already
+ * made; those are judged at the instant they were made, as every other signature in this protocol is.
+ */
+export function revokeKey(options: RevokeKeyOptions): RevokeKeyResult {
+  const revokedAt = (options.now ?? new Date()).toISOString();
+  const entry = options.c1.key_archive.find((candidate) => candidate.key_id === options.keyId);
+  if (!entry) {
+    throw new PassportError(`${options.keyId} is not a key of this DID, so there is nothing to revoke`);
+  }
+  if (entry.revoked_at !== null) {
+    throw new PassportError(`${options.keyId} was already revoked at ${entry.revoked_at}`);
+  }
+  const archive: KeyRecord[] = options.c1.key_archive.map((candidate) =>
+    candidate.key_id === options.keyId ? { ...candidate, revoked_at: revokedAt } : candidate,
+  );
+  const cryptographic_keys = { ...options.c1.cryptographic_keys };
+  if (entry.role === "recovery") {
+    // The published member goes with it: a C1 that still names a recovery key it has revoked says
+    // two things at once, and a reader that only looks at `cryptographic_keys` would believe the
+    // wrong one.
+    delete cryptographic_keys.recovery_key;
+  }
+  return { c1: { ...options.c1, cryptographic_keys, key_archive: archive } };
+}
+
 /** The role a key id names, or null when the fragment is not a key id. */
 export function roleForKeyId(keyId: string): AnyKeyRole | null {
   try {
