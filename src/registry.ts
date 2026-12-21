@@ -903,6 +903,14 @@ export interface RunningRegistry {
   close(options?: { timeoutMs?: number; delayMs?: number }): Promise<void>;
   /** True once `close()` has been called: in-flight work finishes, `/ready` answers 503. */
   readonly draining: boolean;
+  /**
+   * What the log reader has done since this registry started, counted rather than timed.
+   *
+   * `leafHashesComputed` is the work the head and the log actually cost: the cache means answering
+   * a head with no new entries adds nothing, and answering one after N appends adds N. A test can
+   * assert that, where a wall-clock figure only says how busy the machine was.
+   */
+  readonly logWork: { leafHashesComputed: number; merkleRootsComputed: number };
 }
 
 interface Reply {
@@ -1683,16 +1691,26 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
    * (SECURITY-REVIEW-PRIVACY-DOS 3).
    */
   let leafCache: { treeSize: number; leafHashes: string[] } | null = null;
+  /**
+   * Work the log reader has actually done, counted rather than timed.
+   *
+   * A test that asserts "answering the head costs the new entries only" has to see the work, not
+   * the machine's clock: under a parallel test suite a wall-clock figure measures the scheduler,
+   * and it went red on a good build twice for that reason. Counted work is the property itself.
+   */
+  const logWork = { leafHashesComputed: 0, merkleRootsComputed: 0 };
   const leafHashesFor = (entries: { type: string; did: string; at: string }[]): string[] => {
     if (leafCache && leafCache.treeSize <= entries.length) {
       const next = leafCache.leafHashes.slice();
       for (let index = leafCache.treeSize; index < entries.length; index += 1) {
         next.push(leafHash(entries[index] as Parameters<typeof leafHash>[0]));
       }
+      logWork.leafHashesComputed += entries.length - leafCache.treeSize;
       leafCache = { treeSize: entries.length, leafHashes: next };
       return next;
     }
     const leafHashes = entries.map((entry) => leafHash(entry as Parameters<typeof leafHash>[0]));
+    logWork.leafHashesComputed += leafHashes.length;
     leafCache = { treeSize: entries.length, leafHashes };
     return leafHashes;
   };
@@ -1713,6 +1731,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     }
     const entries = store.logEntries();
     const leafHashes = leafHashesFor(entries);
+    logWork.merkleRootsComputed += 1;
     const root = merkleRoot(leafHashes);
     if (cachedHead && cachedHead.treeSize === entries.length && cachedHead.root === root) {
       return { ...cachedHead, leafHashes };
@@ -3208,6 +3227,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     listId: listId(),
     trustListId: trustListId(),
     store,
+    logWork,
     get draining() {
       return draining;
     },

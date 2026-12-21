@@ -371,13 +371,22 @@ test("the log answers in bounded work and bounded pages, whatever its size", asy
   const identity = generateAgentIdentity();
   const passport = await registerAt(home, identity);
 
-  async function timed(path: string): Promise<{ ms: number; bytes: number; body: string }> {
+  /**
+   * One request, with what it cost in work as well as in time.
+   *
+   * The work is the assertion: `leafHashes` is what the reader actually did, and it is the property
+   * this test is about. The milliseconds are recorded and only checked against a generous ceiling,
+   * because under the suite's parallel load a wall-clock figure measures the machine's scheduler -
+   * which is what made this test go red on good builds.
+   */
+  async function timed(path: string): Promise<{ ms: number; bytes: number; body: string; leafHashes: number }> {
     // The first request pays for the connection; the second is what a keep-alive client sees.
     await fetch(`${home.url}${path}`).then((response) => response.text());
+    const before = home.logWork.leafHashesComputed;
     const started = performance.now();
     const response = await fetch(`${home.url}${path}`);
     const body = await response.text();
-    return { ms: performance.now() - started, bytes: body.length, body };
+    return { ms: performance.now() - started, bytes: body.length, body, leafHashes: home.logWork.leafHashesComputed - before };
   }
 
   const one = await timed("/log/head");
@@ -395,10 +404,17 @@ test("the log answers in bounded work and bounded pages, whatever its size", asy
   // the per-entry slope that used to be 11µs is gone, and the response is the same 20 bytes.
   const many = await timed("/log/head");
   assert.ok(many.bytes < 1024, `/log/head stays small (${many.bytes} bytes)`);
-  assert.ok(
-    many.ms < Math.max(one.ms * 4, 5),
-    `/log/head costs ${many.ms.toFixed(1)}ms at ${entries + 1} entries, against ${one.ms.toFixed(1)}ms at one: the whole log is not rehashed per request`,
-  );
+  // The property: the head after N appends hashes the N new leaves, not all N+1, and a head with
+  // nothing new hashes nothing at all. Before the cache this was N+1 per request, and the wall-clock
+  // assertion below caught it only when the machine happened to be quiet.
+  // Each append hashed its own leaf when it arrived, so the head over a 301-entry log hashes none:
+  // the work a reader costs is nothing, not "the whole log again". Without the cache this was 301
+  // per request, which is what the old wall-clock assertion was trying to see.
+  assert.equal(many.leafHashes, 0, `answering the head over ${entries + 1} entries hashed ${many.leafHashes} leaves, and a cached reader hashes none`);
+  const again = await timed("/log/head");
+  assert.equal(again.leafHashes, 0, "a second head with nothing new hashes no leaves at all");
+  // A ceiling, not a budget: this can only fail if the reader hangs, not because the machine is busy.
+  assert.ok(many.ms < 2000, `/log/head took ${many.ms.toFixed(1)}ms at ${entries + 1} entries, which is a hang rather than a cost`);
 
   // The log itself is paged, so one small request cannot buy a 60 MiB answer.
   const first = await timed("/log");
