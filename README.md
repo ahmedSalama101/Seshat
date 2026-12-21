@@ -203,6 +203,22 @@ Two identities sign one agreement. The demo also shows an agreement refused whil
 
 `seshat demo` runs the same idea across a full seven-layer passport. Both write throwaway keys and passports into `examples/`, which is gitignored; nothing in it should be reused.
 
+### 6. Two owners, two agents, one agreement, and a stranger who checks it
+
+```bash
+npm run demo:two-owners
+```
+
+Two people who have never met let their agents strike a small bargain: a price with the tax inside
+it, an agreement both sign, a completion the client attests, and a payment on a rail labelled
+simulated. A third party who holds no account and appears in no file then reads the files and says
+what they are worth. The run breaks it twice on purpose to show the verdict changing: a passport
+whose spending limit is below the price it agreed to, and a receipt short of that price.
+
+It starts its own registry on a loopback port and stops it at the end, so nothing is left running.
+It writes `demo-out/verification.html`, one static page with no scripts and no requests, and prints
+its path. The code is [`demo/two-owners.ts`](demo/two-owners.ts).
+
 ## Concepts
 
 ### Identity: `did:seshat`
@@ -380,7 +396,7 @@ A trust list says who vouches for a registry; it does not make the registry hone
 - `work pay`, `reverse`, `payment` — payment receipts and their reversals.
 - `registry serve`, `register`, `verify`, `revoke`, `deactivate`, `status-entry`, `trustlist`, `backup`, `restore`, `promote` — run a registry, drive one, and promote a replica to primary.
 - `monitor`, `gossip serve`, `gossip status`, `gossip publish` — compare registries' logs, and carry a proven conflict or an equivocation proof to a peer.
-- `demo`, `work demo` — two agents, end to end, in one process.
+- `demo`, `work demo`, `demo:two-owners` — two agents end to end in one process; the last one also writes a verification page.
 
 ## Library
 
