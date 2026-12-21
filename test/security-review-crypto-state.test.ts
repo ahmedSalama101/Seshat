@@ -769,8 +769,15 @@ test("a lock file left by a crashed process is recovered instead of stopping the
     // waits rather than writing over it.
     writeFileSync(lock, "");
     const started = Date.now();
+    const cpuBefore = process.cpuUsage();
     assert.throws(() => store.reserve(`did:seshat:${"f".repeat(64)}`), /has been held for 5s/);
     assert.ok(Date.now() - started >= 4900, "after blocking for the full five seconds");
+    // Blocking, not spinning. The wait used to retry openSync with nothing between attempts, so a
+    // writer waiting on a busy directory burned a whole core for five seconds - CPU taken from
+    // every other file in a parallel run. CPU time is the property; a wall clock cannot see it.
+    const cpu = process.cpuUsage(cpuBefore);
+    const cpuMs = (cpu.user + cpu.system) / 1000;
+    assert.ok(cpuMs < 500, `waiting for a held lock used ${cpuMs.toFixed(0)}ms of CPU over five seconds: it is spinning, not sleeping`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
