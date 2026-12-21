@@ -1415,6 +1415,9 @@ export async function verifyFederatedPassport(
         return null;
       }
     },
+    // The registries this verifier walked are the only ones whose claims it will fetch: a proof
+    // naming an address elsewhere is refused without a request being made.
+    registryOrigins: new Map((options.anchors ?? []).map((anchor) => [anchor.did, anchor.url] as [string, string])),
     trustedRegistries: new Set([
       ...(options.anchors ?? []).map((anchor) => anchor.did),
       ...chain,

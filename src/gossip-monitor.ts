@@ -229,6 +229,9 @@ export async function startGossipMonitor(options: GossipMonitorOptions): Promise
   const store = new GossipStore({ dir: options.dir, peers, now,
     ...(options.shareProofs !== undefined ? { shareProofs: options.shareProofs } : {}),
     didCardFor: cardFromHome,
+    // A proof's claims are fetched only from the origins this monitor was configured with, never
+    // from an address the proof itself names.
+    registryOrigins: new Map([...watches].map(([id, watch]) => [id, watch.url])),
     observer: { did, keyId: key.keyId, publicKeyMultibase: key.publicKeyMultibase },
     watch: new Map([...watches].map(([id, watch]) => [id, watch.registryCard ?? null])) });
   const notice = (source: string, kind: "error" | "conflict" | "proof", detail: string) => options.onNotice?.({ source, kind, detail });
