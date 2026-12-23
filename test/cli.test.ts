@@ -188,6 +188,23 @@ test("issue then verify from the terminal, with all three exit codes", async () 
     assert.match(verified.stdout, /C2_technical_qualifications .*peer-attested \(guild\)/);
     assert.match(verified.stdout, /PASS  status-lists/);
 
+    // A voucher's own registry is named by the operator, and a malformed one is refused rather than
+    // ignored: an operator who mistyped the source must not be told the vouch was simply not counted.
+    const badVoucher = seshat([
+      "verify",
+      passportPath,
+      "--revocations",
+      listPath,
+      "--status-lists",
+      list.listDir,
+      "--known-registry",
+      list.issuerDid,
+      "--accept-voucher",
+      "did:seshat:abc@not-a-url",
+    ]);
+    assert.equal(badVoucher.status, 1);
+    assert.match(badVoucher.stderr, /--accept-voucher takes <voucherDid>=<registryDid>@<url>/);
+
     // The passport declares a list, and a verifier with no way to reach it must fail closed.
     const unreachable = seshat(["verify", passportPath]);
     assert.equal(unreachable.status, 1, "a declared list that cannot be reached is not a clean passport");

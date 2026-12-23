@@ -212,6 +212,8 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
   seshat did resolve <did> [--source <dir>] [--json]  resolve a DID to its document
   seshat did discover <did> --registry <did@url>[,...] [--json]
                    [--max-chain-depth <n>] [--ca <pem>] [--allow-local <origin>[,...]]
+                   [--accept-voucher <voucherDid>=<registryDid>@<url>[,...]]
+                                                   accept a voucher's card from its own registry
                                                    look for a home within a configured trust scope
   seshat statuslist create --keys <issuer> --out <f> [--size N] [--revoke 1,2]
                                                    publish a revocation status list
@@ -323,6 +325,7 @@ Exit codes for verify: 0 valid, 2 valid but revocation not checked, 1 invalid or
 export const KNOWN_FLAGS: readonly string[] = [
   "allow-unchecked-revocation",
   "authorised-by",
+  "accept-voucher",
   "allow-local",
   "allow-no-challenge",
   "admin-port",
@@ -976,6 +979,28 @@ function loadQuorumGroups(value: string | null): Record<string, { k: number; n: 
   return groups;
 }
 
+/**
+ * The voucher sources an operator named: `voucherDid=registryDid@url`, comma separated.
+ *
+ * Parsed before anything is read, so a mistyped source is refused rather than ignored: an operator who
+ * meant to accept a voucher and typed the wrong thing must not be told the vouch was simply not
+ * counted. Empty when the flag is absent, which is the case where nothing about a vouch changes.
+ */
+function readVoucherSources(args: Args): Record<string, { registry: string; url: string }> {
+  const sources: Record<string, { registry: string; url: string }> = {};
+  const value = flagString(args, "accept-voucher");
+  if (value === null) return sources;
+  for (const entry of value.split(",").map((item) => item.trim()).filter((item) => item.length > 0)) {
+    const eq = entry.indexOf("=");
+    const at = entry.indexOf("@", eq + 1);
+    if (eq <= 0 || at <= eq + 1 || at === entry.length - 1) {
+      throw new Error(`--accept-voucher takes <voucherDid>=<registryDid>@<url>, got ${JSON.stringify(entry)}`);
+    }
+    sources[entry.slice(0, eq)] = { registry: entry.slice(eq + 1, at), url: entry.slice(at + 1) };
+  }
+  return sources;
+}
+
 async function cmdVerify(args: Args): Promise<number> {
   const path = args.positional[0];
   if (!path) throw new Error("verify needs a passport file");
@@ -984,6 +1009,8 @@ async function cmdVerify(args: Args): Promise<number> {
   const statusUrl = flagString(args, "status-list-url");
   const maxAgeFlag = flagString(args, "max-status-list-age");
   const passport = readPassport(path);
+  // Read before the path is chosen: a malformed source is an error whether or not a registry is named.
+  readVoucherSources(args);
   const registryFlag = flagString(args, "registry");
   if (!registryFlag && flagString(args, "equivocation-proof")) {
     throw new Error(
@@ -1109,6 +1136,7 @@ async function verifyFederated(
     for (const item of list) proofs.push(item as EquivocationProof);
   }
 
+  const acceptedVoucherSources = readVoucherSources(args);
   const policy = loadAcceptancePolicy(args);
   const at = new Date();
   const maxAgeSeconds = maxAgeFlag ? parseSeconds(maxAgeFlag, "max-status-list-age") : policy?.maxStatusListAgeSeconds;
@@ -1120,6 +1148,9 @@ async function verifyFederated(
     ...caFromFlags(args),
     ...(depthFlag !== null ? { maxChainDepth: Number(depthFlag) } : {}),
     ...(maxAgeSeconds !== undefined ? { maxStatusListAgeSeconds: maxAgeSeconds } : {}),
+    ...(Object.keys(acceptedVoucherSources).length > 0
+      ? { acceptedVouchers: Object.keys(acceptedVoucherSources), acceptedVoucherSources }
+      : {}),
   });
   // The layer rules read the offline verdict the federated run carries; the walk's own answer is
   // passed separately, so a refused walk is a refusal and not a footnote under a passing report.
