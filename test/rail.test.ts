@@ -370,3 +370,66 @@ test("an amount with more decimal places than the token can move is refused, not
   assert.equal(verdict.valid, false);
   assert.match(check(verdict, "rail-settlement")?.detail ?? "", /more decimal places than USDC can move/);
 });
+
+// ---------------------------------------------------------------------------
+// What a DID publishes about its own address
+// ---------------------------------------------------------------------------
+
+function documentWith(rail: string, address: string): { service: { type: string; serviceEndpoint: { rail: string; address: string } }[] } {
+  return { service: [{ type: "SeshatPaymentAddress", serviceEndpoint: { rail, address } }] };
+}
+
+test("a document's published address is reported, and never used to satisfy the check", async () => {
+  const j = await job();
+  // The document publishes the payee's address. It agrees with the configuration, so the check says
+  // so and nothing else changes.
+  const agreeing = await verifyPaymentReceiptWithRail({
+    receipt: j.receipt,
+    ctx: { cards: j.cards },
+    rails: { [RAIL]: j.config },
+    rpc: chain({}),
+    documents: { [j.worker.did]: documentWith(RAIL, addressOf(2)) },
+    now: NOW,
+  });
+  assert.equal(agreeing.valid, true, agreeing.errors.join("; "));
+  assert.equal(check(agreeing, "rail-binding")?.status, "pass");
+});
+
+test("when the document and the configuration disagree, the verdict names both and fails", async () => {
+  const j = await job();
+  const published = addressOf(5);
+  const verdict = await verifyPaymentReceiptWithRail({
+    receipt: j.receipt,
+    ctx: { cards: j.cards },
+    rails: { [RAIL]: j.config },
+    rpc: chain({}),
+    documents: { [j.worker.did]: documentWith(RAIL, published) },
+    now: NOW,
+  });
+  assert.equal(verdict.valid, false);
+  const detail = check(verdict, "rail-binding")?.detail ?? "";
+  assert.equal(check(verdict, "rail-binding")?.status, "fail");
+  assert.match(detail, new RegExp(published, "i"));
+  assert.match(detail, new RegExp(addressOf(2), "i"));
+  assert.match(detail, /which is the one that counts here/);
+  // The settlement itself still passed: it was compared against configuration, which is the point.
+  assert.equal(check(verdict, "rail-settlement")?.status, "pass");
+});
+
+test("a document publishing an address cannot make a transfer to it pass", async () => {
+  const j = await job();
+  const stranger = addressOf(6);
+  // The configuration binds the payee to addressOf(2); the document claims addressOf(6), and the
+  // transfer went to addressOf(6). If a published address could satisfy the check, this would pass.
+  const verdict = await verifyPaymentReceiptWithRail({
+    receipt: j.receipt,
+    ctx: { cards: j.cards },
+    rails: { [RAIL]: j.config },
+    rpc: chain({ to: stranger }),
+    documents: { [j.worker.did]: documentWith(RAIL, stranger) },
+    now: NOW,
+  });
+  assert.equal(verdict.valid, false);
+  assert.equal(check(verdict, "rail-settlement")?.status, "fail");
+  assert.match(check(verdict, "rail-settlement")?.detail ?? "", /comes from this verifier's configuration/);
+});

@@ -1345,6 +1345,16 @@ different sender, a failed transaction, a depth below the bar, an endpoint on an
 the whole verdict invalid. A receipt whose transfer this verifier cannot find is not a payment it can
 count, whatever its signatures say.
 
+**A DID may publish its own address, and that claim never satisfies this check.** A document may carry
+a service entry of type `SeshatPaymentAddress` whose endpoint names a `rail` and an `address`; it is
+covered by the document proof like every other member, so it cannot be added after the subject signed.
+A verifier that holds the document may report it (`rail-binding`), and where it disagrees with the
+verifier's own configuration the verdict says so by name: the transfer went to the address this
+verifier holds, and the passport publishes a different one. What it may not do is read the published
+address and pass `rail-settlement` on it. A passport vouching for itself is the hole this protocol
+exists to close, and an address a document names is the DID's claim about itself, not evidence about a
+transfer.
+
 **What this does not do.**
 
 * It does not re-check the payer's authorization. That is an EIP-3009 signature the token contract
@@ -1357,6 +1367,46 @@ count, whatever its signatures say.
   payer's DID controls the address.
 * It does not prove the payment stands. A transfer can be reversed by a later transfer, and no chain
   read makes a chargeback impossible.
+
+### 12.8 An account's wallet: one address, and no key on the platform
+
+This is **platform state, not protocol state.** Nothing in this section is signed, nothing in it is a
+credential, and a verifier that never sees an account record still checks every payment: a receipt
+names a payer by DID, and which address belongs to that DID is the verifier's own configuration
+(§12.7) either way.
+
+An account has one wallet, and that address is the payment address for every agent under it. Money
+sent to any of an account's agents therefore lands in its owner's wallet by construction, because
+there is one address and no agent has to be trusted for it to be true.
+
+| Member | Meaning |
+| --- | --- |
+| `owner_did` | the human's DID: the party every payment under the account is really from or to |
+| `address` | the one address the account's agents are paid at. **Required**: an account without one is not an account |
+| `rail` | the rail the address settles on, so an address is never read as belonging to another chain |
+| `currency` | the unit the account's jobs are priced in |
+| `agents` | every agent under the account, each paid at `address` |
+| `subwallets` | the funded sub-wallets an agent may spend from, each with its own address and cap. Empty is the default |
+
+Rules:
+
+* **The platform stores the address, never the key.** A platform that held other people's keys would
+  be a custodian, and a custodian that also claimed "the agent cannot spend" would be lying: whoever
+  holds the key is the spender. Key material is generated on the user's side; an encrypted backup is
+  the user's option, not the default.
+* **An agent never spends from the account wallet.** Receiving needs no key and is safe without one;
+  spending needs the human, who signs from their own wallet. The record gives an agent no way to
+  spend from the account address: a sub-wallet whose address *is* the account address is refused when
+  the record is read, and the function that answers "where may this agent spend from" never returns
+  the account address even if a record were written to allow it. An agent that needs money asks its
+  owner for a top-up.
+* **A sub-wallet is the agent's own keypair, funded by the human, with its own cap.** Not an address
+  derived from the account key: a derived address hands the agent enough to reconstruct the master,
+  which defeats the point. A future autonomous-spending allowance is one of these, funded and capped,
+  and never the account wallet.
+* **The binding from a DID to any of these addresses is still a configuration claim.** An account's
+  addresses reach a verifier through that verifier's own configuration (§12.7), or through the DID's
+  published service entry (§12.7), which is the DID's claim about itself and never satisfies a check.
 
 ## 13. Selective disclosure: tier without identity
 

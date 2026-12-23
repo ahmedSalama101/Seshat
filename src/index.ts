@@ -288,6 +288,8 @@ export {
   fromBaseUnits,
   httpJsonRpc,
   parseRailConfigs,
+  PAYMENT_SERVICE_TYPE,
+  publishedPaymentAddress,
   toBaseUnits,
   verifyPaymentReceiptWithRail,
   verifyRailTransfer,
@@ -297,6 +299,16 @@ export {
   type RailVerdict,
   type VerifyRailOptions,
 } from "./rail.js";
+export {
+  accountBindings,
+  assertAccount,
+  receivingAddressFor,
+  spendingAddressFor,
+  spendingCapFor,
+  validateAccount,
+  type AccountRecord,
+  type SubWallet,
+} from "./account.js";
 export { CURRENCY, CURRENCY_RULE, isCurrency } from "./currency.js";
 export {
   decodePaymentReceipt,
