@@ -77,6 +77,19 @@ export async function closeLeakedTestServers(): Promise<string[]> {
   return leaked;
 }
 
+/**
+ * Sockets and servers this process still holds open.
+ *
+ * A file whose tests all pass and which then does not exit is holding a handle, and the runner
+ * reports that as the whole file timing out after two minutes with nothing to point at. Asking the
+ * process what it is still holding turns that silence into a named list, which is what a fix needs
+ * and what a re-run never gives you. Only network handles are listed: the runner's own timers and
+ * streams are not this fixture's business.
+ */
+export function openNetworkHandles(): string[] {
+  return process.getActiveResourcesInfo().filter((type) => /^(TCPServerWrap|TCPSocketWrap|TCPWrap)$/.test(type));
+}
+
 type TestServer = Server & { closeIdleConnections?: () => void; closeAllConnections?: () => void };
 
 function disconnect(server: TestServer): void {

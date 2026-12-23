@@ -6,7 +6,7 @@
  * resolve it back, and refuse every document that does not prove itself.
  */
 
-import { listenForTest, closeServerForTest, closeLeakedTestServers } from "./fixtures/io.js";
+import { listenForTest, closeServerForTest, closeLeakedTestServers, openNetworkHandles } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,6 +39,11 @@ const NOW = new Date("2026-12-14T10:00:00.000Z");
 after(async () => {
   const leaked = await closeLeakedTestServers();
   assert.deepEqual(leaked, [], `servers left listening by this file: ${leaked.join("; ")}`);
+  // Closing the listener is not the same as exiting. A socket this file opened and never dropped
+  // keeps the process alive, which the runner reports as a 120-second file timeout with every test
+  // passing, and no re-run ever explains. Ask the process instead of waiting for the clock.
+  const handles = openNetworkHandles();
+  assert.deepEqual(handles, [], `network handles still open when this file finished: ${handles.join("; ")}`);
 });
 
 async function agent(): Promise<{ identity: ReturnType<typeof generateAgentIdentity>; passport: PassportEnvelope; document: DidDocument }> {
