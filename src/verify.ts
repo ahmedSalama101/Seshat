@@ -26,6 +26,7 @@ import { verifyOwnerLink, type OwnerSource } from "./verified-identity.js";
 import { verifyRoleAccreditation } from "./role.js";
 import { verifyExtensions, type ExtensionHandler } from "./extensions.js";
 import { verifyTrustCertificate } from "./trust.js";
+import { distinct, identityBasis } from "./identity-basis.js";
 import { EXTENSION_REGISTER } from "./extension-register.js";
 import { NO_CAPABILITIES, type CapabilityReading } from "./capabilities.js";
 import { formatIssues, validateEnvelopeShell, validateLayerPayload, validatePassportMeta } from "./schema.js";
@@ -1454,6 +1455,43 @@ async function verifyPassportUnguarded(
       skip(
         "role-accreditation",
         `every role here is a claim and not an accreditation (${skippedRoles}): a card is self-signed, so a role is worth what this verifier's own policy says it is worth`,
+      );
+    }
+  }
+
+  // --- how strong the identities behind the references are (§12.24) ---------
+  {
+    // Every party this passport names: its issuers, the creator and owner, the registries, the guilds.
+    // A did:web among them is domain-backed, and the verdict says so rather than letting a reader read
+    // it as the same strength as a hash of entropy.
+    const named: string[] = [];
+    for (const credential of Object.values(doc.credentials ?? {})) {
+      if (typeof credential !== "string") continue;
+      try {
+        const payload = JSON.parse(Buffer.from(credential.split(".")[1] as string, "base64url").toString("utf8")) as {
+          iss?: unknown;
+          layer?: Record<string, unknown>;
+        };
+        if (typeof payload.iss === "string") named.push(payload.iss);
+        for (const member of ["creator_did", "owner_did", "guild_did", "issuer_did", "endorser_did", "partner_did"]) {
+          const value = payload.layer?.[member];
+          if (typeof value === "string") named.push(value);
+        }
+      } catch {
+        continue;
+      }
+    }
+    const home = doc.passport_meta?.issuing_registry;
+    if (typeof home === "string") named.push(home);
+    const weak = distinct(named)
+      .map((did) => identityBasis(did))
+      .filter((reading) => reading.basis !== "self-certifying");
+    if (weak.length === 0) {
+      skip("identity-basis", "every party this passport names is self-certifying: the identifier itself says who holds the key");
+    } else {
+      skip(
+        "identity-basis",
+        `${weak.map((reading) => `${reading.did} is ${reading.basis} (${reading.detail})`).join("; ")}. Nothing here refuses a passport over it: the label is what a verifier's own policy needs`,
       );
     }
   }

@@ -375,6 +375,9 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
         # cognitive partnership). This implementation checks their shape with the layer and reports that
         # it did not read their figures, rather than leaving a reader to assume it had.
         result.checks["paper-blocks"] = "skipped"
+        # §12.24: how strong the identities behind the references are. This implementation names a
+        # did:web as domain-backed where it sees one, and says nothing about the rest.
+        result.checks["identity-basis"] = "skipped"
         result.checks["update-proof"] = "skipped"
         if previous is not None:
             hdr, body = claims(passport.get("update_proof"))
