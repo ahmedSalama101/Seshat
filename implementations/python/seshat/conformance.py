@@ -11,7 +11,7 @@ from .passport import C1, C2, archive_key, check_payload_hash, layer_hash, passp
 from .sd import decode_layer, verify_presentation
 from .quorum import quorum_statement
 from .frost import verify_frost_quorum, verify_quorum_signature
-from .work import evaluate_capability, price_breakdown, receipt_statement_id
+from .work import evaluate_capability, is_currency, price_breakdown, receipt_statement_id
 from .wire import canonical, claims, decode_multibase, instant, json_loads, jwk_key, sha3, verify, WireError
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -243,6 +243,15 @@ def run(v, *, strict=True):
                any("different statement" in problem for problem in r.quorum["problems"]) and
                r.checks["threshold-quorum"] == v["expected"]["quorum_check"])
         return "an envelope over another passport's statement is refused"
+    elif kind == "currency-name":
+        # The unit name is a wire rule: a name one implementation accepts and the other refuses is
+        # two implementations reading the same agreement as priced in different money.
+        refused_accepted = [name for name in v["accepted"] if not is_currency(name)]
+        expect(not refused_accepted)
+        accepted_refused = [entry["name"] for entry in v["refused"] if is_currency(entry["name"])]
+        expect(not accepted_refused)
+        return (f"{len(v['accepted'])} unit names accepted and {len(v['refused'])} refused, "
+                "on the same rule as the TypeScript side")
     elif kind == "work-price-tax":
         # The same refusals as the TypeScript side: a price one verifier accepts and the other
         # refuses is a disagreement about whether the agreement exists.

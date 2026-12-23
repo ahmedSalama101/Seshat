@@ -20,6 +20,7 @@
  *    a decision nobody can act on.
  */
 
+import { CURRENCY_RULE, isCurrency } from "./currency.js";
 import { isDidSeshat } from "./didseshat.js";
 import { CAPABILITY_NAME, evaluateCapability } from "./capabilities.js";
 import { TRUST_RANK } from "./layers.js";
@@ -493,8 +494,8 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
         if (typeof item.amount !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(item.amount)) {
           fail(`${where}.amount must be a decimal string such as "5000.00"`);
         }
-        if (typeof item.currency !== "string" || !/^[A-Z]{3}$/.test(item.currency)) {
-          fail(`${where}.currency must be a three-letter uppercase code, and is required with amount`);
+        if (!isCurrency(item.currency)) {
+          fail(`${where}.currency must be ${CURRENCY_RULE}, and is required with amount`);
         }
         requirement.amount = item.amount as string;
         requirement.currency = item.currency as string;

@@ -158,6 +158,18 @@ function checkEmbeddedC1(vector) {
 }
 
 const checks = {
+  "currency-name": (vector) => {
+    // A unit name is a wire rule, not a preference: an agreement priced in `USDC` has to be read the
+    // same way by both implementations, and `usdc` has to be refused by both rather than folded.
+    const problems = [];
+    for (const name of vector.accepted ?? []) {
+      if (!impl.isCurrency(name)) problems.push(`refused a unit name it must accept: ${JSON.stringify(name)}`);
+    }
+    for (const entry of vector.refused ?? []) {
+      if (impl.isCurrency(entry.name)) problems.push(`accepted a unit name it must refuse: ${JSON.stringify(entry.name)} (${entry.why})`);
+    }
+    return problems;
+  },
   "work-price-tax": (vector) => {
     // Both implementations have to refuse the same prices: a verifier that accepts a price the other
     // refuses disagrees about whether the agreement exists at all.

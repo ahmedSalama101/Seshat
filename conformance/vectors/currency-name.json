@@ -1,0 +1,48 @@
+{
+  "kind": "currency-name",
+  "note": "the unit a money amount is written in: a three-letter fiat code such as EUR, or a named token such as USDC. Upper case only, at least three characters, and case is part of the name - `usdc` is refused rather than folded to `USDC`, because a fold would make two different strings the same money in some places and not others. Nothing in the protocol converts one unit into another",
+  "accepted": [
+    "EUR",
+    "USD",
+    "EGP",
+    "SAR",
+    "USDC",
+    "USDT",
+    "DAI",
+    "PYUSD"
+  ],
+  "refused": [
+    {
+      "name": "usdc",
+      "why": "lower case: case is part of the name"
+    },
+    {
+      "name": "Usdc",
+      "why": "mixed case"
+    },
+    {
+      "name": " USDC",
+      "why": "leading whitespace"
+    },
+    {
+      "name": "USDC ",
+      "why": "trailing whitespace"
+    },
+    {
+      "name": "",
+      "why": "an empty name names nothing"
+    },
+    {
+      "name": "US",
+      "why": "two characters"
+    },
+    {
+      "name": "USD-C",
+      "why": "a hyphen is not part of a unit name"
+    },
+    {
+      "name": "12",
+      "why": "a name starts with a letter"
+    }
+  ]
+}

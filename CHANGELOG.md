@@ -9,6 +9,23 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a currency is a unit name, not only a fiat code
+
+Money here is a decimal amount and a name, and the name was a three-letter fiat code and nothing
+else - which said every amount is a national currency. A rail that settles a token does not price in
+one, so an agreement can be priced in `USDC` and `USDC` is the unit both sides write. The name is now
+a unit name: three to twelve characters, upper case, starting with a letter, so `EUR` and `USDC` are
+both names and `usdc` is refused rather than folded, because a fold would make two different strings
+the same money in some places and not others. One rule, in one place, used by the work agreement's
+`price.currency`, the payment statement's `currency`, a capability's amount limit and a policy's
+capability requirement - the four places that had their own copy of the regex.
+
+Nothing converts between names. A USDC amount and a fiat amount are not convertible by anything in
+this protocol, so a receipt in one unit against an agreement priced in the other fails `currency`
+and is not counted; the check names both units rather than reporting a mismatch. `conformance/
+vectors/currency-name.json` pins the accepted and refused names for both implementations, and the
+Python one gained the same rule rather than staying a three-letter check of its own.
+
 ### Fixed: the Python verifier answers a FROST envelope through its own verifier
 
 The Python implementation had no quorum groups and sent every threshold envelope down the counted

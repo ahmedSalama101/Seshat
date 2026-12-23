@@ -30,6 +30,7 @@
 import { isDateSeconds, isoText } from "./time.js";
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize, duplicateMemberName, hashOf } from "./canonical.js";
+import { CURRENCY_RULE, isCurrency } from "./currency.js";
 import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
@@ -154,7 +155,6 @@ export function agreementIdFor(termsHash: Sha3Hash): string {
 }
 
 const DECIMAL = /^\d+(?:\.\d{1,6})?$/;
-const CURRENCY = /^[A-Z]{3}$/;
 /** A tax rate is a percentage: at most three integer digits and four decimals, and at most 100. */
 const TAX_RATE = /^\d{1,3}(?:\.\d{1,4})?$/;
 const TAX_TREATMENTS: readonly string[] = ["inclusive", "exclusive", "none"];
@@ -311,8 +311,8 @@ export function validateWorkTerms(terms: unknown): string[] {
     if (typeof price.amount !== "string" || !DECIMAL.test(price.amount)) {
       issues.push("price.amount must be a decimal string such as \"1200.00\"");
     }
-    if (typeof price.currency !== "string" || !CURRENCY.test(price.currency)) {
-      issues.push("price.currency must be a three-letter uppercase code such as \"EUR\"");
+    if (!isCurrency(price.currency)) {
+      issues.push(`price.currency must be ${CURRENCY_RULE}`);
     }
     issues.push(...taxIssues(price.tax));
   }
