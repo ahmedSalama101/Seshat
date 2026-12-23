@@ -9,6 +9,16 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: `seshat verify --accept-voucher`, so an operator can use the voucher rule from the command line
+
+`acceptedVoucherSources` was a library option, which meant the operator who needed it had to write
+code. `--accept-voucher <voucherDid>=<registryDid>@<url>`, repeatable as a comma-separated list, names
+a voucher's own registry: the verifier reads the card there, verifies it, and counts the vouch. A
+source that cannot be read fails the passport closed with the voucher, the registry and the URL named.
+
+A malformed entry is refused before anything is read, on the offline path too, so an operator who
+mistyped a source is told about the typo rather than told the vouch was simply not counted.
+
 ### Added: an operator can name a voucher's own registry, and a vouch from outside the federation counts
 
 A guild's or a client's vouch was signed and checkable in principle and never counted, because the only
