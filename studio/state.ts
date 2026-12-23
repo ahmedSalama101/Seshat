@@ -228,6 +228,8 @@ export interface StudioView {
   terms: TermsView | null;
   attestation: AttestationView | null;
   payment: PaymentView | null;
+  paymentStep: PaymentStepView;
+  price: { amount: string; currency: string; total: string; taxLine: string | null } | null;
   shareUrl: string | null;
   shareToken: string | null;
   artifacts: ArtifactView[];
@@ -324,9 +326,10 @@ export class Studio {
   private constructor(private readonly dir: string) {}
 
   /** Start the registry this page runs on, and the three parties that sign for others. */
-  static async open(dir: string, options: { rpc?: JsonRpcCall } = {}): Promise<Studio> {
+  static async open(dir: string, options: { rpc?: JsonRpcCall; rail?: StudioRailConfig | null } = {}): Promise<Studio> {
     const studio = new Studio(dir);
     studio.rpc = options.rpc ?? null;
+    if (options.rail !== undefined) studio.configureRail(options.rail);
     const registryDir = join(dir, "registry");
     mkdirSync(registryDir, { recursive: true });
     studio.registry = await startRegistryServer({ dir: registryDir, port: 0, rateLimit: false });
@@ -867,6 +870,8 @@ export class Studio {
         : null,
       attestation: this.attestationView,
       payment: this.paymentView(),
+      paymentStep: this.paymentStepView(),
+      price: this.agreement ? this.priceView() : null,
       shareUrl: this.shareUrl(baseUrl),
       shareToken: this.shareToken,
       artifacts: this.artifactViews(),
