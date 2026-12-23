@@ -31,6 +31,7 @@ import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./did
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, PassportError } from "./issue.js";
 import { findKey, instantOf } from "./identity.js";
+import type { RailTransfer } from "./rail.js";
 import type { CheckResult } from "./verify.js";
 import type { AgentKeyPair, IsoDateTime, Sha3Hash, TrustLevel } from "./types.js";
 import {
@@ -381,6 +382,11 @@ export interface PaymentVerdict {
   valid: boolean;
   checks: CheckResult[];
   errors: string[];
+  /**
+   * What the chain said, when the verifier configured the rail and read it (SPEC §12.7). Null when
+   * the rail was not configured, or was configured and nothing was matched.
+   */
+  railTransfer?: RailTransfer | null;
 }
 
 export interface VerifyPaymentOptions {

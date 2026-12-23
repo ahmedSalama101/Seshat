@@ -284,6 +284,18 @@ export {
   type PriceBreakdown,
   type TaxTreatment,
 } from "./work.js";
+export {
+  fromBaseUnits,
+  httpJsonRpc,
+  toBaseUnits,
+  verifyPaymentReceiptWithRail,
+  verifyRailTransfer,
+  type JsonRpcCall,
+  type RailConfig,
+  type RailTransfer,
+  type RailVerdict,
+  type VerifyRailOptions,
+} from "./rail.js";
 export { CURRENCY, CURRENCY_RULE, isCurrency } from "./currency.js";
 export {
   decodePaymentReceipt,
