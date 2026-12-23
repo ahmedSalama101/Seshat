@@ -3307,7 +3307,13 @@ Each layer credential is verified on its own: signature, issuer authority, statu
 compared the layers to each other. The `cross-layer` check does, through C1, which the subject signs
 and every other layer is bound to.
 
-Two rules.
+Three rules.
+
+**No layer credential may be signed before the identity it belongs to existed.** This is the
+credential's own `iat`, not a date inside its payload: a C2 signed in January about an agent whose C1
+says it was created in March is a credential about somebody who did not exist, whatever its fields say.
+The payload dates are checked too, below, because a layer can carry a date without its credential
+disagreeing with itself.
 
 **Nothing a layer records as having happened to this agent may predate the identity's creation.** That
 covers C2's `credentials[].assessment_date`, C3's `agentHarm_certification.last_assessed`, and C5's
