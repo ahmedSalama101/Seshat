@@ -133,8 +133,8 @@ voucher and take the card from the serving registry was rejected because it is t
 demonstrated. What is built is (b): opt-in, the operator names the source, the verifier reads it there,
 and it fails closed.
 
-**Still to add:** the command-line flag that sets `acceptedVoucherSources` (the option is library-only
-today), so an operator can use it without writing code.
+**The command line reaches it too:** `seshat verify --accept-voucher <voucherDid>=<registryDid>@<url>`
+(#262), parsed before the passport is read, so a mistyped source is refused rather than ignored.
 
 ## The PoC index
 

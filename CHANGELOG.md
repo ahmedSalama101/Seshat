@@ -9,6 +9,27 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: the documents stopped describing a protocol this one is not
+
+A review of the papers against the build found the written word stale in four places, each of which
+told a reader something the code contradicts:
+
+- **SPEC §1** listed payment and field-level selective disclosure as out of scope, while §12.6-§12.8
+  and §19 define them. The list now says what is in scope and what still is not: selective disclosure
+  is per layer, not per field; payment is a record a verifier can check, never a mechanism; reputation
+  is recomputable, never calibrated across networks.
+- **SPEC §10's table** said a threshold signature needs a FROST library this implementation does not
+  carry, while §20.5 and `src/frost.ts` implement FROST over `@noble/curves`. The row now describes
+  both schemes and what each one proves.
+- **The SPEC header** said version 0.4 in a v1.0 document, and described the wire versions as 0.3 and
+  0.4. It now states the release version, the two wire versions (`1.0` and `1.1`) and the schema
+  namespace, and says why they are three different things.
+- **README** said 686 tests, 31 vector files and two FROST skips, and printed a runner summary from
+  before the vectors changed. It now says 768 tests, 34 vector files, and one signer-side skip with
+  the reason and the test that proves the property instead.
+- **`docs/REMAINING.md`** still listed the `--accept-voucher` flag as work to add; it shipped in #262,
+  and the row says so.
+
 ### Fixed: a passport that declares itself revoked or suspended was verifying like an active one
 
 `passport_meta.revocation_status` is written as `active` by every issuer and validated as one of three
