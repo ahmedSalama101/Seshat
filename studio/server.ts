@@ -18,7 +18,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { renderStudio, renderVerdict } from "./page.js";
-import { Studio, StudioRefused } from "./state.js";
+import { Studio, StudioRefused, type StudioRailConfig } from "./state.js";
+import type { JsonRpcCall } from "../src/index.js";
 
 const DEFAULT_PORT = 8787;
 const MAX_BODY_BYTES = 32 * 1024;
@@ -28,6 +29,10 @@ export interface StudioServerOptions {
   dir: string;
   port?: number;
   host?: string;
+  /** How this page reaches a chain, when a test supplies a reader instead of an endpoint. */
+  rpc?: JsonRpcCall;
+  /** The wallet this page may pay from. Null or absent means it has none, and says so. */
+  rail?: StudioRailConfig | null;
 }
 
 export interface RunningStudio {
@@ -79,7 +84,10 @@ function baseUrlFor(request: IncomingMessage, fallbackPort: number): string {
 
 export async function startStudioServer(options: StudioServerOptions): Promise<RunningStudio> {
   const host = options.host ?? "127.0.0.1";
-  let studio = await Studio.open(options.dir);
+  let studio = await Studio.open(options.dir, {
+    ...(options.rpc ? { rpc: options.rpc } : {}),
+    ...(options.rail !== undefined ? { rail: options.rail } : {}),
+  });
   let lastError: string | null = null;
 
   const server = createServer((request, response) => {
@@ -178,6 +186,9 @@ export async function startStudioServer(options: StudioServerOptions): Promise<R
       case "/pay":
         await current.pay();
         return;
+      case "/pay/settle":
+        await current.settlePayment(form.get("transaction") ?? "");
+        return;
       case "/pay/agree":
         await current.countersignPayment();
         return;
@@ -187,7 +198,10 @@ export async function startStudioServer(options: StudioServerOptions): Promise<R
       case "/new": {
         // A new job is a new registry: the old links stop working, and the page says so.
         await studio.close();
-        studio = await Studio.open(options.dir);
+        studio = await Studio.open(options.dir, {
+          ...(options.rpc ? { rpc: options.rpc } : {}),
+          ...(options.rail !== undefined ? { rail: options.rail } : {}),
+        });
         lastError = null;
         return;
       }
