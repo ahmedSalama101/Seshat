@@ -354,6 +354,28 @@ export type {
 } from "./trust.js";
 export { verifyExtensions } from "./extensions.js";
 export {
+  NETWORK_PARAMETERS_TYP,
+  PORTING_FORMULA,
+  PORTING_FAMILIES,
+  PORTING_GAMMAS,
+  QUANTILE_POINTS,
+  decodeNetworkParameters,
+  issueNetworkParameters,
+  portScore,
+  rankIn,
+  scoreAtRank,
+  validateNetworkParameters,
+  verifyPorting,
+} from "./porting.js";
+export type {
+  IssueNetworkParametersOptions,
+  NetworkParametersClaim,
+  PortedScore,
+  PortingFamily,
+  PortingVerdict,
+  VerifyPortingOptions,
+} from "./porting.js";
+export {
   PRESENTATION_EXCHANGE_VERSION,
   SD_JWT_VC_FORMAT,
   buildPresentationDefinition,

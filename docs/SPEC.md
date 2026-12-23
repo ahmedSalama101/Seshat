@@ -1860,6 +1860,43 @@ figure wrong`, naming every block a passport carries. A passport carrying none o
 Each block sits inside its layer's payload, so the layer's issuer signature covers it: C₂'s blocks by
 the guild or platform, C₇'s by the network monitor, exactly the issuers §7.1 assigns those layers.
 
+### 12.18 Porting a score: the rank travels, not the number
+
+A score of 0.8 is "top of this network" in one place and "middle of that one" in another, and copying
+the number across moves an agent up or down a distribution it never stood in. R-057 requires calibration
+and forbids copying:
+
+```
+s_B^ported(a) = F_B^-1(Rank_A(a) * gamma)
+```
+
+`Rank_A(a)` is the agent's rank in the network it worked in, `gamma` is the paper's condition factor -
+`1.00`, `0.85` or `0.70`, and no other value is accepted, because another factor is another formula -
+and `F_B^-1` reads the score at that rank in the network it is moving to.
+
+**Where the distributions come from: the networks themselves, and nobody else** (R-058). Each network
+publishes its own parameters as a signed object with `typ` `seshat-network-parameters+jws`, carrying the
+network, the formula name, the family, `mu`, `sigma`, `n`, and the five quantiles the papers name
+(`10`, `25`, `50`, `75`, `90`). A verifier ports between two networks only when it holds both objects
+and both signatures check out against cards it holds. **No parameters means no porting**: the verdict is
+`claim`, not `ported`, and it says which side is missing. A stated ported score that the two
+distributions do not produce is a `fail` with both numbers named.
+
+**How the rank is read.** By linear interpolation between the five published points, clamped at the
+ends. Below the 10th point the rank is the 10th point's and above the 90th it is the 90th's, because the
+parameters say nothing about the tails and a verifier that invented them would be publishing a
+distribution nobody signed. The family is `empirical` for that reason: a family a verifier cannot
+compute from the five published points is refused rather than approximated, since an approximation
+nobody published is a number nobody can reproduce.
+
+**Determinism.** The rank is carried at four decimals, the result is rounded to two at the end, once, so
+two verifiers holding the same parameters get the same digits.
+
+**What it does not do.** It does not make one network's standards another's: it makes a rank comparable
+and leaves the two networks' own rules alone. It does not verify the parameters are honest - naming a
+network is trusting it, which is what naming it means - and it does not port anything when either
+object is missing, which is the same rule §12.9 applies to every number a verifier cannot recompute.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
