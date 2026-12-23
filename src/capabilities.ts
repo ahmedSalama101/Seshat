@@ -22,6 +22,7 @@
  */
 
 import { PassportError } from "./issue.js";
+import { CURRENCY_RULE, isCurrency } from "./currency.js";
 import { moneyToCents } from "./work.js";
 import type { Capability, CapabilityLimit } from "./types.js";
 
@@ -99,8 +100,8 @@ export function validateCapabilities(value: unknown, path = "capabilities"): str
         if (typeof l.max !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(l.max)) {
           issues.push(`${at}.max must be a decimal string such as "5000.00"`);
         }
-        if (typeof l.currency !== "string" || !/^[A-Z]{3}$/.test(l.currency)) {
-          issues.push(`${at}.currency must be a three-letter uppercase code such as "EUR"`);
+        if (!isCurrency(l.currency)) {
+          issues.push(`${at}.currency must be ${CURRENCY_RULE}`);
         }
         for (const key of Object.keys(l)) {
           if (!["kind", "max", "currency"].includes(key)) issues.push(`${at}.${key} is not a member of an amount limit`);

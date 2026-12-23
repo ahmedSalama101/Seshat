@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
+import { CURRENCY_RULE, isCurrency } from "./currency.js";
 import { isDid, isDidSeshat, roleOfFragment } from "./didseshat.js";
 import { CAPABILITY_NAME } from "./capabilities.js";
 import {
@@ -146,7 +147,6 @@ const DECEPTIVE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\
 
 /** A money amount: a decimal string, as every price and limit in this protocol is written. */
 const MONEY = /^\d+(?:\.\d{1,6})?$/;
-const CURRENCY_CODE = /^[A-Z]{3}$/;
 
 /** Whether a string is free of control characters, bidi overrides and lone surrogates. */
 export function isPlainText(value: string): boolean {
@@ -362,8 +362,8 @@ function checkC2(c: Checker, value: unknown, path: string): void {
           if (typeof l.max !== "string" || !MONEY.test(l.max)) {
             c.fail(`${limitPath}.max`, 'must be a decimal string such as "5000.00"');
           }
-          if (typeof l.currency !== "string" || !CURRENCY_CODE.test(l.currency)) {
-            c.fail(`${limitPath}.currency`, 'must be a three-letter uppercase code such as "EUR"');
+          if (!isCurrency(l.currency)) {
+            c.fail(`${limitPath}.currency`, `must be ${CURRENCY_RULE}`);
           }
         } else if (l.kind === "count") {
           c.count(l.max, `${limitPath}.max`);

@@ -284,6 +284,7 @@ export {
   type PriceBreakdown,
   type TaxTreatment,
 } from "./work.js";
+export { CURRENCY, CURRENCY_RULE, isCurrency } from "./currency.js";
 export {
   decodePaymentReceipt,
   describePaymentTrust,

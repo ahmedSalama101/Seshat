@@ -63,6 +63,7 @@ a matching check there turns the build red instead of passing quietly.
 | `trust-list.json` | a trust list is a signed payload with a `serial` that must increase on every republication |
 | `registration-possession.json` | a registration is authorised by a signed statement naming the passport it registers, the document, the kind and the role |
 | `capability-limits.json` | the answer to a capability request comes from the passport: an amount above the stated maximum is refused, another currency does not transfer a limit, and a capability with no stated limit cannot answer an amount question |
+| `currency-name.json` | the unit a money amount is written in is a three-letter fiat code or a named token: upper case only, and case is part of the name, so `usdc` is refused rather than folded to `USDC` |
 | `work-price-tax.json` | a price with a tax treatment is read as net, tax and total, exact on the decimal strings and rounded half-up once |
 | `payment-receipt.json` | a payment receipt id derives from its statement, so co-signing does not move it |
 | `quorum-envelope.json` | a complete passport whose quorum is three ordinary Ed25519 signatures over one statement: the statement bytes, a share per declared signer, and the counted set (wire-level) |
