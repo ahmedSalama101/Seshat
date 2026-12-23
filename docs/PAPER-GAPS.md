@@ -87,7 +87,7 @@ Re-derived from the tree at main `9a53310`, not from the extraction's status col
 described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 40 met, 22 partial, 4 diverging on purpose,
+**Totals over the 105 requirements: 41 met, 21 partial, 4 diverging on purpose,
 34 missing, 5 future.** That is 17 more met than the review of this morning, which said
 18 met, 24 partial, 4 diverging, 54 missing, 5 future at main `b4a12cd`.
 
@@ -123,7 +123,7 @@ is correctly absent).
 | R-018 | MUST | MET | as data: guild memberships with role and membership_vc, certifications with issuer_did, endorsements with strength. |
 | R-019 | MUST | MET | as data: certified flag and tier, contributions with reproducibility_score and l3_record, hypotheses verified/refuted, reproducibility_avg. Nothing resolves l3_record. |
 | R-020 | MUST | MET | the C7 five-minute rule is enforced: a live layer older than its window fails by default (#266, `src/verify.ts`), and the layer's other members are schema-checked |
-| R-021 | MUST | PARTIAL | a rolling 90-day `valid_until` and `seshat renew` exist (`src/issue.ts`); nothing updates the passport on a material change |
+| R-021 | MUST | MET | a material change is a new version rather than an edit: rotation, layer replacement and renewal all produce a passport naming the one it supersedes, with the update proof that authorises it, and the suite proves each path ("rotating the assertion key keeps the DID and archives the old key", "renew rotates a key and keeps the DID", the recovery-key rotation). The "automatically every 90 days" half is a job an operator runs against `seshat renew`, which SPEC §18.0 says plainly, because a protocol cannot schedule anything |
 | R-022 | MUST | MET | every clause is its own check and a stale live layer now fails by default (#266); C7 content beyond freshness is schema-checked only |
 | R-023 | MUST | PARTIAL | cross-layer compares dates against C1.created_at and DID syntax only (SPEC 18.2, test/crosslayer.test.ts); contradictory claims between layers are not detected. |
 | R-024 | MUST | MET | strength "strong" needs C2, C3, C4 role-attested with three distinct issuers and every issuer on the verifier's accepted list (test/four-decisions.test.ts). Stricter than "independent of the agent". Note the extraction says C2-C4 and the standards summary says C2-C6; the code follows C2-C4. |

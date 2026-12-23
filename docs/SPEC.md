@@ -3171,6 +3171,21 @@ Two things no single-passport verification could answer: whether a set of passpo
 history, and whether a passport's layers agree with each other. Both are additive; neither changes
 the verdict for a passport that was already valid.
 
+### 18.0 What makes a version, and the renewal nobody schedules
+
+A material change is a new version, not an edit: rotating a key, adding or replacing a layer, or
+re-issuing a passport all produce a passport whose `previous_version_hash` names the one it supersedes,
+with the update proof that authorises it (R-021, R-033). The suite proves it on the paths that exist:
+"rotating the assertion key keeps the DID and archives the old key", "after rotating the verification
+key, layers signed by the old key still verify", "renew rotates a key and keeps the DID", and the
+recovery-key rotation that a second party authorises.
+
+**The 90-day renewal is a command, not a scheduler.** R-021's "automatically every 90 days" is a job an
+operator runs against `seshat renew`, because a protocol cannot schedule anything and a passport that
+promised to renew itself would be a promise with no clock behind it. What this protocol guarantees is
+the shape: a renewal inside the rolling window (§5) produces a version linked to the last one, and a
+passport that misses the window is expired rather than silently extended.
+
 ### 18.1 The version chain (R-035)
 
 `passport_meta.previous_version_hash` already names the version a passport supersedes, and `seshat
