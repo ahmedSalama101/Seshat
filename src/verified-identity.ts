@@ -139,23 +139,32 @@ export interface VerifyOwnerOptions {
 
 /** The owner an agent's C1 names: `owner_did` when present, else `creator_did`, else nothing. */
 export function ownerOf(agent: PassportEnvelope): { owner: string | null; source: OwnerSource } {
-  const c1 = decodeC1(agent);
-  if (c1 === null) return { owner: null, source: "none" };
-  if (typeof c1.owner_did === "string" && c1.owner_did.length > 0) return { owner: c1.owner_did, source: "owner_did" };
-  if (typeof c1.creator_did === "string" && c1.creator_did.length > 0) return { owner: c1.creator_did, source: "creator_did" };
+  const payload = decodeC1Payload(agent);
+  if (payload === null) return { owner: null, source: "none" };
+  const { owner_did: owned, creator_did: creator } = payload.layer;
+  if (typeof owned === "string" && owned.length > 0) return { owner: owned, source: "owner_did" };
+  if (typeof creator === "string" && creator.length > 0) return { owner: creator, source: "creator_did" };
   return { owner: null, source: "none" };
 }
 
-/** The C1 payload of a passport, decoded and unverified. Null when there is none. */
-function decodeC1(passport: PassportEnvelope): Record<string, unknown> | null {
+/**
+ * The C1 payload of a passport, decoded and unverified: the JWS body, whose `sub` is the subject and
+ * whose `layer` holds the identity claims.
+ *
+ * Unverified on purpose. This answers "what does this file say" - the walk is a question about the
+ * file's own claims - and the credential's own signature is checked where it is read.
+ */
+function decodeC1Payload(passport: PassportEnvelope): { sub: unknown; layer: Record<string, unknown> } | null {
   const credential = passport?.credentials?.C1_core_identity;
   if (typeof credential !== "string") return null;
   try {
     const payload = JSON.parse(Buffer.from(credential.split(".")[1] as string, "base64url").toString("utf8")) as {
+      sub?: unknown;
       layer?: unknown;
     };
     const layer = payload?.layer;
-    return layer !== null && typeof layer === "object" && !Array.isArray(layer) ? (layer as Record<string, unknown>) : null;
+    if (layer === null || typeof layer !== "object" || Array.isArray(layer)) return null;
+    return { sub: payload.sub, layer: layer as Record<string, unknown> };
   } catch {
     return null;
   }
@@ -199,21 +208,19 @@ export async function verifyOwnerLink(options: VerifyOwnerOptions): Promise<Owne
     skip("owner-passport", `no passport for ${owner} was supplied, so the owner link cannot be walked: the agent still verifies, without that assurance`);
     return verdict;
   }
-  const ownerSubject = ownerOf(options.ownerPassport);
-  const ownerC1 = decodeC1(options.ownerPassport);
-  if (ownerC1 === null || typeof ownerC1.id !== "string") {
+  const ownerPayload = decodeC1Payload(options.ownerPassport);
+  if (ownerPayload === null || typeof ownerPayload.sub !== "string") {
     fail("owner-passport", "the supplied owner passport carries no C1 payload, so it says nothing about who its subject is");
     return verdict;
   }
-  void ownerSubject;
-  return await verifyCarriedCredential({ ...options, verdict, ownerC1, owner });
+  return await verifyCarriedCredential({ ...options, verdict, ownerPayload, owner });
 }
 
 /** The second half, split so the first reads as the walk it is. */
 async function verifyCarriedCredential(
-  options: VerifyOwnerOptions & { verdict: OwnerVerdict; ownerC1: Record<string, unknown>; owner: string },
+  options: VerifyOwnerOptions & { verdict: OwnerVerdict; ownerPayload: { sub: unknown; layer: Record<string, unknown> }; owner: string },
 ): Promise<OwnerVerdict> {
-  const { verdict, ownerC1, owner } = options;
+  const { verdict, ownerPayload, owner } = options;
   const fail = (id: string, detail: string) => {
     verdict.checks.push({ id, status: "fail", detail });
     verdict.errors.push(`${id}: ${detail}`);
@@ -221,14 +228,14 @@ async function verifyCarriedCredential(
   const pass = (id: string, detail: string) => verdict.checks.push({ id, status: "pass", detail });
   const skip = (id: string, detail: string) => verdict.checks.push({ id, status: "skipped", detail });
 
-  const carrier = ownerC1.sub;
+  const carrier = ownerPayload.sub;
   if (carrier !== owner) {
     fail("owner-passport", `the supplied passport is about ${String(carrier)}, and the agent names ${owner} as its owner`);
     return verdict;
   }
   verdict.ownerPassportValid = true;
 
-  const carried = ownerC1.verified_identity;
+  const carried = ownerPayload.layer.verified_identity;
   if (carried === undefined) {
     skip("verified-identity", `${owner} carries no verified-identity credential: the owner link is stated and not verified`);
     return verdict;
