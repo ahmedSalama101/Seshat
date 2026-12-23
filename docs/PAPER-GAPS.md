@@ -54,6 +54,24 @@ something it trusts.
 
 | R-051 follow-up, how strong a reference's identity is | Done (§12.24): the verdict names every party whose identity is domain-backed rather than self-certifying. | The label is not a policy: nothing is refused over it, and making it a refusal is an operator decision not yet taken. |
 
+| R-002, what makes a guild a guild | **Nothing global.** A guild is a DID that a role authority the verifier names has accredited as a guild: the accreditation model of §12.13, applied to guilds. Ahmed's decision, 23 December. | There is no registry of guilds to argue about, and no global list this repository would have to keep. |
+
+| R-030, who runs the guild benchmarks | **The guild, or a body the guild designates.** A verifier accepts a benchmark result only from a benchmark registry it names itself. | The same trust model as everywhere else: named by the verifier, never by a global list. |
+
+| R-036, the third revocation authority | **Governance revocation** beside self-revocation and security revocation, issued by the DID's home registry under its own role, and every revocation records which of the three acted. | A reader can tell the three apart instead of inferring which authority spoke. |
+
+| R-038, the 15-minute effect bound | **No SLA in the protocol.** A status list declares its own freshness bound, and a verifier refuses one older than its own policy. | A promise nobody can enforce is a lie with good formatting. The bound is the mechanism; the SLA is the operator's word. |
+
+| R-039, R-040, R-041, due process, appeal and reasons | **One shape for all three:** a revocation carries a reason code from a published set and an appeal window, the appeal body is the authority that issued the revocation, and the agent sees both in its own verdict. | Three requirements, one mechanism, and no independent body this repository would have to invent. |
+
+| R-043, the private disclosure policy | **Name the sets per layer in the spec** (public, selectively disclosable, private), and make the presentation path refuse a claim drawn from the private set. | The refusal is the policy. A presenter's promise is not. |
+
+| R-093, the 5-minute refresh | **Define the shape of a refresh feed, and say plainly that running one is an operator's job.** | A defined interface with no operator behind it is honest; an implied feed is not. |
+
+| R-053, R-092, R-096, R-097, R-099 | **Scope statement, not code:** who operates an oracle, a 72-hour onboarding flow, a coverage target, a never-stopped commitment, and transparency fields are promises by an operator. | Every one of them is a promise by a company that does not exist yet, and writing them into a spec would be inventing an organisation. |
+
+| R-073, who governs changes to the schema | **With Ahmed**, as a question about his project rather than the protocol. | It is his to answer, and it goes to him with the rest of what needs him rather than alone. |
+
 | R-048, the verification log | Done (§12.25), with the papers' "requester's identity" narrowed on Ahmed's instruction: the fact and the outcome are logged, the requester only when they ask to be named, and the member set is closed so the log cannot become the request. | The log does not prove completeness, and it does not store the verdict itself. |
 
 ## Named gaps still open
@@ -62,6 +80,144 @@ something it trusts.
 | --- | --- | --- |
 | The x402 rail, driven end to end by this build | Reading is proven on a live chain: a receipt naming Base Sepolia transaction `0x4b96953a89c38ff851eb7072a7162aaea3abd052cdaa40ea3f4110389e8290d8` (39.410965 test USDC, block 75630327) verifies `settled: true`, `settledBy: "rail"`, `role-attested`, 38 blocks deep, and the same receipt fails against a different payee and against a hash that is not on chain. | The paying half, and only the balance of it. The authorization is accepted: the x402.org facilitator verifies the `exact`-scheme EIP-712 signature over the domain the token contract declares (`USDC`, version `2`, chainId 84532), decodes the `transferWithAuthorization` call against the real Base Sepolia USDC contract, and fails with `ERC20: transfer amount exceeds balance`. No settlement signed by a key this build controls exists, because every Base Sepolia faucet reachable from the build environment wants an account, a captcha or an API key, so a throwaway address cannot hold test USDC. Until a funded address settles one, the rail reads other people's settlements; it has not driven one. |
 | R-051, `did:web` beside this protocol's method | Resolution done (§12.22): the HTTPS mapping as a `DidSource`, HTTPS only, the URL built from the identifier, the document's `id` checked. | A passport's subject and issuers are still `did:seshat`, and `did:ion` is not implemented: widening identity to `did:web` is a decision about trust, not about resolution. |
+
+## The register scoreboard, 23 December 2026
+
+Re-derived from the tree at main `9a53310`, not from the extraction's status column (which judged a
+described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
+against `src/`, `docs/SPEC.md` and the tests.
+
+**Totals over the 105 requirements: 35 met, 27 partial, 4 diverging on purpose,
+34 missing, 5 future.** That is 17 more met than the review of this morning, which said
+18 met, 24 partial, 4 diverging, 54 missing, 5 future at main `b4a12cd`.
+
+**The morning review's own numbers did not add up.** Its headline counted 24 partial and 54 missing, but
+its per-requirement statuses give 23 and 55: R-028, the lifecycle state machine, was marked MISSING in
+the list and then left out of the 54. A scoreboard that does not add up is worse than none, so this one
+is generated from the rows rather than typed from a summary, and the five columns sum to 105.
+
+Status words mean what they meant in the review: **met** (the MUST holds in the tree), **partial** (the
+mechanism exists and some clause does not), **diverging** (built differently on purpose, with the reason
+recorded under Decisions), **missing** (absent), **future** (the papers mark it as a later version, so it
+is correctly absent).
+
+| ID | Modality | Status | Evidence |
+| --- | --- | --- | --- |
+| R-001 | MUST | MET | seven fixed layer keys; only C1 is required, the rest are optional by design (disclosure passports). |
+| R-002 | MUST | PARTIAL | roles named per layer and checked; no authority model behind them (see item 4). |
+| R-003 | MUST | DIVERGING | did:seshat:<sha3-256(entropy)>, same derivation, different namespace (src/didseshat.ts:155-160). Rename decided and recorded in VERSIONING.md; he chose the project namespace, not Kemet. |
+| R-004 | MUST | MET | verification, assertion, agreement, distinct material enforced by schema; recovery is a fourth, optional role. |
+| R-005 | MUST | PARTIAL | did_document_url carried and always null; the document is built, signed and served at GET /did/seshat/<id> (registry.ts:2064), resolver reads file and HTTPS sources (src/didresolver.ts). No IPFS. |
+| R-006 | MUST | MET | creator_did required as a bare DID; optional creator_attestation verified (check 8). |
+| R-007 | MUST | MET | key_archive, key_rotation_history, last_key_rotation. |
+| R-008 | MUST | MET | rotation keeps the DID; old signatures keep verifying. |
+| R-009 | MUST | MET | all members (oap_version renamed seshat_version; issuing_registry, revocation_status, revocation_registry present). |
+| R-010 | MUST | PARTIAL | /DIVERGING: passport_hash is SHA3-256; passport_signature is either counted Ed25519 shares over one statement (passport_meta.threshold {k,n,signers}, SPEC 20.1-20.4) or one FROST RFC 9591 signature (SPEC 20.5, src/frost.ts over @noble/curves). k and n come from configuration (PR #228), not a... |
+| R-011 | MUST | MET | previous_version_hash. |
+| R-012 | MUST | PARTIAL | default 90 days per credential (src/issue.ts:32), valid_until is the earliest exp; renewal is a manual CLI call, nothing rolls it. |
+| R-013 | MUST | PARTIAL | every named field required and type-checked (src/schema.ts:318-327) except vc_signature, optional and never verified (SPEC 10). |
+| R-014 | MUST | MET | declared_capabilities and declared_limitations (not_suitable_for, known_biases, training_cutoff), plus a newer optional capabilities list with limits (SPEC 6, src/capabilities.ts). |
+| R-015 | MUST | DIVERGING | base_model is a required non-empty string; there is no structured justified refusal. I probed the validator: "confidential-justified" passes as an ordinary model name, with no justification field. |
+| R-016 | MUST | MET | as data: GRATIS current plus quarterly history with tier, GUARD score, AgentHarm record, P0/P1 lifetime and P2 90d, FVB lifetime and 90d. |
+| R-017 | MUST | MET | as data: MIZAN score and tier, lifetime stats, BNE compliance, ported_reputation with calibration_method and porting_vc. |
+| R-018 | MUST | MET | as data: guild memberships with role and membership_vc, certifications with issuer_did, endorsements with strength. |
+| R-019 | MUST | MET | as data: certified flag and tier, contributions with reproducibility_score and l3_record, hypotheses verified/refuted, reproducibility_avg. Nothing resolves l3_record. |
+| R-020 | MUST | MET | the C7 five-minute rule is enforced: a live layer older than its window fails by default (#266, `src/verify.ts`), and the layer's other members are schema-checked |
+| R-021 | MUST | PARTIAL | a rolling 90-day `valid_until` and `seshat renew` exist (`src/issue.ts`); nothing updates the passport on a material change |
+| R-022 | MUST | MET | every clause is its own check and a stale live layer now fails by default (#266); C7 content beyond freshness is schema-checked only |
+| R-023 | MUST | PARTIAL | cross-layer compares dates against C1.created_at and DID syntax only (SPEC 18.2, test/crosslayer.test.ts); contradictory claims between layers are not detected. |
+| R-024 | MUST | MET | strength "strong" needs C2, C3, C4 role-attested with three distinct issuers and every issuer on the verifier's accepted list (test/four-decisions.test.ts). Stricter than "independent of the agent". Note the extraction says C2-C4 and the standards summary says C2-C6; the code follows C2-C4. |
+| R-025 | MUST | MET | self-issued layers read "self-asserted", never role-attested (verify.ts 7.1). |
+| R-026 | MUST | MET | offline verification is the core design. |
+| R-027 | MUST | MISSING | no live monitoring feed. |
+| R-028 | MUST | PARTIAL | the states and transitions are declared and read off the passport (#281, `src/lifecycle.ts`, SPEC §12.21); nothing enforces a transition or refuses an illegal one |
+| R-029 | MUST | PARTIAL | C1-only issuance works; registry registration exists but is not a precondition of issuing C1. |
+| R-030 | MUST | MISSING | no guild benchmark onboarding path. |
+| R-031 | MUST | PARTIAL | `SUSPENDED` to `ACTIVE` is declared in `LIFECYCLE_TRANSITIONS` (`src/lifecycle.ts`); no remediation flow exists to issue the update that moves it |
+| R-032 | OPTION | MISSING | . |
+| R-033 | MUST | MET | update_proof signed by the assertion key, judged on the iat/now clocks (SPEC 3, 8.1). |
+| R-034 | MUST | PARTIAL | a layer's signature and role are checked, so a guild-signed C2 cannot be forged; nothing refuses a subject-signed C2, which reads self-asserted. |
+| R-035 | MUST | DIVERGING | previous_version_hash chain plus a Merkle root over passport hashes (src/chain.ts, SPEC 18.1), not H(OldRoot//H(I_new)//t//nonce). A renewal that changes no payload collapses two versions into one hash, and the spec says so. |
+| R-036 | MUST | PARTIAL | a passport whose own `revocation_status` says suspended or revoked is refused (#264); two revocation authorities exist (`/revoke`, `/revoke/self`), not the paper's three |
+| R-037 | MUST | PARTIAL | signed status list credential checked at verification and fail-closed when declared (SPEC 9.1); a credential with no entry is unreachable by it; no list means valid-unchecked unless requireRevocationChecked. |
+| R-038 | MUST | MISSING | revocation wakes statuslist waiters immediately (long-poll notify path) but there is no propagation bound and default list life is a day. |
+| R-039 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-040 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-041 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-042 | MUST | PARTIAL | non-retroactivity exists only for signatures, through the eligibility clock (SPEC 8.1); no rule-version model. |
+| R-043 | MUST | PARTIAL | field-level SD-JWT presentations (SPEC 19) and a tier commitment that hides the client (SPEC 13); no named F_public/F_selective/F_private sets and no R_claims. |
+| R-044 | MUST | MET | the seven-claim library, answered from the layer without disclosing it (#279, `src/claims.ts`, SPEC §12.19) |
+| R-045 | MUST | MISSING | zk_security_proof and zk_economic_proof are accepted and never produced or verified. |
+| R-046 | MUST | MET | SD-JWT (RFC 9901) field-level disclosure with digest binding and holder binding (SPEC 19, test/presentation.test.ts). |
+| R-047 | MUST | MISSING | no prover to time. |
+| R-048 | MUST | MET | a hash-chained log of the fact and the outcome, with the requester recorded only when they ask to be named (#286, `src/verification-log.ts`, SPEC §12.25) |
+| R-049 | MUST | MET | the Agent Card as a projection over the published field set, with required fields that cannot be omitted (#280, `src/agent-card.ts`, SPEC §12.20) |
+| R-050 | MUST | PARTIAL | DID registry, append-only signed log with Merkle head, status list, trust list, vouches, contests (src/registry.ts, log.ts). No VC anchors and no quarterly reputation snapshots. |
+| R-051 | MUST | PARTIAL | `did:web` resolves as a `DidSource` with the URL built from the identifier (#283, SPEC §12.22); `did:ion` is absent, and `did:kemet` is the naming decision recorded under R-003 |
+| R-052 | SHOULD | MISSING | no resolver cache at all. |
+| R-053 | MUST | MISSING | no oracle. |
+| R-054 | MUST | PARTIAL | REST plus POST /verify plus a server-rendered UI; no DIDComm v2. |
+| R-055 | MUST | MET | a version series is verified as a chain with no holes and `versionAt` reads the version covering an instant (#284, SPEC §12.23) |
+| R-056 | MUST | MET | measured POST /verify p50 21-35 ms, p99 53-86 ms on one pinned core (docs/PERFORMANCE.md). Caveat: single process, in-process client, no TLS. |
+| R-057 | MUST | MET | the paper's formula, `gamma` limited to 1.00/0.85/0.70, another factor refused (#278, `src/porting.ts`, SPEC §12.18) |
+| R-058 | MUST | MET | signed network parameters carrying the five quantiles; no parameters means `claim`, never a ported number (#278) |
+| R-059 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-060 | SHOULD | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-061 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-062 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-063 | MUST | MISSING | any 32 random bytes make a DID; no proof of unique possession, no hardware binding. |
+| R-064 | MUST | PARTIAL | the work loop records a two-party agreement and a client-signed completion attestation with a timestamp, deduped by id (src/work.ts, test/work.test.ts); nothing bounds a reputation because there is no reputation. |
+| R-065 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-066 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-067 | MUST | PARTIAL | layers are VC-JWT (VC Data Model 1.1 section 6.3.1) with type and context; the DID document uses DID Core member names but no conformance is claimed (docs/DID-METHOD-SESHAT.md:387) and the method is not self-certifying or registered. |
+| R-068 | MUST | MET | a presentation definition, submission and `vp_token` inside an OpenID4VP exchange, with the credential verified by the same code that verifies a passport (#277, SPEC §12.17) |
+| R-069 | SHOULD | MET | the same exchange, `vc+sd-jwt` with `EdDSA` named, so a third-party wallet can hold and present a layer credential (#277) |
+| R-070 | FUTURE | MISSING | method unregistered; spec and code published (CC BY 4.0 / Apache 2.0). |
+| R-071 | MUST | PARTIAL | registries federate with trust lists, anchors, vouches and one home per DID (src/federation.ts); that is registry federation, not third-party platform issuance. |
+| R-072 | MUST | PARTIAL | the card projects score and tier (#280); there is no interaction count, no last-verified time and no partner ontology |
+| R-073 | MUST | PARTIAL | schema and API are published in the repo; no DAO or 75% rule. |
+| R-074 | MUST | MISSING | no GRATIS, ACCORD or MIZAN reader. |
+| R-075 | MUST | MET | carried and shape-enforced, figures not verified, and the verdict says so (#276, SPEC §12.16) |
+| R-076 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
+| R-077 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
+| R-078 | MUST | PARTIAL | the lifecycle phase is readable (#281); specialisation lives in C7 routing hints, not declared in C2 |
+| R-079 | MUST | MET | carried and shape-enforced, figures not verified (#275, SPEC §12.15) |
+| R-080 | MUST | MET | verified with the paper's three rules, and the previous certificate archived (#275, SPEC §12.15) |
+| R-081 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-082 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
+| R-083 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
+| R-084 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-085 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-086 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-087 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-088 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-089 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-090 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-091 | MUST | PARTIAL | /UNMEASURED: local keygen and issue are immediate; no test or budget records the 60-second bound. |
+| R-092 | MUST | MISSING | no path completes C2-C4 because there is no guild issuance flow. |
+| R-093 | MUST | MISSING | no 5-minute refresh. |
+| R-094 | MUST | DIVERGING | "seshat renew" re-issues C1, optionally rotating a key, signed by the subject's assertion key; the creating professional signs nothing (creator_attestation is optional and only at issue). The paper contradicts itself here (C-04), and the build took the self-sovereign reading. |
+| R-095 | MUST | MISSING | . |
+| R-096 | MUST | MISSING | coverage is not measured. |
+| R-097 | MUST | PARTIAL | offline verification needs no service, so it survives an outage; no P0 commitment and no crisis mode, and deactivation is still terminal. |
+| R-098 | MUST | PARTIAL | registry backup and restore with digests, a directory lock, stale-lock handling and older-store upgrade (src/backup.ts, test/ops.test.ts); no L3, no IPFS, and C3 has no recovery-rate field. |
+| R-099 | MUST | MISSING | no MTP surface. |
+| R-100 | MUST | MISSING | no creator verification, no price-scaled depth, no endorsement network. |
+| R-101 | FUTURE | FUTURE | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-102 | FUTURE | FUTURE | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-103 | FUTURE | FUTURE | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-104 | FUTURE | FUTURE | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-105 | FUTURE | FUTURE | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+
+**What moved today**, in the order it merged: revocation status read by verify (#264), C7 freshness
+failing by default (#266), the C4 trust network and Trust Certificate (#275), the other mandated layer
+blocks (#276), OpenID4VC (#277), porting (#278, #282), the claim library (#279), the Agent Card (#280),
+the lifecycle states (#281), `did:web` (#283), version history (#284), and the verification log (#286).
+
+**What the scoreboard does not say.** A met MUST is a MUST the tree satisfies, not a MUST whose figures
+are verified: the seven layer blocks are carried and shape-checked and their contents are unverified, and
+the verdict says so. A partial MUST is not a promise to finish it: the buckets and the decisions behind
+them are in the queue above.
 
 ## Notes that are not gaps
 
