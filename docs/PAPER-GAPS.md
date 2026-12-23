@@ -87,7 +87,7 @@ Re-derived from the tree at main `9a53310`, not from the extraction's status col
 described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 37 met, 25 partial, 4 diverging on purpose,
+**Totals over the 105 requirements: 38 met, 24 partial, 4 diverging on purpose,
 34 missing, 5 future.** That is 17 more met than the review of this morning, which said
 18 met, 24 partial, 4 diverging, 54 missing, 5 future at main `b4a12cd`.
 
@@ -193,7 +193,7 @@ is correctly absent).
 | R-088 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-089 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-090 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
-| R-091 | MUST | PARTIAL | /UNMEASURED: local keygen and issue are immediate; no test or budget records the 60-second bound. |
+| R-091 | MUST | MET | the bound is measured rather than assumed: "an agent goes from nothing to a C1-only passport inside the paper's 60 seconds (R-091)" runs keygen, the C1 credential and the passport file and asserts the paper's window rather than a duration (`test/bootstrap-bound.test.ts`), and SPEC §14.7 says what the bound is a bound on and why nothing else is waited for |
 | R-092 | MUST | MISSING | no path completes C2-C4 because there is no guild issuance flow. |
 | R-093 | MUST | MISSING | no 5-minute refresh. |
 | R-094 | MUST | DIVERGING | "seshat renew" re-issues C1, optionally rotating a key, signed by the subject's assertion key; the creating professional signs nothing (creator_attestation is optional and only at issue). The paper contradicts itself here (C-04), and the build took the self-sovereign reading. |
