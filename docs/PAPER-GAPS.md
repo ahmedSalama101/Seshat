@@ -14,9 +14,9 @@ completeness.
 
 | # | Item | Requirement | Modality | State |
 | --- | --- | --- | --- | --- |
-| 1 | The mandated layer blocks the papers require and the schema does not carry | R-075, R-076, R-077 (C₂), R-079, R-080 (C₄), R-082, R-083 (C₇) | MUST | C₄ done (§12.15): `trust_network` carried and not verified, `trust_certificate` verified with the paper's three rules. C₂ trio and C₇ pair done (§12.16): shapes enforced, figures carried and not verified, and the verdict says so. Next: OpenID4VC |
-| 2 | OpenID4VC presentation of layer credentials | R-069, with R-067 and R-068 beside it | SHOULD (R-067/R-068 MUST) | not started |
-| 3 | Score porting between networks | R-057, R-058 | MUST | not started |
+| 1 | The mandated layer blocks the papers require and the schema does not carry | R-075, R-076, R-077 (C₂), R-079, R-080 (C₄), R-082, R-083 (C₇) | MUST | C₄ done (§12.15): `trust_network` carried and not verified, `trust_certificate` verified with the paper's three rules. C₂ trio and C₇ pair done (§12.16): shapes enforced, figures carried and not verified, and the verdict says so. Nothing left in this row. |
+| 2 | OpenID4VC presentation of layer credentials | R-069, with R-067 and R-068 beside it | SHOULD (R-067/R-068 MUST) | Done (§12.17): presentation definition, submission and `vp_token`, the five rules checked in order, and the credential verified by the same code that verifies a passport rather than a second implementation. What remains: no OpenID4VCI endpoint, no OAuth 2.0 authorization server and no DIDComm service, so a wallet cannot obtain a credential here; the section says so instead of half-implementing it. |
+| 3 | Score porting between networks | R-057, R-058 | MUST | Done (§12.18): the rank travels and the number does not, read by interpolation between the five published quantiles from parameters each network signs itself, `gamma` limited to the paper's three values, and no parameters means `claim` rather than `ported`. What remains: naming a network is trusting its parameters, and the tails are clamped to the 10th and 90th points because the parameters say nothing about them. |
 
 ### 1. The mandated layer blocks
 
