@@ -1,0 +1,85 @@
+{
+  "kind": "action-log",
+  "now": "2026-12-23T09:00:00.000Z",
+  "witness_did": "did:seshat:59bbda40a60badd6c5176c22b38831b8cfb3510cbfd42f9b33668245cfe5e1a9",
+  "witness_card": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpzZXNoYXQ6NTliYmRhNDBhNjBiYWRkNmM1MTc2YzIyYjM4ODMxYjhjZmIzNTEwY2JmZDQyZjliMzM2NjgyNDVjZmU1ZTFhOSN2ZXJpZmljYXRpb24tMSJ9.eyJpc3MiOiJkaWQ6c2VzaGF0OjU5YmJkYTQwYTYwYmFkZDZjNTE3NmMyMmIzODgzMWI4Y2ZiMzUxMGNiZmQ0MmY5YjMzNjY4MjQ1Y2ZlNWUxYTkiLCJzdWIiOiJkaWQ6c2VzaGF0OjU5YmJkYTQwYTYwYmFkZDZjNTE3NmMyMmIzODgzMWI4Y2ZiMzUxMGNiZmQ0MmY5YjMzNjY4MjQ1Y2ZlNWUxYTkiLCJqdGkiOiJ1cm46dXVpZDpkYWU2YzQyMS0xY2M3LTRhYTMtOWI5NC0yMmJhNmQ5MzlhMmYiLCJuYmYiOjE3OTgwMTY0MDAsImlhdCI6MTc5ODAxNjQwMCwiZXhwIjoxODA1NzkyNDAwLCJzZXNoYXQiOnsibGF5ZXIiOiJDMV9jb3JlX2lkZW50aXR5IiwiaXNzdWVyX3JvbGUiOiJhZ2VudCIsImxheWVyX2hhc2giOiIzOTQxOTA0YjYwMzZmZjg1OWFkYjUwNmQ4YjhlM2U2NjdkZmFhOTQ2OTYxNzVmNjk1NzExNmNmMGMyODZlMzlkIiwidHlwZSI6WyJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsIlNlc2hhdExheWVyQ3JlZGVudGlhbCJdLCJjb250ZXh0IjpbImh0dHBzOi8vd3d3LnczLm9yZy8yMDE4L2NyZWRlbnRpYWxzL3YxIl0sImRlcml2ZWRfZnJvbSI6bnVsbH0sImxheWVyIjp7ImRpZCI6ImRpZDpzZXNoYXQ6NTliYmRhNDBhNjBiYWRkNmM1MTc2YzIyYjM4ODMxYjhjZmIzNTEwY2JmZDQyZjliMzM2NjgyNDVjZmU1ZTFhOSIsImRpZF9kb2N1bWVudF91cmwiOm51bGwsImFnZW50X25hbWUiOiJTY3JpYmUiLCJhZ2VudF92ZXJzaW9uIjoiMS4yLjAiLCJjcmVhdGVkX2F0IjoiMjAyNi0wMy0xMFQwMDowMDowMC4wMDBaIiwiY3JlYXRvcl9kaWQiOiJkaWQ6c2VzaGF0OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJjcnlwdG9ncmFwaGljX2tleXMiOnsidmVyaWZpY2F0aW9uX2tleSI6eyJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWtreUVmd1pRYm1YaFNNMTM5a1JQb0VRVnhVMldKUHRVaTRRam8yZkNTbVllNSJ9LCJrZXlfYWdyZWVtZW50X2tleSI6eyJ0eXBlIjoiWDI1NTE5S2V5QWdyZWVtZW50S2V5MjAyMCIsInB1YmxpY19rZXlfbXVsdGliYXNlIjoiejZMU3I1c2pxTVVocThpZGhvbnRTRzkyVTRLVjdvQkdLMlR5ZmtVMzlpYThqdnlTIn0sImFzc2VydGlvbl9rZXkiOnsidHlwZSI6IkVkMjU1MTlWZXJpZmljYXRpb25LZXkyMDIwIiwicHVibGljX2tleV9tdWx0aWJhc2UiOiJ6Nk1rZnhxMVVVd2R4YTdpOWJNSmlvTEppVFF4dXRaeTRUQzJRNDVITTlqU3hvZzUifX0sImtleV9hcmNoaXZlIjpbeyJrZXlfaWQiOiJ2ZXJpZmljYXRpb24tMSIsInJvbGUiOiJ2ZXJpZmljYXRpb24iLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TWtreUVmd1pRYm1YaFNNMTM5a1JQb0VRVnhVMldKUHRVaTRRam8yZkNTbVllNSIsImFjdGl2ZV9mcm9tIjoiMjAyNi0wMy0xMFQwMDowMDowMC4wMDBaIiwiYWN0aXZlX3VudGlsIjpudWxsLCJyZXZva2VkX2F0IjpudWxsfSx7ImtleV9pZCI6ImFzc2VydGlvbi0xIiwicm9sZSI6ImFzc2VydGlvbiIsInR5cGUiOiJFZDI1NTE5VmVyaWZpY2F0aW9uS2V5MjAyMCIsInB1YmxpY19rZXlfbXVsdGliYXNlIjoiejZNa2Z4cTFVVXdkeGE3aTliTUppb0xKaVRReHV0Wnk0VEMyUTQ1SE05alN4b2c1IiwiYWN0aXZlX2Zyb20iOiIyMDI2LTAzLTEwVDAwOjAwOjAwLjAwMFoiLCJhY3RpdmVfdW50aWwiOm51bGwsInJldm9rZWRfYXQiOm51bGx9LHsia2V5X2lkIjoiYWdyZWVtZW50LTEiLCJyb2xlIjoiYWdyZWVtZW50IiwidHlwZSI6IlgyNTUxOUtleUFncmVlbWVudEtleTIwMjAiLCJwdWJsaWNfa2V5X211bHRpYmFzZSI6Ino2TFNyNXNqcU1VaHE4aWRob250U0c5MlU0S1Y3b0JHSzJUeWZrVTM5aWE4anZ5UyIsImFjdGl2ZV9mcm9tIjoiMjAyNi0wMy0xMFQwMDowMDowMC4wMDBaIiwiYWN0aXZlX3VudGlsIjpudWxsLCJyZXZva2VkX2F0IjpudWxsfV0sImtleV9yb3RhdGlvbl9oaXN0b3J5IjpbXSwibGFzdF9rZXlfcm90YXRpb24iOm51bGx9fQ.6uhjcelI30vXTDd9ywYhm6tFoUmHoa1bNlo47T845QUchwe4-9zh1pBfLMr47jb9Xwkszl3VwNEJC-vUbritBQ",
+  "subject": "did:seshat:d1d2a3dc7b7002ae2ac65313e46e86d68a592765d0d1261bccdd3d821f57bb26",
+  "note": "four actions in a chain: identity verified, an agreement, its completion, and the payment that settled it. Each entry hashes the one before it and the witness signs {hash, seq}.",
+  "entries": [
+    {
+      "seq": 0,
+      "at": "2026-12-01T10:00:00.000Z",
+      "subject": "did:seshat:d1d2a3dc7b7002ae2ac65313e46e86d68a592765d0d1261bccdd3d821f57bb26",
+      "kind": "identity.verified@1",
+      "facts": {
+        "provider": "did:seshat:1111111111111111111111111111111111111111111111111111111111111111",
+        "assurance_level": "documentary-and-liveness"
+      },
+      "prev": null,
+      "hash": "5a0d08319e9ce28ad03343fe741d8e04683a581ec161266c24621911dfde580c",
+      "witness_sig": "eyJhbGciOiJFZERTQSIsInR5cCI6InNlc2hhdC1hY3Rpb24tZW50cnkrandzIiwia2lkIjoiZGlkOnNlc2hhdDo1OWJiZGE0MGE2MGJhZGQ2YzUxNzZjMjJiMzg4MzFiOGNmYjM1MTBjYmZkNDJmOWIzMzY2ODI0NWNmZTVlMWE5I3ZlcmlmaWNhdGlvbi0xIn0.eyJoYXNoIjoiNWEwZDA4MzE5ZTljZTI4YWQwMzM0M2ZlNzQxZDhlMDQ2ODNhNTgxZWMxNjEyNjZjMjQ2MjE5MTFkZmRlNTgwYyIsInNlcSI6MH0.jjf5JEYUUNUpczfqzWy2tgHI2obeBoNTDH_0f_28NVzwNXEtP7vOWxMMuMC0R1Um0Vv3thBN65B9jxAFF3eODg"
+    },
+    {
+      "seq": 1,
+      "at": "2026-12-02T10:00:00.000Z",
+      "subject": "did:seshat:d1d2a3dc7b7002ae2ac65313e46e86d68a592765d0d1261bccdd3d821f57bb26",
+      "kind": "work.agreement@1",
+      "facts": {
+        "agreement_id": "agr-1",
+        "terms_hash": "sha3-256:aa"
+      },
+      "prev": "5a0d08319e9ce28ad03343fe741d8e04683a581ec161266c24621911dfde580c",
+      "hash": "017dd31a9572437310012ccf20ce2ada2b56b7bd8a55412787ea21ec0fc139f8",
+      "witness_sig": "eyJhbGciOiJFZERTQSIsInR5cCI6InNlc2hhdC1hY3Rpb24tZW50cnkrandzIiwia2lkIjoiZGlkOnNlc2hhdDo1OWJiZGE0MGE2MGJhZGQ2YzUxNzZjMjJiMzg4MzFiOGNmYjM1MTBjYmZkNDJmOWIzMzY2ODI0NWNmZTVlMWE5I3ZlcmlmaWNhdGlvbi0xIn0.eyJoYXNoIjoiMDE3ZGQzMWE5NTcyNDM3MzEwMDEyY2NmMjBjZTJhZGEyYjU2YjdiZDhhNTU0MTI3ODdlYTIxZWMwZmMxMzlmOCIsInNlcSI6MX0.yoJAD8GiC7hP2de05rJH1IQvLdIHuHnPfJwn9-CxLVOxmvTZVAZG_6EcoS9KvJ833d2dfXy3Cap60BUiIGHRCA"
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-03T10:00:00.000Z",
+      "subject": "did:seshat:d1d2a3dc7b7002ae2ac65313e46e86d68a592765d0d1261bccdd3d821f57bb26",
+      "kind": "work.completed@1",
+      "facts": {
+        "agreement_id": "agr-1",
+        "attestation_id": "att-1"
+      },
+      "prev": "017dd31a9572437310012ccf20ce2ada2b56b7bd8a55412787ea21ec0fc139f8",
+      "hash": "be3bc3ebd7b22eb6fc2f726a98fd9d4db097de702acfb0c91f1bb0e572f1b9e6",
+      "witness_sig": "eyJhbGciOiJFZERTQSIsInR5cCI6InNlc2hhdC1hY3Rpb24tZW50cnkrandzIiwia2lkIjoiZGlkOnNlc2hhdDo1OWJiZGE0MGE2MGJhZGQ2YzUxNzZjMjJiMzg4MzFiOGNmYjM1MTBjYmZkNDJmOWIzMzY2ODI0NWNmZTVlMWE5I3ZlcmlmaWNhdGlvbi0xIn0.eyJoYXNoIjoiYmUzYmMzZWJkN2IyMmViNmZjMmY3MjZhOThmZDlkNGRiMDk3ZGU3MDJhY2ZiMGM5MWYxYmIwZTU3MmYxYjllNiIsInNlcSI6Mn0.n8KXYTbd2DwzTylW0wevYHi7mExo_vkHlBYfPUtcXsIjcProGPOetMbaMia86GfViWFCDCoQuG7tfPujyJw8DA"
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-04T10:00:00.000Z",
+      "subject": "did:seshat:d1d2a3dc7b7002ae2ac65313e46e86d68a592765d0d1261bccdd3d821f57bb26",
+      "kind": "payment.settled@1",
+      "facts": {
+        "receipt_id": "rcp-1",
+        "rail": "x402"
+      },
+      "prev": "be3bc3ebd7b22eb6fc2f726a98fd9d4db097de702acfb0c91f1bb0e572f1b9e6",
+      "hash": "88767cdd79b1e8f8f85c0751670e03024766591f46ed11c269ec3b2ba6f8df08",
+      "witness_sig": "eyJhbGciOiJFZERTQSIsInR5cCI6InNlc2hhdC1hY3Rpb24tZW50cnkrandzIiwia2lkIjoiZGlkOnNlc2hhdDo1OWJiZGE0MGE2MGJhZGQ2YzUxNzZjMjJiMzg4MzFiOGNmYjM1MTBjYmZkNDJmOWIzMzY2ODI0NWNmZTVlMWE5I3ZlcmlmaWNhdGlvbi0xIn0.eyJoYXNoIjoiODg3NjdjZGQ3OWIxZThmOGY4NWMwNzUxNjcwZTAzMDI0NzY2NTkxZjQ2ZWQxMWMyNjllYzNiMmJhNmY4ZGYwOCIsInNlcSI6M30.D8sSzyS2chaeBy95iFLKx9EC172Ps_-gEJf06c45uFWj3tNhGUEO8Ql5zB3fUk6hU6giPSiH1CvSNAIIR3GdAg"
+    }
+  ],
+  "expected": {
+    "valid": true,
+    "score": "23.11",
+    "head": "88767cdd79b1e8f8f85c0751670e03024766591f46ed11c269ec3b2ba6f8df08",
+    "counted": [
+      {
+        "kind": "identity.verified@1",
+        "entries": 1
+      },
+      {
+        "kind": "payment.settled@1",
+        "entries": 1
+      },
+      {
+        "kind": "work.agreement@1",
+        "entries": 1
+      },
+      {
+        "kind": "work.completed@1",
+        "entries": 1
+      }
+    ]
+  }
+}

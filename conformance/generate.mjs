@@ -723,4 +723,95 @@ if (!force) {
   }
 }
 
-process.stdout.write(`wrote 14 vectors and ${fixtures.length} complete fixtures to ${dir}${kept > 0 ? `, kept ${kept} randomized vector(s) as committed` : ""}\n`);
+// --- the action log (SPEC §12.11) ------------------------------------------
+// Two vectors over one chain: the chain as it should verify, and the same chain with one fact edited
+// and its hash left alone. The witness key is throwaway, like every other key in these files; what
+// the vector pins is the canonical hash of each entry, the chain it forms, and the score that follows
+// from it, so an implementation in another language has to agree digit for digit.
+{
+  const actionNow = new Date("2026-12-23T09:00:00.000Z");
+  const actionSubject = impl.generateAgentIdentity();
+  const actionWitness = impl.generateAgentIdentity();
+  const witnessCard = (
+    await impl.assemblePassport({
+      subjectDid: actionWitness.did,
+      now: actionNow,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: impl.sampleC1(actionWitness, impl.SAMPLE_SCRIBE, actionNow),
+          issuerDid: actionWitness.did,
+          issuerRole: "agent",
+          issuerKey: actionWitness.keys.verification,
+        },
+      ],
+    })
+  ).credentials.C1_core_identity;
+  const entries = [];
+  const append = async (kind, facts, at) => {
+    entries.push(
+      await impl.appendAction({
+        entries,
+        action: { at, kind, facts },
+        subject: actionSubject.did,
+        witness: {
+          did: actionWitness.did,
+          keyId: `${actionWitness.did}#${actionWitness.keys.verification.keyId}`,
+          privateKeyJwk: actionWitness.keys.verification.privateKeyJwk,
+        },
+      }),
+    );
+  };
+  await append(
+    "identity.verified@1",
+    { provider: "did:seshat:1111111111111111111111111111111111111111111111111111111111111111", assurance_level: "documentary-and-liveness" },
+    "2026-12-01T10:00:00.000Z",
+  );
+  await append("work.agreement@1", { agreement_id: "agr-1", terms_hash: "sha3-256:aa" }, "2026-12-02T10:00:00.000Z");
+  await append("work.completed@1", { agreement_id: "agr-1", attestation_id: "att-1" }, "2026-12-03T10:00:00.000Z");
+  await append("payment.settled@1", { receipt_id: "rcp-1", rail: "x402" }, "2026-12-04T10:00:00.000Z");
+  const verdict = await impl.verifyActionLog({
+    entries,
+    witnessCards: { [actionWitness.did]: witnessCard },
+    subject: actionSubject.did,
+    now: actionNow,
+  });
+  const shared = {
+    kind: "action-log",
+    now: actionNow.toISOString(),
+    witness_did: actionWitness.did,
+    witness_card: witnessCard,
+    subject: actionSubject.did,
+  };
+  writeFileSync(
+    join(dir, "action-log.json"),
+    `${JSON.stringify(
+      {
+        ...shared,
+        note: "four actions in a chain: identity verified, an agreement, its completion, and the payment that settled it. Each entry hashes the one before it and the witness signs {hash, seq}.",
+        entries,
+        expected: { valid: true, score: verdict.score, head: verdict.head, counted: verdict.counted },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const tampered = entries.map((entry, index) =>
+    index === 2 ? { ...entry, facts: { agreement_id: "agr-1", attestation_id: "att-OTHER" } } : entry,
+  );
+  writeFileSync(
+    join(dir, "action-log-tampered.json"),
+    `${JSON.stringify(
+      {
+        ...shared,
+        note: "the same chain with entry 2's attestation id edited and its hash left alone. The edit changes the hash, so entry-hash fails, the chain is not scored, and no number comes out.",
+        entries: tampered,
+        expected: { valid: false, failing: "entry-hash", score: null },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+process.stdout.write(`wrote 16 vectors and ${fixtures.length} complete fixtures to ${dir}${kept > 0 ? `, kept ${kept} randomized vector(s) as committed` : ""}\n`);

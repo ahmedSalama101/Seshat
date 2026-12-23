@@ -16,9 +16,10 @@ from .wire import canonical, claims, decode_multibase, instant, json_loads, jwk_
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 
-def expect(condition):
+def expect(condition, why=None, detail=None):
     if not condition:
-        raise AssertionError("output differs from fixture")
+        message = "output differs from fixture" if why is None else f"{why}{': ' + detail if detail else ''}"
+        raise AssertionError(message)
 
 
 def refusal(fn, check):
@@ -270,6 +271,31 @@ def run(v, *, strict=True):
         expect(verdict.checks.get(v["expected"]["must_refuse"]) == "fail")
         return (f"a passport declaring itself {v['declared_status']} is refused, and `active` is not "
                 "read as a revocation check")
+    elif kind == "action-log":
+        # The same chain rules as the TypeScript side, over the same bytes: an edited entry must fail
+        # on its hash, a broken chain must produce no score, and a chain that holds must produce the
+        # same digits here as there, because the formula is published and integer-only.
+        from .action_log import verify_action_log
+        verdict = verify_action_log(
+            v["entries"],
+            witness_cards={v["witness_did"]: v["witness_card"]},
+            subject=v["subject"],
+            now=instant(v["now"]),
+        )
+        expect(verdict["valid"] == v["expected"]["valid"], "the chain verdict differs",
+               "; ".join(verdict["errors"]))
+        if "score" in v["expected"]:
+            expect(verdict["score"] == v["expected"]["score"], "the score differs",
+                   f"{verdict['score']} != {v['expected']['score']}")
+        if v["expected"].get("head"):
+            expect(verdict["head"] == v["expected"]["head"], "the head differs")
+        if v["expected"].get("counted"):
+            expect(verdict["counted"] == v["expected"]["counted"], "what the score counted differs")
+        if v["expected"].get("failing"):
+            expect(any(line.startswith(v["expected"]["failing"] + ":") for line in verdict["errors"]),
+                   "the expected failure is missing", "; ".join(verdict["errors"]))
+        return (f"{len(v['entries'])} entries: valid={verdict['valid']}, score={verdict['score']}, "
+                "on the same chain rules and the same integer arithmetic as the TypeScript side")
     elif kind == "currency-name":
         # The unit name is a wire rule: a name one implementation accepts and the other refuses is
         # two implementations reading the same agreement as priced in different money.
