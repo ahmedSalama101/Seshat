@@ -1975,6 +1975,41 @@ fields would have been worse than naming the gap: a field nobody can define is a
 Adding one is a wire change: an entry here, the passport member it projects, and the spec text that says
 what it means.
 
+### 12.21 The lifecycle states, read rather than stored
+
+The papers define a state machine (R-028): BOOTSTRAP → ONBOARDING → ACTIVE → {UPDATING, SUSPENDED,
+MIGRATING} → REVOKED. This protocol had none - a passport was issued or it was not, and the only
+lifecycle fact anything read was `passport_meta.revocation_status`.
+
+**The state is derived, not stored.** Adding a state member to the wire would make older verifiers read
+newer passports differently, and every state the papers describe is observable from what a passport
+already carries. So `readLifecycle` reads it off the document, in the paper's own order:
+
+| State | Read from |
+| --- | --- |
+| `REVOKED` | the passport declares itself revoked |
+| `SUSPENDED` | the passport declares itself suspended |
+| `UPDATING` | it supersedes an earlier version (`previous_version_hash` is set) |
+| `BOOTSTRAP` | it carries only its core identity |
+| `ONBOARDING` | it carries C₂ but no economic record |
+| `ACTIVE` | it carries an economic record and declares no suspension |
+
+**The transition table is the papers'.** `ACTIVE` moves to `UPDATING`, `SUSPENDED`, `MIGRATING` or
+`REVOKED`; `SUSPENDED` moves back to `ACTIVE` (R-031's remediation path: a suspension with no way back
+is a revocation with extra steps) or to `REVOKED`; `REVOKED` has no moves at all, which is what makes
+revocation mean something. A move the table does not name is refused with the moves that are allowed, so
+a caller learns what it can do rather than only that it cannot.
+
+**Nothing here refuses a passport.** This section is additive by construction: reading a state changes
+no verdict, and a passport that verified before this existed verifies now. A caller that wants a
+stricter reading - refuse anything not `ACTIVE`, say - asks for it explicitly, and the decision to make
+that the default is a separate one with its own migration cost, recorded in `docs/PAPER-GAPS.md` rather
+than taken here.
+
+**What it does not do.** It does not store a state, so a registry does not need to agree on one to agree
+on a passport. It does not implement `MIGRATING`'s protocol (R-059's four phases): the state can be read
+when a passport says it is migrating, and the migration itself is not built.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
