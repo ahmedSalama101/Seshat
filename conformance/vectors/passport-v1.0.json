@@ -90,6 +90,7 @@
       "passport-status",
       "registry-binding",
       "revocation",
+      "role-accreditation",
       "status-lists",
       "threshold-quorum",
       "update-proof",

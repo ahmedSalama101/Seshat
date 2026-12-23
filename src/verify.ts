@@ -23,6 +23,7 @@ import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./laye
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
 import { verifyOwnerLink, type OwnerSource } from "./verified-identity.js";
+import { verifyRoleAccreditation } from "./role.js";
 import { NO_CAPABILITIES, type CapabilityReading } from "./capabilities.js";
 import { formatIssues, validateEnvelopeShell, validateLayerPayload, validatePassportMeta } from "./schema.js";
 import {
@@ -441,6 +442,13 @@ export interface VerifyOptions {
   ownerPassport?: PassportEnvelope | null;
   /** The identity providers this verifier accepts, from its own configuration. */
   identityProviders?: Record<string, string>;
+  /**
+   * The authorities this verifier accepts as able to accredit a role (§12.13), by DID, each with the
+   * card it holds. Empty means roles are claims, which is what they were before this existed.
+   */
+  roleAuthorities?: Record<string, string>;
+  /** When true, a role that no named authority accredited fails the passport rather than being reported. */
+  requireRoleAccreditation?: boolean;
   /**
    * The caller's minimum policy for revocation: refuse a passport whose revocation was not
    * actually checked, rather than reporting it as `valid-unchecked`.
@@ -1394,6 +1402,53 @@ async function verifyPassportUnguarded(
     assurance: ownerVerdict.assurance,
   };
 
+  // --- roles: a claim, or an accreditation (§12.13) ------------------------
+  {
+    const readings: string[] = [];
+    let accredited = 0;
+    let failed = 0;
+    let skippedRoles = 0;
+    for (const credential of Object.values(doc.credentials ?? {})) {
+      if (typeof credential !== "string") continue;
+      let payload: { iss?: unknown; seshat?: { issuer_role?: unknown } };
+      try {
+        payload = JSON.parse(Buffer.from(credential.split(".")[1] as string, "base64url").toString("utf8")) as typeof payload;
+      } catch {
+        continue;
+      }
+      const role = payload.seshat?.issuer_role;
+      const issuer = payload.iss;
+      // The agent's own layers are its own claims; the question here is what somebody else's role is worth.
+      if (typeof role !== "string" || role === "agent" || typeof issuer !== "string") continue;
+      const card = (doc.issuers ?? {})[issuer];
+      const accreditations = card ? accreditationsIn(card) : [];
+      const reading = await verifyRoleAccreditation({
+        subject: issuer,
+        role,
+        attestations: accreditations,
+        authorities: options.roleAuthorities ?? {},
+        ...(options.requireRoleAccreditation === true ? { require: true } : {}),
+        now: options.now ?? new Date(),
+      });
+      readings.push(reading.detail);
+      if (reading.status === "pass") accredited += 1;
+      else if (reading.status === "fail") failed += 1;
+      else skippedRoles += 1;
+    }
+    if (readings.length === 0) {
+      skip("role-accreditation", "every layer here is issued by the agent itself, so no other party's role is claimed");
+    } else if (failed > 0) {
+      fail("role-accreditation", readings.filter((line) => /not accredited|requires an accreditation/.test(line)).join("; ") || readings.join("; "));
+    } else if (accredited > 0) {
+      pass("role-accreditation", readings.join("; "));
+    } else {
+      skip(
+        "role-accreditation",
+        `every role here is a claim and not an accreditation (${skippedRoles}): a card is self-signed, so a role is worth what this verifier's own policy says it is worth`,
+      );
+    }
+  }
+
   // --- update proof (R-033) ------------------------------------------------
   if (doc.passport_meta.previous_version_hash === null) {
     skip("update-proof", "first issue: nothing to chain from");
@@ -1789,4 +1844,20 @@ async function verifyPassportUnguarded(
     result.headline = "VALID — weak identity: nothing outside the agent vouches for it";
   }
   return result;
+}
+
+/** The role accreditations carried in a card's C1, as compact JWSs. */
+function accreditationsIn(card: string): string[] {
+  try {
+    const body = JSON.parse(Buffer.from(card.split(".")[1] as string, "base64url").toString("utf8")) as {
+      layer?: { role_accreditations?: unknown };
+    };
+    const carried = body.layer?.role_accreditations;
+    if (!Array.isArray(carried)) return [];
+    return carried
+      .map((entry) => (entry !== null && typeof entry === "object" ? (entry as { jws?: unknown }).jws : undefined))
+      .filter((jws): jws is string => typeof jws === "string");
+  } catch {
+    return [];
+  }
 }

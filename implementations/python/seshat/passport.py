@@ -361,6 +361,10 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
                 card = verify_card_signature(providers[body["iss"]], body["iss"], check_key_time=True)
                 verify(carried["jws"], archive_key(card, hdr["kid"], at=body["verified_at"]), check="owner-identity")
                 result.checks["owner-identity"] = "pass"
+        # §12.13: a role is a claim unless the verifier names an authority that accredits it. This
+        # implementation reports the claim; it does not verify accreditations yet, and says so rather
+        # than staying silent.
+        result.checks["role-accreditation"] = "skipped"
         result.checks["update-proof"] = "skipped"
         if previous is not None:
             hdr, body = claims(passport.get("update_proof"))
