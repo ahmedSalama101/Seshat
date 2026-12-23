@@ -365,6 +365,9 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
         # implementation reports the claim; it does not verify accreditations yet, and says so rather
         # than staying silent.
         result.checks["role-accreditation"] = "skipped"
+        # §12.14: an extension is published or refused. This implementation does not read the register,
+        # so it reports that it did not look rather than reporting that there was nothing to see.
+        result.checks["extensions"] = "skipped"
         result.checks["update-proof"] = "skipped"
         if previous is not None:
             hdr, body = claims(passport.get("update_proof"))
