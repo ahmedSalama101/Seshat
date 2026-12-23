@@ -103,7 +103,37 @@ export interface VerifyRailOptions {
   rails?: Record<string, RailConfig>;
   /** How to reach the chain. Defaults to HTTP against the configured endpoint. */
   rpc?: JsonRpcCall;
+  /**
+   * The parties' DID documents, when the caller has them.
+   *
+   * Read for one purpose: to report what each DID says its own payment address is. A published
+   * address never satisfies a check - a document vouching for itself is the hole this protocol
+   * exists to close - but where it disagrees with the verifier's configuration that disagreement is
+   * the interesting fact, and it is named rather than smoothed over.
+   */
+  documents?: Record<string, { service?: readonly { type?: string | string[]; serviceEndpoint?: unknown }[] }>;
 }
+
+/** The payment address a DID publishes for a rail, if it publishes one. */
+export function publishedPaymentAddress(
+  document: { service?: readonly { type?: string | string[]; serviceEndpoint?: unknown }[] } | undefined,
+  rail: string,
+): string | null {
+  for (const entry of document?.service ?? []) {
+    const types = Array.isArray(entry.type) ? entry.type : entry.type === undefined ? [] : [entry.type];
+    if (!types.includes(PAYMENT_SERVICE_TYPE)) continue;
+    const endpoint = entry.serviceEndpoint;
+    if (endpoint === null || typeof endpoint !== "object" || Array.isArray(endpoint)) continue;
+    const record = endpoint as Record<string, unknown>;
+    if (record.rail !== rail) continue;
+    const found = addressOf(record.address);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** The service type a DID document uses to publish a payment address for a rail. */
+export const PAYMENT_SERVICE_TYPE = "SeshatPaymentAddress";
 
 /** `Transfer(address,address,uint256)`, the topic a token's transfers carry. */
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -118,7 +148,7 @@ const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 /** The same lower-case form for comparison, so case is not the difference between two addresses. */
-function address(value: unknown): string | null {
+function addressOf(value: unknown): string | null {
   return typeof value === "string" && ADDRESS.test(value) ? value.toLowerCase() : null;
 }
 
@@ -197,7 +227,7 @@ interface LogEntry {
 /** The `Transfer` a token emitted in this transaction, to this recipient, if there is one. */
 function transferLog(logs: readonly LogEntry[], asset: string, to: string): LogEntry | null {
   for (const log of logs) {
-    if (address(log.address) !== asset) continue;
+    if (addressOf(log.address) !== asset) continue;
     const topics = log.topics ?? [];
     if (topics.length < 3) continue;
     if ((topics[0] ?? "").toLowerCase() !== TRANSFER_TOPIC) continue;
@@ -211,7 +241,7 @@ function transferLog(logs: readonly LogEntry[], asset: string, to: string): LogE
 function recipients(logs: readonly LogEntry[], asset: string): string[] {
   const found = new Set<string>();
   for (const log of logs) {
-    if (address(log.address) !== asset) continue;
+    if (addressOf(log.address) !== asset) continue;
     const topics = log.topics ?? [];
     if (topics.length < 3 || (topics[0] ?? "").toLowerCase() !== TRANSFER_TOPIC) continue;
     found.add(`0x${(topics[2] ?? "").slice(-40)}`.toLowerCase());
@@ -251,8 +281,8 @@ export async function verifyRailTransfer(options: VerifyRailOptions): Promise<Ra
 
   const payer = options.receipt.agreement?.terms?.client_did ?? "";
   const payee = options.receipt.agreement?.terms?.worker_did ?? "";
-  const fromExpected = address(config.addresses?.[payer]);
-  const toExpected = address(config.addresses?.[payee]);
+  const fromExpected = addressOf(config.addresses?.[payer]);
+  const toExpected = addressOf(config.addresses?.[payee]);
   const decimals = config.decimals ?? 6;
   const minFinality = config.minFinality ?? 1;
 
@@ -286,7 +316,7 @@ export async function verifyRailTransfer(options: VerifyRailOptions): Promise<Ra
     skip("rail-finality", "there is no transaction to place in a block");
     return { settled: false, checks, transfer: null, errors };
   }
-  const asset = address(config.asset);
+  const asset = addressOf(config.asset);
   if (asset === null) {
     fail("rail-settlement", `this verifier's configuration for ${rail} names no token contract, so there is no event to look for`);
     skip("rail-finality", "nothing was read");
@@ -371,6 +401,31 @@ export async function verifyRailTransfer(options: VerifyRailOptions): Promise<Ra
     );
   }
 
+  // What each DID publishes about its own address, reported and never used: a document that could
+  // satisfy the check would be the passport vouching for itself. Where it disagrees with this
+  // verifier's configuration, the disagreement is the fact worth naming.
+  if (options.documents) {
+    const disagreements: string[] = [];
+    const claims: string[] = [];
+    for (const [did, configured] of [[payer, fromExpected], [payee, toExpected]] as const) {
+      const published = publishedPaymentAddress(options.documents[did], rail);
+      if (published === null) continue;
+      claims.push(`${did} publishes ${published}`);
+      if (published !== configured) {
+        disagreements.push(
+          `the passport of ${did} publishes ${published} for ${rail}, and this verifier's configuration holds ${configured}: the transfer was checked against the address this verifier holds, which is the one that counts here`,
+        );
+      }
+    }
+    if (disagreements.length > 0) {
+      fail("rail-binding", disagreements.join("; "));
+    } else if (claims.length > 0) {
+      pass("rail-binding", `${claims.join("; ")}, which is what this verifier's configuration holds too`);
+    } else {
+      skip("rail-binding", "neither party's document publishes an address for this rail, so there is nothing to compare");
+    }
+  }
+
   const block = quantity(receiptBody.blockNumber ?? "0x0") ?? 0n;
   const depth = latest === null ? 0n : latest - block + 1n;
   const transfer: RailTransfer = {
@@ -409,13 +464,18 @@ export async function verifyRailTransfer(options: VerifyRailOptions): Promise<Ra
  * a payment it can count, whatever its signatures say.
  */
 export async function verifyPaymentReceiptWithRail(
-  options: VerifyPaymentOptions & { rails?: Record<string, RailConfig>; rpc?: JsonRpcCall },
+  options: VerifyPaymentOptions & {
+    rails?: Record<string, RailConfig>;
+    rpc?: JsonRpcCall;
+    documents?: VerifyRailOptions["documents"];
+  },
 ): Promise<PaymentVerdict> {
   const verdict = await verifyPaymentReceiptOffline(options);
   const railVerdict = await verifyRailTransfer({
     receipt: options.receipt,
     ...(options.rails ? { rails: options.rails } : {}),
     ...(options.rpc ? { rpc: options.rpc } : {}),
+    ...(options.documents ? { documents: options.documents } : {}),
   });
   const checks = [...verdict.checks, ...railVerdict.checks];
   const valid = checks.every((check) => check.status !== "fail");
@@ -486,7 +546,7 @@ export function parseRailConfigs(value: unknown): Record<string, RailConfig> {
     if (typeof entry.rpc !== "string" || !/^https?:\/\//.test(entry.rpc)) {
       issues.push(`${at}.rpc must be an http(s) JSON-RPC endpoint`);
     }
-    if (address(entry.asset) === null) issues.push(`${at}.asset must be a 20-byte 0x address`);
+    if (addressOf(entry.asset) === null) issues.push(`${at}.asset must be a 20-byte 0x address`);
     if (!CURRENCY.test(typeof entry.currency === "string" ? entry.currency : "")) {
       issues.push(`${at}.currency must be a unit name such as "USDC"`);
     }
@@ -502,7 +562,7 @@ export function parseRailConfigs(value: unknown): Record<string, RailConfig> {
       issues.push(`${at}.addresses must be an object mapping a DID to an address`);
     } else {
       for (const [did, value] of Object.entries(entry.addresses as Record<string, unknown>)) {
-        if (address(value) === null) issues.push(`${at}.addresses["${did}"] must be a 20-byte 0x address`);
+        if (addressOf(value) === null) issues.push(`${at}.addresses["${did}"] must be a 20-byte 0x address`);
       }
     }
     for (const key of Object.keys(entry)) {
