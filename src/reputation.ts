@@ -104,11 +104,16 @@ const OUTCOME_WEIGHT: Record<"completed" | "partial" | "failed", number> = {
   failed: 0,
 };
 
-const SCALE = 1_000_000n;
+/**
+ * The scale the score arithmetic works in: a millionth. Exported because the action log (§12.11)
+ * computes its score the same way, and two copies of this constant would drift.
+ */
+export const REPUTATION_SCALE = 1_000_000n;
+const SCALE = REPUTATION_SCALE;
 const DECIMAL = /^\d+(?:\.\d{1,6})?$/;
 
 /** A decimal string as a scaled integer, or null when it is not one. */
-function scaled(value: string): bigint | null {
+export function scaled(value: string): bigint | null {
   if (!DECIMAL.test(value)) return null;
   const [whole = "0", fraction = ""] = value.split(".");
   return BigInt(`${whole}${fraction}`) * 10n ** BigInt(6 - fraction.length);
@@ -134,7 +139,7 @@ function isqrt(value: bigint): bigint {
  * verifiers on two machines get the same digits. An input dated after `now` never reaches here - the
  * caller refuses it, because a fact that has not happened yet is not evidence.
  */
-function decayFactor(ageMs: number, halfLifeMs: number): bigint {
+export function decayFactor(ageMs: number, halfLifeMs: number): bigint {
   if (ageMs <= 0) return SCALE;
   let factor = SCALE;
   let remaining = ageMs;
