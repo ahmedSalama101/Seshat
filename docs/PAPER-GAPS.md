@@ -70,6 +70,8 @@ something it trusts.
 
 | R-053, R-092, R-096, R-097, R-099 | **Scope statement, not code:** who operates an oracle, a 72-hour onboarding flow, a coverage target, a never-stopped commitment, and transparency fields are promises by an operator. | Every one of them is a promise by a company that does not exist yet, and writing them into a spec would be inventing an organisation. |
 
+| R-029, register the DID before C1 is issued | **Keep our order:** the passport is assembled and then registered, because a registry record needs something to hold, and a DID registered before anything exists under it is a name with no content to verify. Ahmed's call, 23 December. | The paper's order assumes a registry that records names. This one records passports, and reversing it would change what a record means. The C1-only half of the requirement is built and tested; this is the ordering half. |
+
 | R-073, who governs changes to the schema | **With Ahmed**, as a question about his project rather than the protocol. | It is his to answer, and it goes to him with the rest of what needs him rather than alone. |
 
 | R-048, the verification log | Done (§12.25), with the papers' "requester's identity" narrowed on Ahmed's instruction: the fact and the outcome are logged, the requester only when they ask to be named, and the member set is closed so the log cannot become the request. | The log does not prove completeness, and it does not store the verdict itself. |
@@ -131,7 +133,7 @@ is correctly absent).
 | R-026 | MUST | MET | offline verification is the core design. |
 | R-027 | MUST | MISSING | no live monitoring feed. |
 | R-028 | MUST | PARTIAL | the states and transitions are declared and read off the passport (#281, `src/lifecycle.ts`, SPEC §12.21); nothing enforces a transition or refuses an illegal one |
-| R-029 | MUST | PARTIAL | the C1-only half is real: `assemblePassport` refuses a passport without C1, a passport whose only credential is C1 reads `BOOTSTRAP` (§12.21), and nothing else is issued on that path ("an agent goes from nothing to a C1-only passport", `test/bootstrap-bound.test.ts`). The ordering clause is not: the paper wants the DID registered before C1 is issued, and this build registers a passport that already carries C1, because a registry record needs something to hold. Reversing it changes what a registry record means, so it is a decision, not an hour of work |
+| R-029 | MUST | PARTIAL | the C1-only half is real: `assemblePassport` refuses a passport without C1, a passport whose only credential is C1 reads `BOOTSTRAP` (§12.21), and "an agent goes from nothing to a C1-only passport" proves the path. The ordering clause is a recorded decision, not work: this build assembles then registers, because a registry record needs something to hold (decisions table, R-029, Ahmed's call 23 December) |
 | R-030 | MUST | MISSING | no guild benchmark onboarding path. |
 | R-031 | MUST | PARTIAL | `SUSPENDED` to `ACTIVE` is declared in `LIFECYCLE_TRANSITIONS` (`src/lifecycle.ts`); no remediation flow exists to issue the update that moves it |
 | R-032 | OPTION | MISSING | . |
