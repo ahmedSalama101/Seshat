@@ -326,6 +326,17 @@ export {
   verifyOwnerLink,
 } from "./verified-identity.js";
 export type { AssuranceLevel, OwnerSource, OwnerVerdict, VerifiedIdentityClaim, VerifyOwnerOptions } from "./verified-identity.js";
+export {
+  ACTION_KINDS,
+  ACTION_LOG_VERSION,
+  ACTION_SCORE_FORMULA,
+  actionHash,
+  actionScore,
+  appendAction,
+  validateActionBody,
+  verifyActionLog,
+} from "./action-log.js";
+export type { ActionEntry, ActionEntryBody, ActionKindSpec, ActionLogVerdict, ActionScore, AppendActionOptions, VerifyActionLogOptions } from "./action-log.js";
 export { CURRENCY, CURRENCY_RULE, isCurrency } from "./currency.js";
 export {
   decodePaymentReceipt,
