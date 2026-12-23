@@ -32,13 +32,15 @@ person reads is what the library returned.
 | 2. A spending limit | The guild signs a C2 layer carrying `payments.pay` up to an amount; the passport is rebuilt with it and re-registered under the same DID | The signature, the limit, and `evaluateCapability` answering both a fitting and a failing amount |
 | 3. Terms you both sign | Terms become an agreement whose id derives from the terms hash; each party signs with its own assertion key | Both signatures, and the verifier refusing the half-signed agreement |
 | 4. The work is done | The client issues a completion attestation; the worker's own attempt is refused | The attestation, its `peer-attested` trust, and the refusal |
-| 5. The payment | The client signs a receipt; the worker co-signs it | Both signatures, and the record reading one signature as a claim and two as a settlement |
+| 5. The payment | The page says what to pay and where; the person pays from their own wallet; the page reads the chain and takes the transaction | The transfer, read from the chain against the addresses the page was configured with, and the receipt that records it |
 | 6. A link | A token points at the job; the page it opens runs the seven checks again from the files | The verdict, computed on open |
 
-## What is simulated, and what the page says about it
+## What is not real, and what the page says about it
 
-- **The payment rail.** `simulated` is a label on a signed statement. No money moves. The step that
-  shows the receipt says so in the same block that shows the amount.
+- **The payment rail is real, and nothing on this page is simulated for it.** The step holds no key:
+  the person pays from their own wallet, and the page reads the chain to check the transfer before it
+  records anything (SPEC §12.7). With no wallet configured it refuses and says what to set. The
+  two-owners demo is the page whose rail is illustrative, and it says so on every line.
 - **The second person.** Both participants run in this one process, because the person testing has
   one phone. Each has its own keys and signs with them; what is missing is a second device, not a
   second signature. The step that asks for the second signature says so, and the "what this page

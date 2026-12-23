@@ -9,6 +9,25 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Changed: no silent skips in the conformance suite, and the studio's documentation stops calling its rail simulated
+
+`quorum-frost-shortfall` is a verification vector now, checked from the bytes: a signature aggregated
+from two shares verifies under the group key of a group dealt 3-of-3, so a verifier cannot see a
+shortfall and a FROST verdict names its scheme without claiming a count. Both implementations verify it
+with plain Ed25519 against the key in the vector, with no signing session re-run and no FROST library
+added, so the Python skip is gone.
+
+`quorum-frost-duplicate-share` is marked `signerOnly` in its own file, with the name of the test that
+proves it. It cannot be a verification vector: reusing a nonce pair produces a valid signature that
+leaks the signing share, so a verifier sees a good signature and has nothing to refuse. Both runners
+skip it by that marker and print the reason, and the map of "kinds this implementation lacks" is gone
+from the Python runner.
+
+`docs/STUDIO.md` said the studio's payment rail was simulated, which stopped being true when the studio
+started paying on a real one. It now says the step holds no key, reads the chain before it records a
+payment, and refuses with what to set when no wallet is configured; the two-owners demo is the page
+whose rail is illustrative, and its page says so in one sentence.
+
 ### Added: a DID publishes its payment address, and an account's wallet that no agent can spend from
 
 A DID document may now carry a service entry of type `SeshatPaymentAddress` naming a rail and an

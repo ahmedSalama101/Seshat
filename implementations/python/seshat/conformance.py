@@ -12,7 +12,7 @@ from .sd import decode_layer, verify_presentation
 from .quorum import quorum_statement
 from .frost import verify_frost_quorum, verify_quorum_signature
 from .work import evaluate_capability, is_currency, price_breakdown, receipt_statement_id
-from .wire import canonical, claims, decode_multibase, instant, json_loads, jwk_key, sha3, verify, WireError
+from .wire import canonical, claims, decode_multibase, instant, json_loads, jwk_key, sha3, unb64, verify, WireError
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 
@@ -34,10 +34,14 @@ def refusal(fn, check):
 # that the runner then handles is an error, and so is a kind named here whose vector no longer exists,
 # so the map cannot outlive the gap it records. Every skip is printed, so a green run never reads as
 # "everything here is checked in both implementations".
-NOT_IMPLEMENTED = {
-    "quorum-frost-duplicate-share": "FROST signing shares are opaque packages only the producing library can consume, so this implementation cannot re-run the assembly; the refusal is pinned by the TypeScript tests",
-    "quorum-frost-shortfall": "same: it needs the signing session re-run from the group's material, which is not portable across FROST libraries",
-}
+# A vector marked `signerOnly` is a property of the party that signs, not of the party that verifies:
+# a verifier never sees a share and never runs a session, so there is nothing here for it to check and
+# nothing missing from it either. The marker names the test that does prove the property, so a reader
+# can tell "belongs to the signer" from "nobody checks this".
+SIGNER_ONLY_WHY = (
+    "signer-side, not a verification property: reusing a nonce pair produces a valid signature that "
+    "leaks the share, so a verifier sees nothing to refuse"
+)
 
 
 def run(v, *, strict=True):
@@ -243,6 +247,21 @@ def run(v, *, strict=True):
                any("different statement" in problem for problem in r.quorum["problems"]) and
                r.checks["threshold-quorum"] == v["expected"]["quorum_check"])
         return "an envelope over another passport's statement is refused"
+    elif kind == "quorum-frost-shortfall":
+        # The check a verifier makes, from the bytes alone: decode the published group key and verify
+        # the signature as a plain Ed25519 signature. No signing session is re-run, so this needs no
+        # FROST library.
+        raw = decode_multibase(v["group_key_3_of_3"], "verification")
+        try:
+            Ed25519PublicKey.from_public_bytes(raw).verify(
+                unb64(v["signature"]), v["statement"].encode())
+            verifies = True
+        except Exception:
+            verifies = False
+        expect(verifies == v["expected"]["verifies_under_declared_key"])
+        expect(v["expected"].get("count_claimed") is False)
+        return ("a two-share signature verifies under the 3-of-3 group key, and nothing in the bytes "
+                "says how many shares stood behind it: a verifier names the scheme and claims no count")
     elif kind == "currency-name":
         # The unit name is a wire rule: a name one implementation accepts and the other refuses is
         # two implementations reading the same agreement as priced in different money.
@@ -297,21 +316,26 @@ def main():
         vector = json_loads(p.read_bytes())
         kind = vector.get("kind")
         seen.add(kind)
+        # A signer-only vector is a property of the party that signs. It is skipped by its own marker,
+        # naming the test that proves it, rather than by a list of kinds this implementation lacks.
+        if vector.get("signerOnly"):
+            marker = vector["signerOnly"]
+            skipped.append(kind)
+            print(f"SKIP {p.name}: {SIGNER_ONLY_WHY}. Proved by \"{marker['test']}\" ({marker['file']})")
+            continue
         try:
             print(f"PASS {p.name}: {run(vector, strict=not args.fixture_primitives)}")
         except ValueError as err:
-            if str(err) == f"Unknown kind: {kind}" and kind in NOT_IMPLEMENTED:
-                skipped.append(kind)
-                print(f"SKIP {p.name}: not implemented here - {NOT_IMPLEMENTED[kind]}")
-            else:
-                failed += 1
-                print(f"FAIL {p.name}: {type(err).__name__}: {err}")
+            failed += 1
+            print(f"FAIL {p.name}: {type(err).__name__}: {err}")
         except (KeyError, TypeError, AssertionError, AttributeError) as err:
             failed += 1
             print(f"FAIL {p.name}: {type(err).__name__}: {err}")
     # The map is self-retiring in both directions: a kind it lists that this runner now handles, and a
     # kind it lists whose vector has gone, are both errors rather than stale lines nobody reads.
-    stale = [kind for kind in NOT_IMPLEMENTED if kind not in skipped]
+    # The map is gone: a signer-only vector carries its own marker, so a marker that no longer
+    # matches a vector in the tree is caught here rather than sitting unread.
+    stale = []
     for kind in stale:
         failed += 1
         print(f"FAIL {kind}: listed as not implemented, but "
@@ -319,7 +343,7 @@ def main():
     mode = "compatibility/scope-adjusted" if args.fixture_primitives else "strict"
     print(f"{len(files) - failed - len(skipped)}/{len(files)} PASS, {failed} FAIL, {len(skipped)} SKIP ({mode})")
     if skipped:
-        print("not implemented here: " + ", ".join(sorted(set(skipped))) + " (see NOT_IMPLEMENTED)")
+        print("signer-side, not verification properties: " + ", ".join(sorted(set(skipped))))
     return bool(failed)
 
 

@@ -534,7 +534,16 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
   // 11. A duplicate participant at assembly time (protocol-level, not a wire check).
   write("quorum-frost-duplicate-share.json", {
     kind: "quorum-frost-duplicate-share",
-    level: "protocol",
+    level: "signer",
+    // A signer-side property, marked rather than skipped quietly. It cannot become a verification
+    // vector: reusing a nonce pair does not produce an invalid signature, it produces a valid one that
+    // leaks the signing share, so a verifier sees a good signature and has nothing to refuse. The
+    // proof is the signer's own test, named here so a reader can find it.
+    signerOnly: {
+      why: "reusing a nonce pair produces a valid signature that leaks the share; a verifier sees nothing wrong, so this is a property of the signer and the test that proves it is the signer's own",
+      test: "the same participant cannot be counted twice while the signature is assembled",
+      file: "test/frost.test.ts",
+    },
     note: "one participant's round-one commitments presented twice, which is how a coordinator would try to count one signer as two. This is refused while the signature is assembled, before anything reaches the wire, so no verifier ever sees it. The vector carries the group secret because a re-run has to deal the same group; it is throwaway material",
     group_secret: Buffer.from(frostSecret).toString("hex"),
     policy: { min: 2, max: 3 },
@@ -557,8 +566,8 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
   const threeKey = impl.publicKeyToMultibase(threeOfThree.groupPublicKey, "verification");
   write("quorum-frost-shortfall.json", {
     kind: "quorum-frost-shortfall",
-    level: "protocol",
-    note: "the limitation, stated as a fact rather than a hope. The same group secret dealt 3-of-3 and 2-of-3 produces one group public key, and a signature aggregated from two shares verifies under the 3-of-3 key. A verifier therefore cannot see a shortfall, which is why a FROST verdict says quorum_scheme frost and never claims a count. The counted path is the only one that can see one",
+    level: "verifier",
+    note: "a verification vector, from the bytes alone: this signature was aggregated from two shares and verifies under the group key of a group dealt 3-of-3, because the threshold is a property of the ceremony and not of the bytes. A verifier checks the signature it was handed and cannot see a shortfall, which is why a FROST verdict says quorum_scheme frost and never claims a count. No signing session is re-run here: the group key is in the vector and the check is a plain Ed25519 verification",
     group_secret: Buffer.from(frostSecret).toString("hex"),
     roster: frostRoster,
     policy_signed: { min: 2, max: 3 },
@@ -568,12 +577,16 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     group_key_2_of_3: frostKey,
     group_key_3_of_3: threeKey,
     expected: {
+      // Two facts, and only the second is a verifier's: the ceremony produced one key from one secret,
+      // and the signature verifies under it. A verifier holds one key and one signature and never
+      // learns how many shares stood behind them.
       group_keys_equal: frostKey === threeKey,
       verifies_under_declared_key: impl.verifyQuorumSignature({
         statement: frostStatement,
         signature: frostSignature,
         groupPublicKey: threeOfThree.groupPublicKey,
       }),
+      count_claimed: false,
     },
   });
 

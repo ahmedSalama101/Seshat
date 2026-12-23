@@ -414,28 +414,24 @@ const checks = {
   },
   // Protocol-level: the limitation, checked rather than asserted in prose.
   "quorum-frost-shortfall": (vector) => {
+    // Verified from the bytes and the group key the vector carries: no signing session is re-run, so
+    // this is a check a verifier can make rather than one only the signing library can.
     const problems = [];
-    const declared = impl.dealQuorumGroup({
-      k: vector.policy_declared.min,
-      n: vector.policy_declared.max,
-      participants: vector.roster,
-      secret: Buffer.from(vector.group_secret, "hex"),
-    });
-    const declaredKey = impl.publicKeyToMultibase(declared.groupPublicKey, "verification");
-    if (declaredKey !== vector.group_key_3_of_3) problems.push("the declared group key differs from the vector");
-    const verifies = impl.verifyQuorumSignature({
-      statement: vector.statement,
-      signature: vector.signature,
-      groupPublicKey: declared.groupPublicKey,
-    });
+    if (vector.group_key_2_of_3 !== vector.group_key_3_of_3) {
+      problems.push("the vector claims one group key for both thresholds and carries two");
+    }
+    // The check is the one a verifier makes: decode the published group key, and verify the signature
+    // it was handed as a plain Ed25519 signature. Node's own crypto does the verification, so this is
+    // not a restatement of the library's answer.
+    const key = createPublicKey({ key: impl.publicJwkFromMultibase(vector.group_key_3_of_3), format: "jwk" });
+    const verifies = verify(null, Buffer.from(vector.statement, "utf8"), key, Buffer.from(vector.signature, "base64url"));
     if (verifies !== vector.expected.verifies_under_declared_key) {
       problems.push(`the two-share signature verifying under the declared key is ${verifies}, the vector says ${vector.expected.verifies_under_declared_key}`);
     }
-    if (verifies) {
-      const key = createPublicKey({ key: impl.publicJwkFromMultibase(declaredKey), format: "jwk" });
-      if (!verify(null, Buffer.from(vector.statement, "utf8"), key, Buffer.from(vector.signature, "base64url"))) {
-        problems.push("the shortfall signature does not verify as a plain Ed25519 signature");
-      }
+    // And a verifier never learns the count: nothing in the bytes says how many shares stood behind
+    // them, which is why a FROST verdict names its scheme and claims no count.
+    if (vector.expected.count_claimed !== false) {
+      problems.push("the vector claims a share count, and a FROST signature carries none");
     }
     return problems;
   },
@@ -844,6 +840,13 @@ let failed = 0;
 let total = 0;
 for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
   const vector = JSON.parse(readFileSync(join(dir, file), "utf8"));
+  // A vector marked signer-only is a property of the party that signs, not of the party that
+  // verifies. It is named here rather than skipped quietly, with the test that does prove it, so a
+  // reader can tell "belongs to the signer" from "nobody checks this".
+  if (vector.signerOnly) {
+    process.stdout.write(`SKIP ${file}: signer-side, not a verification property - ${vector.signerOnly.why}. Proved by "${vector.signerOnly.test}" (${vector.signerOnly.file})\n`);
+    continue;
+  }
   const check = checks[vector.kind];
   total += 1;
   if (!check) {

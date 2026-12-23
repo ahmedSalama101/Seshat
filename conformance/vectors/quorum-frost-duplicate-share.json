@@ -1,6 +1,11 @@
 {
   "kind": "quorum-frost-duplicate-share",
-  "level": "protocol",
+  "level": "signer",
+  "signerOnly": {
+    "why": "reusing a nonce pair produces a valid signature that leaks the share; a verifier sees nothing wrong, so this is a property of the signer and the test that proves it is the signer's own",
+    "test": "the same participant cannot be counted twice while the signature is assembled",
+    "file": "test/frost.test.ts"
+  },
   "note": "one participant's round-one commitments presented twice, which is how a coordinator would try to count one signer as two. This is refused while the signature is assembled, before anything reaches the wire, so no verifier ever sees it. The vector carries the group secret because a re-run has to deal the same group; it is throwaway material",
   "group_secret": "b64b5ffe514148a9e335546b8e7b6eea930745b8d4c21437f84ac5b37d20ff09",
   "policy": {
@@ -16,19 +21,19 @@
   "statement": "eyJwYXNzcG9ydF9oYXNoIjoiZTg1ZWNlYjA4MTliNGFhYzZiMjE3MTliYjQyZjA0OTY0MjliMWYyMjUzMThkNDllZDliMDgxZjMyOTNmMzgyYyIsInNlc2hhdF92ZXJzaW9uIjoiMS4wIiwidmFsaWRfdW50aWwiOiIyMDI2LTA2LTA4VDAwOjAwOjAwLjAwMFoifQ",
   "nonces": {
     "participant": "monitor-a",
-    "hiding": "Fa6bVhstDEVDgdJehpvq71adGwutJNp77ppZo5jqVA8",
-    "binding": "pjuyY-EErUV-tKZMY-_QdKCHi11PqIxfAAISVGmR-QQ"
+    "hiding": "zbomyBmklflgHdjumCj29v5zNFeuA2vUBQI5G81iPQg",
+    "binding": "YeZV33EOOL7aOryXX4BWaRmoVTSkm6x95z2iAUYYkQs"
   },
   "commitments": [
     {
       "participant": "monitor-a",
-      "hiding": "wvj_lIYrYw--McsJcz3YFnu2i9q9O-AwaZW-dQYQzXU",
-      "binding": "AuCQ5YpHMS0pzpmC2hVXoXeboCTnKztMFPo0FETmIeU"
+      "hiding": "V9VeRINEAImpITN6wJMa46Tz3TGXDBU8a1tRaVUlCLQ",
+      "binding": "mEZ4xajJS5fYBxv4xAWgyOUXEWA8saFIk86CpbrtFtM"
     },
     {
       "participant": "monitor-a",
-      "hiding": "wvj_lIYrYw--McsJcz3YFnu2i9q9O-AwaZW-dQYQzXU",
-      "binding": "AuCQ5YpHMS0pzpmC2hVXoXeboCTnKztMFPo0FETmIeU"
+      "hiding": "V9VeRINEAImpITN6wJMa46Tz3TGXDBU8a1tRaVUlCLQ",
+      "binding": "mEZ4xajJS5fYBxv4xAWgyOUXEWA8saFIk86CpbrtFtM"
     }
   ],
   "expected": {

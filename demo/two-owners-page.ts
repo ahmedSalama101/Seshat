@@ -238,7 +238,7 @@ export function renderPage(model: PageModel): string {
       <div><div class="k">Receipt says</div><div class="v">${esc(model.payment.amount)} ${esc(model.payment.currency)}</div></div>
     </div>
     <div class="kv"><span class="k">Rail</span><span class="v">${esc(model.payment.rail)} · ${esc(model.payment.externalRef)}</span></div>
-    <p class="blurb" style="margin:10px 0 0">The rail is simulated: no money moved, and the receipt is a signed statement about a transfer rather than a transfer.</p>
+    <p class="blurb" style="margin:10px 0 0">The rail is simulated: no money moved, and the receipt is a signed statement about a transfer rather than a transfer. This page is the demonstration, and its rail is illustrative; the studio is the page that pays on a real one.</p>
     <div class="kv"><span class="k">Receipt</span><span class="v">${esc(model.payment.receiptId)}</span></div>
     <div class="kv"><span class="k">Signed by</span><span class="v">the client, with its assertion key · ${esc(model.payment.trust ?? "peer-attested")}</span></div>
     <p class="blurb" style="margin:14px 0 0"><strong>The same receipt, read two ways.</strong> A signature can honestly carry what its signer did, not that the other party agreed. So the payment record says <em>paid</em> only when both parties signed, or a rail this verifier was configured with signed; on one signature it says the record is a claim, and whose.</p>

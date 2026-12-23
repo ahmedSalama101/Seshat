@@ -9,7 +9,9 @@
  * library, so a page that says 450.00 is a page whose receipt said 450.00.
  *
  * The rules for editing: if a value cannot be traced to the model, it does not belong on the page;
- * and if something is simulated, the screen that shows it says so in the same breath.
+ * and if something is simulated, the screen that shows it says so in the same breath. The payment rail
+ * is not one of those things: the page holds no key, and it reads the chain before it records a
+ * payment.
  */
 
 import type { ArtifactView, CheckView, PaymentView, PersonView, StudioView, TermsView, VerdictView } from "./state.js";
