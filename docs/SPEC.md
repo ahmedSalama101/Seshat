@@ -2602,6 +2602,24 @@ issuers it hosts for every verifier that asked it anything. Reaching a registry 
 routing, not a grant of authority, and the default is deny because a default that opens on contact is
 not a default a relying party chose.
 
+## 14.55 Which authority revoked, recorded at the registry (R-036)
+
+§12.26 defines the signed record a revocation produces. The registry records the same thing in its own
+state, because the record is what a party carries and the registry's record is what its own answers
+read from: `revoked_authority` is `self`, `security` or `governance`, decided by **who the caller is**
+rather than by what the request says.
+
+| Caller | Authority |
+| --- | --- |
+| the subject, signed by its own key | `self` |
+| a DID this registry is configured with as a guard | `security` |
+| the operator's admin token, or an operator DID | `governance` |
+
+The revoke answer carries it, the record keeps it, and the log entry for the revocation carries it too,
+so a monitor reading the log learns which of the three acted without holding the record. A record
+revoked before this was kept has `null`, and null means "not recorded" rather than "no authority": a
+reader that treats the two as the same thing would be reading an absence as a fact.
+
 ## 14.6 Deactivation, and why it is not just a flag
 
 Deactivation is terminal, and it is enforced on four surfaces rather than recorded on one:

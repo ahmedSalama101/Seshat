@@ -24,6 +24,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
+import type { RevocationAuthority } from "./revocation-record.js";
 import { recoveryUse, type RecoveryUse } from "./recovery.js";
 import { authorizeRequest, consumePersistedNonce, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
@@ -161,6 +162,12 @@ export interface RegistryRecord {
   revoked_at: string | null;
   revoked_reason: string | null;
   /**
+   * Which of the three authorities the papers name revoked it: the agent itself, a guard, or the
+   * registry's governance (R-036). Null on a record revoked before this was recorded, and the reader
+   * is told null means "not recorded" rather than "no authority".
+   */
+  revoked_authority: RevocationAuthority | null;
+  /**
    * Deactivation is terminal and distinct from revocation: a revoked credential can be
    * reissued, a deactivated DID is out of circulation for good. It is enforced in three
    * places — this record, the status list bit, and the resolution metadata — because a flag
@@ -226,7 +233,7 @@ export interface RegistryBackend {
      */
     expectedPrevious?: string | null;
   }): RegistryRecord;
-  revoke(did: string, reason: string, now?: Date): RegistryRecord;
+  revoke(did: string, reason: string, now?: Date, authority?: RevocationAuthority | null): RegistryRecord;
   /** Take a DID out of circulation for good. Refuses an unknown DID. */
   deactivate(did: string, reason: string, now?: Date): RegistryRecord;
   /**
@@ -435,6 +442,7 @@ export class RegistryStore implements RegistryBackend {
       revoked: existing?.revoked ?? false,
       revoked_at: existing?.revoked_at ?? null,
       revoked_reason: existing?.revoked_reason ?? null,
+      revoked_authority: existing?.revoked_authority ?? null,
       deactivated: existing?.deactivated ?? false,
       deactivated_at: existing?.deactivated_at ?? null,
       deactivated_reason: existing?.deactivated_reason ?? null,
@@ -456,22 +464,24 @@ export class RegistryStore implements RegistryBackend {
     return record;
   }
 
-  revoke(did: string, reason: string, now: Date = new Date()): RegistryRecord {
-    return this.withLock(() => this.revokeLocked(did, reason, now));
+  revoke(did: string, reason: string, now: Date = new Date(), authority: RevocationAuthority | null = null): RegistryRecord {
+    return this.withLock(() => this.revokeLocked(did, reason, now, authority));
   }
 
-  private revokeLocked(did: string, reason: string, now: Date): RegistryRecord {
+  private revokeLocked(did: string, reason: string, now: Date, authority: RevocationAuthority | null): RegistryRecord {
     const record = this.state.records[did];
     if (!record) throw new PassportError(`${did} is not registered`);
     record.revoked = true;
     record.revoked_at = now.toISOString();
     record.revoked_reason = reason;
+    record.revoked_authority = authority;
     this.appendLogLocked({
       type: "revocation",
       registry: this.state.registry_did,
       did: record.did,
       at: record.revoked_at,
       reason,
+      authority,
     });
     this.touch();
     return record;
@@ -2850,14 +2860,25 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               body: { error: "a revocation needs a signed request from the subject, an operator or a guard", problems: caller.problems },
             });
           }
+          // Which of the three authorities acted, decided by who the caller is rather than by what
+          // the request says: the subject itself, a guard this registry was configured with, or the
+          // operator's governance. The papers name three sources and a reader has to be able to tell
+          // them apart (R-036), so the answer is recorded rather than inferred later.
+          const callerDid = caller.did;
+          const authority: RevocationAuthority =
+            callerDid !== null && callerDid === body.did
+              ? "self"
+              : callerDid !== null && guardDids.includes(callerDid)
+                ? "security"
+                : "governance";
           try {
-            const record = store.revoke(body.did, body.reason ?? "unspecified", clock());
+            const record = store.revoke(body.did, body.reason ?? "unspecified", clock(), authority);
             // A revocation changes the list, and a caller waiting on `since` should hear it now
             // rather than after the refresh interval.
             wakeListWaiters();
             return json(response, {
               status: 200,
-              body: { revoked: true, did: record.did, status_list_index: record.status_list_index },
+              body: { revoked: true, did: record.did, status_list_index: record.status_list_index, authority },
             });
           } catch (error) {
             return json(response, { status: 404, body: { error: error instanceof Error ? error.message : "?" } });
