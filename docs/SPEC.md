@@ -1395,6 +1395,15 @@ transfer.
 * It does not prove the payment stands. A transfer can be reversed by a later transfer, and no chain
   read makes a chargeback impossible.
 
+**Where this stands.** The reading half is proven against a live chain. A payment receipt naming a
+settlement this implementation did not create verifies with `settled: true`, `settledBy: "rail"` and
+`role-attested`, its block and depth reported from the endpoint, and the same receipt fails against a
+payee the configuration binds to a different address and against a hash the chain does not hold. The
+paying half is not proven: no settlement signed by a key this build controls has been made, because a
+Base Sepolia faucet is not reachable from the build environment without an account or a captcha, and a
+facilitator refuses an unfunded payer before it can settle anything. Read this section as the rule a
+verifier follows, not as a claim that this implementation has driven a payment end to end.
+
 ### 12.8 An account's wallet: one address, and no key on the platform
 
 This is **platform state, not protocol state.** Nothing in this section is signed, nothing in it is a
