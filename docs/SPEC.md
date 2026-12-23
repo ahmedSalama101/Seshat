@@ -2132,6 +2132,45 @@ and the chain that remains is still valid, the same honest residual the action l
 does not store the verdict, only what it concluded: a reader who needs the checks themselves asks the
 verifier, which is where they are.
 
+### 12.26 The revocation record: who revoked, why, and when
+
+A status list says a bit is set. That answers "is this one out?" and nothing else: not who put it out,
+not why, and not for a reader who was not there when it happened. R-037 asks for a record, so a
+revocation produces one:
+
+```
+RevocationRecord = <did, authority, reason, iat, effective_at, sig>
+```
+
+`typ` is `seshat-revocation-record+jws`, signed `EdDSA` like everything else here, and the payload
+carries five members that a reader checks:
+
+| Member | What it says | What a verifier does with it |
+| --- | --- | --- |
+| `sub` | the DID revoked, one `did:seshat` identifier | refused unless it is one |
+| `authority` | which of the three acted: `self`, `security`, `governance` (R-036) | refused unless it is one of the three |
+| `reason` | one code from the published set | refused unless it is in the set |
+| `iat` | when the record was made | refused when it is later than the verifier's clock, past the usual 60 s skew |
+| `effective_at` | when the revocation takes effect | refused when it is earlier than `iat`: a record cannot act before it exists |
+
+**The reason is a code, not a sentence.** A free-text reason is a field nobody can check, and a reader
+comparing two revocations could not tell a compromise from a retirement. The published set is
+`owner-request`, `key-compromise`, `agent-retired`, `security-incident`, `terms-violation`,
+`superseded`. A reason outside it is refused at issue and at verification, because the point of a code
+is that both ends know what it means.
+
+**Which party may speak for which authority is the verifier's answer.** The record names the authority
+and is signed by a DID, and nothing in the record proves the signer was entitled to act. A verifier
+that names an `authorityPolicy` decides: `governance` may be spoken for by the registry it configures,
+`security` by the party it trusts to suspend, `self` by the DID itself. A verifier that names none gets
+a `skipped` check that says so, rather than a pass it did not earn. This is the same shape as the card
+rule and the rail's address binding: the signature is the record's, the entitlement is the reader's.
+
+**What it does not do.** It does not broadcast itself and it does not make a revocation reach a
+verifier that never looks, which are R-037's other two clauses and need a network rather than a
+module. It does not stop the DID being used: a status list is what a verifier consults for that, and
+this record is what it reads afterwards to learn who acted and why.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
