@@ -233,7 +233,11 @@ test("after rotating the verification key, layers signed by the old key still ve
   });
 
   const later = new Date(NOW.getTime() + DAY);
-  const result = await verifyPassport(renewed, { revocations: emptyRevocationList(later), now: later });
+  // This test is about the rotation, not about the live layer: the renewed passport is read a day
+  // later, so its C7 data is a day old and freshness is switched off deliberately. What the test
+  // asserts - that layers signed by the retired key still verify - is unaffected by that, and the
+  // freshness rule has its own test above.
+  const result = await verifyPassport(renewed, { revocations: emptyRevocationList(later), now: later, requireFreshLive: false });
 
   assert.equal(result.status, "valid", JSON.stringify(result.errors));
   assert.equal(result.subject?.did, subject.did);
@@ -639,8 +643,18 @@ test("C7 freshness is only checked when the verifier asks", async () => {
     now: NOW,
   });
 
-  const relaxed = await verifyPassport(fresh, { revocations: emptyRevocationList(NOW), now: NOW });
-  assert.equal(relaxed.status, "valid");
+  // A stale live layer is stale, and it now fails by default: the check is a timestamp comparison,
+  // so nothing about the offline path justified leaving it off. A caller that deliberately verifies
+  // an archived passport says so, and the verdict reports the check as skipped with the reason.
+  const byDefault = await verifyPassport(fresh, { revocations: emptyRevocationList(NOW), now: NOW });
+  assert.equal(byDefault.status, "invalid");
+  assert.ok(failing(byDefault).includes("live-freshness"));
+
+  const archived = await verifyPassport(fresh, { revocations: emptyRevocationList(NOW), now: NOW, requireFreshLive: false });
+  assert.equal(archived.status, "valid");
+  const skippedLine = archived.checks.find((check) => check.id === "live-freshness");
+  assert.equal(skippedLine?.status, "skipped");
+  assert.match(skippedLine?.detail ?? "", /switched off by this verifier/);
 
   const strict = await verifyPassport(fresh, { revocations: emptyRevocationList(NOW), now: NOW, requireFreshLive: true });
   assert.equal(strict.status, "invalid");
