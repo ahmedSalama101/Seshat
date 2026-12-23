@@ -353,6 +353,8 @@ export type {
   VerifyTrustCertificateOptions,
 } from "./trust.js";
 export { verifyExtensions } from "./extensions.js";
+export { AGENT_CARD_FIELDS, REQUIRED_CARD_FIELDS, buildAgentCard, verifyAgentCard } from "./agent-card.js";
+export type { AgentCard, AgentCardField, AgentCardVerdict, BuildAgentCardOptions, BuiltAgentCard, VerifyAgentCardOptions } from "./agent-card.js";
 export {
   CLAIM_TYPES,
   CLAIM_TYP,

@@ -1942,6 +1942,39 @@ a verifier that wants to check the arithmetic asks for the layer and computes. T
 the claim exists to avoid, so it is the verifier's choice, and the verdict reports which of the two it
 did rather than implying it did the stronger one.
 
+### 12.20 The Agent Card: a projection, not a summary
+
+`AgentCard(a) = π_disclose(𝓘(a), F_card)` (R-049). The card is not a second document an agent maintains
+and not a summary somebody writes by hand: it is what the passport says, read through a published list
+of fields. A card whose values can differ from the passport is a place to lie quietly, and a card with a
+free field set is a place to leak.
+
+**The field set is published and closed.** `AGENT_CARD_FIELDS` names every field a card may carry, the
+layer and member each comes from, whether it is required, and what it means. A card carrying a field
+outside the set is refused - `client_name` is refused as a field, not because it is sensitive but
+because no published field says what it means - and a card missing a required field is refused, so two
+cards mean the same thing to two readers. Nothing on a card is computed, combined or summarised: a value
+is copied exactly as the passport carries it, because a projection that computes is a projection whose
+arithmetic a verifier cannot check.
+
+**A card cannot disagree with the passport.** When the verifier holds the passport, every value is
+compared with what the passport gives for that field, and a card that says something else is refused
+with the field named. That comparison is what makes a card a projection rather than a claim. Without the
+passport the card is checked for shape only, and the verdict says so in those words: `card-projection` is
+`skipped` with "this is a claim about the agent, not a checked projection".
+
+**A private field is not projected at all.** Fields the papers put in the private set - client data,
+contract terms - are not in the registry, so a card cannot carry them even if its holder would like it
+to. A required field cannot be left out either: `buildAgentCard` reports it in `absent` rather than
+producing a card that looks complete.
+
+**What this does not do, and the gap is recorded.** The papers' Agent Card is a 47-field document
+(KRS-004 §5). The materials this repository was built from name the requirement and not the list, so this
+registry covers the fields the passport can supply and `docs/PAPER-GAPS.md` says so. Inventing the other
+fields would have been worse than naming the gap: a field nobody can define is a field nobody can check.
+Adding one is a wire change: an entry here, the passport member it projects, and the spec text that says
+what it means.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
