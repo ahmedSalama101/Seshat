@@ -483,14 +483,14 @@ The registry authenticates signed requests at the application layer. Reservation
 
 Three things keep the wire honest.
 
-**The conformance vectors** are 38 small files in [`conformance/vectors`](conformance/vectors) that state exactly what the protocol computes, with inputs and expected outputs side by side: hashes, a signature, the DID document signing input, the status list bit encoding, the tier commitment under both versions, a trust list and its serial, a registration possession proof, a payment receipt, a price with tax, the capability decision table, five for the FROST threshold quorum, two for the action log (a chain that holds and the same chain tampered with), and two for the reputation record (one that recomputes, and one that overstates its own score). Some are negative cases. The runner uses nothing but Node's own `crypto` and `zlib`, so it checks the vectors rather than restating the library.
+**The conformance vectors** are 40 small files in [`conformance/vectors`](conformance/vectors) that state exactly what the protocol computes, with inputs and expected outputs side by side: hashes, a signature, the DID document signing input, the status list bit encoding, the tier commitment under both versions, a trust list and its serial, a registration possession proof, a payment receipt, a price with tax, the capability decision table, five for the FROST threshold quorum, two for the action log (a chain that holds and the same chain tampered with), two for the reputation record (one that recomputes, and one that overstates its own score), and two for porting a score between networks (calibrated, and copied). Some are negative cases. The runner uses nothing but Node's own `crypto` and `zlib`, so it checks the vectors rather than restating the library.
 
 ```bash
 npm run conformance
 ```
 
 ```
-37/37 vectors match
+39/39 vectors match
 ```
 
 **A second implementation** in [`implementations/python`](implementations/python) implements the wire from the specification and the vectors alone. It began as an independent reading of the spec by an author who had not read `src/`; the action log (§12.11) is the one part since written alongside the TypeScript side, so for that part the vectors and not the independence of the author are what keep the two honest. CI installs it and runs it against the same vectors on Python 3.10 and 3.12, and diffs the schemas it ships against `docs/schemas`, so the two implementations cannot end up validating against different documents. A vector its runner does not know is an error there, not a skip.
@@ -504,7 +504,7 @@ python -m seshat.conformance \
 ```
 
 ```
-37/38 PASS, 0 FAIL, 1 SKIP
+39/40 PASS, 0 FAIL, 1 SKIP
   (strict)
 signer-side, not verification
 properties:

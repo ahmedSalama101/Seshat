@@ -320,6 +320,30 @@ def run(v, *, strict=True):
                    "the expected failure is missing", "; ".join(verdict["errors"]))
         return (f"record valid={verdict['valid']}, action score {verdict['claims']['scores']['actions']}, "
                 "recomputed from the chain rather than read from the record")
+    elif kind == "porting":
+        # The same interpolation and the same integer-free arithmetic as the TypeScript side: two
+        # implementations that disagree here would produce two scores from one piece of evidence.
+        from .porting import verify_porting
+        verdict = verify_porting(
+            score=v["score"],
+            claimed=v["claimed"],
+            gamma=v["gamma"],
+            source_parameters=v["source_parameters"],
+            destination_parameters=v["destination_parameters"],
+            cards=v["network_cards"],
+        )
+        expect(verdict["status"] == v["expected"]["status"], "the porting status differs",
+               "; ".join(verdict["errors"]))
+        if v["expected"].get("score"):
+            expect(verdict["ported"]["score"] == v["expected"]["score"], "the ported score differs",
+                   f"{verdict['ported']['score']} != {v['expected']['score']}")
+        if v["expected"].get("rank_in_source"):
+            expect(verdict["ported"]["rank_in_source"] == v["expected"]["rank_in_source"], "the rank differs")
+        if v["expected"].get("failing"):
+            expect(any(line.startswith(v["expected"]["failing"] + ":") for line in verdict["errors"]),
+                   "the expected failure is missing", "; ".join(verdict["errors"]))
+        return (f"score {v['score']} in one network ports to {verdict['ported']['score'] if verdict['ported'] else None} "
+                "in the other, from the two published distributions")
     elif kind == "currency-name":
         # The unit name is a wire rule: a name one implementation accepts and the other refuses is
         # two implementations reading the same agreement as priced in different money.
