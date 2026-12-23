@@ -22,6 +22,7 @@ import { verifyRegistryCard } from "./registry-card.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
+import { verifyOwnerLink, type OwnerSource } from "./verified-identity.js";
 import { NO_CAPABILITIES, type CapabilityReading } from "./capabilities.js";
 import { formatIssues, validateEnvelopeShell, validateLayerPayload, validatePassportMeta } from "./schema.js";
 import {
@@ -265,6 +266,20 @@ export interface VerifyResult {
   /** Why the passport is strong or weak, in plain words. */
   strengthReasons: string[];
   /**
+   * The human behind the agent (§12.10): who the owner is, which member named it, and whether a
+   * configured provider attested that the owner is a real person.
+   *
+   * Present on every verdict, because "nobody verified this owner" and "no owner was named" are
+   * different facts and a relying party that cannot tell them apart will treat the two the same.
+   */
+  owner?: {
+    did: string | null;
+    source: OwnerSource;
+    verified: boolean;
+    provider: string | null;
+    assurance: string | null;
+  };
+  /**
    * Which rule awarded `strong`, when it was awarded. Two rules exist and they are not the same
    * strength: with `attestedIssuers` the attesting parties themselves have to be vouched for by a
    * party the verifier accepts; without it, "attested" is all that was checked. A verdict that says
@@ -408,6 +423,15 @@ export interface VerifyOptions {
   now?: Date;
   clockSkewSeconds?: number;
   requireFreshLive?: boolean;
+  /**
+   * The owner's own passport, when the verifier has it, so the owner link can be walked (§12.10).
+   *
+   * Without it the link is reported and not verified: an agent whose owner nobody supplied still
+   * verifies, and the verdict says what it could not check.
+   */
+  ownerPassport?: PassportEnvelope | null;
+  /** The identity providers this verifier accepts, from its own configuration. */
+  identityProviders?: Record<string, string>;
   /**
    * The caller's minimum policy for revocation: refuse a passport whose revocation was not
    * actually checked, rather than reporting it as `valid-unchecked`.
@@ -1317,6 +1341,50 @@ async function verifyPassportUnguarded(
     pass("creator-binding", `creator DID ${subjectC1.creator_did} recorded, no attestation supplied`);
   }
 
+  // --- the owner link, and the human behind it (§12.10) --------------------
+  const ownerVerdict = await verifyOwnerLink({
+    agent: doc,
+    ownerPassport: options.ownerPassport ?? null,
+    ctx: { cards: (doc.issuers ?? {}) as Record<string, string> },
+    ...(options.identityProviders ? { identityProviders: options.identityProviders } : {}),
+  });
+  for (const entry of ownerVerdict.checks) {
+    // The link's own lines are reported under one check id, so a reader sees one row per question
+    // rather than four rows for one answer.
+    if (entry.id === "owner") checks.push({ id: "owner-link", status: entry.status, detail: entry.detail });
+  }
+  const verified = ownerVerdict.trust === "role-attested";
+  const credentialLine = ownerVerdict.checks.find((entry) => entry.id === "verified-identity");
+  const providerLine = ownerVerdict.checks.find((entry) => entry.id === "identity-provider");
+  if (ownerVerdict.source === "none") {
+    skip("owner-identity", "no owner is named, so nothing here says a real person stands behind this agent");
+  } else if (verified) {
+    pass(
+      "owner-identity",
+      `${ownerVerdict.owner} owns this agent and ${ownerVerdict.provider} attested that it is a verified human at assurance ${ownerVerdict.assurance}`,
+    );
+  } else if (providerLine?.status === "fail" || credentialLine?.status === "fail") {
+    // A credential that is present and does not verify is a false claim, which is worse than an
+    // absence: an agent that carries no credential is honest about it.
+    fail("owner-identity", providerLine?.status === "fail" ? providerLine.detail : (credentialLine?.detail ?? "the owner's credential does not verify"));
+  } else {
+    skip(
+      "owner-identity",
+      `${ownerVerdict.owner} is named as the owner, and nothing here verifies that it is a real person: ${
+        ownerVerdict.checks.find((entry) => entry.id === "owner-passport")?.detail ??
+        ownerVerdict.checks.find((entry) => entry.id === "verified-identity")?.detail ??
+        "no credential was supplied"
+      }`,
+    );
+  }
+  result.owner = {
+    did: ownerVerdict.owner,
+    source: ownerVerdict.source,
+    verified,
+    provider: ownerVerdict.provider,
+    assurance: ownerVerdict.assurance,
+  };
+
   // --- update proof (R-033) ------------------------------------------------
   if (doc.passport_meta.previous_version_hash === null) {
     skip("update-proof", "first issue: nothing to chain from");
@@ -1649,6 +1717,17 @@ async function verifyPassportUnguarded(
     trusted_card_source: `caller-asserted: ${options.trustedCardSource ?? "none"}`,
     status_lists_skipped: result.checks.find((check) => check.id === "status-lists")?.status === "skipped",
   };
+  // The owner line, on every verdict: a passport is strong or weak about its claims, and whether a
+  // verified human stands behind the agent is a separate fact a reader should not have to infer.
+  if (result.owner) {
+    reasons.push(
+      result.owner.verified
+        ? `the owner ${result.owner.did} is a verified human, attested by ${result.owner.provider} at assurance ${result.owner.assurance}`
+        : result.owner.did === null
+          ? "no owner is named: nothing in this passport says a real person stands behind the agent"
+          : `the owner ${result.owner.did} is named and not verified: nothing in this passport says a real person stands behind the agent`,
+    );
+  }
   result.strengthReasons = strong
     ? [
         options.attestedIssuers
