@@ -814,4 +814,96 @@ if (!force) {
   );
 }
 
-process.stdout.write(`wrote 16 vectors and ${fixtures.length} complete fixtures to ${dir}${kept > 0 ? `, kept ${kept} randomized vector(s) as committed` : ""}\n`);
+// --- the reputation record (SPEC §12.12) ------------------------------------
+// One record that verifies, and one that overstates: the same chain, the same signature, and a stated
+// action score higher than the log produces. The second is the case that matters - a record whose
+// numbers do not follow from its evidence must be refused, not annotated - and it is signed properly,
+// so nothing but the arithmetic can catch it.
+{
+  const { CompactSign } = await import("jose");
+  const recordNow = new Date("2026-12-23T09:00:00.000Z");
+  const recordAgent = impl.generateAgentIdentity();
+  const agentCard = (
+    await impl.assemblePassport({
+      subjectDid: recordAgent.did,
+      now: recordNow,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: impl.sampleC1(recordAgent, impl.SAMPLE_SCRIBE, recordNow),
+          issuerDid: recordAgent.did,
+          issuerRole: "agent",
+          issuerKey: recordAgent.keys.verification,
+        },
+      ],
+    })
+  ).credentials.C1_core_identity;
+  const signer = {
+    did: recordAgent.did,
+    keyId: `${recordAgent.did}#${recordAgent.keys.assertion.keyId}`,
+    privateKeyJwk: recordAgent.keys.assertion.privateKeyJwk,
+  };
+  const recordLog = [];
+  const pushRecord = async (kind, facts, at) => {
+    recordLog.push(
+      await impl.appendAction({ entries: recordLog, action: { at, kind, facts }, subject: recordAgent.did, witness: signer }),
+    );
+  };
+  await pushRecord("work.agreement@1", { agreement_id: "agr-7", terms_hash: "sha3-256:bb" }, "2026-12-01T10:00:00.000Z");
+  await pushRecord("work.completed@1", { agreement_id: "agr-7", attestation_id: "att-7" }, "2026-12-02T10:00:00.000Z");
+  await pushRecord("payment.settled@1", { receipt_id: "rcp-7", rail: "x402" }, "2026-12-03T10:00:00.000Z");
+  const record = await impl.issueReputationRecord({
+    subject: recordAgent.did,
+    log: recordLog,
+    identity: { owner_did: null, verified: false, assurance: null },
+    signer,
+    now: recordNow,
+  });
+  const honest = await impl.verifyReputationRecord({
+    record,
+    log: recordLog,
+    signerCards: { [recordAgent.did]: agentCard },
+    now: recordNow,
+  });
+  const shared = {
+    kind: "reputation-record",
+    now: recordNow.toISOString(),
+    record,
+    entries: recordLog,
+    signer_did: recordAgent.did,
+    signer_card: agentCard,
+  };
+  writeFileSync(
+    join(dir, "reputation-record.json"),
+    `${JSON.stringify(
+      {
+        ...shared,
+        note: "one record over a three-action chain: an agreement, its completion and the payment. It states the chain by head and length, the action score, what the log counted, and the owner link; a verifier recomputes the score from the chain and finds the same digits.",
+        expected: { valid: true, actions: honest.claims.scores.actions, head: honest.claims.action_log.head, work: honest.claims.work },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  // The same record, signed by the same key, with the stated action score raised. Nothing about the
+  // signature is wrong; the number is, and that is exactly what a verifier has to catch.
+  const overstatedClaims = { ...honest.claims, scores: { ...honest.claims.scores, actions: "99.99" } };
+  const overstated = await new CompactSign(new TextEncoder().encode(canonicalize(overstatedClaims)))
+    .setProtectedHeader({ alg: "EdDSA", typ: impl.REPUTATION_RECORD_TYP, kid: signer.keyId })
+    .sign(signer.privateKeyJwk);
+  writeFileSync(
+    join(dir, "reputation-record-overstated.json"),
+    `${JSON.stringify(
+      {
+        ...shared,
+        record: overstated,
+        note: "the same chain, the same signature, and a stated action score of 99.99 where the log produces a fraction of that. A verifier that recomputes refuses it; one that reads the number and believes it does not.",
+        expected: { valid: false, failing: "record-action-score" },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+process.stdout.write(`wrote 18 vectors and ${fixtures.length} complete fixtures to ${dir}${kept > 0 ? `, kept ${kept} randomized vector(s) as committed` : ""}\n`);
