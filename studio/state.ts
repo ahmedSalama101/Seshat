@@ -38,6 +38,7 @@ import {
   issueCompletionAttestation,
   issuePaymentReceipt,
   PassportError,
+  moneyToCents,
   priceBreakdown,
   RegistryClient,
   sampleC1,
@@ -51,6 +52,7 @@ import {
   verifyCompletionAttestation,
   verifyPassport,
   verifyPaymentReceipt,
+  verifyPaymentReceiptWithRail,
   verifyWorkAgreement,
   type AgentIdentity,
   type Capability,
@@ -59,6 +61,8 @@ import {
   type PassportEnvelope,
   type PaymentReceipt,
   type PriceBreakdown,
+  type JsonRpcCall,
+  type RailConfig,
   type SampleProfile,
   type VerifyResult,
   type WorkAgreement,
@@ -98,6 +102,62 @@ export interface CheckView {
   label: string;
   ok: boolean;
   detail: string;
+}
+
+/** A fiat unit is three letters; a token such as USDC is not one, and carries no tax line here. */
+const FIAT_UNIT = /^[A-Z]{3}$/;
+
+/**
+ * The wallet this page pays from, when one is configured. All of it is configuration: the page holds
+ * no key, and the chain names no DID, so which address belongs to which party is this page's claim.
+ */
+export interface StudioRailConfig {
+  /** The rail token the receipt will name, such as `x402:eip155:84532:usdc`. */
+  rail: string;
+  /** The token contract the rail settles. */
+  asset: string;
+  /** The unit the token moves in, as the agreement is priced: `USDC`. */
+  currency: string;
+  /** The worker's wallet: where the money goes. */
+  address: string;
+  /** The human's own wallet: where the money comes from. The page never signs for it. */
+  payer: string;
+  /** The most this page may take in one payment, in the job's unit. */
+  cap: string;
+  /** The JSON-RPC endpoint to read when checking the transfer. */
+  rpc?: string;
+  /** Blocks the transfer must be buried under before this page counts it. */
+  minFinality?: number;
+}
+
+/** What the page tells the human to pay. Nothing has moved when this is produced. */
+export interface PaymentRequestView {
+  rail: string;
+  address: string;
+  amount: string;
+  currency: string;
+  cap: string;
+}
+
+/** The payment step as the page reads it: what to pay, what was recorded, and what made it shared. */
+export interface PaymentStepView {
+  request: PaymentRequestView | null;
+  /** Why the page cannot take a payment yet, when it cannot. */
+  refusal: string | null;
+  rail: StudioRailConfig | null;
+  paid: {
+    receiptId: string;
+    amount: string;
+    currency: string;
+    rail: string;
+    externalRef: string;
+    signatures: number;
+  } | null;
+  state: string | null;
+  settledBy: "rail" | "both-parties" | null;
+  trust: string | null;
+  /** The rail checks, so a page can show the comparison rather than a summary of it. */
+  checks: { id: string; status: string; detail: string }[];
 }
 
 export interface PaymentView {
@@ -252,6 +312,9 @@ export class Studio {
   private attestation: string | null = null;
   private attestationView: AttestationView | null = null;
 
+  private rail: StudioRailConfig | null = null;
+  /** How this page reaches a chain, when a test supplies a reader instead of an endpoint. */
+  private rpc: JsonRpcCall | null = null;
   private receipt: PaymentReceipt | null = null;
   private claimVerdict: Awaited<ReturnType<typeof verifyPaymentReceipt>> | null = null;
   private settledVerdict: Awaited<ReturnType<typeof verifyPaymentReceipt>> | null = null;
@@ -261,8 +324,9 @@ export class Studio {
   private constructor(private readonly dir: string) {}
 
   /** Start the registry this page runs on, and the three parties that sign for others. */
-  static async open(dir: string): Promise<Studio> {
+  static async open(dir: string, options: { rpc?: JsonRpcCall } = {}): Promise<Studio> {
     const studio = new Studio(dir);
+    studio.rpc = options.rpc ?? null;
     const registryDir = join(dir, "registry");
     mkdirSync(registryDir, { recursive: true });
     studio.registry = await startRegistryServer({ dir: registryDir, port: 0, rateLimit: false });
@@ -397,7 +461,14 @@ export class Studio {
         description: input.description.trim() || "As described in the title.",
       },
       acceptance_criteria: ["Delivered as agreed, in the form the client asked for"],
-      price: { amount: price, currency: limit.currency, tax: { treatment: "inclusive", rate: "14", label: "VAT" } },
+      // A tax line is a fiat idea. A USDC price carries none, because a tax in USDC invites the reader
+      // to think something here converted a fiat amount into a token amount, and nothing did. The
+      // two-owners page is where the VAT mechanics are shown; this page is about money moving.
+      price: {
+        amount: price,
+        currency: limit.currency,
+        ...(FIAT_UNIT.test(limit.currency) ? { tax: { treatment: "inclusive" as const, rate: "14", label: "VAT" } } : {}),
+      },
       deadline: new Date(now.getTime() + days * DAY_MS).toISOString(),
       created_at: now.toISOString(),
     };
@@ -510,6 +581,114 @@ export class Studio {
 
   // ---------------------------------------------------------------------------
   // Step 5: the client pays, and the record only becomes shared when both sign.
+
+  /**
+   * The wallet this page pays from, when one is configured.
+   *
+   * The page never holds a key: the human's wallet signs the transfer on their own phone, and this
+   * page's job is to say what to pay, then read the chain to check that it was paid. `address` is the
+   * worker's wallet, `payer` is the human's own, and both are configuration - the chain names no DID.
+   */
+  configureRail(config: StudioRailConfig | null): void {
+    if (config === null) {
+      this.rail = null;
+      return;
+    }
+    const problems: string[] = [];
+    if (!/^x402:eip155:\d+:[a-z][a-z0-9._:-]{0,63}$/.test(config.rail)) problems.push("the rail must be a token such as x402:eip155:8453:usdc");
+    if (!/^0x[0-9a-fA-F]{40}$/.test(config.address)) problems.push("the worker's address must be a 20-byte 0x address");
+    if (!/^0x[0-9a-fA-F]{40}$/.test(config.payer)) problems.push("the payer's address must be a 20-byte 0x address");
+    if (!/^0x[0-9a-fA-F]{40}$/.test(config.asset)) problems.push("the token contract must be a 20-byte 0x address");
+    if (!/^\d+(?:\.\d{1,6})?$/.test(config.cap) || Number(config.cap) <= 0) problems.push('the per-payment cap must be a positive decimal amount such as "25.00"');
+    if (config.rpc !== undefined && !/^https?:\/\//.test(config.rpc)) problems.push("the rpc endpoint must be an http(s) URL");
+    if (problems.length > 0) throw new StudioRefused("That wallet configuration cannot be used.", problems);
+    this.rail = config;
+  }
+
+  /**
+   * What to pay, and where, or the reason this page cannot say yet.
+   *
+   * Nothing moves here. The page says the amount, the address and the rail; the human pays from their
+   * own wallet; the hash comes back and `settlePayment` reads it.
+   */
+  paymentRequest(): PaymentRequestView {
+    const agreement = this.requireSignedAgreement();
+    if (this.rail === null) {
+      throw new StudioRefused(
+        "No wallet is configured, so this page cannot take a payment. Set SESHAT_STUDIO_RAIL to a rail token such as x402:eip155:84532:usdc (Sepolia, for trying), SESHAT_STUDIO_RAIL_ADDRESS to the worker's address, SESHAT_STUDIO_RAIL_PAYER to your own, SESHAT_STUDIO_RAIL_ASSET to the token contract and SESHAT_STUDIO_RAIL_CAP to the most this page may take in one payment. Without an address and a cap nothing moves.",
+      );
+    }
+    const price = priceBreakdown(agreement.terms.price);
+    if (this.rail.currency !== agreement.terms.price.currency) {
+      throw new StudioRefused(
+        `This job is priced in ${agreement.terms.price.currency} and the configured rail settles ${this.rail.currency}: nothing here converts one into the other, so the job has to be priced in the unit the rail moves.`,
+      );
+    }
+    if (moneyToCents(price.total) > moneyToCents(this.rail.cap)) {
+      throw new StudioRefused(
+        `This job is ${price.total} ${agreement.terms.price.currency} and the configured per-payment cap is ${this.rail.cap}: raise the cap deliberately if this payment should be allowed, or nothing moves.`,
+      );
+    }
+    return {
+      rail: this.rail.rail,
+      address: this.rail.address,
+      amount: price.total,
+      currency: agreement.terms.price.currency,
+      cap: this.rail.cap,
+    };
+  }
+
+  /**
+   * Take the transaction the human's wallet produced, and read it.
+   *
+   * The hash is the only thing the page gets from the wallet. It is not trusted: the receipt records
+   * it as the rail's reference, and the verdict comes from reading the chain against the addresses
+   * this page was configured with.
+   */
+  async settlePayment(transaction: string): Promise<void> {
+    const you = this.requireYou();
+    const them = this.requireThem();
+    const agreement = this.requireSignedAgreement();
+    const request = this.paymentRequest();
+    const rail = this.rail as StudioRailConfig;
+    if (!/^0x[0-9a-fA-F]{64}$/.test(transaction)) {
+      throw new StudioRefused(
+        `That is not a transaction hash. A settlement transaction is 0x followed by 64 hex characters, and it is what your wallet shows after it sends the ${request.amount} ${request.currency}.`,
+      );
+    }
+    const receipt = await issuePaymentReceipt({
+      agreement,
+      did: you.identity.did,
+      key: you.identity.keys.assertion,
+      rail: rail.rail,
+      externalRef: transaction,
+      paidAt: new Date(),
+    });
+    const rails: Record<string, RailConfig> = {
+      [rail.rail]: {
+        rpc: rail.rpc ?? "",
+        asset: rail.asset,
+        currency: rail.currency,
+        addresses: { [you.identity.did]: rail.payer, [them.identity.did]: rail.address },
+        ...(rail.minFinality !== undefined ? { minFinality: rail.minFinality } : {}),
+      },
+    };
+    const verdict = await verifyPaymentReceiptWithRail({
+      receipt,
+      ctx: { cards: this.cards() },
+      rails,
+      ...(this.rpc ? { rpc: this.rpc } : {}),
+      now: new Date(),
+    });
+    if (!verdict.valid) {
+      throw new StudioRefused(
+        `That transaction does not settle this job, so nothing was recorded: ${verdict.errors[0] ?? "the check that failed says what it compared"}`,
+        verdict.errors,
+      );
+    }
+    this.receipt = receipt;
+    this.claimVerdict = verdict;
+  }
 
   async pay(): Promise<void> {
     const you = this.requireYou();
@@ -864,11 +1043,74 @@ export class Studio {
     };
   }
 
+  /**
+   * The job's price as the page reads it, including whether a tax line belongs on it.
+   *
+   * A token price has no tax line: the tax mechanics are the two-owners demo's job, and a VAT in USDC
+   * would invite the reader to think something here converted a fiat amount into a token amount.
+   */
+  priceView(): { amount: string; currency: string; total: string; taxLine: string | null } {
+    const agreement = this.requireAgreement();
+    const breakdown = priceBreakdown(agreement.terms.price);
+    return {
+      amount: breakdown.net,
+      currency: agreement.terms.price.currency,
+      total: breakdown.total,
+      taxLine: agreement.terms.price.tax === undefined
+        ? null
+        : `${agreement.terms.price.tax.label ?? "Tax"} ${agreement.terms.price.tax.rate ?? ""}%`.trim(),
+    };
+  }
+
+  /**
+   * The payment step, as the page reads it.
+   *
+   * Three things a reader needs and none of them is a guess: what to pay (or why the page cannot say),
+   * what was recorded, and what made the record a shared fact. `checks` carries the rail checks, so a
+   * page can show the comparison that produced the verdict instead of a summary of it.
+   */
+  paymentStepView(): PaymentStepView {
+    let request: PaymentRequestView | null = null;
+    let refusal: string | null = null;
+    if (this.agreement && this.agreement.signatures.length === 2) {
+      try {
+        request = this.paymentRequest();
+      } catch (error) {
+        refusal = error instanceof Error ? error.message : "This page cannot take a payment.";
+      }
+    }
+    const verdict = this.settledVerdict ?? this.claimVerdict;
+    const record = verdict ? summarizePayments([verdict]).agreements[0] : null;
+    return {
+      request,
+      refusal,
+      rail: this.rail,
+      paid: this.receipt
+        ? {
+            receiptId: this.receipt.receipt_id,
+            amount: this.receipt.statement.amount,
+            currency: this.receipt.statement.currency,
+            rail: this.receipt.statement.rail,
+            externalRef: this.receipt.statement.external_ref,
+            signatures: this.receipt.signatures.length,
+          }
+        : null,
+      state: record?.state ?? null,
+      settledBy: record?.settledBy ?? null,
+      trust: verdict?.trust ?? null,
+      checks: (verdict?.checks ?? []).filter((check) => check.id.startsWith("rail-")),
+    };
+  }
+
   private paymentView(): PaymentView | null {
     const receipt = this.receipt;
     if (!receipt) return null;
     const claimRecord = this.claimVerdict ? summarizePayments([this.claimVerdict]).agreements[0] : null;
     const settledRecord = this.settledVerdict ? summarizePayments([this.settledVerdict]).agreements[0] : null;
+    // Whichever verdict actually spoke. A receipt the rail settled is a shared fact before the payee
+    // co-signs, and reading only the co-signed verdict left that payment looking like neither a claim
+    // nor a settlement.
+    const spoke = settledRecord?.settledBy ? settledRecord : claimRecord?.settledBy ? claimRecord : null;
     const verdict = this.settledVerdict ?? this.claimVerdict;
     return {
       receiptId: receipt.receipt_id,
@@ -883,9 +1125,7 @@ export class Studio {
       claim: claimRecord?.claim
         ? { by: claimRecord.claim.by, state: claimRecord.claim.state, net: claimRecord.claim.net }
         : null,
-      settled: settledRecord?.settledBy
-        ? { state: settledRecord.state, settledBy: settledRecord.settledBy, net: settledRecord.net }
-        : null,
+      settled: spoke ? { state: spoke.state, settledBy: spoke.settledBy, net: spoke.net } : null,
       reversed: (settledRecord ?? claimRecord)?.reversed && (settledRecord ?? claimRecord)?.reversed !== "0.00"
         ? (settledRecord ?? claimRecord)?.reversed ?? null
         : null,
