@@ -317,6 +317,15 @@ export {
   type ReputationOptions,
   type ReputationScore,
 } from "./reputation.js";
+export {
+  ASSURANCE_LEVELS,
+  VERIFIED_IDENTITY_TYP,
+  decodeVerifiedIdentity,
+  ownerOf,
+  validateVerifiedIdentityClaim,
+  verifyOwnerLink,
+} from "./verified-identity.js";
+export type { AssuranceLevel, OwnerSource, OwnerVerdict, VerifiedIdentityClaim, VerifyOwnerOptions } from "./verified-identity.js";
 export { CURRENCY, CURRENCY_RULE, isCurrency } from "./currency.js";
 export {
   decodePaymentReceipt,

@@ -1501,6 +1501,72 @@ section's whole point is that a verifier only asserts what it can recompute.
 * It does not make an agent trustworthy. A high score says parties said good things recently; a
   verifier still decides what it will accept.
 
+### 12.10 A verified human behind the agent
+
+An agent that transacts needs a person behind it: someone who answers for it, whose identity was
+checked by somebody competent to check it, and whose liability is real. The papers put that requirement
+on the human (R-053), and they treat a joint human-agent passport as future work (R-103). This section
+takes the part that can be built now: **a human is verified once, by a licensed provider; the proof of
+that check lives in the human's own passport; and an agent's passport points at the human.**
+
+**The credential carries the proof of a check, never the documents behind it.** A
+verified-identity credential is a compact JWS with `typ` `seshat-verified-identity+jws`, signed by the
+provider, and its whole payload is:
+
+| Member | Meaning |
+| --- | --- |
+| `iss` | the provider's `did:seshat` identifier |
+| `sub` | the human's `did:seshat` identifier |
+| `assurance_level` | `documentary`, `documentary-and-liveness`, or `enhanced` |
+| `verified_at` | when the provider performed the check, RFC 3339 with an offset |
+| `regime` | optional: the jurisdiction or regime the check was performed under |
+
+Any other member is **refused**, and that refusal is the privacy rule: no name, no document number, no
+date of birth, no image, nothing that would make a passport a surveillance record. The file says a check
+happened and who says so. The documents stay with the provider that read them.
+
+**Where it lives.** In the human's C1, as `verified_identity: { "jws": "<compact JWS>" }`. The agent's
+C1 names its owner as `owner_did`, an optional bare DID. `owner_did` and `creator_did` are different
+claims: a platform can build an agent that a human owns. When `owner_did` is absent, a verifier reads
+`creator_did` as the owner and **says which one it used**, so nothing that verified before this section
+existed stops verifying, and a reader is never left guessing which member produced the answer.
+
+**The walk**, one hop, offline, from files the verifier holds:
+
+1. The agent's C1 names an owner: `owner_did`, else `creator_did`.
+2. The owner's passport has that DID as its `sub`, so the file the verifier was handed is about the
+   owner and not about somebody else.
+3. That passport carries a `verified_identity` credential whose `sub` is the same owner.
+4. The credential verifies against a key the provider held at `verified_at`, and the provider is one
+   **this verifier configured**. A credential from a provider nobody configured is a claim by a
+   stranger, the same rule §7.1 applies to every issuer.
+
+**An agent without a verified owner still verifies.** The link is reported, not required. The verdict
+carries an `owner` block - who the owner is, which member named it, whether a configured provider
+attested that it is a real person, and at what assurance - and one strength reason saying so in words.
+The three states are kept apart because a relying party that cannot tell them apart will treat them the
+same:
+
+* **verified**: a configured provider attested the owner at some assurance level;
+* **named and unverified**: an owner is named and nothing establishes that it is a real person - no
+  passport was supplied, or the passport carries no credential;
+* **no owner**: nothing in the passport says a real person stands behind the agent.
+
+A credential that is **present and does not verify** is a failure, not an absence: an agent carrying no
+credential is honest about it, and one carrying a credential that does not check out is making a claim
+it cannot support.
+
+**What it does not do.**
+
+* It does not make the human's identity available to anybody. A relying party learns that a licensed
+  provider checked a person at a stated assurance; it never learns who they are.
+* It does not say the assurance level is adequate. `documentary-and-liveness` is a description of what
+  was checked, and a verifier decides what it accepts.
+* It does not bind the owner to a wallet. The link is identity; a payment is authorized separately
+  (§12.6).
+* It does not stop an agent from existing without a human. It makes the difference visible, which is
+  what a relying party needs in order to price it.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the

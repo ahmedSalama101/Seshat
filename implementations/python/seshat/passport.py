@@ -258,7 +258,8 @@ def _cross_layer(bodies):
 def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_source=None, static_revocations=None,
                     status_lists=None, known_registries=None, seen_serials=None, status_publishers=None,
                     require_revocation=False, allow_unchecked_status=False, max_status_age=None,
-                    live_freshness=True, attested_issuers=None, quorum_groups=None):
+                    live_freshness=True, attested_issuers=None, quorum_groups=None,
+                    owner_passport=None, identity_providers=None):
     """Verify the implemented non-selective profile; no network fetches occur here."""
     now = time.time() if now is None else now
     cards = (trusted_cards or {}) if trusted_card_source in ("own-list", "registry-record") else {}
@@ -340,6 +341,26 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
             card = verify_card_signature(cards[creator], creator, check_key_time=True)
             require(body == dict(iss=creator, sub=subject, typ="seshat-creator-attestation"), "creator-binding")
             verify(proof, archive_key(card, hdr["kid"], at=now), check="creator-binding")
+        # §12.10: the owner link and the human behind it. The link is reported, never required, so an
+        # agent whose owner nobody supplied still verifies and the verdict says what was not checked.
+        owner = c1["layer"].get("owner_did") or creator
+        result.checks["owner-link"] = "pass"
+        result.checks["owner-identity"] = "skipped"
+        if owner_passport is not None:
+            owner_c1 = verify_card_signature(owner_passport.get("credentials", {}).get(C1), owner, check_key_time=True)
+            require(owner_c1.get("sub", owner) == owner, "owner-identity", "the supplied owner passport is about somebody else")
+            carried = owner_c1["layer"].get("verified_identity")
+            if isinstance(carried, dict) and isinstance(carried.get("jws"), str):
+                hdr, body = claims(carried["jws"])
+                require(hdr.get("typ") == "seshat-verified-identity+jws" and hdr.get("alg") == "EdDSA", "owner-identity",
+                        "the credential is not a verified-identity credential")
+                require(body.get("sub") == owner, "owner-identity", "the credential is about somebody else")
+                providers = identity_providers or {}
+                require(body.get("iss") in providers, "owner-identity",
+                        "the provider is not one this verifier configured")
+                card = verify_card_signature(providers[body["iss"]], body["iss"], check_key_time=True)
+                verify(carried["jws"], archive_key(card, hdr["kid"], at=body["verified_at"]), check="owner-identity")
+                result.checks["owner-identity"] = "pass"
         result.checks["update-proof"] = "skipped"
         if previous is not None:
             hdr, body = claims(passport.get("update_proof"))
