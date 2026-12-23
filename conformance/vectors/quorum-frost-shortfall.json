@@ -1,7 +1,7 @@
 {
   "kind": "quorum-frost-shortfall",
-  "level": "protocol",
-  "note": "the limitation, stated as a fact rather than a hope. The same group secret dealt 3-of-3 and 2-of-3 produces one group public key, and a signature aggregated from two shares verifies under the 3-of-3 key. A verifier therefore cannot see a shortfall, which is why a FROST verdict says quorum_scheme frost and never claims a count. The counted path is the only one that can see one",
+  "level": "verifier",
+  "note": "a verification vector, from the bytes alone: this signature was aggregated from two shares and verifies under the group key of a group dealt 3-of-3, because the threshold is a property of the ceremony and not of the bytes. A verifier checks the signature it was handed and cannot see a shortfall, which is why a FROST verdict says quorum_scheme frost and never claims a count. No signing session is re-run here: the group key is in the vector and the check is a plain Ed25519 verification",
   "group_secret": "b64b5ffe514148a9e335546b8e7b6eea930745b8d4c21437f84ac5b37d20ff09",
   "roster": [
     "monitor-a",
@@ -17,11 +17,12 @@
     "max": 3
   },
   "statement": "eyJwYXNzcG9ydF9oYXNoIjoiZTg1ZWNlYjA4MTliNGFhYzZiMjE3MTliYjQyZjA0OTY0MjliMWYyMjUzMThkNDllZDliMDgxZjMyOTNmMzgyYyIsInNlc2hhdF92ZXJzaW9uIjoiMS4wIiwidmFsaWRfdW50aWwiOiIyMDI2LTA2LTA4VDAwOjAwOjAwLjAwMFoifQ",
-  "signature": "vSDSrPD3347Ac6OO-_FIWEtuz6Ec6GMk2C04ObyirLu6oh2fAuOrYgzDe6vc_jNXR1iIHvWdHoPNVQ8pDfivBw",
+  "signature": "vu5y8zPW4LpxOztzTnuvaU_G0VWdJlmaqEXSAkW1RquG5etNYX_0FVSqwXclOIE4ajtQEGVyymRvnO_mUhuhCw",
   "group_key_2_of_3": "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop",
   "group_key_3_of_3": "z6MkpEefZ3ft4vsabYnmCZAGWFDyFQqMRhctmFbtu2SwZmop",
   "expected": {
     "group_keys_equal": true,
-    "verifies_under_declared_key": true
+    "verifies_under_declared_key": true,
+    "count_claimed": false
   }
 }
