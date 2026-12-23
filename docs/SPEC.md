@@ -1399,13 +1399,24 @@ transfer.
 against a settlement this implementation did not create: a receipt naming it verifies with `settled:
 true`, `settledBy: "rail"` and `role-attested`, its block and depth read from the endpoint, and the same
 receipt fails against a payee the configuration binds to a different address and against a hash the
-chain does not hold. The paying half is proven too, on Base Sepolia: this build's own throwaway key
-signed an `exact`-scheme authorization, the x402.org facilitator verified and settled it, and the
-transfer of 0.01 test USDC from that payer to a payee the build holds no key for is on chain at
-transaction `0x526b089fec2c3b3c6619669a1cb30bc4812ee960ea979cd4f028bbdf7d20407a`, block 75686478. The
-receipt naming that hash then verified `settled: true` with the transfer read back from the chain. The
-payer spent no ETH: the facilitator broadcast the transaction and paid the gas, which is what the
-`exact` scheme is for.
+chain does not hold.
+
+The paying half is proven too, on Base Sepolia, with a key this build held and then destroyed. The
+numbers, so the claim can be checked rather than believed:
+
+| What | Value |
+| --- | --- |
+| Transaction | `0x526b089fec2c3b3c6619669a1cb30bc4812ee960ea979cd4f028bbdf7d20407a` |
+| Block | 75686478, status success |
+| Amount moved | 10000 base units, 0.01 test USDC |
+| Payer | `0xb6e685Ff09C03B69314060532032818376C3A644`, the throwaway key |
+| Payee | `0x6f66d201b90077f51d3e913ba986e28c63ec1174`, an address this build holds no key for |
+| Payer balance | 20.000000 before, 19.990000 after |
+| Gas | 102856, paid by the facilitator: the transaction was broadcast by `0xd407e409...f1bf`, so the payer spent no ETH |
+| Key | deleted after the run; never in the repository, the logs or a report |
+
+The receipt naming that hash then verified `settled: true`, `settledBy: "rail"`, `role-attested`, with
+the transfer read back from the chain rather than taken from the facilitator's answer.
 
 ### 12.8 An account's wallet: one address, and no key on the platform
 
