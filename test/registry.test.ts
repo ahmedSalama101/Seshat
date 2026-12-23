@@ -378,3 +378,34 @@ test("the registry keeps its state on disk and reloads it", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a revocation records which of the three authorities acted (R-036)", async () => {
+  await withRegistry(async (registry, dir) => {
+    const client = new RegistryClient(registry.url);
+    const identity = generateAgentIdentity();
+    const { passport } = await passportFor(registry, identity);
+    const document = await didDocumentForRegistration(passport, identity, NOW);
+    assert.equal((await client.register({ passport, didDocument: document })).status, 201);
+
+    const { readFileSync } = await import("node:fs");
+    const token = readFileSync(join(dir, "admin.token"), "utf8").trim();
+    const revoked = await client.revoke(identity.did, token, "governance decision");
+    assert.equal(revoked.status, 200);
+    // The operator's token is governance, and the answer says so rather than leaving a reader to
+    // infer it from the fact that somebody had the token.
+    assert.equal((revoked.body as { authority?: string }).authority, "governance");
+
+    const stored = JSON.parse(readFileSync(join(dir, "registry.json"), "utf8")) as {
+      records: Record<string, { revoked: boolean; revoked_authority: string | null; revoked_reason: string | null }>;
+      log: { type: string; authority?: string | null }[];
+    };
+    const record = stored.records[identity.did];
+    assert.equal(record?.revoked, true);
+    assert.equal(record?.revoked_authority, "governance");
+    assert.equal(record?.revoked_reason, "governance decision");
+
+    // And the log carries it, so a monitor reading the log learns it without the record.
+    const revocation = (stored.log ?? []).filter((entry) => entry.type === "revocation").at(-1);
+    assert.equal(revocation?.authority, "governance");
+  });
+});
