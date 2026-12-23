@@ -19,14 +19,17 @@ Python 3.10 or newer. The three dependencies are `cryptography` (Ed25519, X25519
 (canonical JSON) and `jsonschema` (the layer schemas). The runner prints one line per vector and a
 count, and exits non-zero if any vector fails.
 
-Every vector in the tree that this implementation covers passes in strict mode, and the ones it does
-not cover are named in `seshat/conformance.py`'s `NOT_IMPLEMENTED` map with a reason and printed as
-`SKIP` on every run, so a green build never reads as "checked in both implementations". The map is
-self-retiring: a kind it lists that this runner then handles, or one whose vector has gone, is an
-error rather than a line nobody reads. At the time of writing that is two protocol-level FROST
-vectors, and the reason is in the map: FROST signing shares are opaque packages that only the library
-that produced them can consume, so this implementation cannot re-run a signing session it did not
-perform. There is also a
+Every vector in the tree that this implementation covers passes in strict mode. A vector that belongs
+to the party that signs rather than to the party that verifies carries a `signerOnly` marker in its own
+file, naming the test that proves it; the runner skips those by the marker and prints the reason on
+every run, so a green build never reads as "checked in both implementations". At the time of writing that is one vector, and it is **signer-side,
+not verifier-side**: `quorum-frost-duplicate-share` is a property of the party that signs, and it is
+marked `signerOnly` in the vector file with the name of the test that proves it. Reusing a nonce pair
+produces a valid signature that leaks the share, so a verifier sees nothing to refuse and this
+implementation is complete as a verifier rather than incomplete as a signer. The FROST property a
+verifier does owe is a vector this implementation runs: `quorum-frost-shortfall` is verified from the
+bytes, with plain Ed25519 against the group key in the vector, no signing session and no FROST
+library. There is also a
 `--fixture-primitives` flag that relaxes the two checks that used to disagree with their fixtures
 before those fixtures were corrected; against the current tree it changes nothing.
 
