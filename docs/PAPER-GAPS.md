@@ -50,6 +50,12 @@ something it trusts.
 | --- | --- | --- |
 | Make "refuse anything not ACTIVE" the default for a passport's lifecycle state | **No, for now.** Ahmed's call, 23 December. | It would change what verifies without the papers forcing it, and there is no deployment yet where the trade-off is real. The states are readable (§12.21) and a caller can enforce them; making it the default is a migration, not a bug fix. |
 
+## Named gaps still open
+
+| Gap | State | What remains |
+| --- | --- | --- |
+| R-051, `did:web` beside this protocol's method | Resolution done (§12.22): the HTTPS mapping as a `DidSource`, HTTPS only, the URL built from the identifier, the document's `id` checked. | A passport's subject and issuers are still `did:seshat`, and `did:ion` is not implemented: widening identity to `did:web` is a decision about trust, not about resolution. |
+
 ## Notes that are not gaps
 
 - The agent identifier in this build is `did:seshat`, not the paper's `did:kemet` (R-003). That is a

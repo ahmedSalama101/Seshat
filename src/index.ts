@@ -354,6 +354,8 @@ export type {
 } from "./trust.js";
 export { verifyExtensions } from "./extensions.js";
 export { LIFECYCLE_STATES, LIFECYCLE_TRANSITIONS, checkTransition, readLifecycle } from "./lifecycle.js";
+export { DID_WEB, DidWebSource, didWebToUrl, documentForDid, isDidWeb } from "./didweb.js";
+export type { DidWebSourceOptions } from "./didweb.js";
 export type { LifecycleReading, LifecycleState, TransitionReading } from "./lifecycle.js";
 export { AGENT_CARD_FIELDS, REQUIRED_CARD_FIELDS, buildAgentCard, verifyAgentCard } from "./agent-card.js";
 export type { AgentCard, AgentCardField, AgentCardVerdict, BuildAgentCardOptions, BuiltAgentCard, VerifyAgentCardOptions } from "./agent-card.js";

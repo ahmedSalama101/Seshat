@@ -2010,6 +2010,34 @@ than taken here.
 on a passport. It does not implement `MIGRATING`'s protocol (R-059's four phases): the state can be read
 when a passport says it is migrating, and the migration itself is not built.
 
+### 12.22 `did:web` as a resolution source
+
+R-051 asks the resolver to support `did:web` beside this protocol's own method. A partner that already
+publishes a DID document on its own domain should not have to mint a second identifier to be readable,
+and a verifier that resolves only one method is a verifier that works only inside one network.
+
+**The mapping is the trust model.** `did:web:example.com` is `https://example.com/.well-known/did.json`,
+and `did:web:example.com:user:alice` is `https://example.com/user/alice/did.json`. Whatever answers at
+that URL speaks for that name. `DidWebSource` implements the mapping as a `DidSource`, so it plugs into
+the existing resolver beside the file and HTTPS sources rather than beside it in a second code path.
+
+**Three things keep a name from pointing somewhere else**, and each is checked before any request:
+
+* **HTTPS only.** A `did:web` over cleartext is a name anyone on the path can answer for.
+* **The URL is built from the identifier, never from the document.** The method-specific part is checked
+  against the method's own alphabet and refused if it carries a query, a fragment, a `/`, or a `.`/`..`
+  segment, so a DID cannot address another host or climb a path. The host must be a host name.
+* **The document must be about the DID asked for.** A document whose `id` is another DID is refused
+  (`documentForDid`), because a document for another DID answers a question nobody asked. Answers larger
+  than 256 KiB are refused too, so a document cannot be a denial of service.
+
+**What this does not do, and the line is deliberate.** It does not make a `did:web` a Seshat passport.
+A passport's subject and its layer issuers are `did:seshat` (§3), and widening that is a decision about
+identity rather than about resolution: a `did:web` is only as trustworthy as the domain that serves it,
+and this protocol's offline story rests on identifiers that are self-certifying. So a partner's
+`did:web` is resolvable, and a passport issued under one is not yet a thing. `did:ion` is not
+implemented either: it resolves through a ledger, and this repository does not run one.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
