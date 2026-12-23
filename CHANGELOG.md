@@ -9,6 +9,22 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Changed: a stale live layer fails by default, because it is not live
+
+The five-minute C7 rule was opt-in, so a passport carrying a day-old "live" layer verified as valid
+because nothing looked. The check is a timestamp comparison with no network call, so it now runs by
+default and the offline path is untouched by it. A verifier that deliberately reads an archived
+passport switches it off (`requireFreshLive: false`, or `--allow-stale-live` on the command line) and
+the verdict reports `live-freshness` as `skipped` with the reason, so the absence of the check is
+visible rather than implied.
+
+Two expectations moved with the rule, both stated in the diff: the freshness test now asserts the
+default refusal and the opt-out, and the key-rotation test reads its renewed passport a day later with
+freshness switched off deliberately, because it is about the rotation and not about the live layer.
+The Python implementation gained the same default, and now skips the check when a passport carries no
+C7 instead of failing it - which the TypeScript side already did, and which the FROST vectors exposed
+the moment the default changed.
+
 ### Fixed: the documents stopped describing a protocol this one is not
 
 A review of the papers against the build found the written word stale in four places, each of which

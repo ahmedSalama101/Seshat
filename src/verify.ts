@@ -407,6 +407,15 @@ export interface VerifyOptions {
   counterpartAttestations?: string[];
   now?: Date;
   clockSkewSeconds?: number;
+  /**
+   * Whether a C7 live layer must be at most five minutes old. **Default: yes.**
+   *
+   * A live layer that is stale is not live, and a passport carrying one should not read as valid
+   * because nothing looked: the check costs no network call, only a timestamp comparison, so the
+   * offline path is untouched by turning it on. A caller that deliberately verifies an archived
+   * passport sets this to `false`, and the verdict reports `live-freshness` as `skipped` with the
+   * reason, so the absence of the check is visible rather than implied.
+   */
   requireFreshLive?: boolean;
   /**
    * The caller's minimum policy for revocation: refuse a passport whose revocation was not
@@ -1442,10 +1451,10 @@ async function verifyPassportUnguarded(
     }
   }
 
-  // --- C7 freshness (opt-in) ----------------------------------------------
+  // --- C7 freshness (on by default) ---------------------------------------
   const live = result.layers.find((l) => l.layer === "C7_live_operational");
-  if (!options.requireFreshLive) {
-    skip("live-freshness", "C7 freshness not required by this verifier");
+  if (options.requireFreshLive === false) {
+    skip("live-freshness", "C7 freshness was switched off by this verifier: an archived passport reads as valid here without its live layer being current");
   } else if (!live?.present) {
     skip("live-freshness", "passport carries no C7 layer");
   } else {

@@ -479,7 +479,7 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 | 9 | `creator-binding` | `creator_did` is a DID; if `creator_attestation` is present it MUST verify against a key of the creator resolved from a card the verifier chose, and a card the passport shipped cannot vouch for it (`skipped`, with the reason) |
 | 10 | `update-proof` | if `previous_version_hash` is set, the proof MUST verify under an assertion key in the archive |
 | 11 | `revocation` | no layer `jti` and not the subject DID appear in the supplied list; `skipped` when no list is given |
-| 12 | `live-freshness` | only when requested: C7 timestamp at most 300 s old |
+| 12 | `live-freshness` | C7 timestamp at most 300 s old. On by default, `skipped` when the passport carries no C7, and `skipped` with the reason when a verifier switches it off (`--allow-stale-live`) to read an archived passport |
 | 13 | `work-record` | every carried completion attestation passes the checks in §12.2; `skipped` when none are carried |
 | 14 | `status-lists` | every declared status entry checked against a verified list; `skipped` when no layer declares one (§9.1) |
 | 15 | `cross-layer` | shared checks on disclosed dates and DID references (§18.2) |
@@ -494,6 +494,13 @@ this list.
 A layer fails closed: if its issuer's key cannot be resolved (no issuer card, key not in
 the archive), the layer fails rather than being skipped. A check that cannot run is
 `skipped`, never `pass`.
+
+**Freshness is not a policy any more.** A C7 layer that is more than five minutes old is not a live
+layer, and a passport carrying one used to read as valid because nothing looked. The check costs a
+timestamp comparison and no network call, so it runs by default and the offline path is untouched by
+it. A verifier that deliberately reads an archived passport switches it off and the verdict reports
+`live-freshness` as `skipped` with the reason, so the absence of the check is visible in the same list
+as everything else rather than implied by silence.
 
 Verdict: `invalid` if any check fails; `valid-unchecked` if all pass but revocation was
 skipped; otherwise `valid`. The CLI maps these to exit codes `1`, `2`, `0`.
