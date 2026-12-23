@@ -91,7 +91,7 @@ Re-derived from the tree at main `9a53310`, not from the extraction's status col
 described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 42 met, 20 partial, 4 diverging on purpose,
+**Totals over the 105 requirements: 43 met, 19 partial, 4 diverging on purpose,
 34 missing, 5 future.** That is 17 more met than the review of this morning, which said
 18 met, 24 partial, 4 diverging, 54 missing, 5 future at main `b4a12cd`.
 
@@ -142,7 +142,7 @@ is correctly absent).
 | R-033 | MUST | MET | update_proof signed by the assertion key, judged on the iat/now clocks (SPEC 3, 8.1). |
 | R-034 | MUST | PARTIAL | a relying party can now require it: `requireIssuerSignedLayers` names the layers that must be issued by somebody other than the agent, and a self-issued one is a rejection naming the layer and the rule (`src/policy.ts`, SPEC §17, "a policy can require C2 and C3 to be issuer-signed, and fails closed on a self-issued one (R-034)"). The default still refuses nothing, by the claim-only decision recorded above: a self-issued C2 reads `self-asserted` and the passport stays valid |
 | R-035 | MUST | DIVERGING | previous_version_hash chain plus a Merkle root over passport hashes (src/chain.ts, SPEC 18.1), not H(OldRoot//H(I_new)//t//nonce). A renewal that changes no payload collapses two versions into one hash, and the spec says so. |
-| R-036 | MUST | PARTIAL | a passport whose own `revocation_status` says suspended or revoked is refused (#264); two revocation authorities exist (`/revoke`, `/revoke/self`), not the paper's three |
+| R-036 | MUST | MET | all three authorities exist and the registry records which acted: `self` when the subject signs its own revocation, `security` for a configured guard, `governance` for the operator, decided from the caller rather than the request, kept on the record and in the log entry and returned in the answer (§14.55, `src/registry.ts`, `src/registry-db.ts`, "a revocation records which of the three authorities acted (R-036)"). The signed record a party carries names the same authority (§12.26). A record revoked before this was kept carries null, and the spec says null means not recorded rather than no authority |
 | R-037 | MUST | PARTIAL | the record exists now: a revocation produces a signed `RevocationRecord` naming the DID, which of the three authorities acted, a reason from the published set, when it was made and when it takes effect, and `verifyRevocationRecord` checks the signature against a key the reader resolves and judges the authority against the reader's own policy (§12.26, `src/revocation-record.ts`). What remains is the network half: the record is not broadcast and nothing makes a verifier that never looks consult it, which is the scope statement's business |
 | R-038 | MUST | MISSING | revocation wakes statuslist waiters immediately (long-poll notify path) but there is no propagation bound and default list life is a day. |
 | R-039 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |

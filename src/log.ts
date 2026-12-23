@@ -89,6 +89,11 @@ export interface LogEntry {
   status_list_index?: number;
   /** Revocation and deactivation. */
   reason?: string | null;
+  /**
+   * Revocation only: which of the three authorities acted (R-036). Absent on a revocation recorded
+   * before this was kept, and absent means "not recorded" rather than "no authority".
+   */
+  authority?: "self" | "security" | "governance" | null;
   /** Vouch only: the registered DID that put its name to `did` (the subject), and the role. */
   voucher?: string;
   role?: string;

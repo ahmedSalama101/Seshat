@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS records (
   revoked           INTEGER NOT NULL DEFAULT 0,
   revoked_at        TEXT,
   revoked_reason    TEXT,
+  revoked_authority TEXT,
   deactivated       INTEGER NOT NULL DEFAULT 0,
   deactivated_at    TEXT,
   deactivated_reason TEXT,
@@ -99,6 +100,9 @@ const ADDED_COLUMNS: { name: string; declaration: string }[] = [
   // The proof of possession that authorised the record, kept so a verifier can check who authorised
   // it instead of taking the registry's word (tenth pass, the equivocation veto).
   { name: "possession", declaration: "TEXT" },
+  // Which of the three authorities revoked the record (R-036): self, security, governance. A record
+  // revoked before this was recorded carries null, and null means "not recorded", not "no authority".
+  { name: "revoked_authority", declaration: "TEXT" },
 ];
 
 interface RecordRow {
@@ -114,6 +118,7 @@ interface RecordRow {
   revoked: number;
   revoked_at: string | null;
   revoked_reason: string | null;
+  revoked_authority?: string | null;
   deactivated: number;
   deactivated_at: string | null;
   deactivated_reason: string | null;
@@ -141,6 +146,7 @@ function toRecord(row: RecordRow): RegistryRecord {
     revoked: row.revoked === 1,
     revoked_at: row.revoked_at,
     revoked_reason: row.revoked_reason,
+    revoked_authority: (row.revoked_authority as RegistryRecord["revoked_authority"]) ?? null,
     deactivated: row.deactivated === 1,
     deactivated_at: row.deactivated_at,
     deactivated_reason: row.deactivated_reason,
@@ -315,9 +321,9 @@ export class SqliteRegistryStore implements RegistryBackend {
       .prepare(
         `INSERT INTO records(did, kind, issuer_role, registered_at, passport_hash, c1_credential,
                              did_document, status_list_index, revoked, revoked_at, revoked_reason,
-                             deactivated, deactivated_at, deactivated_reason, credentials_hash,
-                             home_registry, possession)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             revoked_authority, deactivated, deactivated_at, deactivated_reason,
+                             credentials_hash, home_registry, possession)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(did) DO UPDATE SET
            kind = excluded.kind,
            issuer_role = excluded.issuer_role,
@@ -341,6 +347,7 @@ export class SqliteRegistryStore implements RegistryBackend {
         existing?.revoked ? 1 : 0,
         existing?.revoked_at ?? null,
         existing?.revoked_reason ?? null,
+        existing?.revoked_authority ?? null,
         existing?.deactivated ? 1 : 0,
         existing?.deactivated_at ?? null,
         existing?.deactivated_reason ?? null,
@@ -364,14 +371,14 @@ export class SqliteRegistryStore implements RegistryBackend {
     return record;
   }
 
-  revoke(did: string, reason: string, now: Date = new Date()): RegistryRecord {
+  revoke(did: string, reason: string, now: Date = new Date(), authority: RegistryRecord["revoked_authority"] = null): RegistryRecord {
     return this.atomic(() => {
       const existing = this.get(did);
       if (!existing) throw new PassportError(`${did} is not registered`);
       this.db
-        .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ? WHERE did = ?")
-        .run(now.toISOString(), reason, did);
-      this.appendLog({ type: "revocation", registry: this.registryDid, did, at: now.toISOString(), reason });
+        .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ?, revoked_authority = ? WHERE did = ?")
+        .run(now.toISOString(), reason, authority, did);
+      this.appendLog({ type: "revocation", registry: this.registryDid, did, at: now.toISOString(), reason, authority });
       return this.get(did) as RegistryRecord;
     });
   }
