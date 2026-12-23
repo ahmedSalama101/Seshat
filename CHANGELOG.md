@@ -9,6 +9,25 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a DID publishes its payment address, and an account's wallet that no agent can spend from
+
+A DID document may now carry a service entry of type `SeshatPaymentAddress` naming a rail and an
+address, covered by the document proof like every other member. The rail check reads it for one
+purpose: to report it. `rail-binding` says what each party's document publishes and fails when that
+disagrees with the verifier's configuration, naming both addresses and saying which one counted. It
+never satisfies `rail-settlement`: a published address is the DID's claim about itself, and a passport
+vouching for itself is the hole this protocol exists to close. One test is built to catch exactly that
+- a document claims the address the transfer went to, the configuration holds another, and the
+settlement fails.
+
+`AccountRecord` (platform state, SPEC §12.8) holds one wallet per account: the address every agent
+under it is paid at, the rail, the unit, the agents, and the funded sub-wallets an agent may spend
+from with their own caps. Two rules are enforced rather than documented: an account without an address
+is refused, and an agent never spends from the account wallet - a sub-wallet whose address is the
+account address is refused when the record is read, and the function that answers "where may this
+agent spend from" never returns the account address. The platform stores the address, never the key,
+because whoever holds the key is the spender.
+
 ### Changed: the studio's payment step pays on a real rail, from the person's own wallet
 
 The studio paid on a rail called `simulated`: a label on a signed statement, with the page saying no
