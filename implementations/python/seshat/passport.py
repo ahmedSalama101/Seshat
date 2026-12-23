@@ -315,6 +315,13 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
         previous = meta.get("previous_version_hash")
         require(previous is None or is_hash(previous), "passport-meta")
         result.checks["passport-meta"] = "pass"
+        # `revocation_status` is the passport's own claim about itself, and reading it can only ever
+        # refuse: an agent that declares itself revoked or suspended is taken at its word. One that
+        # declares itself active gains nothing from it - the status lists decide that - so this is a
+        # one-way check, which is the only shape in which a subject's own claim is safe to read.
+        require(meta["revocation_status"] == "active", "passport-status",
+                f"the passport declares itself {meta['revocation_status']}")
+        result.checks["passport-status"] = "pass"
         expected = _metadata(bodies, previous, meta.get("revocation_status"))
         require(meta.get("passport_hash") == expected["passport_hash"], "passport-hash")
         result.checks["passport-hash"] = "pass"
