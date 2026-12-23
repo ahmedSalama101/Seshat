@@ -9,12 +9,14 @@
  * the page asks with a call into the library rather than with a stored answer. The page above it
  * renders what is here; nothing here knows what HTML is.
  *
- * Two things are simulated, and the page says so on every screen that shows them:
+ * One thing is simulated, and the page says so on every screen that shows it: the second person.
+ * Both participants run inside this one process, because the person testing has one phone. Each
+ * still has its own keys and signs with them; what is missing is a second device, not a second
+ * signature.
  *
- *   - the payment rail. `simulated` is a label on a signed statement, and no money moves.
- *   - the second person. Both participants run inside this one process, because the person
- *     testing has one phone. Each still has its own keys and signs with them; what is missing is
- *     a second device, not a second signature.
+ * The payment rail is not simulated. The page holds no key: it says what to pay and where, the
+ * person pays from their own wallet, and the page reads the chain to check the transfer before it
+ * records anything (SPEC §12.7). With no wallet configured it refuses and says what to set.
  *
  * Everything else is real: Ed25519 keys generated here, a registry started here, revocation bits
  * reserved here, and verdicts computed by verifying signatures and status lists, never by reading
@@ -1222,7 +1224,7 @@ function randomToken(): string {
  */
 const CANNOT_SHOW: string[] = [
   "That you and Nadia are two different people: both sets of keys live in this one process, because the person testing has one phone.",
-  "That money moved: the rail is simulated, and the receipt is a signed statement about a transfer rather than a transfer.",
+  "That money moved: the transfer was read from the chain against the addresses this page was configured with, and the chain names no DID, so which address is whose is this page's own claim.",
   "That the guild, the guard and the registry are independent organisations: this page started all three, and a real deployment would point at parties it does not run.",
   "That the passport proves anything about a company: C1 is the agent's own word about itself. C2, C3 and C4 are the layers someone else signed.",
   "That the work was any good: the client says so, and the client is one of the two parties to the deal.",
