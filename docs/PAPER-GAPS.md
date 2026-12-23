@@ -14,7 +14,7 @@ completeness.
 
 | # | Item | Requirement | Modality | State |
 | --- | --- | --- | --- | --- |
-| 1 | The mandated layer blocks the papers require and the schema does not carry | R-075, R-076, R-077 (C₂), R-079, R-080 (C₄), R-082, R-083 (C₇) | MUST | C₄ done (§12.15): `trust_network` carried and not verified, `trust_certificate` verified with the paper's three rules. C₂ trio and C₇ pair not started |
+| 1 | The mandated layer blocks the papers require and the schema does not carry | R-075, R-076, R-077 (C₂), R-079, R-080 (C₄), R-082, R-083 (C₇) | MUST | C₄ done (§12.15): `trust_network` carried and not verified, `trust_certificate` verified with the paper's three rules. C₂ trio and C₇ pair done (§12.16): shapes enforced, figures carried and not verified, and the verdict says so. Next: OpenID4VC |
 | 2 | OpenID4VC presentation of layer credentials | R-069, with R-067 and R-068 beside it | SHOULD (R-067/R-068 MUST) | not started |
 | 3 | Score porting between networks | R-057, R-058 | MUST | not started |
 
