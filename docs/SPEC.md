@@ -1670,6 +1670,45 @@ which formula it used can be recomputed by anybody, and one that does not is a n
 * It does not carry the attestations themselves. It names the chain and the scores; a verifier that
   wants the underlying records fetches them by the ids in the log and checks them itself.
 
+### 12.13 A role an authority stands behind
+
+§7.1 requires a mandated role and an independent key binding before an issuer counts, and §10 says
+what that is worth: "Even `role-attested` does not prove that DID is a guild, a guard or a registry. An
+issuer card is self-signed, and a registration is not a vetting." A role string is a label the card's
+own key wrote. This section makes a role something a verifier can check.
+
+**An accreditation** is a compact JWS with `typ` `seshat-role-attestation+jws`, issued **about** a DID
+by an authority, carrying:
+
+| Member | Meaning |
+| --- | --- |
+| `iss` | the accrediting authority's `did:seshat` identifier |
+| `sub` | the DID being accredited |
+| `role` | `guild`, `platform`, `guard`, `registry`, `authorised-entity`, `science-guild`, `network-monitor` |
+| `at` | when the accreditation was granted, RFC 3339 with an offset |
+| `expires` | optional: when it lapses |
+
+Any other member is refused. An accreditation says which role and nothing about the party holding it,
+for the same reason a verified-identity credential carries no documents: a role is not a person. It
+travels in the accredited DID's C1 as `role_accreditations: [{ "jws": "<compact JWS>" }]`, next to
+`verified_identity`.
+
+**The three rules.**
+
+* **The authority is the verifier's, never a global list.** A verifier names the authorities it accepts
+  (`roleAuthorities`, each with the card it holds), the same rule the KYC provider and a voucher source
+  follow. An accreditation from an authority nobody named establishes nothing, and the verdict says so.
+* **The default is claim-only.** With no authority configured the check reports `skipped`, names the
+  role as a claim, and the passport verifies exactly as it did before this section existed.
+* **A policy that requires accreditation fails closed.** With `requireRoleAccreditation`, a role no
+  named authority accredited is a `fail`. Every reading says which of the two it judged on -
+  `accredited` or `claim-only` - so a reader is never left guessing.
+
+**What it does not do.** It does not make an authority honest: a verifier that names an authority is
+trusting that authority's judgement, which is what naming it means. It does not create a global
+register of who is a guild. And it does not change what `role-attested` means for layer strength: the
+strength rules are §7.1's, and this section adds a check beside them rather than re-weighting them.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the

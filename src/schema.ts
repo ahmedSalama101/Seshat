@@ -202,6 +202,27 @@ function checkC1(c: Checker, value: unknown, path: string): void {
   // The verified-identity credential about the owner, carried by the owner's own passport. Here it is
   // a reference and nothing else: the claim shape is checked where it is read (§12.10), because a
   // structural check cannot tell a credential about this owner from one about somebody else.
+  // Role accreditations (§12.13): an authority's word that this DID holds a role. Each is a compact
+  // JWS about this subject, checked where it is read; here only the shape is checked, because a
+  // structural check cannot tell an accreditation for this DID from one for another.
+  if (layer.role_accreditations !== undefined) {
+    if (!Array.isArray(layer.role_accreditations)) {
+      c.fail(`${path}.role_accreditations`, "must be an array of accreditations");
+    } else {
+      layer.role_accreditations.forEach((entry: unknown, index: number) => {
+        const carried = c.obj(entry, `${path}.role_accreditations[${index}]`);
+        if (!carried) return;
+        if (typeof carried.jws !== "string" || carried.jws.length === 0) {
+          c.fail(`${path}.role_accreditations[${index}].jws`, "must be a compact JWS");
+        }
+        for (const key of Object.keys(carried)) {
+          if (key !== "jws") {
+            c.fail(`${path}.role_accreditations[${index}].${key}`, "is not a member: an accreditation carries the credential and nothing else");
+          }
+        }
+      });
+    }
+  }
   if (layer.verified_identity !== undefined) {
     const carried = c.obj(layer.verified_identity, `${path}.verified_identity`);
     if (carried) {
