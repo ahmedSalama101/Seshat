@@ -94,6 +94,7 @@
       "role-accreditation",
       "status-lists",
       "threshold-quorum",
+      "trust-certificate",
       "update-proof",
       "work-record"
     ]
