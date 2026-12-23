@@ -24,6 +24,8 @@ import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
 import { verifyOwnerLink, type OwnerSource } from "./verified-identity.js";
 import { verifyRoleAccreditation } from "./role.js";
+import { verifyExtensions, type ExtensionHandler } from "./extensions.js";
+import { EXTENSION_REGISTER } from "./extension-register.js";
 import { NO_CAPABILITIES, type CapabilityReading } from "./capabilities.js";
 import { formatIssues, validateEnvelopeShell, validateLayerPayload, validatePassportMeta } from "./schema.js";
 import {
@@ -449,6 +451,10 @@ export interface VerifyOptions {
   roleAuthorities?: Record<string, string>;
   /** When true, a role that no named authority accredited fails the passport rather than being reported. */
   requireRoleAccreditation?: boolean;
+  /** Handlers for published extensions (§12.14), by `name@version`. Anything unhandled is reported. */
+  extensionHandlers?: Record<string, ExtensionHandler>;
+  /** Extensions this verifier's policy requires. An unhandled or absent one fails the passport. */
+  requireExtensions?: readonly string[];
   /**
    * The caller's minimum policy for revocation: refuse a passport whose revocation was not
    * actually checked, rather than reporting it as `valid-unchecked`.
@@ -1446,6 +1452,49 @@ async function verifyPassportUnguarded(
         "role-accreditation",
         `every role here is a claim and not an accreditation (${skippedRoles}): a card is self-signed, so a role is worth what this verifier's own policy says it is worth`,
       );
+    }
+  }
+
+  // --- extensions: published, handled or reported (§12.14) -----------------
+  {
+    const perLayer: string[] = [];
+    let anyFail = false;
+    let anyUnhandled = false;
+    let carried = 0;
+    for (const credential of Object.values(doc.credentials ?? {})) {
+      if (typeof credential !== "string") continue;
+      let layer: Record<string, unknown> | null = null;
+      try {
+        const payload = JSON.parse(Buffer.from(credential.split(".")[1] as string, "base64url").toString("utf8")) as {
+          seshat?: { layer?: unknown };
+          layer?: unknown;
+        };
+        layer = (payload.layer ?? null) as Record<string, unknown> | null;
+      } catch {
+        continue;
+      }
+      const extensions = layer?.extensions as Record<string, unknown> | undefined;
+      if (extensions === undefined) continue;
+      carried += Object.keys(extensions).length;
+      const reading = await verifyExtensions({
+        extensions,
+        register: EXTENSION_REGISTER,
+        handlers: options.extensionHandlers ?? {},
+        ...(options.requireExtensions ? { required: options.requireExtensions } : {}),
+      });
+      for (const line of reading.checks) perLayer.push(line.detail);
+      if (!reading.valid) anyFail = true;
+      if (reading.checks.some((line) => /unhandled/.test(line.detail))) anyUnhandled = true;
+    }
+    if (perLayer.length === 0) {
+      skip("extensions", "no layer carries an extension");
+    } else if (anyFail) {
+      fail("extensions", perLayer.join("; "));
+    } else if (anyUnhandled) {
+      // Published and correct, and nobody here can say what it means: reported, never dropped.
+      skip("extensions", perLayer.join("; "));
+    } else {
+      pass("extensions", perLayer.join("; "));
     }
   }
 
