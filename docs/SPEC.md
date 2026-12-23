@@ -1399,9 +1399,11 @@ transfer.
 settlement this implementation did not create verifies with `settled: true`, `settledBy: "rail"` and
 `role-attested`, its block and depth reported from the endpoint, and the same receipt fails against a
 payee the configuration binds to a different address and against a hash the chain does not hold. The
-paying half is not proven: no settlement signed by a key this build controls has been made, because a
-Base Sepolia faucet is not reachable from the build environment without an account or a captcha, and a
-facilitator refuses an unfunded payer before it can settle anything. Read this section as the rule a
+paying half stops at the balance. A throwaway key's authorization verifies at a facilitator and is
+decoded against the token contract itself, down to the `transferWithAuthorization` call the chain would
+run, and the transfer reverts only for want of funds. No settlement signed by a key this build controls
+exists, because a Base Sepolia faucet is not reachable from the build environment without an account or
+a captcha. Read this section as the rule a
 verifier follows, not as a claim that this implementation has driven a payment end to end.
 
 ### 12.8 An account's wallet: one address, and no key on the platform
