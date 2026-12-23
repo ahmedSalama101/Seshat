@@ -121,20 +121,20 @@ reader uses (`federation(now)` in `test/federation.test.ts` does) rather than fr
 that only agrees with the calendar until it does not. The second row above is what happens when that
 rule is applied to one file and the rest are assumed: grep every spawn, not the one that failed.
 
-## Open
+## Closed
 
-**The voucher rule, which is a decision for the owner.** Today a vouch counts only when the verifier
-holds the voucher's card from its own walk, and only when the voucher is not struck. On the federated
-path that means a registry the walk reached; a guild's or a client's vouch is signed, checkable in
-principle, and not counted, because the only card available for it comes from whichever registry
-served the vouch. The options are: (a) keep this default and add no flag - no forgery surface, but a
-guild can never vouch across a federation, so an issuer's standing rests entirely on its home
-registry; (b) let an operator list accepted voucher DIDs, with the verifier fetching those cards from
-the vouchers' own home registries on the walk and failing closed when it cannot - real guild
-vouching, at the cost of one more fetch per accepted voucher and a trust decision the operator now
-has to make explicitly; (c) accept any registered voucher and take the card from the serving registry
-- what the code did before N1, and the forgery the reviewer demonstrated, so not a real option. The
-default does not change until the owner answers.
+| Finding | What was wrong | Where the fix lives | What proves it |
+| --- | --- | --- | --- |
+| The voucher rule | A guild's or a client's vouch was signed and checkable in principle and not counted, because the only card available for it came from whichever registry served the vouch - so an issuer's standing rested entirely on its home registry | `src/federation.ts` - `acceptedVoucherSources`: the operator names a voucher's own registry (DID and URL), the verifier reads the card there and verifies it like every other card, and a source that cannot be reached fails closed instead of leaving the vouch quietly uncounted. With nothing configured, the code path does not run at all | "an empty source map changes nothing, byte for byte" (the two answers compared whole), "a source the operator named makes the vouch checkable", "a source that cannot be reached fails closed and names the voucher and the registry" - all in `test/federation.test.ts` |
+
+The decision this row records, since it was the owner's: (a) keep the default and add no flag was
+rejected because it makes a guild unable to vouch across a federation at all; (c) accept any registered
+voucher and take the card from the serving registry was rejected because it is the forgery N1
+demonstrated. What is built is (b): opt-in, the operator names the source, the verifier reads it there,
+and it fails closed.
+
+**Still to add:** the command-line flag that sets `acceptedVoucherSources` (the option is library-only
+today), so an operator can use it without writing code.
 
 ## The PoC index
 
