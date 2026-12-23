@@ -1192,9 +1192,10 @@ evidence — from their passports, or from the registry, which is where this bec
 
 * It does not prove the client is a real organisation: its DID is self-signed until S5.
 * It does not prove the work was done, or done well. The client's word is the evidence.
-* It does not move money, hold funds or settle anything. There is no payment rail here. A payment
-  receipt (§12.6) records that a party, or a rail, says a transfer happened; it does not make one
-  happen and cannot check one.
+* It does not move money, hold funds or settle anything. A payment receipt (§12.6) records that a
+  party, or a rail, says a transfer happened; it does not make one happen. A verifier that was
+  configured with the rail itself can read the transfer from the chain and check it (§12.7), which
+  is a check on the rail's record, not a payment this protocol makes.
 * It does not make a loop impossible. It makes a loop worthless once the verifier can see it,
   and says so when it cannot (§12.4).
 * It does not count work that belongs to another DID. An attestation counts only where its `sub`
@@ -1291,6 +1292,64 @@ that the payment will not be charged back.
   in for the registry's C4 any more than a completion attestation can (§12.3).
 * It does not make an unpaid worker look worse. No receipt on record is "no payment recorded",
   which is what it says.
+
+### 12.7 Reading a rail: the x402 transfer check
+
+A receipt's `external_ref` was a handle: the rail's own identifier for the transfer, never looked up,
+because the protocol had no way to look it up. A verifier that was configured with the rail can now
+read it. The rail this section defines is x402 on an EVM chain, and its `rail` token says which:
+`x402:eip155:<chain>:<token>`, so `x402:eip155:8453:usdc` is Base mainnet and its native USDC.
+
+The verifier holds, from its **own configuration** and keyed by that token:
+
+| Member | Meaning |
+| --- | --- |
+| `rpc` | the JSON-RPC endpoint to read. Configuration, never taken from the receipt |
+| `asset` | the token contract whose `Transfer` event is the payment |
+| `currency` | the unit the token moves in, written as the statement writes it: `USDC` |
+| `decimals` | base units per unit: 6 for USDC |
+| `addresses` | DID to address. The binding, and the reason this check can exist |
+| `minFinality` | blocks the transfer must be buried under before this verifier counts it. Defaults to 1 |
+
+Two checks, appended to the verdict the verifier already produces:
+
+* **`rail-settlement`** fetches the transaction `external_ref` names, finds the `Transfer` event the
+  configured token emitted, and compares its sender, recipient and amount against what the receipt
+  records and what the configuration binds. The amount is compared in **integer base units**, exactly,
+  on both sides: a decimal amount becomes base units by exact scaling, and an amount with more
+  decimal places than the token can move is refused rather than rounded, because rounding would
+  accept a transfer that moved a different number from the one the receipt says.
+* **`rail-finality`** reports the depth, `latest - block + 1`, and fails when it is below
+  `minFinality`. A depth is a reorg bar, not a settlement guarantee: it says how much work would have
+  to be undone to take the transfer away, and nothing about the chain's honesty.
+
+**Nothing on chain names a DID.** The chain knows addresses. Which address belongs to the payer's DID
+and which to the payee's is the verifier's own claim, and it is the same shape as the card rule
+(§7.1): the level comes from where the verifier got the binding, not from anything the transfer says
+about itself. So the claim this check supports is "the transfer this verifier accepts for this
+payment", never "the DID paid", and it is **no stronger** than `role-attested`. A mismatch names both
+addresses and says which one came from configuration, because that is the half the receipt cannot
+speak for.
+
+A rail the verifier did not configure is skipped, not failed: nothing was read, and the verdict says
+so. A rail it did configure and could not match - a different recipient, a different amount, a
+different sender, a failed transaction, a depth below the bar, an endpoint on another chain - makes
+the whole verdict invalid. A receipt whose transfer this verifier cannot find is not a payment it can
+count, whatever its signatures say.
+
+**What this does not do.**
+
+* It does not re-check the payer's authorization. That is an EIP-3009 signature the token contract
+  verifies when it moves funds; this verifier reads that the funds moved, from the address the
+  configuration binds to the payer, to the address it binds to the payee.
+* It does not convert. The token's unit must be the statement's unit, and a receipt in one unit
+  against a rail that settles another fails rather than being priced.
+* It does not raise the receipt's trust. The binding is the verifier's own claim, so a chain read
+  confirms a transfer between addresses the verifier named, not that the payer's DID controls the
+  address. `settledBy` is unchanged: a chain read is reported beside the verdict, in `railTransfer`,
+  and a receipt signed by one party is still one side's claim.
+* It does not prove the payment stands. A transfer can be reversed by a later transfer, and no chain
+  read makes a chargeback impossible.
 
 ## 13. Selective disclosure: tier without identity
 
