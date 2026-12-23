@@ -50,6 +50,8 @@ something it trusts.
 | --- | --- | --- |
 | Make "refuse anything not ACTIVE" the default for a passport's lifecycle state | **No, for now.** Ahmed's call, 23 December. | It would change what verifies without the papers forcing it, and there is no deployment yet where the trade-off is real. The states are readable (§12.21) and a caller can enforce them; making it the default is a migration, not a bug fix. |
 
+| R-055, the version active at a past time | Done (§12.23): a series is verified as a chain with no holes and no overlapping windows, and `versionAt` reads the version whose window covers the instant, saying which side of the series an uncovered instant falls on. | Retrieval is from the series the caller holds; nothing fetches history. |
+
 ## Named gaps still open
 
 | Gap | State | What remains |

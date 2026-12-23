@@ -2038,6 +2038,35 @@ and this protocol's offline story rests on identifiers that are self-certifying.
 `did:web` is resolvable, and a passport issued under one is not yet a thing. `did:ion` is not
 implemented either: it resolves through a ledger, and this repository does not run one.
 
+### 12.23 The version that was active at a past time
+
+A verifier is often asked about the past: was this agent qualified when it took the job, what did its
+record say on the date of the incident, was it suspended then. Answering that needs the series of
+passports rather than the current one (R-055), and a series is only evidence if each version is tied to
+the one before it.
+
+**The chain is what is checked.** Every version after the first names the hash of the one it replaces
+(`previous_version_hash`), and `verifySeries` walks the series confirming that each link matches, that
+the versions are in order, and that **no two versions are active at once** (a version that begins before
+the one it replaces stops being valid would give two answers to the same question). A series with a
+missing version, a mismatched link, or overlapping windows is refused rather than read, because a history
+with a hole in it answers the wrong question.
+
+**The first version may name a predecessor the caller does not hold.** A series has to start somewhere,
+and a caller holding recent history should not be refused for not holding the first passport ever
+issued. Every later gap is refused.
+
+**Retrieval is a read, not a fetch.** `versionAt` answers "which version was active at T" from the series
+the caller holds. At the instant one version stops being valid and the next begins, the new one is
+active: a version takes effect when it is issued, not a moment later. When nothing covers the instant the
+answer says which side of the series it falls on - before the first version, or after the last, in which
+case a later version exists that the caller does not hold - because "before the series" and "after it"
+are different facts and neither is "unknown".
+
+**What it does not do.** It does not fetch history. A verifier that does not hold the series cannot
+reconstruct it, and this section does not pretend otherwise: it makes a series that *is* held
+checkable, which is the part a protocol can do.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
