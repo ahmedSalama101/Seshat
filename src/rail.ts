@@ -33,8 +33,8 @@
  * one. `verifyPaymentReceiptWithRail` runs both and folds the result into one verdict.
  */
 
-import { canonicalize } from "./canonical.js";
 import { CURRENCY } from "./currency.js";
+import { PassportError } from "./issue.js";
 // The offline verifier, under a name of its own so the wrapper below reads plainly.
 import { verifyPaymentReceipt as verifyPaymentReceiptOffline } from "./payment.js";
 import type { PaymentReceipt, PaymentVerdict, VerifyPaymentOptions } from "./payment.js";
@@ -107,6 +107,9 @@ export interface VerifyRailOptions {
 
 /** `Transfer(address,address,uint256)`, the topic a token's transfers carry. */
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+/** The rail token shape a receipt carries: `x402:eip155:<chain>:<token>`. */
+const RAIL_TOKEN = /^[a-z][a-z0-9._:-]{0,63}$/;
 
 /** A transaction hash: 32 bytes of hex, which is what `external_ref` must be on this rail. */
 const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
@@ -416,14 +419,36 @@ export async function verifyPaymentReceiptWithRail(
   });
   const checks = [...verdict.checks, ...railVerdict.checks];
   const valid = checks.every((check) => check.status !== "fail");
+  if (!valid) {
+    // A receipt this verifier cannot tie to a transfer reads no state, exactly as an invalid one does.
+    return {
+      ...verdict,
+      checks,
+      valid,
+      railTransfer: railVerdict.transfer,
+      errors: [...verdict.errors, ...railVerdict.errors],
+      state: null,
+      trust: null,
+      settled: false,
+      settledBy: null,
+    };
+  }
+  // A rail this verifier was configured with spoke, and the payment rule (§12.6) already covers what
+  // that is worth: the record's state is a shared fact when both parties signed **or when a rail this
+  // verifier was configured with spoke**. A chain read is that rail speaking - this verifier asked it
+  // and got an answer it could check - so the record settles with `settledBy: "rail"`, and trust stays
+  // where the binding puts it: `role-attested`, never higher, because which address belongs to which
+  // DID is this verifier's own claim and the chain does not name a DID.
+  const spoke =
+    railVerdict.transfer !== null &&
+    railVerdict.checks.some((check) => check.id === "rail-settlement" && check.status === "pass") &&
+    railVerdict.checks.every((check) => check.status !== "fail");
   return {
     ...verdict,
     checks,
     valid,
-    rail: verdict.rail,
     railTransfer: railVerdict.transfer,
     errors: [...verdict.errors, ...railVerdict.errors],
-    // A receipt this verifier cannot tie to a transfer reads no state, exactly as an invalid one does.
-    ...(valid ? {} : { state: null, trust: null, settled: false, settledBy: null }),
+    ...(spoke ? { settled: true, settledBy: "rail", trust: "role-attested" } : {}),
   };
 }
