@@ -1788,6 +1788,48 @@ the interval and the history hash are carried, and a verifier that wants to chec
 history and computes for itself. It does not make a trust signer honest; naming one is trusting it,
 which is what naming it means.
 
+### 12.17 The interoperability path: OpenID4VP and Presentation Exchange
+
+R-069 asks that a Seshat credential be presentable through the ecosystem's own wallet and verifier
+flow. R-068 asks that the selective-disclosure protocol be compatible with DIF Presentation Exchange.
+This section is the envelope for both, and it is deliberately **not a second format**.
+
+**A layer credential stays what it is.** An SD-JWT issued by the party §7.1 assigns to that layer,
+presented with a key binding to a named verifier (§19). What this section adds is the exchange around
+it:
+
+* a **presentation definition** saying what the verifier wants: the layer, the claims, the format and
+  the algorithms it accepts, with a purpose;
+* a **presentation submission** mapping each input descriptor to what arrived;
+* a **vp_token** carrying the presentation itself.
+
+The credential format is named the way the ecosystem names it - `vc+sd-jwt` - and the definition states
+`sd-jwt_alg_values` and `kb-jwt_alg_values` as `EdDSA`, so a wallet knows what to present rather than
+guessing.
+
+**The rules, in the order they are checked.**
+
+1. **The submission answers this definition and no other.** A definition id that does not match is
+   refused: a submission for somebody else's request says nothing about this one.
+2. **Every descriptor is answered exactly once, and nothing extra arrives.** A missing descriptor is a
+   refusal rather than a partial pass, and an entry the definition did not ask for is refused, so a
+   wallet cannot widen what it disclosed past what was requested.
+3. **The credential is verified by the same code that verifies a passport.** Not a second
+   implementation for the interop path: a shortcut there would be a second answer to the same question.
+   The presentation verdict is carried through in full, not summarized.
+4. **The claims the definition asked for are actually disclosed.** A descriptor satisfied by a
+   credential that keeps the requested claim back is not satisfied.
+5. **The holder binding names this verifier and this challenge.** A presentation made for another
+   verifier, or bound to another nonce, is refused. A credential that discloses more than the definition
+   asked for is reported (`pe-disclosure-scope`) rather than refused, because a holder may always show
+   more than was asked.
+
+**What this does not do, and says so rather than half-doing it.** It does not run an OpenID4VCI
+credential endpoint, an OAuth 2.0 authorization server, or a DIDComm service. A wallet that wants to
+*obtain* a credential from this protocol has no endpoint here to call, and nothing in this section
+pretends otherwise. What is implemented is the half that decides whether a third party can check a
+Seshat credential at all: reading and producing a presentation inside an exchange a conformant verifier
+or wallet already speaks.
 ### 12.16 The other blocks the papers mandate
 
 Five more blocks the register states as mandatory, in layers this protocol already carries: C₂'s

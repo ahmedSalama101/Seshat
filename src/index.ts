@@ -353,6 +353,22 @@ export type {
   VerifyTrustCertificateOptions,
 } from "./trust.js";
 export { verifyExtensions } from "./extensions.js";
+export {
+  PRESENTATION_EXCHANGE_VERSION,
+  SD_JWT_VC_FORMAT,
+  buildPresentationDefinition,
+  buildPresentationSubmission,
+  evaluatePresentation,
+  isSdJwt,
+} from "./openid4vc.js";
+export type {
+  EvaluatePresentationOptions,
+  InputDescriptor,
+  OpenId4VcVerdict,
+  PresentationDefinition,
+  PresentationSubmission,
+  VpToken,
+} from "./openid4vc.js";
 export type { ExtensionHandler, ExtensionReading, ExtensionSpec, ExtensionsVerdict, VerifyExtensionsOptions } from "./extensions.js";
 export {
   ACCREDITABLE_ROLES,
