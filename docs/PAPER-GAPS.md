@@ -131,7 +131,7 @@ is correctly absent).
 | R-026 | MUST | MET | offline verification is the core design. |
 | R-027 | MUST | MISSING | no live monitoring feed. |
 | R-028 | MUST | PARTIAL | the states and transitions are declared and read off the passport (#281, `src/lifecycle.ts`, SPEC §12.21); nothing enforces a transition or refuses an illegal one |
-| R-029 | MUST | PARTIAL | C1-only issuance works; registry registration exists but is not a precondition of issuing C1. |
+| R-029 | MUST | PARTIAL | the C1-only half is real: `assemblePassport` refuses a passport without C1, a passport whose only credential is C1 reads `BOOTSTRAP` (§12.21), and nothing else is issued on that path ("an agent goes from nothing to a C1-only passport", `test/bootstrap-bound.test.ts`). The ordering clause is not: the paper wants the DID registered before C1 is issued, and this build registers a passport that already carries C1, because a registry record needs something to hold. Reversing it changes what a registry record means, so it is a decision, not an hour of work |
 | R-030 | MUST | MISSING | no guild benchmark onboarding path. |
 | R-031 | MUST | PARTIAL | `SUSPENDED` to `ACTIVE` is declared in `LIFECYCLE_TRANSITIONS` (`src/lifecycle.ts`); no remediation flow exists to issue the update that moves it |
 | R-032 | OPTION | MISSING | . |
@@ -218,6 +218,40 @@ the lifecycle states (#281), `did:web` (#283), version history (#284), and the v
 are verified: the seven layer blocks are carried and shape-checked and their contents are unverified, and
 the verdict says so. A partial MUST is not a promise to finish it: the buckets and the decisions behind
 them are in the queue above.
+
+## What this repository is not: the corpus's network
+
+Twenty-one MUSTs cannot be met by a repository, and saying so is more honest than a queue that will
+never move. Each one describes a party, a feed or a body that has to exist in the world before code can
+do anything about it. This protocol is the wire format those parties would speak; it is not the parties.
+
+| Requirement | What would have to exist first |
+| --- | --- |
+| R-027, C7 produced as a live feed by network monitoring | a monitoring network that observes agents and signs a live layer per agent, plus a feed format this protocol would read. Nothing in the repository can observe an agent it does not run |
+| R-045, a claim provable as a zero-knowledge proof | a proving system, a circuit per claim, and a verifier for each; plus the answer to what a verifier trusts about the setup. The claim library (§12.19) answers without disclosing the layer, which is a different mechanism and says so |
+| R-047, proof generation under 800 ms and verification under 100 ms | the same proving system, and a measured hardware envelope. A timing bound on a mechanism that does not exist is a number without a subject |
+| R-059, transfer in four phases | two platforms, each with its own registry, an oracle signing a calibration credential, and a shared record of migration intent |
+| R-061, migration conditional on holding a valid passport | a destination platform that checks a passport at registration. One platform cannot make a cross-platform condition true |
+| R-062, migration preserving history, beliefs and score | MIZAN's belief store, and an import path between two networks that can verify what it imports |
+| R-063, proof of unique possession | a hardware attestation chain per agent, and a ZK circuit over the entropy source. Neither exists, and the second depends on R-045 |
+| R-065, verified collaboration edges | a network of verifiers that record who worked with whom, with a rule for what makes an edge verified |
+| R-066, Sybil detection at 1 - 10^-6 | the three mechanisms together, and an empirical study of detection on a real population |
+| R-071, every platform issuing W3C identities | the partner platforms, each running its own identity system |
+| R-074, readable by GRATIS, ACCORD and MIZAN without adapters | those three implementations. A mapping this repository writes for them is an adapter, which is what the requirement forbids |
+| R-081, C6 recording scientific outcomes | an institution that issues outcomes and novelty rates for scientific contributions |
+| R-084, TED scores as signed attestations | the TED scheme and its issuers |
+| R-085, a flash companies history | Flash Companies as an operating form, with final Shapley values to record |
+| R-086, retirement intent and a succession credential | a guild that runs the paper's peer evaluation window and issues the credential |
+| R-087, an AssetValue evaluation | a valuation body, and a mechanism for transferring a passport with its memory |
+| R-088, delegated actions attributable and logged on chain | a chain, and a delegation registry that records scope. §12.14's extensions and the role model cover attribution inside this protocol; the chain does not exist |
+| R-089, revocation on an Exclusion Event | the Institutional Alignment Layer emitting the event |
+| R-090, an institutional variant of the passport | the institutional paper's operators: crystal counts, CHS history, metamorphosis lineage, UBC standing |
+| R-095, succession with a 48-hour guild objection window | a guild, and a memory store with permissions on L1 and L2 |
+| R-100, human verification of the creator's expertise | a verification body, a price-scaled depth rule, and an endorsement network of practitioners |
+
+**What this means for the scoreboard.** These rows stay missing, and that is not a backlog: it is the
+difference between a protocol and the economy the protocol is written for. A build that pretended to
+close them would be inventing organisations, which is the same failure as an invented settlement.
 
 ## Notes that are not gaps
 
