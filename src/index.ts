@@ -309,6 +309,14 @@ export {
   type AccountRecord,
   type SubWallet,
 } from "./account.js";
+export {
+  REPUTATION_FORMULA,
+  reputationScore,
+  type ReputationInput,
+  type ReputationInputKind,
+  type ReputationOptions,
+  type ReputationScore,
+} from "./reputation.js";
 export { CURRENCY, CURRENCY_RULE, isCurrency } from "./currency.js";
 export {
   decodePaymentReceipt,
