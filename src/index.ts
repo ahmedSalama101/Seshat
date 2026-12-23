@@ -337,6 +337,13 @@ export {
   verifyActionLog,
 } from "./action-log.js";
 export type { ActionEntry, ActionEntryBody, ActionKindSpec, ActionLogVerdict, ActionScore, AppendActionOptions, VerifyActionLogOptions } from "./action-log.js";
+export { REPUTATION_RECORD_TYP, issueReputationRecord, verifyReputationRecord } from "./reputation-record.js";
+export type {
+  IssueReputationRecordOptions,
+  ReputationRecordClaims,
+  ReputationRecordVerdict,
+  VerifyReputationRecordOptions,
+} from "./reputation-record.js";
 export { CURRENCY, CURRENCY_RULE, isCurrency } from "./currency.js";
 export {
   decodePaymentReceipt,
