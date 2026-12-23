@@ -295,7 +295,10 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    reserve this DID's bit, and print the status
                                                    entry a passport must declare
   seshat registry register --url <u> --passport <p> --keys <id> [--kind issuer] [--role guild]
-              [--status-entry-out <f>]             register an agent or an issuer
+              [--status-entry-out <f>] [--out <new passport>]
+                                                   register an agent or an issuer; with --out, write
+                                                   the new version that names the document the
+                                                   registry published (R-005)
   seshat registry revoke --url <u> --dir <dir> --did <did> [--reason <text>]
                                                    revoke a registered DID (admin token)
   seshat registry deactivate --url <u> --dir <dir> --did <did> [--reason <text>]
@@ -390,6 +393,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "rate-limit",
   "reason",
   "registry",
+  "document-url",
   "require-fresh-live",
   "replica-ca",
   "replica-did",
@@ -903,6 +907,17 @@ async function cmdRenew(args: Args): Promise<number> {
     chmodSync(keysOut, 0o600);
     process.stdout.write(`rotated ${rotateRole} key -> ${identity.did}#${result.newKey.keyId}\n`);
     process.stdout.write(`wrote ${keysOut}\n`);
+  }
+
+  // The location the registry publishes for this DID (R-005). It is set at registration, not at
+  // issue, because the document a verifier fetches has to be the one the registry vouches for: at
+  // issue there is no registry yet, and a URL guessed then is a promise about a server nobody asked.
+  const documentUrl = flagString(args, "document-url");
+  if (documentUrl !== null) {
+    if (!/^https?:\/\/[^\s]+$/i.test(documentUrl)) {
+      throw new Error(`--document-url must be an absolute http(s) URL, got ${JSON.stringify(documentUrl)}`);
+    }
+    c1 = { ...c1, did_document_url: documentUrl };
   }
 
   const statusValue = flagString(args, "status");
@@ -2095,6 +2110,32 @@ async function cmdRegistryRegister(args: Args): Promise<number> {
     if (entry) writeOut(statusOut, JSON.stringify(entry, null, 2));
   }
   process.stdout.write(`${JSON.stringify(result.body, null, 2)}\n`);
+
+  // The registry published a location for this DID's document. Carrying it costs a new version, and
+  // that is the point: the location is the registry's claim, so it can only be written after the
+  // registry has spoken, and a passport whose link is never filled is a field that exists to look
+  // complete (R-005).
+  const publishedUrl = (result.body as { document_url?: unknown }).document_url;
+  const documentOut = flagString(args, "out");
+  if (result.status === 201 && typeof publishedUrl === "string") {
+    if (documentOut !== null) {
+      const previousC1 = decodeLayerCredential(passport.credentials.C1_core_identity as string).layer as C1CoreIdentity;
+      const renewed = await renewPassport({
+        previous: passport,
+        c1: { ...previousC1, did_document_url: publishedUrl },
+        identity,
+      });
+      writeOut(documentOut, JSON.stringify(renewed, null, 2));
+      process.stdout.write(`wrote ${documentOut}: the passport now names the document the registry published\n`);
+      process.stdout.write(`document ${publishedUrl}\n`);
+      process.stdout.write(`hash     ${renewed.passport_meta.passport_hash}\n`);
+      process.stdout.write(`previous ${renewed.passport_meta.previous_version_hash}\n`);
+    } else {
+      process.stdout.write(
+        `document ${publishedUrl}\n  renew with --document-url ${publishedUrl} --out <passport.json> to carry it, or pass --out here\n`,
+      );
+    }
+  }
   if (statusOut && result.status === 201) {
     process.stdout.write(`wrote ${statusOut}: renew with --status ${statusOut} so verifiers can check this DID's status\n`);
   }
