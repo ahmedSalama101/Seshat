@@ -75,13 +75,16 @@ import {
   describePaymentTrust,
   issueCompletionAttestation,
   issuePaymentReceipt,
+  parseRailConfigs,
   signWorkAgreement,
   verifyPaymentReceipt,
+  verifyPaymentReceiptWithRail,
   verifyCompletionAttestation,
   decodeLayerCredential,
   emptyRevocationList,
   evaluateAcceptancePolicy,
   formatIssues,
+  fromBaseUnits,
   formatPolicy,
   formatPolicyDecision,
   formatVerifyReport,
@@ -200,8 +203,9 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
   seshat work reverse --receipt <f> --keys <party> --external-ref <ref>
                   [--amount <a>] [--paid-at <t>] --out <reversal.json>
                                                    record a reversal of a payment
-  seshat work payment --receipt <f> [--worker <p>] [--client <p>] [--rail <p>] [--json]
-                                                   verify a payment receipt, offline
+  seshat work payment --receipt <f> [--worker <p>] [--client <p>] [--rail <p>]
+                  [--rails <config.json>] [--json]
+                                                   verify a payment receipt, offline; with --rails, read the chain
   seshat work demo                                    the whole loop, two identities
   seshat did document --passport <p> --keys <id> --out <doc.json>
                                                    build and sign the DID document
@@ -346,6 +350,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "known-registry",
   "log-json",
   "max-chain-depth",
+  "rails",
   "max-status-list-age",
   "max-registrations",
   "status-list-capacity",
@@ -1535,15 +1540,42 @@ async function cmdWorkReverse(args: Args): Promise<number> {
 async function cmdWorkPayment(args: Args): Promise<number> {
   const receipt = readReceipt(requireFlag(args, "receipt"));
   const railPath = flagString(args, "rail");
+  const railsPath = flagString(args, "rails");
   const passports = [flagString(args, "worker"), flagString(args, "client"), railPath]
     .filter((path): path is string => typeof path === "string")
     .map((path) => readPassport(path));
   const railCards = railPath ? cardsFromPassports(readPassport(railPath)) : {};
-  const verdict = await verifyPaymentReceipt({
-    receipt,
-    ctx: { cards: cardsFromPassports(...passports) },
-    ...(railPath ? { railCards } : {}),
-  });
+  // A rail configuration is the verifier's own, so a malformed one is an error rather than a skip:
+  // silently reading no rails would report "not checked" about a rail this verifier meant to check.
+  let rails: ReturnType<typeof parseRailConfigs> | null = null;
+  if (railsPath !== null) {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(railsPath, "utf8"));
+    } catch (error) {
+      process.stderr.write(`--rails ${railsPath} is not readable JSON: ${error instanceof Error ? error.message : "?"}\n`);
+      return 1;
+    }
+    try {
+      rails = parseRailConfigs(raw);
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : "the rail configuration is malformed"}\n`);
+      if (error instanceof PassportError) for (const issue of error.details) process.stderr.write(`  ${issue}\n`);
+      return 1;
+    }
+  }
+  const verdict = rails === null
+    ? await verifyPaymentReceipt({
+        receipt,
+        ctx: { cards: cardsFromPassports(...passports) },
+        ...(railPath ? { railCards } : {}),
+      })
+    : await verifyPaymentReceiptWithRail({
+        receipt,
+        ctx: { cards: cardsFromPassports(...passports) },
+        ...(railPath ? { railCards } : {}),
+        rails,
+      });
 
   if (flagBool(args, "json")) {
     process.stdout.write(`${JSON.stringify(verdict, null, 2)}\n`);
@@ -1552,11 +1584,21 @@ async function cmdWorkPayment(args: Args): Promise<number> {
   process.stdout.write(`VERDICT   ${verdict.valid ? "VALID payment receipt" : "INVALID"}\n`);
   process.stdout.write(`amount    ${verdict.amount ?? "?"} ${verdict.currency ?? "?"} on ${verdict.rail ?? "?"}\n`);
   process.stdout.write(`paid at   ${verdict.paidAt ?? "?"}\n`);
-  process.stdout.write(`reference ${verdict.externalRef ?? "?"} (not checked: the protocol cannot look it up)\n`);
+  process.stdout.write(
+    verdict.railTransfer
+      ? `reference ${verdict.externalRef ?? "?"} (read from the chain this verifier configured)\n`
+      : `reference ${verdict.externalRef ?? "?"} (not checked: ${rails === null ? "no rail was configured" : "no transfer was matched"})\n`,
+  );
   process.stdout.write(`state     ${verdict.state ?? "?"}${verdict.reversalOf ? ` (reverses ${verdict.reversalOf})` : ""}\n`);
   process.stdout.write(`covers    ${verdict.coversPrice === null ? "?" : verdict.coversPrice ? "the agreed price" : "less than the agreed price"}\n`);
   process.stdout.write(`signed by ${verdict.attestedBy.join(", ") || "nobody"}\n`);
   process.stdout.write(`trust     ${verdict.trust ?? "?"} — ${describePaymentTrust(verdict.trust, { attestedBy: verdict.attestedBy })}\n`);
+  if (verdict.railTransfer) {
+    const transfer = verdict.railTransfer;
+    process.stdout.write(`rail      ${transfer.rail} tx ${transfer.transaction}\n`);
+    process.stdout.write(`transfer  ${fromBaseUnits(BigInt(transfer.value), 6)} from ${transfer.from} to ${transfer.to}\n`);
+    process.stdout.write(`finality  ${transfer.depth} block(s) deep in block ${transfer.block}, this verifier requires ${transfer.minFinality}\n`);
+  }
   if (verdict.price && verdict.price.treatment !== "none") {
     process.stdout.write(`price     net ${verdict.price.net}, tax ${verdict.price.tax} (${verdict.price.rate}%), total ${verdict.price.total}\n`);
   }

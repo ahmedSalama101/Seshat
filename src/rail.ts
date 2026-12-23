@@ -452,3 +452,73 @@ export async function verifyPaymentReceiptWithRail(
     ...(spoke ? { settled: true, settledBy: "rail", trust: "role-attested" } : {}),
   };
 }
+
+/**
+ * Read a rail configuration file into the map a verifier uses.
+ *
+ * The file is configuration, so a malformed one is an error rather than a skip: a verifier that
+ * quietly ignored a typo in `addresses` would report "no address configured" about a rail it meant
+ * to check. Accepts either the map itself or `{ "rails": { ... } }`.
+ */
+export function parseRailConfigs(value: unknown): Record<string, RailConfig> {
+  const issues: string[] = [];
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new PassportError("a rail configuration must be a JSON object keyed by rail token", [
+      "the file is not an object",
+    ]);
+  }
+  const wrapper = value as Record<string, unknown>;
+  const entries = wrapper.rails !== undefined && typeof wrapper.rails === "object" && !Array.isArray(wrapper.rails)
+    ? (wrapper.rails as Record<string, unknown>)
+    : wrapper;
+  const configs: Record<string, RailConfig> = {};
+  for (const [token, raw] of Object.entries(entries)) {
+    const at = `rails.${token}`;
+    if (!RAIL_TOKEN.test(token)) {
+      issues.push(`${at} is not a rail token such as "x402:eip155:8453:usdc"`);
+      continue;
+    }
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      issues.push(`${at} must be an object`);
+      continue;
+    }
+    const entry = raw as Record<string, unknown>;
+    if (typeof entry.rpc !== "string" || !/^https?:\/\//.test(entry.rpc)) {
+      issues.push(`${at}.rpc must be an http(s) JSON-RPC endpoint`);
+    }
+    if (address(entry.asset) === null) issues.push(`${at}.asset must be a 20-byte 0x address`);
+    if (!CURRENCY.test(typeof entry.currency === "string" ? entry.currency : "")) {
+      issues.push(`${at}.currency must be a unit name such as "USDC"`);
+    }
+    const decimals = entry.decimals;
+    if (decimals !== undefined && (typeof decimals !== "number" || !Number.isInteger(decimals) || decimals < 0 || decimals > 18)) {
+      issues.push(`${at}.decimals must be an integer between 0 and 18`);
+    }
+    const minFinality = entry.minFinality;
+    if (minFinality !== undefined && (typeof minFinality !== "number" || !Number.isInteger(minFinality) || minFinality < 0)) {
+      issues.push(`${at}.minFinality must be a non-negative integer`);
+    }
+    if (entry.addresses === null || typeof entry.addresses !== "object" || Array.isArray(entry.addresses)) {
+      issues.push(`${at}.addresses must be an object mapping a DID to an address`);
+    } else {
+      for (const [did, value] of Object.entries(entry.addresses as Record<string, unknown>)) {
+        if (address(value) === null) issues.push(`${at}.addresses["${did}"] must be a 20-byte 0x address`);
+      }
+    }
+    for (const key of Object.keys(entry)) {
+      if (!["rpc", "asset", "currency", "decimals", "addresses", "minFinality"].includes(key)) {
+        issues.push(`${at}.${key} is not a member of a rail configuration`);
+      }
+    }
+    configs[token] = {
+      rpc: entry.rpc as string,
+      asset: entry.asset as string,
+      currency: entry.currency as string,
+      ...(decimals !== undefined ? { decimals: decimals as number } : {}),
+      addresses: (entry.addresses ?? {}) as Record<string, string>,
+      ...(minFinality !== undefined ? { minFinality: minFinality as number } : {}),
+    };
+  }
+  if (issues.length > 0) throw new PassportError("the rail configuration is malformed", issues);
+  return configs;
+}

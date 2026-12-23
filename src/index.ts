@@ -287,6 +287,7 @@ export {
 export {
   fromBaseUnits,
   httpJsonRpc,
+  parseRailConfigs,
   toBaseUnits,
   verifyPaymentReceiptWithRail,
   verifyRailTransfer,
