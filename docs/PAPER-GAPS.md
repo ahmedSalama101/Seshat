@@ -44,6 +44,12 @@ whose published parameters it holds. No parameters, no porting, and the score st
 ported it - the same rule as everywhere else: a verifier asserts only what it can recompute from
 something it trusts.
 
+## Decisions on the record
+
+| Decision | Call | Why |
+| --- | --- | --- |
+| Make "refuse anything not ACTIVE" the default for a passport's lifecycle state | **No, for now.** Ahmed's call, 23 December. | It would change what verifies without the papers forcing it, and there is no deployment yet where the trade-off is real. The states are readable (§12.21) and a caller can enforce them; making it the default is a migration, not a bug fix. |
+
 ## Notes that are not gaps
 
 - The agent identifier in this build is `did:seshat`, not the paper's `did:kemet` (R-003). That is a

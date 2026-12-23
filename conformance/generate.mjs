@@ -906,4 +906,71 @@ if (!force) {
   );
 }
 
-process.stdout.write(`wrote 18 vectors and ${fixtures.length} complete fixtures to ${dir}${kept > 0 ? `, kept ${kept} randomized vector(s) as committed` : ""}\n`);
+// --- porting a score between networks (SPEC §12.18) -------------------------
+// One vector, two networks: the same rank lands on a different number, which is the whole point of
+// calibrating rather than copying, and a second vector where the stated number is the copied one and
+// must therefore be refused.
+{
+  const { CompactSign } = await import("jose");
+  const portNow = new Date("2026-12-23T09:00:00.000Z");
+  const networkA = impl.generateAgentIdentity();
+  const networkB = impl.generateAgentIdentity();
+  const cardOf = async (identity) =>
+    (
+      await impl.assemblePassport({
+        subjectDid: identity.did,
+        now: portNow,
+        layers: [
+          {
+            layer: "C1_core_identity",
+            payload: impl.sampleC1(identity, impl.SAMPLE_SCRIBE, portNow),
+            issuerDid: identity.did,
+            issuerRole: "agent",
+            issuerKey: identity.keys.verification,
+          },
+        ],
+      })
+    ).credentials.C1_core_identity;
+  const paramsA = { mu: "0.70", sigma: "0.10", n: 400, quantiles: { "10": "0.55", "25": "0.63", "50": "0.71", "75": "0.78", "90": "0.84" } };
+  const paramsB = { mu: "0.45", sigma: "0.15", n: 900, quantiles: { "10": "0.25", "25": "0.34", "50": "0.45", "75": "0.56", "90": "0.66" } };
+  const jwsA = await impl.issueNetworkParameters({ network: { did: networkA.did, keyId: `${networkA.did}#${networkA.keys.verification.keyId}`, privateKeyJwk: networkA.keys.verification.privateKeyJwk }, name: "A", now: portNow, ...paramsA });
+  const jwsB = await impl.issueNetworkParameters({ network: { did: networkB.did, keyId: `${networkB.did}#${networkB.keys.verification.keyId}`, privateKeyJwk: networkB.keys.verification.privateKeyJwk }, name: "B", now: portNow, ...paramsB });
+  const ported = impl.portScore({ score: 0.71, from: impl.decodeNetworkParameters(jwsA).claim, to: impl.decodeNetworkParameters(jwsB).claim, gamma: "1.00" });
+  const shared = {
+    kind: "porting",
+    now: portNow.toISOString(),
+    score: 0.71,
+    gamma: "1.00",
+    source_parameters: jwsA,
+    destination_parameters: jwsB,
+    network_cards: { [networkA.did]: await cardOf(networkA), [networkB.did]: await cardOf(networkB) },
+  };
+  writeFileSync(
+    join(dir, "porting.json"),
+    `${JSON.stringify(
+      {
+        ...shared,
+        note: "0.71 is the median of network A and 0.45 is the median of network B. Carrying the rank is not carrying the number, and a verifier holding both networks' published parameters recomputes the second from the first.",
+        claimed: ported.score,
+        expected: { status: "ported", score: ported.score, rank_in_source: ported.rank_in_source },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  writeFileSync(
+    join(dir, "porting-copied.json"),
+    `${JSON.stringify(
+      {
+        ...shared,
+        note: "the same two networks with the score copied instead of calibrated: 0.71 stated where the rank gives 0.45. A verifier that recomputes refuses it; one that reads the number and believes it does not.",
+        claimed: "0.71",
+        expected: { status: "fail", failing: "porting" },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+process.stdout.write(`wrote 20 vectors and ${fixtures.length} complete fixtures to ${dir}${kept > 0 ? `, kept ${kept} randomized vector(s) as committed` : ""}\n`);
