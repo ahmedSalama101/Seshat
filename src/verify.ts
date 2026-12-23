@@ -25,6 +25,7 @@ import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from
 import { verifyOwnerLink, type OwnerSource } from "./verified-identity.js";
 import { verifyRoleAccreditation } from "./role.js";
 import { verifyExtensions, type ExtensionHandler } from "./extensions.js";
+import { verifyTrustCertificate } from "./trust.js";
 import { EXTENSION_REGISTER } from "./extension-register.js";
 import { NO_CAPABILITIES, type CapabilityReading } from "./capabilities.js";
 import { formatIssues, validateEnvelopeShell, validateLayerPayload, validatePassportMeta } from "./schema.js";
@@ -455,6 +456,8 @@ export interface VerifyOptions {
   extensionHandlers?: Record<string, ExtensionHandler>;
   /** Extensions this verifier's policy requires. An unhandled or absent one fails the passport. */
   requireExtensions?: readonly string[];
+  /** Cards for the trust signers whose certificates this verifier accepts (§12.15), by DID. */
+  trustIssuers?: Record<string, string>;
   /**
    * The caller's minimum policy for revocation: refuse a passport whose revocation was not
    * actually checked, rather than reporting it as `valid-unchecked`.
@@ -1453,6 +1456,36 @@ async function verifyPassportUnguarded(
         `every role here is a claim and not an accreditation (${skippedRoles}): a card is self-signed, so a role is worth what this verifier's own policy says it is worth`,
       );
     }
+  }
+
+  // --- C4's trust network and Trust Certificate (§12.15) -------------------
+  {
+    let network: Record<string, unknown> | null = null;
+    let certificate: unknown = undefined;
+    for (const [key, credential] of Object.entries(doc.credentials ?? {})) {
+      if (key !== "C4_economic_reputation" || typeof credential !== "string") continue;
+      try {
+        const payload = JSON.parse(Buffer.from(credential.split(".")[1] as string, "base64url").toString("utf8")) as {
+          layer?: Record<string, unknown>;
+        };
+        network = (payload.layer?.trust_network ?? null) as Record<string, unknown> | null;
+        certificate = payload.layer?.trust_certificate;
+      } catch {
+        // A C4 that cannot be decoded fails its own checks; nothing to add here.
+      }
+    }
+    if (network !== null) {
+      // The numbers are the paper's shape and nothing in it says what makes one wrong, so the verdict
+      // says what it did: carried, and not verified.
+      skip("trust-network", "C4 carries the trust network block: its figures are carried and not verified here");
+    }
+    const reading = await verifyTrustCertificate({
+      certificate,
+      subject: subjectC1.did,
+      issuerCards: options.trustIssuers ?? {},
+      now: options.now ?? new Date(),
+    });
+    for (const line of reading.checks) checks.push(line);
   }
 
   // --- extensions: published, handled or reported (§12.14) -----------------
