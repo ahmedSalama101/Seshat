@@ -109,6 +109,25 @@ test("an old record fades: one half-life halves it, two quarter it", () => {
   assert.ok(Number(half.score) < Number(fresh.score));
 });
 
+test("decay follows 2^-f between whole half-lives, not one power steeper", async () => {
+  // The fractional part of a half-life is the part that is easy to get wrong: a record aged half a
+  // half-life is worth 2^(-1/2) = 0.7071, not 2^(-1). Before this test the factor started at one half
+  // and every fractional age decayed one power too fast, so an old record lost more than the
+  // published formula says (found while pinning the action log's score, §12.11).
+  const { decayFactor } = await import("../src/reputation.js");
+  const half = 365 * 86_400_000;
+  const near = (age: number, expected: number) => {
+    const actual = Number(decayFactor(Math.round(age * half), half));
+    assert.ok(Math.abs(actual - expected) <= 8, `age ${age} half-lives gave ${actual}, expected about ${expected}`);
+  };
+  near(0, 1_000_000);
+  near(0.25, 840_896);
+  near(0.5, 707_107);
+  near(0.75, 594_604);
+  near(1, 500_000);
+  near(2, 250_000);
+});
+
 test("a partial outcome weighs half, and a failed one is not evidence for anything", () => {
   const partial = reputationScore([input({ outcome: "partial" })], { subject: SUBJECT, now: NOW });
   assert.equal(partial.weight, "500000");
