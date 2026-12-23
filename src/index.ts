@@ -288,6 +288,8 @@ export {
   fromBaseUnits,
   httpJsonRpc,
   parseRailConfigs,
+  PAYMENT_SERVICE_TYPE,
+  publishedPaymentAddress,
   toBaseUnits,
   verifyPaymentReceiptWithRail,
   verifyRailTransfer,

@@ -1345,6 +1345,16 @@ different sender, a failed transaction, a depth below the bar, an endpoint on an
 the whole verdict invalid. A receipt whose transfer this verifier cannot find is not a payment it can
 count, whatever its signatures say.
 
+**A DID may publish its own address, and that claim never satisfies this check.** A document may carry
+a service entry of type `SeshatPaymentAddress` whose endpoint names a `rail` and an `address`; it is
+covered by the document proof like every other member, so it cannot be added after the subject signed.
+A verifier that holds the document may report it (`rail-binding`), and where it disagrees with the
+verifier's own configuration the verdict says so by name: the transfer went to the address this
+verifier holds, and the passport publishes a different one. What it may not do is read the published
+address and pass `rail-settlement` on it. A passport vouching for itself is the hole this protocol
+exists to close, and an address a document names is the DID's claim about itself, not evidence about a
+transfer.
+
 **What this does not do.**
 
 * It does not re-check the payer's authorization. That is an EIP-3009 signature the token contract
