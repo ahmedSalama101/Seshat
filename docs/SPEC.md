@@ -1744,6 +1744,50 @@ handler for it; it only makes the gap visible. It does not version the protocol:
 register is a wire change that needs the spec text defining it, and the register's own version is stated
 in the file.
 
+### 12.15 C4's trust network and Trust Certificate
+
+Two requirements the papers state as mandatory and this protocol did not carry: R-079 (KRS-016 §10.3),
+the trust network block, and R-080 (*Scalable Trust Dynamics in MIZAN* §8.1-8.2), the Trust Certificate.
+They are different kinds of thing, and the difference is the point of this section.
+
+**`trust_network` is carried and not verified.** C4 may carry a block with `average_trust_received`,
+`average_trust_given`, `trust_recovery_rate`, `trust_communities`, `bilateral_trust_pairs` and
+`by_trust_type`, each a unit value or a count. Its shape is checked - a rate outside 0 to 1, a negative
+count, or a key that is not a number is refused - and the figures themselves are **carried and not
+verified**, because no rule in the papers says what would make one of them wrong. The verdict says so in
+those words (`trust-network` is reported `skipped` with "its figures are carried and not verified here"),
+rather than letting a reader assume a check happened.
+
+**`trust_certificate` is verified, because the paper gives rules for it.** It travels as
+`{ "jws": "<compact JWS>" }` with `typ` `seshat-trust-certificate+jws` and the paper's parts:
+
+| Member | Meaning |
+| --- | --- |
+| `aid` | the agent the certificate is about |
+| `t_composite` | the composite trust score, a decimal string from 0 to 1 |
+| `ci` | the confidence interval, `low` and `high`, with `low` not above `high` |
+| `hist_hash` | a hash over the history the score was computed from |
+| `iss`, `iat` | the issuer, and when it was issued |
+| `ttl_seconds` | how long it is good for |
+| `prev` | the hash of the certificate it replaces, or `null` for the first |
+
+Three rules are enforced, and they are the paper's: the signature verifies against a key the verifier
+can resolve for `iss` at `iat`; the TTL has not run out; and the certificate is about the agent whose
+passport carries it. A certificate for another agent, a lapsed one, and one from an issuer the verifier
+holds no card for are each a `fail` with the reason named.
+
+**Archiving is a chain, not a promise.** "Archiving the previous certificate" becomes checkable through
+`prev`: a verifier holding the earlier certificate passes it as `previous`, and a certificate naming a
+different predecessor is reported as a series with a gap.
+
+The block is covered by C4's own signature, like every other layer member, so a certificate cannot be
+added or edited without the registry's signature changing.
+
+**What it does not do.** It does not compute the trust score or check it against the history: the score,
+the interval and the history hash are carried, and a verifier that wants to check them fetches the
+history and computes for itself. It does not make a trust signer honest; naming one is trusting it,
+which is what naming it means.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
