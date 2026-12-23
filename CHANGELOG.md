@@ -9,6 +9,28 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a verifier can read an x402 transfer from the chain, and says what it compared
+
+`external_ref` was a handle a reader took to the rail out of band. A verifier configured with the rail
+can now read it: `verifyRailTransfer` fetches the transaction the receipt names, finds the configured
+token's `Transfer` event, and compares sender, recipient and amount against the receipt and against
+the addresses the verifier's own configuration binds to the payer and payee DIDs. Two checks,
+`rail-settlement` and `rail-finality`, the second reporting the depth and failing below the
+configured `minFinality`.
+
+The amount is compared in integer base units, exactly, on both sides: a decimal amount becomes base
+units by exact scaling and one with more decimal places than the token can move is refused rather
+than rounded. A mismatch names both addresses and says which one came from configuration, because
+nothing on chain names a DID: the binding is the verifier's own claim, the same shape as the card
+rule and no stronger, so a chain read does not raise the receipt's trust or make its state a shared
+fact. `settledBy` is unchanged.
+
+A rail the verifier was not configured for is skipped, not failed. A rail it configured and could not
+match - wrong recipient, wrong amount, wrong sender, a failed transaction, a depth below the bar, an
+endpoint on another chain - makes the verdict invalid. `verifyPaymentReceipt` stays offline and pure;
+`verifyPaymentReceiptWithRail` runs both and folds the checks into one verdict. No wire field changed:
+the rail token names the rail and `external_ref` is the settlement transaction. SPEC §12.7.
+
 ### Added: a currency is a unit name, not only a fiat code
 
 Money here is a decimal amount and a name, and the name was a three-letter fiat code and nothing
