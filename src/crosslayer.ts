@@ -13,7 +13,9 @@
  *
  *  - nothing a layer records as having happened to this agent may predate the identity's creation;
  *  - a field a layer uses to name another party by DID must carry a DID, in the layer's own terms,
- *    rather than a name that happens to look like an identifier.
+ *    rather than a name that happens to look like an identifier;
+ *  - no layer credential may be issued before the identity it belongs to existed, which is the
+ *    credential's own `iat` and not only the dates inside its payload.
  *
  * The first rule caught the library's own samples when it was written: C2's assessment and C3's
  * certification were dated January and February while C1 said the identity was created in March.
@@ -143,6 +145,15 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
           `${entry.path} is ${entry.value}, which is before this identity was created (${c1.created_at}): a layer cannot record something that happened to the agent before the agent existed`,
         );
       }
+    }
+    // The credential's own instant, which nothing compared to the identity before this rule: a layer
+    // signed before the agent existed is a layer about somebody else, whatever its payload dates say.
+    const materialized = materializeSdLayer(credential);
+    const issuedAt = typeof materialized.payload.iat === "number" ? materialized.payload.iat * 1000 : null;
+    if (issuedAt !== null && issuedAt < createdAt) {
+      problems.push(
+        `${layer} was issued at ${new Date(issuedAt).toISOString()}, before this identity was created (${c1.created_at}): a credential cannot be signed about an agent that did not exist`,
+      );
     }
     for (const reference of didReferences(layer, payload)) {
       if (!isDid(reference.value)) {
