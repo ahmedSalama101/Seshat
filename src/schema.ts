@@ -511,6 +511,40 @@ function checkC4(c: Checker, value: unknown, path: string): void {
     c.count(bne.deviation_count_lifetime, `${path}.bne_compliance.deviation_count_lifetime`);
   }
 
+  // R-079 (KRS-016 §10.3): the trust network block. The shape is the paper's; the numbers in it are
+  // carried and not verified here, which the spec says in those words, because no rule in the papers
+  // says what makes one of them wrong.
+  const network = layer.trust_network === undefined ? null : c.obj(layer.trust_network, `${path}.trust_network`);
+  if (network) {
+    c.unit(network.average_trust_received, `${path}.trust_network.average_trust_received`);
+    c.unit(network.average_trust_given, `${path}.trust_network.average_trust_given`);
+    c.unit(network.trust_recovery_rate, `${path}.trust_network.trust_recovery_rate`);
+    c.count(network.trust_communities, `${path}.trust_network.trust_communities`);
+    c.count(network.bilateral_trust_pairs, `${path}.trust_network.bilateral_trust_pairs`);
+    const breakdown = c.obj(network.by_trust_type, `${path}.trust_network.by_trust_type`);
+    if (breakdown) {
+      for (const key of Object.keys(breakdown)) {
+        c.unit(breakdown[key], `${path}.trust_network.by_trust_type.${key}`);
+      }
+    }
+  }
+
+  // R-080 (Scalable Trust Dynamics in MIZAN §8.1-8.2): the Trust Certificate. Here only its shape:
+  // the certificate is a compact JWS and the rules about it - who signed it, whether its TTL has run
+  // out, whether it is about this agent - are checked where it is read, because a structural check
+  // cannot tell a certificate for this agent from one for another.
+  if (layer.trust_certificate !== undefined) {
+    const carried = c.obj(layer.trust_certificate, `${path}.trust_certificate`);
+    if (carried) {
+      if (typeof carried.jws !== "string" || carried.jws.length === 0) {
+        c.fail(`${path}.trust_certificate.jws`, "must be a compact JWS");
+      }
+      for (const key of Object.keys(carried)) {
+        if (key !== "jws") c.fail(`${path}.trust_certificate.${key}`, "is not a member: the certificate travels as one JWS");
+      }
+    }
+  }
+
   c.each(layer.ported_reputation, `${path}.ported_reputation`, (item, itemPath) => {
     const entry = c.obj(item, itemPath);
     if (!entry) return;
