@@ -60,6 +60,7 @@ something it trusts.
 
 | Gap | State | What remains |
 | --- | --- | --- |
+| The x402 rail, driven end to end by this build | Reading is proven on a live chain: a receipt naming Base Sepolia transaction `0x4b96953a89c38ff851eb7072a7162aaea3abd052cdaa40ea3f4110389e8290d8` (39.410965 test USDC, block 75630327) verifies `settled: true`, `settledBy: "rail"`, `role-attested`, 38 blocks deep, and the same receipt fails against a different payee and against a hash that is not on chain. | The paying half. No settlement signed by a key this build controls exists: every Base Sepolia faucet reachable from the build environment wants an account, a captcha or an API key, so a throwaway address cannot hold test USDC, and the x402.org facilitator rejects this build's `exact`-scheme authorization as non-canonical before a balance check could run. Until one settles, the rail reads other people's settlements; it has not driven one. |
 | R-051, `did:web` beside this protocol's method | Resolution done (§12.22): the HTTPS mapping as a `DidSource`, HTTPS only, the URL built from the identifier, the document's `id` checked. | A passport's subject and issuers are still `did:seshat`, and `did:ion` is not implemented: widening identity to `did:web` is a decision about trust, not about resolution. |
 
 ## Notes that are not gaps
