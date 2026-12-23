@@ -3108,6 +3108,15 @@ not grant a new trust anchor or produce an equivocation proof. See `DID-DISCOVER
 
 ## 17. Policy: what a relying party requires
 
+**A relying party can require C2 and C3 to be issued by somebody other than the agent** (R-034). By
+default nothing refuses a self-issued C2: the layer reads `self-asserted`, the verdict says so, and the
+passport is valid, because a protocol that refused every claim it could not attribute would refuse most
+passports that verify today. Whether that is enough is the relying party's judgement, so it is a policy
+rule and not a check: `requireIssuerSignedLayers` names the layers, and a layer the agent signed is a
+rejection whose detail names the layer and the rule. A policy that names none gets the labelling and
+nothing more. The rule can only narrow: a passport the verifier refused is refused whatever the policy
+asks, the same as every other rule here.
+
 **A rule is applied to the state at its own evaluation, never backwards.** A decision names the policy
 that produced it and the instant it was evaluated (`policy_name`, `evaluated_at`), so a stored decision
 is reproducible and a reader can tell which rules were in force when it was made. Nothing in this
