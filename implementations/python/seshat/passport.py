@@ -371,6 +371,10 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
         # §12.15: C4's trust network block and Trust Certificate. This implementation does not read
         # either, and says so rather than staying silent about them.
         result.checks["trust-certificate"] = "skipped"
+        # §12.16: the papers' other mandated blocks (C2 legal/federated/KUBS, C7 environmental and
+        # cognitive partnership). This implementation checks their shape with the layer and reports that
+        # it did not read their figures, rather than leaving a reader to assume it had.
+        result.checks["paper-blocks"] = "skipped"
         result.checks["update-proof"] = "skipped"
         if previous is not None:
             hdr, body = claims(passport.get("update_proof"))
