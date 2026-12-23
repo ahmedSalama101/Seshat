@@ -2089,6 +2089,38 @@ check says so; it is `skipped` either way, because **it is a label and not a pol
 verifier that wants to refuse one has the label to do it with. Making it a refusal is a policy decision
 for an operator, recorded in `docs/PAPER-GAPS.md` as such rather than taken here.
 
+### 12.25 The verification log: the fact and the outcome, not the asker
+
+R-048 asks that every verification request be logged "together with the requesting party's identity".
+What that phrasing produces in practice is a file that says which party asked about which agent and
+when, and a file like that is worth stealing. This section keeps the audit trail and drops the
+surveillance.
+
+**An entry records**: when a verification happened, which agent it was about, the outcome, the strength
+the verdict gave, and the ids of the checks that failed. That is what an auditor needs to see that
+verification ran and what it said. The member set is closed the same way the action log's is: an entry
+carrying the request's claims, the subject's data or a free-text note is refused.
+
+**No requester identity by default.** An entry records `requester: null` unless the requester asked to
+be named, in which case it records the DID they gave. `requester_basis` states which of the two it was -
+`named` or `anonymous` - so nobody has to infer it from a null, and an entry that carries a requester
+while claiming to be anonymous is refused rather than quietly cleaned up. A caller that passes a
+requester without saying the party agreed gets an anonymous entry, which is the safe direction to be
+wrong in.
+
+**The log is a chain.** Each entry hashes the one before it, with `seq` contiguous and `prev` linking, so
+a dropped entry leaves a gap and an edited one changes its own hash and breaks the link after it. A log
+an operator can quietly edit is not an audit trail; it is a story.
+
+**The summary cannot leak what the log does not hold.** `summariseVerifications` counts verifications,
+outcomes and the most frequent failing checks with the requester field ignored entirely, so a summary
+cannot become a side channel for identities the entries do not carry.
+
+**What it does not do.** It does not make the log complete - an operator can leave a verification out,
+and the chain that remains is still valid, the same honest residual the action log carries (§12.11). It
+does not store the verdict, only what it concluded: a reader who needs the checks themselves asks the
+verifier, which is where they are.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
