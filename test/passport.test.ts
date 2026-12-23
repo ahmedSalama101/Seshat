@@ -772,3 +772,29 @@ test("a passport may not outlive the paper's rolling 90-day window (R-012)", asy
     /R-012/,
   );
 });
+
+test("a published document location is an absolute http(s) URL or nothing (R-005)", async () => {
+  const subject = generateAgentIdentity();
+  const layerFor = (url: string | null) => ({
+    layer: "C1_core_identity" as const,
+    payload: { ...sampleC1(subject, SAMPLE_SCRIBE, NOW), did_document_url: url },
+    issuerDid: subject.did,
+    issuerRole: "agent" as const,
+    issuerKey: subject.keys.verification,
+  });
+
+  // The two shapes a verifier can act on: a fetchable location, and no claim at all.
+  await assemblePassport({ subjectDid: subject.did, now: NOW, layers: [layerFor("https://registry.example/did/seshat/abc")] });
+  await assemblePassport({ subjectDid: subject.did, now: NOW, layers: [layerFor(null)] });
+
+  // A relative path promises somebody else's server, and file: is not a location a verifier reaches.
+  for (const bad of ["/did/seshat/abc", "registry.example/did", "file:///tmp/doc.json"]) {
+    await assert.rejects(
+      () => assemblePassport({ subjectDid: subject.did, now: NOW, layers: [layerFor(bad)] }),
+      (error: unknown) =>
+        error instanceof Error &&
+        /did_document_url/.test(error.message + JSON.stringify((error as { details?: string[] }).details ?? [])),
+      `${bad} should be refused`,
+    );
+  }
+});
