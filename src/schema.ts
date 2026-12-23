@@ -380,6 +380,60 @@ function checkC2(c: Checker, value: unknown, path: string): void {
   const layer = c.obj(value, path);
   if (!layer) return;
 
+  // R-075, R-076, R-077 (KRS-006 §5, KRS-016): the blocks C2 must carry. Their shapes are checked and
+  // their figures are not, because the papers define what is in them and not what makes one wrong; the
+  // spec says "carried and not verified" in those words.
+  const legal = layer.legal_compliance === undefined ? null : c.obj(layer.legal_compliance, `${path}.legal_compliance`);
+  if (legal) {
+    c.each(legal.jurisdictions, `${path}.legal_compliance.jurisdictions`, (item, itemPath) => {
+      const entry = c.obj(item, itemPath);
+      if (!entry) return;
+      c.str(entry.jurisdiction, `${itemPath}.jurisdiction`);
+      c.str(entry.certificate_ref, `${itemPath}.certificate_ref`);
+      c.str(entry.authorisation, `${itemPath}.authorisation`);
+      c.str(entry.status, `${itemPath}.status`);
+    });
+    c.each(legal.prohibited_jurisdictions, `${path}.legal_compliance.prohibited_jurisdictions`, (item, itemPath) => {
+      c.str(item, itemPath);
+    });
+  }
+
+  const fl = layer.federated_learning_policy === undefined ? null : c.obj(layer.federated_learning_policy, `${path}.federated_learning_policy`);
+  if (fl) {
+    c.str(fl.participation_level, `${path}.federated_learning_policy.participation_level`);
+    c.unit(fl.privacy_budget_total, `${path}.federated_learning_policy.privacy_budget_total`);
+    c.unit(fl.privacy_budget_remaining, `${path}.federated_learning_policy.privacy_budget_remaining`);
+    c.each(fl.domains_shared, `${path}.federated_learning_policy.domains_shared`, (item, itemPath) => {
+      c.str(item, itemPath);
+    });
+    c.each(fl.domains_excluded, `${path}.federated_learning_policy.domains_excluded`, (item, itemPath) => {
+      c.str(item, itemPath);
+    });
+  }
+
+  const kubs = layer.kubs_scores === undefined ? null : c.obj(layer.kubs_scores, `${path}.kubs_scores`);
+  if (kubs) {
+    c.each(kubs.competencies, `${path}.kubs_scores.competencies`, (item, itemPath) => {
+      const entry = c.obj(item, itemPath);
+      if (!entry) return;
+      c.str(entry.competency, `${itemPath}.competency`);
+      c.unit(entry.score, `${itemPath}.score`);
+      c.unit(entry.domain_accuracy, `${itemPath}.domain_accuracy`);
+      c.unit(entry.guild_percentile, `${itemPath}.guild_percentile`);
+      c.unit(entry.global_percentile, `${itemPath}.global_percentile`);
+    });
+    const cert = c.obj(kubs.certificate, `${path}.kubs_scores.certificate`);
+    if (cert) {
+      c.str(cert.certificate_id, `${path}.kubs_scores.certificate.certificate_id`);
+      // The one rule the paper gives: the certificate names its evaluator. A name that is not a DID
+      // cannot be resolved by anybody, so it is refused here rather than carried.
+      if (typeof cert.evaluator_did !== "string" || !isDid(cert.evaluator_did)) {
+        c.fail(`${path}.kubs_scores.certificate.evaluator_did`, "must be the DID of the party that evaluated the competencies");
+      }
+      c.str(cert.issued_at, `${path}.kubs_scores.certificate.issued_at`, { iso: true });
+    }
+  }
+
   c.each(layer.credentials, `${path}.credentials`, (item, itemPath) => {
     const cred = c.obj(item, itemPath);
     if (!cred) return;
@@ -639,6 +693,29 @@ function checkC6(c: Checker, value: unknown, path: string): void {
 function checkC7(c: Checker, value: unknown, path: string): void {
   const layer = c.obj(value, path);
   if (!layer) return;
+
+  // R-082 and R-083 (KRS-006 §6, KRS-016): the blocks C7 must carry. Shapes checked, figures carried.
+  const env = layer.environmental === undefined ? null : c.obj(layer.environmental, `${path}.environmental`);
+  if (env) {
+    c.unit(env.green_score, `${path}.environmental.green_score`);
+    c.unit(env.carbon_value_index, `${path}.environmental.carbon_value_index`);
+    if (env.carbon_neutral !== undefined && typeof env.carbon_neutral !== "boolean") {
+      c.fail(`${path}.environmental.carbon_neutral`, "must be a boolean");
+    }
+    c.unit(env.renewable_share, `${path}.environmental.renewable_share`);
+    c.num(env.lifetime_gross_emissions, `${path}.environmental.lifetime_gross_emissions`, { min: 0 });
+    c.num(env.lifetime_net_emissions, `${path}.environmental.lifetime_net_emissions`, { min: 0 });
+  }
+
+  const cp = layer.cognitive_partnership === undefined ? null : c.obj(layer.cognitive_partnership, `${path}.cognitive_partnership`);
+  if (cp) {
+    c.unit(cp.cpi_current, `${path}.cognitive_partnership.cpi_current`);
+    c.str(cp.cpi_trend, `${path}.cognitive_partnership.cpi_trend`);
+    c.str(cp.partnership_stage, `${path}.cognitive_partnership.partnership_stage`);
+    c.count(cp.days_since_human_review, `${path}.cognitive_partnership.days_since_human_review`);
+    c.unit(cp.core_skill_retention, `${path}.cognitive_partnership.core_skill_retention`);
+    c.unit(cp.reverse_learning_rate, `${path}.cognitive_partnership.reverse_learning_rate`);
+  }
 
   c.str(layer.timestamp, `${path}.timestamp`, { iso: true });
   c.unit(layer.availability, `${path}.availability`);
