@@ -1057,6 +1057,16 @@ export interface FederatedVerifyOptions extends FederationFetchOptions {
    * reached, which is the set the verifier already chose by trusting an anchor.
    */
   acceptedVouchers?: Set<string> | string[];
+  /**
+   * Where each accepted voucher's card may be read, when the walk did not reach its registry.
+   *
+   * This is what makes a vouch from outside the federation checkable: the operator names the source
+   * (`registry` DID and `url`), the verifier fetches the voucher's card from there and verifies it
+   * like every other card, and a source that cannot be reached **fails closed** rather than leaving
+   * the vouch quietly uncounted. A voucher with no entry here behaves exactly as it did before: its
+   * vouch counts only if the walk itself fetched its card. Keyed by voucher DID.
+   */
+  acceptedVoucherSources?: Record<string, { registry: string; url: string }>;
   /** Keep this across verifications to catch a registry rolling its trust list back. */
   seenSerials?: Map<string, number>;
   /** Share or persist both the serial and digest of each verified trust list. */
@@ -1538,6 +1548,36 @@ export async function verifyFederatedPassport(
   // Default-deny unless the successful trust walk reached the voucher. Holding an issuer card
   // does not add its DID to that default set. A caller may explicitly supply its own voucher set.
   const acceptedVouchers = new Set<string>(options.acceptedVouchers ?? reached.map((endpoint) => endpoint.did));
+  // A voucher the operator named a source for, whose card the walk did not fetch, is read from that
+  // source here - and a source that cannot be reached is a failure rather than a silent absence, so
+  // an operator can tell "not counted" from "could not check". With no sources configured this block
+  // does nothing at all: no request, no state, no difference in the answer.
+  const voucherFailures: { voucher: string; registry: string; url: string; reason: string }[] = [];
+  const failedVouchers = new Set<string>();
+  for (const [voucher, source] of Object.entries(options.acceptedVoucherSources ?? {})) {
+    if (cards[voucher] !== undefined) continue;
+    if (!acceptedVouchers.has(voucher)) continue;
+    const note = (reason: string) => {
+      voucherFailures.push({ voucher, registry: source.registry, url: source.url, reason });
+      failedVouchers.add(voucher);
+    };
+    if (!isDidSeshat(source.registry)) {
+      note("the configured source is not a did:seshat registry identifier");
+      continue;
+    }
+    try {
+      const endpoint: RegistryEndpoint = registryEndpoint(source.registry, source.url);
+      const card = await directory.issuerCard(endpoint, voucher);
+      if (card === null) {
+        note(`${source.url} holds no card for this DID`);
+        continue;
+      }
+      cards[voucher] = card;
+      cardSources[voucher] = source.registry;
+    } catch (error) {
+      note(error instanceof Error ? error.message : "the source could not be read");
+    }
+  }
   const attestedIssuers = new Set<string>();
   const vouched: { issuer: string; voucher: string }[] = [];
   for (const issuer of issuers) {
@@ -1576,12 +1616,23 @@ export async function verifyFederatedPassport(
       id: "vouches",
       // Not `fail`: a registry that answers with names it cannot back must not be able to make an
       // honest passport invalid. What it cannot do is make it strong.
-      status: vouched.length > 0 ? "pass" : "skipped",
+      // A voucher whose configured source could not be reached fails closed: the verifier was told to
+      // check it and could not, which is not the same as a voucher nobody named. The detail names both
+      // the voucher and the registry so an operator can tell the two apart without reading a log.
+      status: voucherFailures.length > 0 ? "fail" : vouched.length > 0 ? "pass" : "skipped",
       detail:
-        vouched.length > 0
-          ? vouched.map((entry) => `${entry.voucher} vouched for ${entry.issuer}`).join("; ")
-          : `no vouch this verifier accepts could be checked for ${[...issuers].join(", ")}: a vouch counts only when its signature verifies against the voucher's own key and the verifier accepts the voucher`,
+        voucherFailures.length > 0
+          ? `could not check ${voucherFailures.map((entry) => `${entry.voucher} at ${entry.registry} (${entry.url}): ${entry.reason}`).join("; ")}`
+          : vouched.length > 0
+            ? vouched.map((entry) => `${entry.voucher} vouched for ${entry.issuer}`).join("; ")
+            : `no vouch this verifier accepts could be checked for ${[...issuers].join(", ")}: a vouch counts only when its signature verifies against the voucher's own key and the verifier accepts the voucher`,
     });
+  }
+
+  if (voucherFailures.length > 0) {
+    errors.push(
+      `vouches: ${voucherFailures.map((entry) => `${entry.voucher} at ${entry.registry}: ${entry.reason}`).join("; ")}`,
+    );
   }
 
   const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}), ...cards } };
