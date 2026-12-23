@@ -551,6 +551,35 @@ writeFileSync(
   )}\n`,
 );
 
+// 12b. The unit name (SPEC §12.1, §12.6).
+//
+// Money here is a decimal amount and a name. The name used to be a three-letter fiat code and
+// nothing else; a rail that settles a token prices in the token, so a named token is a unit name
+// too. Nothing in the protocol converts between names, so the rule is the name's shape and nothing
+// about what it is worth: both implementations have to read the same names.
+writeFileSync(
+  join(dir, "currency-name.json"),
+  `${JSON.stringify(
+    {
+      kind: "currency-name",
+      note: "the unit a money amount is written in: a three-letter fiat code such as EUR, or a named token such as USDC. Upper case only, at least three characters, and case is part of the name - `usdc` is refused rather than folded to `USDC`, because a fold would make two different strings the same money in some places and not others. Nothing in the protocol converts one unit into another",
+      accepted: ["EUR", "USD", "EGP", "SAR", "USDC", "USDT", "DAI", "PYUSD"],
+      refused: [
+        { name: "usdc", why: "lower case: case is part of the name" },
+        { name: "Usdc", why: "mixed case" },
+        { name: " USDC", why: "leading whitespace" },
+        { name: "USDC ", why: "trailing whitespace" },
+        { name: "", why: "an empty name names nothing" },
+        { name: "US", why: "two characters" },
+        { name: "USD-C", why: "a hyphen is not part of a unit name" },
+        { name: "12", why: "a name starts with a letter" },
+      ],
+    },
+    null,
+    2,
+  )}\n`,
+);
+
 // 13. The payment receipt id (work 0.2, SPEC §12.6).
 //
 // The id is derived from the statement, so two parties co-signing a payment arrive at one id and an

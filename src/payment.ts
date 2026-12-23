@@ -26,6 +26,7 @@
 
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize, duplicateMemberName, hashOf } from "./canonical.js";
+import { CURRENCY_RULE, isCurrency } from "./currency.js";
 import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, PassportError } from "./issue.js";
@@ -111,7 +112,6 @@ export interface PaymentReceipt {
 }
 
 const DECIMAL = /^\d+(?:\.\d{1,6})?$/;
-const CURRENCY = /^[A-Z]{3}$/;
 const RAIL = /^[a-z][a-z0-9._:-]{0,63}$/;
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const RECEIPT_STATES: readonly string[] = ["paid", "reversed"];
@@ -137,8 +137,8 @@ export function validatePaymentStatement(statement: unknown): string[] {
   if (typeof s.amount !== "string" || !DECIMAL.test(s.amount)) {
     issues.push('amount must be a decimal string such as "1200.00"');
   }
-  if (typeof s.currency !== "string" || !CURRENCY.test(s.currency)) {
-    issues.push('currency must be a three-letter uppercase code such as "EUR"');
+  if (!isCurrency(s.currency)) {
+    issues.push(`currency must be ${CURRENCY_RULE}`);
   }
   if (typeof s.rail !== "string" || !RAIL.test(s.rail)) {
     issues.push('rail must be a lowercase token such as "card" or "sepa-credit-transfer"');

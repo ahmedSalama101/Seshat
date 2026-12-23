@@ -1077,8 +1077,14 @@ rail, and work 0.2 lets the parties, or the rail, sign a receipt saying that it 
 Rules:
 
 * `client_did` and `worker_did` MUST be different DIDs. One party cannot be both sides.
-* `price.amount` is a decimal string, never a float. `price.currency` is a three-letter
-  uppercase code. `price.tax` is defined below.
+* `price.amount` is a decimal string, never a float. `price.currency` names the unit the amount
+  is in: a three-letter fiat code (`EUR`) or a named token (`USDC`). `price.tax` is defined below.
+* The unit name is a label and never an authority. Two amounts are the same money when the amount
+  and the name are identical, character for character; nothing in this protocol converts between
+  units, and nothing in it knows a rate. A USDC amount and a fiat amount are not convertible by
+  anything in this protocol: an agreement priced in `USDC` is paid in `USDC`, and a payment in
+  another unit is a payment of something else. Case is part of the name, so `usdc` is refused
+  rather than folded to `USDC`.
 * Each party signs with its **assertion** key: an agreement is a commitment, and R-033
   already reserves the assertion key for commitments. The verification key signs claims
   about oneself, which is a different act.
@@ -1222,7 +1228,10 @@ Rules:
   not derive from the statement it travels with is a failure, not a warning.
   `conformance/vectors/payment-receipt.json` pins the derivation.
 * `amount` is a decimal string and `currency` MUST equal the agreement's `price.currency`: an
-  amount in another currency is not a payment of this price, whatever it is worth.
+  amount in another currency is not a payment of this price, whatever it is worth. The comparison
+  is on the name, never on a conversion: a USDC amount and a fiat amount are not convertible by
+  anything in this protocol, so a receipt in one unit against an agreement priced in the other
+  fails `currency` and is not counted.
 * `amount` MAY be less than the price. A partial payment is a payment, and the receipt records
   what moved rather than what was owed. Whether it covers the price is a reading the verifier
   reports (`coversPrice`), never something issuance decides.
