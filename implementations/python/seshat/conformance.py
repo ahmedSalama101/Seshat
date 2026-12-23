@@ -296,6 +296,30 @@ def run(v, *, strict=True):
                    "the expected failure is missing", "; ".join(verdict["errors"]))
         return (f"{len(v['entries'])} entries: valid={verdict['valid']}, score={verdict['score']}, "
                 "on the same chain rules and the same integer arithmetic as the TypeScript side")
+    elif kind == "reputation-record":
+        # The same recompute-or-refuse rule as the TypeScript side, over the same bytes. The reputation
+        # number is not computed here, so a record that states one is reported as unchecked rather than
+        # passed: the vector's records state none.
+        from .reputation_record import verify_reputation_record
+        verdict = verify_reputation_record(
+            v["record"],
+            log=v["entries"],
+            signer_cards={v["signer_did"]: v["signer_card"]},
+            now=instant(v["now"]),
+        )
+        expect(verdict["valid"] == v["expected"]["valid"], "the record verdict differs",
+               "; ".join(verdict["errors"]))
+        if v["expected"].get("actions"):
+            expect(verdict["claims"]["scores"]["actions"] == v["expected"]["actions"], "the stated score differs")
+        if v["expected"].get("head"):
+            expect(verdict["claims"]["action_log"]["head"] == v["expected"]["head"], "the record names another chain")
+        if v["expected"].get("work"):
+            expect(verdict["claims"]["work"] == v["expected"]["work"], "the stated work differs")
+        if v["expected"].get("failing"):
+            expect(any(line.startswith(v["expected"]["failing"] + ":") for line in verdict["errors"]),
+                   "the expected failure is missing", "; ".join(verdict["errors"]))
+        return (f"record valid={verdict['valid']}, action score {verdict['claims']['scores']['actions']}, "
+                "recomputed from the chain rather than read from the record")
     elif kind == "currency-name":
         # The unit name is a wire rule: a name one implementation accepts and the other refuses is
         # two implementations reading the same agreement as priced in different money.
