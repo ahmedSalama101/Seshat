@@ -107,7 +107,7 @@ is correctly absent).
 | R-002 | MUST | PARTIAL | roles named per layer and checked; no authority model behind them (see item 4). |
 | R-003 | MUST | DIVERGING | did:seshat:<sha3-256(entropy)>, same derivation, different namespace (src/didseshat.ts:155-160). Rename decided and recorded in VERSIONING.md; he chose the project namespace, not Kemet. |
 | R-004 | MUST | MET | verification, assertion, agreement, distinct material enforced by schema; recovery is a fourth, optional role. |
-| R-005 | MUST | PARTIAL | did_document_url carried and always null; the document is built, signed and served at GET /did/seshat/<id> (registry.ts:2064), resolver reads file and HTTPS sources (src/didresolver.ts). No IPFS. |
+| R-005 | MUST | PARTIAL | the location is checked now: `did_document_url` is refused unless it is an absolute http(s) URL or null, so a relative path or a `file:` URL cannot pass as a location (`src/schema.ts`, "a published document location is an absolute http(s) URL or nothing (R-005)"). Documents are resolvable in two ways already: the registry's `GET /did/seshat/<id>` and a `did:web` HTTPS source (§12.22). What remains is that nothing populates the field: setting it at issue predates the registry, and setting it at registration makes a new version, so which of the two is a decision rather than work |
 | R-006 | MUST | MET | creator_did required as a bare DID; optional creator_attestation verified (check 8). |
 | R-007 | MUST | MET | key_archive, key_rotation_history, last_key_rotation. |
 | R-008 | MUST | MET | rotation keeps the DID; old signatures keep verifying. |
