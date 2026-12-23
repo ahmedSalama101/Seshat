@@ -210,6 +210,31 @@ const checks = {
     if (!vector.expected.valid && verdict.valid) problems.push("a record that does not hold was accepted");
     return problems;
   },
+  "porting": async (vector) => {
+    const problems = [];
+    const verdict = await impl.verifyPorting({
+      score: vector.score,
+      claimed: vector.claimed,
+      gamma: vector.gamma,
+      fromParameters: vector.source_parameters,
+      toParameters: vector.destination_parameters,
+      networkCards: vector.network_cards,
+      now: new Date(vector.now),
+    });
+    if (verdict.status !== vector.expected.status) {
+      problems.push(`status is ${verdict.status}, expected ${vector.expected.status}: ${verdict.errors.join("; ")}`);
+    }
+    if (vector.expected.score && verdict.ported?.score !== vector.expected.score) {
+      problems.push(`the ported score is ${JSON.stringify(verdict.ported?.score)}, expected ${JSON.stringify(vector.expected.score)}`);
+    }
+    if (vector.expected.rank_in_source && verdict.ported?.rank_in_source !== vector.expected.rank_in_source) {
+      problems.push(`the rank is ${JSON.stringify(verdict.ported?.rank_in_source)}`);
+    }
+    if (vector.expected.failing && !verdict.errors.some((line) => line.startsWith(`${vector.expected.failing}:`))) {
+      problems.push(`expected a ${vector.expected.failing} failure, got ${JSON.stringify(verdict.errors)}`);
+    }
+    return problems;
+  },
   "currency-name": (vector) => {
     // A unit name is a wire rule, not a preference: an agreement priced in `USDC` has to be read the
     // same way by both implementations, and `usdc` has to be refused by both rather than folded.
