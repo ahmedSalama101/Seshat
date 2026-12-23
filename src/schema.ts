@@ -2,6 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 import { CURRENCY_RULE, isCurrency } from "./currency.js";
+import { EXTENSION_REGISTER } from "./extension-register.js";
 import { isDid, isDidSeshat, roleOfFragment } from "./didseshat.js";
 import { CAPABILITY_NAME } from "./capabilities.js";
 import {
@@ -202,6 +203,32 @@ function checkC1(c: Checker, value: unknown, path: string): void {
   // The verified-identity credential about the owner, carried by the owner's own passport. Here it is
   // a reference and nothing else: the claim shape is checked where it is read (§12.10), because a
   // structural check cannot tell a credential about this owner from one about somebody else.
+  // Extensions (§12.14): published, namespaced blocks. The register decides what may appear inside
+  // one, so an extension is not a hole in the layer's closed shape. Coverage by the layer signature is
+  // automatic: this member sits inside the payload the layer hash is computed over.
+  if (layer.extensions !== undefined) {
+    const ext = layer.extensions;
+    if (ext === null || typeof ext !== "object" || Array.isArray(ext)) {
+      c.fail(`${path}.extensions`, "must be an object keyed by <name>@<version>");
+    } else {
+      for (const [key, payload] of Object.entries(ext as Record<string, unknown>)) {
+        const spec = EXTENSION_REGISTER[key];
+        if (!spec) {
+          c.fail(`${path}.extensions.${key}`, "is not in docs/extensions.json: a name and version nobody published is refused");
+          continue;
+        }
+        if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+          c.fail(`${path}.extensions.${key}`, "must be an object");
+          continue;
+        }
+        for (const member of Object.keys(payload as Record<string, unknown>)) {
+          if (!spec.members.includes(member)) {
+            c.fail(`${path}.extensions.${key}.${member}`, "is not a member the register lists for this extension");
+          }
+        }
+      }
+    }
+  }
   // Role accreditations (§12.13): an authority's word that this DID holds a role. Each is a compact
   // JWS about this subject, checked where it is read; here only the shape is checked, because a
   // structural check cannot tell an accreditation for this DID from one for another.
