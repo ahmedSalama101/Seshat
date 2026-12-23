@@ -9,6 +9,20 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: an operator can name a voucher's own registry, and a vouch from outside the federation counts
+
+A guild's or a client's vouch was signed and checkable in principle and never counted, because the only
+card available for it came from whichever registry served the vouch, and a verifier that trusted that
+card would be trusting the registry that served the vouch (SECURITY-REVIEW-2 N1). So an issuer's
+standing rested entirely on its home registry.
+
+`acceptedVoucherSources` lets the operator name where a voucher's card may be read: the voucher DID to
+its registry's DID and URL. The verifier fetches the card there and verifies it like every other card,
+and a source that cannot be reached **fails closed** with the voucher, the registry and the URL named,
+so "not counted" and "could not check" are different answers. With nothing configured the code path
+does not run at all: no request, no state, and the answer is the one it was before, which a test proves
+by comparing the two answers whole rather than by a comment.
+
 ### Changed: no silent skips in the conformance suite, and the studio's documentation stops calling its rail simulated
 
 `quorum-frost-shortfall` is a verification vector now, checked from the bytes: a signature aggregated

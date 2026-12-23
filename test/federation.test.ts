@@ -1295,6 +1295,43 @@ test("a vouch counts only from a party whose card the verifier holds, and not fr
     const fromAgent = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], acceptedVouchers: [stranger.identity.did], now: NOW });
     assert.deepEqual(fromAgent.vouched, [], "a vouch from a party whose card the walk never fetched does not count");
 
+    // 1a. An empty source map changes nothing, byte for byte: no request is made and the answer is the
+    // one above. A comment would not prove that, so this compares the two answers whole.
+    const withEmptySources = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(a)],
+      acceptedVouchers: [stranger.identity.did],
+      acceptedVoucherSources: {},
+      now: NOW,
+    });
+    assert.deepEqual(withEmptySources, fromAgent);
+
+    // 1b. The operator names the stranger's own registry, and the vouch becomes checkable: the card is
+    // read from the source the operator named, verified there like every other card, and the vouch
+    // counts. This is the opt-in the default denies, and nothing about the default changed.
+    const withSource = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(a)],
+      acceptedVouchers: [stranger.identity.did],
+      acceptedVoucherSources: { [stranger.identity.did]: { registry: b.registryDid, url: b.url } },
+      now: NOW,
+    });
+    assert.deepEqual(withSource.vouched, [{ issuer: guild.identity.did, voucher: stranger.identity.did }]);
+
+    // 1c. The same operator naming a source that cannot be reached: fail closed, and say which voucher
+    // and which registry, so "not counted" and "could not check" are different answers.
+    const unreachable = await verifyFederatedPassport(passport, {
+      anchors: [endpointOf(a)],
+      acceptedVouchers: [stranger.identity.did],
+      acceptedVoucherSources: { [stranger.identity.did]: { registry: b.registryDid, url: "http://127.0.0.1:1" } },
+      now: NOW,
+    });
+    const vouchCheck = unreachable.checks.find((entry) => entry.id === "vouches");
+    assert.equal(vouchCheck?.status, "fail");
+    assert.match(vouchCheck?.detail ?? "", new RegExp(stranger.identity.did.slice(0, 24)));
+    assert.match(vouchCheck?.detail ?? "", new RegExp(b.registryDid.slice(0, 24)));
+    assert.match(vouchCheck?.detail ?? "", /127\.0\.0\.1:1/);
+    assert.equal(unreachable.valid, false, "a configured source that cannot be read fails the passport closed");
+    assert.deepEqual(unreachable.vouched, []);
+
     // 2. The home registry's own vouch is the one the walk can check, and it counts.
     assert.ok([200, 201].includes((await client.vouchAnchor(guild.identity.did, adminToken(b.store.dir), "guild")).status));
     const fromRegistry = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW });
