@@ -338,6 +338,21 @@ export {
 } from "./action-log.js";
 export type { ActionEntry, ActionEntryBody, ActionKindSpec, ActionLogVerdict, ActionScore, AppendActionOptions, VerifyActionLogOptions } from "./action-log.js";
 export { REPUTATION_RECORD_TYP, issueReputationRecord, verifyReputationRecord } from "./reputation-record.js";
+export {
+  ACCREDITABLE_ROLES,
+  ROLE_ATTESTATION_TYP,
+  decodeRoleAttestation,
+  issueRoleAttestation,
+  validateRoleAttestationClaim,
+  verifyRoleAccreditation,
+} from "./role.js";
+export type {
+  AccreditableRole,
+  IssueRoleAttestationOptions,
+  RoleAccreditationReading,
+  RoleAttestationClaim,
+  VerifyRoleAccreditationOptions,
+} from "./role.js";
 export type {
   IssueReputationRecordOptions,
   ReputationRecordClaims,
