@@ -258,7 +258,7 @@ def _cross_layer(bodies):
 def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_source=None, static_revocations=None,
                     status_lists=None, known_registries=None, seen_serials=None, status_publishers=None,
                     require_revocation=False, allow_unchecked_status=False, max_status_age=None,
-                    live_freshness=False, attested_issuers=None, quorum_groups=None):
+                    live_freshness=True, attested_issuers=None, quorum_groups=None):
     """Verify the implemented non-selective profile; no network fetches occur here."""
     now = time.time() if now is None else now
     cards = (trusted_cards or {}) if trusted_card_source in ("own-list", "registry-record") else {}
@@ -359,9 +359,14 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
             require(not any(e.get("id") in all_jti or e.get("did") == subject
                             for e in static_revocations["entries"]), "revocation", "subject or credential revoked")
             result.checks["revocation"] = "pass"
+        # On by default: a live layer that is stale is not live, and the check is a timestamp
+        # comparison rather than a network call, so nothing about the offline path turns on it.
+        # On by default, and skipped when the passport carries no live layer: the TypeScript verifier
+        # skips that case too, and a verifier that failed a passport for not having a C7 would be
+        # refusing an agent for not publishing live telemetry.
         result.checks["live-freshness"] = "skipped"
-        if live_freshness:
-            require(C7 in bodies and now - 300 <= instant(bodies[C7]["layer"].get("timestamp")) <= now + 60, "live-freshness")
+        if live_freshness and C7 in bodies:
+            require(now - 300 <= instant(bodies[C7]["layer"].get("timestamp")) <= now + 60, "live-freshness")
             result.checks["live-freshness"] = "pass"
         carried = passport.get("attestations", [])
         require(isinstance(carried, list) and not carried, "work-record", "completion verification not implemented")
