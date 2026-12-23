@@ -1709,6 +1709,41 @@ trusting that authority's judgement, which is what naming it means. It does not 
 register of who is a guild. And it does not change what `role-attested` means for layer strength: the
 strength rules are §7.1's, and this section adds a check beside them rather than re-weighting them.
 
+### 12.14 Extensions: a block from elsewhere, and no way to weaken the passport
+
+The envelope's mandated layer set is closed and each layer's shape is closed. That is why nothing can be
+smuggled into a passport, and it is also why a block defined somewhere else has nowhere to go: a new
+mandated layer forces every implementation to learn it before it can validate any envelope, and loose
+members break the rule that makes two verifiers agree on what a passport is.
+
+So a layer may carry one namespaced map, `extensions`, from `<name>@<version>` to a payload. Four rules
+make that safe:
+
+* **Published or refused.** The register is [`docs/extensions.json`](../docs/extensions.json), and
+  `src/extension-register.ts` is the same table in code with a test that keeps them equal. An extension
+  whose name and version are not in it is refused, and so is a payload carrying a member the register
+  does not list for that extension. An extension is a published shape, not a place to put anything the
+  layer's own shape would refuse.
+* **Covered by the layer's signature.** `extensions` sits inside the layer payload, and the layer hash
+  is computed over that payload, so an extension cannot be added, removed or edited without the layer's
+  own signature changing.
+* **Never silently ignored.** A verifier with no handler for a published extension reports it
+  `unhandled`, naming it, rather than dropping it. A policy may require an extension
+  (`requireExtensions`), and a required extension that is absent or unhandled **fails**. A verdict that
+  quietly ignores what it does not understand reads stronger than the evidence it checked.
+* **An extension cannot weaken the passport.** A handler reports on its own block and cannot change a
+  core check. When a handler tries - by returning an override for a check id - the core check keeps the
+  status it earned and the verdict says which extension tried to override which check.
+
+The check id is `extensions`, one line per layer that carries any, with each extension named in the
+detail. A passport with no extensions reports the check `skipped` with "no layer carries an
+extension", because "there were none" and "nobody looked" are different facts.
+
+**What it does not do.** It does not make an extension's semantics checkable by a verifier that has no
+handler for it; it only makes the gap visible. It does not version the protocol: adding an entry to the
+register is a wire change that needs the spec text defining it, and the register's own version is stated
+in the file.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the

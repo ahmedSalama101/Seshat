@@ -79,6 +79,7 @@
       "creator-binding",
       "cross-layer",
       "envelope-format",
+      "extensions",
       "layer-credentials",
       "live-freshness",
       "meta-consistency",

@@ -1,0 +1,16 @@
+{
+  "seshat_extensions_version": "1.0",
+  "note": "The register of published extension names and shapes (SPEC §12.14). A layer may carry `extensions`, a map from `<name>@<version>` to a payload. A verifier refuses an extension whose payload carries a member not listed here for that name and version, refuses a name it does not know, and reports an extension it cannot interpret as unhandled rather than dropping it. Adding an entry here is a wire change and needs the spec text that defines it.",
+  "extensions": [
+    {
+      "name": "payment-split@1",
+      "about": "How a settled payment was divided between parties, by reference to the agreement that set the split.",
+      "members": ["agreement_id", "shares_hash"]
+    },
+    {
+      "name": "delivery-receipt@1",
+      "about": "A pointer to the signed proof that a delivery happened, for work that has a physical or digital handover.",
+      "members": ["receipt_id", "delivered_at"]
+    }
+  ]
+}
