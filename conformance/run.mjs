@@ -158,6 +158,31 @@ function checkEmbeddedC1(vector) {
 }
 
 const checks = {
+  "action-log": async (vector) => {
+    const problems = [];
+    const verdict = await impl.verifyActionLog({
+      entries: vector.entries,
+      witnessCards: { [vector.witness_did]: vector.witness_card },
+      subject: vector.subject,
+      now: new Date(vector.now),
+    });
+    if (verdict.valid !== vector.expected.valid) {
+      problems.push(`valid is ${verdict.valid}, expected ${vector.expected.valid}: ${verdict.errors.join("; ")}`);
+    }
+    if (vector.expected.score !== undefined && verdict.score !== vector.expected.score) {
+      problems.push(`the score is ${JSON.stringify(verdict.score)}, expected ${JSON.stringify(vector.expected.score)}`);
+    }
+    if (vector.expected.head && verdict.head !== vector.expected.head) {
+      problems.push(`the head is ${JSON.stringify(verdict.head)}, expected ${JSON.stringify(vector.expected.head)}`);
+    }
+    if (vector.expected.counted && JSON.stringify(verdict.counted) !== JSON.stringify(vector.expected.counted)) {
+      problems.push(`what the score counted differs: ${JSON.stringify(verdict.counted)}`);
+    }
+    if (vector.expected.failing && !verdict.errors.some((line) => line.startsWith(`${vector.expected.failing}:`))) {
+      problems.push(`expected a ${vector.expected.failing} failure, got ${JSON.stringify(verdict.errors)}`);
+    }
+    return problems;
+  },
   "currency-name": (vector) => {
     // A unit name is a wire rule, not a preference: an agreement priced in `USDC` has to be read the
     // same way by both implementations, and `usdc` has to be refused by both rather than folded.

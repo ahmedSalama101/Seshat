@@ -151,7 +151,9 @@ export function decayFactor(ageMs: number, halfLifeMs: number): bigint {
   if (remaining === 0) return factor;
   // The fraction of a half-life left, scaled, and then read bit by bit: 2^-f = product of 2^-(bit/2^i).
   let fraction = (BigInt(Math.round((remaining / halfLifeMs) * 1_000_000)) * SCALE) / 1_000_000n;
-  let root = SCALE / 2n;
+  // The first bit is half of a half-life, which is 2^(-1/2) and not 2^(-1): starting at one half
+  // made every fractional age decay one power too fast, so a record lost more than the formula says.
+  let root = isqrt((SCALE * SCALE) / 2n);
   const half = SCALE / 2n;
   for (let step = 0; step < 20 && fraction > 0n; step += 1) {
     if (fraction >= half) {
