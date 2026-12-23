@@ -1567,6 +1567,63 @@ it cannot support.
 * It does not stop an agent from existing without a human. It makes the difference visible, which is
   what a relying party needs in order to price it.
 
+### 12.11 The action log: what the agent did, in a chain it cannot edit
+
+Everything before this section is somebody else's word about an agent. The agent's own record of what
+it did is missing, and the party with the strongest reason to change that record is the operator. So
+the agent appends what it does to a log, and the log is built so that an edit shows.
+
+**An entry** is a link in a hash chain:
+
+| Member | Meaning |
+| --- | --- |
+| `seq` | its position, from 0, with no gaps |
+| `at` | when the action happened, RFC 3339 with an offset |
+| `subject` | the agent the log belongs to |
+| `kind` | what happened, typed and versioned (§ below) |
+| `facts` | the published members for that kind, and nothing else |
+| `prev` | the hash of the entry before it, `null` for the first |
+| `hash` | `SHA3-256` of the canonical entry with `v: seshat-action-log-v1`, and nothing that signs it |
+| `witness_sig` | a compact JWS by the witness over `{hash, seq}` |
+
+**What breaks when it is tampered with.** Editing a fact changes `hash`, and the next entry's `prev` no
+longer matches, so the chain fails at the entry after the edit. A forger who also recomputes the edited
+entry's hash still has to rewrite every entry after it - and each rewrite invalidates that entry's
+`witness_sig`, which the operator does not hold the key for. Dropping an entry leaves a gap in `seq`;
+inserting one repeats a number. All four are checked, and each is a named line rather than a refusal:
+`chain`, `entry-hash`, `entry-shape`, `witness-signature`.
+
+**An entry carries what proves the action, never the personal data behind it.** Every kind publishes
+its whole allowed member set, and an entry with any other member is refused. `work.completed@1` may say
+which agreement and which attestation; it may not say who the client was, what the work was, or what it
+cost. A verifier that wants those facts fetches the signed objects the ids name and checks them itself.
+The log is a proof of action, not a record of the people involved.
+
+**Kinds are typed and versioned.** `work.agreement@1` and a later `work.agreement@2` are different
+kinds, so a reader that understands one does not silently accept the other. A kind nobody published is
+refused rather than ignored, because a log entry a reader cannot interpret is not evidence of anything.
+The published set, with the weight each kind carries, is `ACTION_KINDS`.
+
+**The score is a function of the log.** `seshat-action-score-v1`:
+
+```
+w(i)   = weight(kind(i)) x decay(i)
+decay  = 2 ^ (-(now - at(i)) / 365 days)
+score  = 100 x SUM w / (SUM w + 8)
+```
+
+The shape is §12.9's on purpose: exact integer arithmetic, no float, halves every 365 days, never
+reaches 100. Two verifiers holding the same chain get the same digits.
+
+**A chain that does not verify is not scored.** `verifyActionLog` returns `score: null` when any line
+failed, so the number a relying party reads is always one it could have computed itself. A score over a
+chain that does not hold is a guess wearing a number's clothes.
+
+**What it does not prove.** That the agent recorded everything it did. An operator can leave an action
+out, and the resulting chain is perfectly valid. The log makes the record it does hold tamper-evident;
+completeness rests on the witness, and on a counterparty checking that the action it took part in is in
+the chain. That is the same honest residual the registry log carries (§18.5).
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
