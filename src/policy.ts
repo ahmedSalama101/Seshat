@@ -74,6 +74,16 @@ export interface AcceptancePolicy {
    */
   requireIndependence?: boolean;
   /**
+   * Layers this relying party requires to be issued by somebody other than the agent itself (R-034).
+   *
+   * A layer the agent signed reads `self-asserted`, and that is the right answer for a protocol that
+   * refuses nothing by default: the claim is carried and labelled. Whether a self-issued C2 is enough
+   * is not the protocol's judgement, it is the relying party's, so it is a policy rule and not a
+   * check. A policy that names a layer here fails closed on a self-issued one and the decision says
+   * which layer and which rule; a policy that names none gets the labelling and nothing more.
+   */
+  requireIssuerSignedLayers?: LayerKey[];
+  /**
    * Require the passport's quorum signature to be met (SPEC 20). A passport without one, or with
    * fewer than k shares, is refused by this rule rather than by the verdict: lacking a quorum is not
    * invalidity, it is the absence of an assurance this relying party asked for.
@@ -234,6 +244,21 @@ export function evaluateAcceptancePolicy(
       reject("requireRevocationChecked", "the verdict is valid-unchecked: a declared status entry was not checked");
     } else if (!verdict.policy.revocation_paths.local_list && !verdict.policy.revocation_paths.status_lists) {
       reject("requireRevocationChecked", "no revocation path ran, so this policy's requirement was not met");
+    }
+  }
+
+  if (policy.requireIssuerSignedLayers !== undefined && policy.requireIssuerSignedLayers.length > 0) {
+    rules += 1;
+    for (const layer of policy.requireIssuerSignedLayers) {
+      const found = verdict.layers.find((entry) => entry.layer === layer);
+      if (!found || !found.present) {
+        reject("requireIssuerSignedLayers", `${layer} is not in this passport, so it cannot be issuer-signed`);
+      } else if (found.trust === "self-asserted") {
+        reject(
+          "requireIssuerSignedLayers",
+          `${layer} is self-asserted: ${found.issuer ?? "the agent"} signed its own claim, and this policy requires an issuer other than the agent (R-034)`,
+        );
+      }
     }
   }
 
@@ -424,6 +449,7 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
     "trustedQuorumSigners",
     "minQuorumSigners",
     "requireCapability",
+    "requireIssuerSignedLayers",
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) fail(`unknown field ${JSON.stringify(key)}; known fields are ${[...allowed].join(", ")}`);
@@ -472,6 +498,18 @@ export function parseAcceptancePolicy(input: unknown): AcceptancePolicy {
     const unique = new Set(signers as string[]);
     if (unique.size !== (signers as string[]).length) fail("trustedQuorumSigners cannot name a signer twice");
     policy.trustedQuorumSigners = [...unique];
+  }
+
+  if (raw.requireIssuerSignedLayers !== undefined) {
+    if (!Array.isArray(raw.requireIssuerSignedLayers)) fail("requireIssuerSignedLayers must be an array of layer keys");
+    const layers: LayerKey[] = [];
+    for (const entry of raw.requireIssuerSignedLayers) {
+      if (typeof entry !== "string" || !(LAYER_KEYS as readonly string[]).includes(entry)) {
+        fail(`requireIssuerSignedLayers names ${JSON.stringify(entry)}, which is not one of ${LAYER_KEYS.join(", ")}`);
+      }
+      if (!layers.includes(entry as LayerKey)) layers.push(entry as LayerKey);
+    }
+    policy.requireIssuerSignedLayers = layers;
   }
 
   if (raw.requireCapability !== undefined) {
