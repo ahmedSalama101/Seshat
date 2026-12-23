@@ -262,6 +262,14 @@ def run(v, *, strict=True):
         expect(v["expected"].get("count_claimed") is False)
         return ("a two-share signature verifies under the 3-of-3 group key, and nothing in the bytes "
                 "says how many shares stood behind it: a verifier names the scheme and claims no count")
+    elif kind == "passport-status":
+        # The passport's own claim about itself: a verifier must refuse one that says it is out of
+        # service, and must not read `active` as a revocation check.
+        verdict = verify_passport(v["passport"], now=instant(v["now"]))
+        expect(verdict.verdict == v["expected"]["status"])
+        expect(verdict.checks.get(v["expected"]["must_refuse"]) == "fail")
+        return (f"a passport declaring itself {v['declared_status']} is refused, and `active` is not "
+                "read as a revocation check")
     elif kind == "currency-name":
         # The unit name is a wire rule: a name one implementation accepts and the other refuses is
         # two implementations reading the same agreement as priced in different money.
