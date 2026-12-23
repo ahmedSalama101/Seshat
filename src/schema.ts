@@ -176,7 +176,18 @@ function checkC1(c: Checker, value: unknown, path: string): void {
   } else {
     c.str(layer.did, `${path}.did`);
   }
-  c.nullableStr(layer.did_document_url, `${path}.did_document_url`);
+  // A published document is only a location if it can be fetched: an absolute http(s) URL, or null
+  // while nothing is published. A relative path is a promise about somebody else's server, and a
+  // data: or file: URL is not a location a verifier can reach.
+  if (layer.did_document_url !== null && layer.did_document_url !== undefined) {
+    const url = c.str(layer.did_document_url, `${path}.did_document_url`);
+    if (url !== null && !/^https?:\/\/[^\s]+$/i.test(url)) {
+      c.fail(
+        `${path}.did_document_url`,
+        "must be an absolute http(s) URL where the document can be fetched, or null while none is published",
+      );
+    }
+  }
   // A name is what a person reads, so it must be plain text: no control characters, no bidi
   // override that reverses the tail of a name, no lone surrogate.
   for (const field of ["agent_name", "agent_version"] as const) {
