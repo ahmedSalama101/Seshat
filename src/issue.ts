@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
-import { CompactSign } from "jose";
+import { CompactSign, compactVerify } from "jose";
+import type { RevocationAuthority } from "./revocation-record.js";
 import { duplicateMemberName, hashOf } from "./canonical.js";
 import { disclosureDigest, makeDisclosure, serializeSdJwt, SD_ALG } from "./sdjwt.js";
 import { keyIdFor } from "./didseshat.js";
@@ -508,6 +509,36 @@ export interface RenewOptions {
   credentialStatus?: CredentialStatus | null;
   /** The home registry to keep in the new C1. Defaults to the one the previous C1 named. */
   homeRegistry?: string | null;
+  /**
+   * Who is lifting the suspension this renewal is lifting (R-031).
+   *
+   * A renewal writes `revocation_status: "active"`, which means a suspended passport comes back as a
+   * new version. That is the remediation path the paper asks for, but it is not the subject's to take
+   * on its own when somebody else suspended it: a security suspension lifted by the agent it was
+   * imposed on is not a remediation, it is an escape. So lifting one needs an attestation naming the
+   * authority that imposed it, signed by that authority's own key, and this is where it is checked.
+   */
+  liftSuspension?: LiftSuspension;
+}
+
+/** The attestation a renewal needs to lift a suspension, and the key resolver that checks it. */
+export interface LiftSuspension {
+  /** Which of the three authorities imposed the suspension being lifted. */
+  authority: RevocationAuthority;
+  /** A compact JWS over `SuspensionLift`, signed by the party that speaks for that authority. */
+  attestation: string;
+  /** Resolve the signing key by `kid`. Configuration, never taken from the attestation. */
+  resolveKey: (keyId: string) => Record<string, unknown> | null;
+}
+
+/** What a lift attestation states. Signed by the authority, checked against the version it lifts. */
+export interface SuspensionLiftClaims {
+  /** The DID the suspension was about. */
+  sub: string;
+  /** The version that declared the suspension, so an attestation cannot be replayed onto another. */
+  previous_version_hash: string;
+  authority: RevocationAuthority;
+  iat: string;
 }
 
 /**
@@ -515,8 +546,75 @@ export interface RenewOptions {
  * issuer signed it. Renewing must never re-sign a guild's attestation, or the renewal
  * would quietly turn attested layers into self-asserted ones.
  */
+/**
+ * Check a suspension-lift attestation against the version it lifts.
+ *
+ * Same rules as every other check here: the signature is verified against a key the caller resolves,
+ * the attestation names this subject and this exact previous version (so one lift cannot be replayed
+ * onto another passport), and it is not dated in the future.
+ */
+async function verifySuspensionLift(
+  lift: LiftSuspension,
+  options: { subject: string; previousVersionHash: string; now: Date },
+): Promise<SuspensionLiftClaims> {
+  const header = (() => {
+    try {
+      return JSON.parse(Buffer.from(lift.attestation.split(".")[0] as string, "base64url").toString("utf8")) as { kid?: unknown; alg?: unknown };
+    } catch {
+      return {};
+    }
+  })();
+  if (header.alg !== "EdDSA") throw new PassportError("a suspension-lift attestation is signed with EdDSA");
+  const keyId = typeof header.kid === "string" ? header.kid : null;
+  if (keyId === null) throw new PassportError("the suspension-lift attestation names no key id");
+  const key = lift.resolveKey(keyId);
+  if (key === null) {
+    throw new PassportError(`no key is held for ${keyId}, so the lift cannot be checked and is refused rather than trusted`);
+  }
+  let payload: Uint8Array;
+  try {
+    ({ payload } = await compactVerify(lift.attestation, key as never));
+  } catch (error) {
+    throw new PassportError(`the suspension-lift attestation does not verify: ${(error as Error).message}`);
+  }
+  const claims = JSON.parse(new TextDecoder().decode(payload)) as SuspensionLiftClaims;
+  if (claims.sub !== options.subject) {
+    throw new PassportError(`the lift is about ${claims.sub}, and this renewal is about ${options.subject}`);
+  }
+  if (claims.previous_version_hash !== options.previousVersionHash) {
+    throw new PassportError(
+      "the lift names a different version than the one being renewed, so it is an attestation about another passport",
+    );
+  }
+  if (Number.isNaN(Date.parse(claims.iat)) || Date.parse(claims.iat) > options.now.getTime() + 60_000) {
+    throw new PassportError(`the lift is dated ${JSON.stringify(claims.iat)}, which is not a past instant`);
+  }
+  return claims;
+}
+
 export async function renewPassport(options: RenewOptions): Promise<PassportEnvelope> {
   const now = options.now ?? new Date();
+
+  // Lifting a suspension is not the subject's to take alone when somebody else imposed it (R-031).
+  // The check fails closed: a renewal that would lift one without an attestation naming the authority
+  // is refused, because a suspension nobody can attribute is a suspension nobody can lift safely.
+  if (options.previous.passport_meta?.revocation_status === "suspended") {
+    const lift = options.liftSuspension;
+    if (lift === undefined) {
+      throw new PassportError(
+        "this passport declares itself suspended, and a renewal may not lift a suspension without an attestation naming the authority that imposed it (R-031)",
+        ["pass liftSuspension: { authority, attestation, resolveKey }, signed by the party that speaks for that authority"],
+      );
+    }
+    const claims = await verifySuspensionLift(lift, {
+      subject: options.identity.did,
+      previousVersionHash: options.previous.passport_meta.passport_hash,
+      now,
+    });
+    if (claims.authority !== lift.authority) {
+      throw new PassportError(`the attestation names ${claims.authority}, and the caller says ${lift.authority}`);
+    }
+  }
   const validity = options.validForSeconds ?? DEFAULT_VALIDITY_SECONDS;
 
   if (options.c1.did !== options.identity.did) {

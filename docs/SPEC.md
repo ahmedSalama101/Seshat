@@ -2023,6 +2023,32 @@ is a revocation with extra steps) or to `REVOKED`; `REVOKED` has no moves at all
 revocation mean something. A move the table does not name is refused with the moves that are allowed, so
 a caller learns what it can do rather than only that it cannot.
 
+**Lifting a suspension takes the authority that imposed it (R-031).** A renewal writes
+`revocation_status: "active"`, so renewal is also the way back from `SUSPENDED` - and that makes it the
+one transition a passport can take on its own. `renewPassport` therefore refuses to lift a suspension
+unless the caller hands it a lift attestation, and then checks who signed it against the authority the
+attestation names:
+
+| Authority that suspended | Who may sign the lift |
+| --- | --- |
+| `self` | the subject |
+| `security` | the guard that imposed the suspension, or a governance authority above it |
+| `governance` | a governance authority |
+
+The attestation is a compact JWS over the canonical claims `{sub, previous_version_hash, authority,
+iat}`: `sub` is the DID being renewed, `previous_version_hash` is the version the lift applies to, and
+`authority` is the one that acted, using the three names §14.55 already records on a revocation. The
+`kid` in the JWS header names the key that signed it, and the caller supplies a resolver for it, so the
+check is a signature check rather than a claim. A lift is refused when the signature does not verify,
+when `sub` is another DID, when `previous_version_hash` is another version, or when `iat` is in the
+future. A caller cannot relabel the authority either: the guard reads the authority from the signed
+attestation and refuses a `liftSuspension.authority` that disagrees with it.
+
+**An unattributable suspension fails closed.** A suspension whose imposing authority is not recorded
+cannot be lifted, because there is nothing to check the lift against. The refusal says which authority
+would have to speak, rather than accepting the subject's word for it: a suspension nobody can attribute
+is a suspension nobody can lift safely, and the safe reading of that is to leave it suspended.
+
 **Nothing here refuses a passport.** This section is additive by construction: reading a state changes
 no verdict, and a passport that verified before this existed verifies now. A caller that wants a
 stricter reading - refuse anything not `ACTIVE`, say - asks for it explicitly, and the decision to make
