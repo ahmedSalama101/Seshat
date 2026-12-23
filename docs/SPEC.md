@@ -1408,6 +1408,72 @@ Rules:
   addresses reach a verifier through that verifier's own configuration (§12.7), or through the DID's
   published service entry (§12.7), which is the DID's claim about itself and never satisfies a check.
 
+### 12.9 A reputation score a verifier can recompute
+
+C4 carries what parties said about an agent. A single number is easier to read than a record, and the
+papers' C4 has one: a MIZAN score the registry's oracle recomputes every day against a platform
+distribution it publishes quarterly. That number cannot be checked by a verifier that does not hold
+the distribution, so it is a number a relying party has to take on faith. This section defines the
+other kind: a score computed from the signed objects a passport already carries, by a formula that is
+published, so a verifier recomputes it and gets the same digits - **and refuses a score it cannot
+recompute.**
+
+**Inputs**, each one a signed object the verifier has already checked:
+
+| Input | What it is | Weight |
+| --- | --- | --- |
+| `attestation` | a client's completion attestation about this agent (§12.3) | 1.0, times the outcome |
+| `verdict` | a relying party's published verification verdict about this agent | 0.5 |
+| `vouch` | a party's vouch for this agent (§7.4) | 0.25 |
+
+Each input carries the issuer's trust level as *this verifier* assigned it, and the weight is
+multiplied by 0 for `self-asserted`, 1 for `peer-attested` and 2 for `role-attested`. A self-asserted
+issuer is worth nothing, which is the same rule that keeps a passport's own claims out of its strength.
+
+**The formula**, `seshat-reputation-v1`:
+
+```
+w(i)     = trust(i) x kind(i) x outcome(i) x quality(i) x decay(i)
+score    = 100 x SUM w / (SUM w + 8)
+decay(i) = 2 ^ (-(now - at(i)) / 365 days)
+```
+
+* `outcome` is 1.0 for `completed`, 0.5 for `partial`, and a `failed` attestation is not evidence for
+  anything: it is reported and counts zero.
+* `quality` is the client's claimed quality, 0 to 1, and scales the weight. A value outside that range
+  is refused rather than clamped.
+* `decay` halves a weight every 365 days, so an old record fades instead of standing for ever.
+* `SUM w + 8` means the score is 50 at a weight of 8, never reaches 100, and rises with every fact
+  that counts. The constant is part of the formula's name, not a tunable: a verifier that used another
+  one would compute another score and would be running a different formula.
+* Every step is exact integer arithmetic on decimal strings. No float touches the number, so two
+  verifiers on two machines get the same digits, and the conformance vectors can pin them.
+
+**Rules that make it un-buyable.**
+
+* An input whose issuer is its own subject counts **zero**, whatever it says.
+* A **circular** set counts zero on both sides: if A attested about B and B attested about A, neither
+  gains. This is the rule the work record already applies to completion attestations (§12.4), and a
+  score that counted loops would be the cheapest thing in the protocol to farm.
+* The same object presented twice counts **once**, by its id.
+* A fact dated after the moment the score is read is refused: it has not happened yet.
+* Every input that counts for nothing is **reported with the reason**. Nothing is dropped silently,
+  because a number that hides what it ignored is a number nobody can check.
+
+**The papers' score is an input, not the number.** A MIZAN or oracle score, when one is presented, is
+one signed attestation among these inputs and is weighted like any other: by the trust this verifier
+assigns its issuer. It is never the score itself, because a verifier cannot recompute it and this
+section's whole point is that a verifier only asserts what it can recompute.
+
+**What it does not do.**
+
+* It is not a judgement about quality. It summarises what was attested, by whom, and how long ago.
+* It does not transfer between networks. The papers' quantile calibration
+  (`s_B^ported(a) = F_B^-1(Rank_A(a) * gamma)`) needs a destination distribution this protocol does not
+  have; a ported score is a claim by whoever ported it, and is weighted as one.
+* It does not make an agent trustworthy. A high score says parties said good things recently; a
+  verifier still decides what it will accept.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the

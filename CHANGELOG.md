@@ -9,6 +9,25 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a reputation score a verifier can recompute, and refuse when it cannot
+
+C4 carries what parties said about an agent, and a single number is easier to read than a record. The
+papers' number is a MIZAN score an oracle recomputes against a distribution only it holds, so a
+verifier can read it and cannot check it. `reputationScore` computes the other kind, from signed objects
+a passport already carries: client-attested completions, verifier verdicts and vouches, weighted by the
+trust this verifier assigns each issuer, decayed by age, with the formula published as
+`seshat-reputation-v1` (SPEC §12.9).
+
+The rules that make it un-buyable are enforced rather than documented: a subject's own word counts
+zero, a circular pair counts zero on both sides (the same rule the work record applies), the same
+object counts once, a self-asserted issuer is worth nothing, and a fact dated after the moment the
+score is read is refused. Every input that counts for nothing is reported with its reason, so a reader
+can check the number line by line instead of trusting it.
+
+All of it is exact integer arithmetic on decimal strings: no float touches the score, so two verifiers
+on two machines get the same digits. A MIZAN or oracle score, when presented, is one signed attestation
+among the inputs and never the number itself.
+
 ### Added: `seshat verify --accept-voucher`, so an operator can use the voucher rule from the command line
 
 `acceptedVoucherSources` was a library option, which meant the operator who needed it had to write
