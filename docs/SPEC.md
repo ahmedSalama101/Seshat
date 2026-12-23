@@ -457,19 +457,20 @@ Passport-level checks, each reported `pass`, `fail` or `skipped`:
 | --- | --- | --- |
 | 1 | `envelope-format` | file parses; version matches whether selective layers are present (§19.2); `credentials.C1_core_identity` present; C1 names a `did:seshat` |
 | 2 | `passport-meta` | metadata is structurally valid (§4.1) |
-| 3 | `layer-credentials` | every present layer passes the per-layer checks below |
-| 4 | `passport-hash` | recomputed hash over layer hashes matches `passport_hash` |
-| 5 | `meta-consistency` | `issued_at`, `last_updated`, `valid_until` match the layer credentials |
-| 6 | `registry-binding` | `passport_meta.issuing_registry` equals the `seshat.home_registry` claim in C1; `skipped` when neither names a home (§16.3) |
-| 7 | `passport-expiry` | `valid_until` is in the future (60 s skew) |
-| 8 | `creator-binding` | `creator_did` is a DID; if `creator_attestation` is present it MUST verify against a key of the creator resolved from a card the verifier chose, and a card the passport shipped cannot vouch for it (`skipped`, with the reason) |
-| 9 | `update-proof` | if `previous_version_hash` is set, the proof MUST verify under an assertion key in the archive |
-| 10 | `revocation` | no layer `jti` and not the subject DID appear in the supplied list; `skipped` when no list is given |
-| 11 | `live-freshness` | only when requested: C7 timestamp at most 300 s old |
-| 12 | `work-record` | every carried completion attestation passes the checks in §12.2; `skipped` when none are carried |
-| 13 | `status-lists` | every declared status entry checked against a verified list; `skipped` when no layer declares one (§9.1) |
-| 14 | `cross-layer` | shared checks on disclosed dates and DID references (§18.2) |
-| 15 | `threshold-quorum` | if supplied, checks the quorum of ordinary signatures (§20); otherwise `skipped` |
+| 3 | `passport-status` | `passport_meta.revocation_status` is `active`. A passport that declares itself `revoked` or `suspended` is refused; one that declares itself `active` gains nothing, because the status lists are what decide that (§9.2) |
+| 4 | `layer-credentials` | every present layer passes the per-layer checks below |
+| 5 | `passport-hash` | recomputed hash over layer hashes matches `passport_hash` |
+| 6 | `meta-consistency` | `issued_at`, `last_updated`, `valid_until` match the layer credentials |
+| 7 | `registry-binding` | `passport_meta.issuing_registry` equals the `seshat.home_registry` claim in C1; `skipped` when neither names a home (§16.3) |
+| 8 | `passport-expiry` | `valid_until` is in the future (60 s skew) |
+| 9 | `creator-binding` | `creator_did` is a DID; if `creator_attestation` is present it MUST verify against a key of the creator resolved from a card the verifier chose, and a card the passport shipped cannot vouch for it (`skipped`, with the reason) |
+| 10 | `update-proof` | if `previous_version_hash` is set, the proof MUST verify under an assertion key in the archive |
+| 11 | `revocation` | no layer `jti` and not the subject DID appear in the supplied list; `skipped` when no list is given |
+| 12 | `live-freshness` | only when requested: C7 timestamp at most 300 s old |
+| 13 | `work-record` | every carried completion attestation passes the checks in §12.2; `skipped` when none are carried |
+| 14 | `status-lists` | every declared status entry checked against a verified list; `skipped` when no layer declares one (§9.1) |
+| 15 | `cross-layer` | shared checks on disclosed dates and DID references (§18.2) |
+| 16 | `threshold-quorum` | if supplied, checks the quorum of ordinary signatures (§20); otherwise `skipped` |
 
 Per-layer checks: `format`, `layer-match`, `issuer`, `issuer-role`, `issuer-key`,
 `signature`, `subject-binding`, `layer-hash`, `derived-from`, `schema`, `validity-window`,
@@ -837,8 +838,14 @@ A JSON list the verifier chooses to trust:
 An entry revokes a layer credential when its `id` matches that credential's `jti`, and a
 subject when its `did` matches. An entry MUST name at least one. The list is unsigned and its
 authority is entirely the verifier's decision to load it, which is why it is the fallback and
-not the mechanism. `passport_meta.revocation_status` MUST NOT be treated as a revocation
-check in either case: it is a claim by the issuer.
+not the mechanism.
+
+`passport_meta.revocation_status` is a claim by the passport about itself, and it is read in one
+direction only. A passport that declares itself `revoked` or `suspended` is **refused** - an agent
+that says it is out of service is taken at its word, and refusing costs no network call. A passport
+that declares itself `active` gains nothing from saying so: it is not a revocation check, and the
+status lists are what decide that. Reading it the other way would be trusting the subject about its
+own standing, which is the failure this section exists to avoid.
 
 ### 9.3 What is still missing
 

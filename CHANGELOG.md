@@ -9,6 +9,24 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Fixed: a passport that declares itself revoked or suspended was verifying like an active one
+
+`passport_meta.revocation_status` is written as `active` by every issuer and validated as one of three
+values, and nothing read it. A passport that declared itself `revoked` or `suspended` verified exactly
+like an active one, which is a wrong answer rather than a missing feature: the file said it was out of
+service and the verifier agreed with everything else.
+
+It is now read, in one direction only. A passport that declares itself `revoked` or `suspended` is
+**refused** with the new check `passport-status` - an agent that says it is out of service is taken at
+its word, and refusing costs no network call, so the offline path is untouched. A passport that
+declares itself `active` gains nothing from saying so: that is its own claim, the status lists are what
+decide revocation, and the check says so in its detail rather than implying otherwise. Reading it the
+other way would be trusting the subject about its own standing.
+
+`conformance/vectors/passport-status-revoked.json` and `passport-status-suspended.json` pin both
+refusals in both implementations, and `passport-v1.0.json` now lists `passport-status` among the checks
+a complete passport produces, so a verifier that stops reading the field fails the vector.
+
 ### Added: a reputation score a verifier can recompute, and refuse when it cannot
 
 C4 carries what parties said about an agent, and a single number is easier to read than a record. The
