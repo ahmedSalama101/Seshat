@@ -22,8 +22,15 @@ The amount is compared in integer base units, exactly, on both sides: a decimal 
 units by exact scaling and one with more decimal places than the token can move is refused rather
 than rounded. A mismatch names both addresses and says which one came from configuration, because
 nothing on chain names a DID: the binding is the verifier's own claim, the same shape as the card
-rule and no stronger, so a chain read does not raise the receipt's trust or make its state a shared
-fact. `settledBy` is unchanged.
+rule and no stronger, so a chain read does not raise trust above `role-attested`.
+
+A matching transfer settles the record. The payment rule already says a payment's state is a shared
+fact when both parties signed or when a rail this verifier was configured with spoke, and a chain
+read is that rail speaking: the verifier asked it and got an answer it could check. So a receipt one
+party signed reads `settledBy: "rail"` once this verifier's own chain read passes, with the check
+beside it, and trust capped at `role-attested`. A configured rail whose check failed, was skipped, or
+was never run settles nothing and leaves the record `claimed`. No new `settledBy` value: the existing
+one already covers this case, and a second name for one fact is wire surface bought for nothing.
 
 A rail the verifier was not configured for is skipped, not failed. A rail it configured and could not
 match - wrong recipient, wrong amount, wrong sender, a failed transaction, a depth below the bar, an

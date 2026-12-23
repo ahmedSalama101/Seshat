@@ -184,13 +184,14 @@ test("a transfer from the payer to the payee, in the recorded amount, settles th
   assert.equal(verdict.railTransfer?.value, "12500000");
   assert.equal(verdict.railTransfer?.expected, "12500000");
   assert.equal(verdict.railTransfer?.depth, 1);
-  // The chain read is reported beside the verdict and does not raise the record's state in this
-  // version: this receipt carries the client's signature only, so it is still one side's claim and
-  // `settledBy` still says nobody else has spoken. What the rail read adds is the check, named, with
-  // the transfer in it - a reader can see both and is not told more than each of them supports.
-  assert.equal(verdict.settled, false);
-  assert.equal(verdict.settledBy, null);
-  assert.equal(verdict.trust, "peer-attested");
+  // The rail this verifier was configured with spoke: the payment rule already says a shared fact is
+  // "both parties signed, or a rail this verifier was configured with spoke", so this receipt - which
+  // carries the client's signature only - settles with `settledBy: "rail"`. Trust stays where the
+  // binding puts it: the chain names no DID, so which address belongs to which DID is this verifier's
+  // own claim and the level is `role-attested`, never higher.
+  assert.equal(verdict.settled, true);
+  assert.equal(verdict.settledBy, "rail");
+  assert.equal(verdict.trust, "role-attested");
   assert.equal(verdict.state, "paid");
 });
 
@@ -213,6 +214,23 @@ test("a transfer to another address fails, and names both addresses and where ea
   assert.match(detail, new RegExp(j.worker.did.slice(0, 30)));
   // The receipt's signatures are untouched; what failed is this verifier's own read of the chain.
   assert.equal(check(verdict, "signature:client")?.status, "pass");
+  assert.equal(verdict.state, null);
+});
+
+test("a configured rail whose check failed does not settle the record", async () => {
+  const j = await job();
+  const verdict = await verifyPaymentReceiptWithRail({
+    receipt: j.receipt,
+    ctx: { cards: j.cards },
+    rails: { [RAIL]: j.config },
+    rpc: chain({ to: addressOf(9) }),
+    now: NOW,
+  });
+  // The rail was configured and did not match, so it did not speak: no settled record, no trust, no
+  // state. The failing check is what a page shows.
+  assert.equal(verdict.settled, false);
+  assert.equal(verdict.settledBy, null);
+  assert.equal(verdict.trust, null);
   assert.equal(verdict.state, null);
 });
 
@@ -277,6 +295,10 @@ test("a rail this verifier was not configured for is skipped, and the receipt st
   assert.equal(check(verdict, "rail-settlement")?.status, "skipped");
   assert.match(check(verdict, "rail-settlement")?.detail ?? "", /no configuration for the rail/);
   assert.equal(verdict.railTransfer, null);
+  // Nothing spoke: one signature is still one side's claim, and the record says so.
+  assert.equal(verdict.settled, false);
+  assert.equal(verdict.settledBy, null);
+  assert.equal(verdict.trust, "peer-attested");
 });
 
 test("an address the verifier was never told fails, and says where the binding lives", async () => {
