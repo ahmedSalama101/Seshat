@@ -1395,16 +1395,17 @@ transfer.
 * It does not prove the payment stands. A transfer can be reversed by a later transfer, and no chain
   read makes a chargeback impossible.
 
-**Where this stands.** The reading half is proven against a live chain. A payment receipt naming a
-settlement this implementation did not create verifies with `settled: true`, `settledBy: "rail"` and
-`role-attested`, its block and depth reported from the endpoint, and the same receipt fails against a
-payee the configuration binds to a different address and against a hash the chain does not hold. The
-paying half stops at the balance. A throwaway key's authorization verifies at a facilitator and is
-decoded against the token contract itself, down to the `transferWithAuthorization` call the chain would
-run, and the transfer reverts only for want of funds. No settlement signed by a key this build controls
-exists, because a Base Sepolia faucet is not reachable from the build environment without an account or
-a captcha. Read this section as the rule a
-verifier follows, not as a claim that this implementation has driven a payment end to end.
+**Where this stands.** Both halves are proven against a live chain. The reading half was proven first,
+against a settlement this implementation did not create: a receipt naming it verifies with `settled:
+true`, `settledBy: "rail"` and `role-attested`, its block and depth read from the endpoint, and the same
+receipt fails against a payee the configuration binds to a different address and against a hash the
+chain does not hold. The paying half is proven too, on Base Sepolia: this build's own throwaway key
+signed an `exact`-scheme authorization, the x402.org facilitator verified and settled it, and the
+transfer of 0.01 test USDC from that payer to a payee the build holds no key for is on chain at
+transaction `0x526b089fec2c3b3c6619669a1cb30bc4812ee960ea979cd4f028bbdf7d20407a`, block 75686478. The
+receipt naming that hash then verified `settled: true` with the transfer read back from the chain. The
+payer spent no ETH: the facilitator broadcast the transaction and paid the gas, which is what the
+`exact` scheme is for.
 
 ### 12.8 An account's wallet: one address, and no key on the platform
 
