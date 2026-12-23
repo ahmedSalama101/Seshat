@@ -483,14 +483,14 @@ The registry authenticates signed requests at the application layer. Reservation
 
 Three things keep the wire honest.
 
-**The conformance vectors** are 31 small files in [`conformance/vectors`](conformance/vectors) that state exactly what the protocol computes, with inputs and expected outputs side by side: hashes, a signature, the DID document signing input, the status list bit encoding, the tier commitment under both versions, a trust list and its serial, a registration possession proof, a payment receipt, a price with tax, the capability decision table, and five for the FROST threshold quorum. Some are negative cases. The runner uses nothing but Node's own `crypto` and `zlib`, so it checks the vectors rather than restating the library.
+**The conformance vectors** are 34 small files in [`conformance/vectors`](conformance/vectors) that state exactly what the protocol computes, with inputs and expected outputs side by side: hashes, a signature, the DID document signing input, the status list bit encoding, the tier commitment under both versions, a trust list and its serial, a registration possession proof, a payment receipt, a price with tax, the capability decision table, and five for the FROST threshold quorum. Some are negative cases. The runner uses nothing but Node's own `crypto` and `zlib`, so it checks the vectors rather than restating the library.
 
 ```bash
 npm run conformance
 ```
 
 ```
-31/31 vectors match
+33/33 vectors match
 ```
 
 **A second implementation** in [`implementations/python`](implementations/python) implements the wire from the specification and the vectors alone, written by an author who did not read `src/`. CI installs it and runs it against the same vectors on Python 3.10 and 3.12, and diffs the schemas it ships against `docs/schemas`, so the two implementations cannot end up validating against different documents. A vector its runner does not know is an error there, not a skip.
@@ -504,17 +504,16 @@ python -m seshat.conformance \
 ```
 
 ```
-29/31 PASS, 0 FAIL, 2 SKIP
+33/34 PASS, 0 FAIL, 1 SKIP
   (strict)
-not implemented here:
+signer-side, not verification
+properties:
   quorum-frost-duplicate-share
-  quorum-frost-shortfall
-  (see NOT_IMPLEMENTED)
 ```
 
-The two it skips are the protocol-level FROST vectors: a FROST signing session produces shares only the library that ran the ceremony can consume, so an implementation that did not perform it cannot re-run it. It prints them as `SKIP` with that reason on every run, so a green build never reads as "checked twice".
+The one it skips is signer-side, not verifier-side: reusing a nonce pair produces a valid signature that leaks the signing share, so a verifier sees nothing to refuse and cannot check it. The vector carries a `signerOnly` marker naming the TypeScript test that does prove it, and the runner prints that reason on every run, so a green build never reads as "checked twice". The other FROST property a verifier does owe - that a two-share signature verifies under a 3-of-3 key, and that nothing in the bytes says how many shares stood behind it - is a vector this implementation runs, verified from the bytes with plain Ed25519.
 
-**The test suite** is 686 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite.
+**The test suite** is 768 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite.
 
 ```bash
 npm test
