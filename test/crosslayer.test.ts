@@ -290,3 +290,33 @@ test("a malformed nested layer member keeps its schema verdict without aborting 
   assert.equal(layer?.checks.find((check) => check.id === "schema")?.status, "fail");
   assert.ok(verdict.checks.find((check) => check.id === "cross-layer"));
 });
+
+test("a layer credential signed before the identity existed is refused, by name (R-023)", async () => {
+  const identity = generateAgentIdentity();
+  const passport = await passportWith(identity);
+  assert.deepEqual(crossLayerProblems(passport), [], "the honest passport is consistent");
+
+  // The same layer, re-signed five days before C1 says this identity was created. A credential about
+  // an agent that did not exist yet is a contradiction between the layer and the identity, and the
+  // payload's own dates say nothing about it: only the credential's `iat` does.
+  // SAMPLE_SCRIBE dates this identity to 2026-03-10, so anything before that predates it.
+  const earlier = new Date("2026-01-01T00:00:00.000Z");
+  const backdated = await issueLayerCredential({
+    layer: "C2_technical_qualifications",
+    payload: sampleC2(SAMPLE_SCRIBE, NOW),
+    subjectDid: identity.did,
+    issuerDid: identity.did,
+    issuerRole: "guild",
+    issuerKey: identity.keys.verification,
+    now: earlier,
+  });
+  const tampered: PassportEnvelope = {
+    ...passport,
+    credentials: { ...passport.credentials, C2_technical_qualifications: backdated },
+  };
+
+  const problems = crossLayerProblems(tampered);
+  assert.equal(problems.length, 1, problems.join("; "));
+  assert.match(problems[0] as string, /^C2_technical_qualifications was issued at /);
+  assert.match(problems[0] as string, /before this identity was created/);
+});
