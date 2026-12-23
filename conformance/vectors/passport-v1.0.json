@@ -80,6 +80,7 @@
       "cross-layer",
       "envelope-format",
       "extensions",
+      "identity-basis",
       "layer-credentials",
       "live-freshness",
       "meta-consistency",

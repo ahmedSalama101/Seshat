@@ -52,6 +52,8 @@ something it trusts.
 
 | R-055, the version active at a past time | Done (§12.23): a series is verified as a chain with no holes and no overlapping windows, and `versionAt` reads the version whose window covers the instant, saying which side of the series an uncovered instant falls on. | Retrieval is from the series the caller holds; nothing fetches history. |
 
+| R-051 follow-up, how strong a reference's identity is | Done (§12.24): the verdict names every party whose identity is domain-backed rather than self-certifying. | The label is not a policy: nothing is refused over it, and making it a refusal is an operator decision not yet taken. |
+
 ## Named gaps still open
 
 | Gap | State | What remains |
