@@ -1624,6 +1624,52 @@ out, and the resulting chain is perfectly valid. The log makes the record it doe
 completeness rests on the witness, and on a counterparty checking that the action it took part in is in
 the chain. That is the same honest residual the registry log carries (§18.5).
 
+### 12.12 The reputation record: one object, and the evidence behind it
+
+A relying party deciding whether to deal with an agent can now check four separate things: a verified
+human owns it (§12.10), parties attest its work (§12.9), it has a tamper-evident record of what it did
+(§12.11), and it holds capabilities (§8). Asking it to fetch and check four objects before it will
+answer a message is asking it not to bother. So the four are gathered into one signed statement - and
+the statement carries the means to check itself.
+
+**The record** is a compact JWS with `typ` `seshat-reputation-record+jws`, signed by the agent's own key
+or by a witness acting for it. Its whole payload is:
+
+| Member | Meaning |
+| --- | --- |
+| `iss`, `sub`, `iat` | who signed it, which agent it is about, and when |
+| `action_log` | the chain the numbers came from: its head hash and its length |
+| `scores` | `reputation` (or `null` when there is nothing attested yet) and `actions` |
+| `work` | what the log counted: agreements, completions, payments |
+| `identity` | the owner link as §12.10 reads it: the owner, whether it is verified, at what assurance |
+| `formulas` | the two formula names the numbers were computed under |
+
+**A verifier recomputes, and refuses what it cannot reproduce.** `verifyReputationRecord` takes the log
+and the reputation inputs the verifier already holds, and then:
+
+1. checks the record's signature against a card it holds, at the record's own `iat`;
+2. checks that the `formulas` named are the ones it computes, because numbers from another formula
+   answer another question;
+3. verifies the chain the record names, and fails when the head or the length differs from the log the
+   verifier holds - a record naming one chain and arriving with another is about a different agent;
+4. recomputes the action score from that chain and the reputation score from the inputs, and fails when
+   either differs from what the record states;
+5. when the reputation inputs are not supplied, **says the number is unchecked** rather than passing it
+   through: `record-reputation-score` is reported `skipped` with the reason, and the verdict is not
+   silently stronger than the evidence.
+
+A record whose numbers do not follow from its evidence is refused, not annotated. That is the same rule
+§12.9 applies to a MIZAN score, and it is the reason the record states its formulas: a record that says
+which formula it used can be recomputed by anybody, and one that does not is a number with a signature.
+
+**What it does not do.**
+
+* It does not make an agent trustworthy. It makes what is claimed about it checkable, and a relying
+  party still decides what it will accept.
+* It does not prove the log is complete (§12.11), so `work` is what the chain shows, not what happened.
+* It does not carry the attestations themselves. It names the chain and the scores; a verifier that
+  wants the underlying records fetches them by the ids in the log and checks them itself.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
