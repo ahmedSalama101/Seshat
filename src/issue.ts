@@ -86,6 +86,11 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
   if (!Number.isInteger(validity) || validity <= 0) {
     throw new PassportError("validForSeconds must be a positive integer");
   }
+  if (validity > DEFAULT_VALIDITY_SECONDS) {
+    throw new PassportError(
+      `a layer credential may not outlive the passport's rolling window: R-012 asks for ${DEFAULT_VALIDITY_SECONDS / 86_400} days and this asks for ${validity / 86_400}`,
+    );
+  }
   if (options.issuerKey.role !== "verification") {
     throw new PassportError(
       `layer credentials must be signed with a verification key, got a ${options.issuerKey.role} key`,
@@ -257,6 +262,14 @@ export function passportHashFrom(layerHashes: Partial<Record<LayerKey, Sha3Hash>
 export async function assemblePassport(options: AssembleOptions): Promise<PassportEnvelope> {
   const now = options.now ?? new Date();
   const validity = options.validForSeconds ?? DEFAULT_VALIDITY_SECONDS;
+  if (!Number.isInteger(validity) || validity <= 0) {
+    throw new PassportError("validForSeconds must be a positive integer");
+  }
+  if (validity > DEFAULT_VALIDITY_SECONDS) {
+    throw new PassportError(
+      `a passport may not outlive its rolling window: R-012 asks for ${DEFAULT_VALIDITY_SECONDS / 86_400} days and this asks for ${validity / 86_400}`,
+    );
+  }
 
   const payloads: Partial<Record<LayerKey, unknown>> = {};
   for (const input of options.layers) {
