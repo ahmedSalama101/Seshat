@@ -183,6 +183,33 @@ const checks = {
     }
     return problems;
   },
+  "reputation-record": async (vector) => {
+    const problems = [];
+    const verdict = await impl.verifyReputationRecord({
+      record: vector.record,
+      log: vector.entries,
+      signerCards: { [vector.signer_did]: vector.signer_card },
+      now: new Date(vector.now),
+    });
+    if (verdict.valid !== vector.expected.valid) {
+      problems.push(`valid is ${verdict.valid}, expected ${vector.expected.valid}: ${verdict.errors.join("; ")}`);
+    }
+    if (vector.expected.actions && verdict.claims?.scores.actions !== vector.expected.actions) {
+      problems.push(`the stated action score is ${JSON.stringify(verdict.claims?.scores.actions)}, expected ${JSON.stringify(vector.expected.actions)}`);
+    }
+    if (vector.expected.head && verdict.claims?.action_log.head !== vector.expected.head) {
+      problems.push("the record names another chain");
+    }
+    if (vector.expected.work && JSON.stringify(verdict.claims?.work) !== JSON.stringify(vector.expected.work)) {
+      problems.push(`the record states ${JSON.stringify(verdict.claims?.work)} of work`);
+    }
+    if (vector.expected.failing && !verdict.errors.some((line) => line.startsWith(`${vector.expected.failing}:`))) {
+      problems.push(`expected a ${vector.expected.failing} failure, got ${JSON.stringify(verdict.errors)}`);
+    }
+    // A record that overstates must be refused, not merely annotated: nothing here may pass it.
+    if (!vector.expected.valid && verdict.valid) problems.push("a record that does not hold was accepted");
+    return problems;
+  },
   "currency-name": (vector) => {
     // A unit name is a wire rule, not a preference: an agreement priced in `USDC` has to be read the
     // same way by both implementations, and `usdc` has to be refused by both rather than folded.
