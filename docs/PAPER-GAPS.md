@@ -87,7 +87,7 @@ Re-derived from the tree at main `9a53310`, not from the extraction's status col
 described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 41 met, 21 partial, 4 diverging on purpose,
+**Totals over the 105 requirements: 42 met, 20 partial, 4 diverging on purpose,
 34 missing, 5 future.** That is 17 more met than the review of this morning, which said
 18 met, 24 partial, 4 diverging, 54 missing, 5 future at main `b4a12cd`.
 
@@ -107,7 +107,7 @@ is correctly absent).
 | R-002 | MUST | PARTIAL | roles named per layer and checked; no authority model behind them (see item 4). |
 | R-003 | MUST | DIVERGING | did:seshat:<sha3-256(entropy)>, same derivation, different namespace (src/didseshat.ts:155-160). Rename decided and recorded in VERSIONING.md; he chose the project namespace, not Kemet. |
 | R-004 | MUST | MET | verification, assertion, agreement, distinct material enforced by schema; recovery is a fourth, optional role. |
-| R-005 | MUST | PARTIAL | the location is checked now: `did_document_url` is refused unless it is an absolute http(s) URL or null, so a relative path or a `file:` URL cannot pass as a location (`src/schema.ts`, "a published document location is an absolute http(s) URL or nothing (R-005)"). Documents are resolvable in two ways already: the registry's `GET /did/seshat/<id>` and a `did:web` HTTPS source (§12.22). What remains is that nothing populates the field: setting it at issue predates the registry, and setting it at registration makes a new version, so which of the two is a decision rather than work |
+| R-005 | MUST | MET | the location is the registry's claim, written after the registry speaks: a registration answer carries `document_url`, and `seshat registry register --out <new passport>` writes the new version that carries it, with `seshat renew --document-url` for the by-hand path (`src/cli.ts`). The field is refused unless it is an absolute http(s) URL or null (`src/schema.ts`). "the document the registry published is carried into a new version that links to the last one (R-005)" and "a location that is not a fetchable URL is refused rather than carried" prove both halves, and the new version still verifies. IPFS is not used, which is the departure row in SPEC §10, not a gap |
 | R-006 | MUST | MET | creator_did required as a bare DID; optional creator_attestation verified (check 8). |
 | R-007 | MUST | MET | key_archive, key_rotation_history, last_key_rotation. |
 | R-008 | MUST | MET | rotation keeps the DID; old signatures keep verifying. |
