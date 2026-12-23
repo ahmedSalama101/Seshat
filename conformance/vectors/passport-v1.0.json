@@ -85,6 +85,7 @@
       "passport-expiry",
       "passport-hash",
       "passport-meta",
+      "passport-status",
       "registry-binding",
       "revocation",
       "status-lists",

@@ -154,6 +154,26 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     },
   });
 
+  // 1b. The same passport declaring itself revoked, and again declaring itself suspended. The claim
+  // is the passport's own, so reading it can only refuse: a passport that says it is out of service is
+  // refused, and one that says `active` gains nothing from saying so.
+  for (const status of ["revoked", "suspended"]) {
+    const declared = { ...full.passport, passport_meta: { ...full.passport.passport_meta, revocation_status: status } };
+    const declaredVerdict = await impl.verifyPassport(declared, { now });
+    write(`passport-status-${status}.json`, {
+      kind: "passport-status",
+      now: now.toISOString(),
+      note: `the same complete passport, with \`passport_meta.revocation_status\` saying \`${status}\`. The field is the passport's own claim about itself and no signature covers it, so reading it can only ever refuse: an agent that declares itself out of service is taken at its word, and one that declares itself active gains nothing, because the status lists are what decide that`,
+      passport: declared,
+      declared_status: status,
+      expected: {
+        status: declaredVerdict.status,
+        must_refuse: "passport-status",
+        check_ids: declaredVerdict.checks.map((check) => check.id).sort(),
+      },
+    });
+  }
+
   // 2. The same passport with one layer issued as an SD-JWT: the wire version moves to 1.1.
   const selective = await fullPassport(impl, { now, selective: { layer: "C2_technical_qualifications", claims: ["declared_capabilities"] } });
   const selectiveVerdict = await impl.verifyPassport(selective.passport, { now });

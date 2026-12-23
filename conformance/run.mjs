@@ -170,6 +170,21 @@ const checks = {
     }
     return problems;
   },
+  "passport-status": async (vector) => {
+    // The passport's own claim about itself. A verifier must refuse a passport that says it is out of
+    // service, and must not read `active` as a revocation check: the lists decide that.
+    const problems = [];
+    const verdict = await impl.verifyPassport(vector.passport, { now: new Date(vector.now) });
+    if (verdict.status !== vector.expected.status) {
+      problems.push(`the verdict is ${verdict.status}, the vector says ${vector.expected.status}`);
+    }
+    const refusal = verdict.checks.find((check) => check.id === vector.expected.must_refuse);
+    if (refusal?.status !== "fail") {
+      problems.push(`a passport declaring itself ${vector.declared_status} did not fail ${vector.expected.must_refuse}`);
+    }
+    if (verdict.valid) problems.push(`a passport declaring itself ${vector.declared_status} verified as valid`);
+    return problems;
+  },
   "work-price-tax": (vector) => {
     // Both implementations have to refuse the same prices: a verifier that accepts a price the other
     // refuses disagrees about whether the agreement exists at all.
