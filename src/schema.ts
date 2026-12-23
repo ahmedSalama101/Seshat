@@ -193,6 +193,26 @@ function checkC1(c: Checker, value: unknown, path: string): void {
   if (typeof layer.creator_did !== "string" || !isDid(layer.creator_did)) {
     c.fail(`${path}.creator_did`, "must be a bare DID, not a DID URL, naming the professional accountable for this agent");
   }
+  // Whose identity and wallet stand behind the agent. Optional, and a different claim from
+  // `creator_did`: a platform can build an agent a human owns. When it is absent a verifier reads the
+  // creator as the owner and says which it used, so nothing that verified before stops verifying.
+  if (layer.owner_did !== undefined && (typeof layer.owner_did !== "string" || !isDid(layer.owner_did))) {
+    c.fail(`${path}.owner_did`, "when present, must be a bare DID naming the human whose identity and wallet stand behind this agent");
+  }
+  // The verified-identity credential about the owner, carried by the owner's own passport. Here it is
+  // a reference and nothing else: the claim shape is checked where it is read (§12.10), because a
+  // structural check cannot tell a credential about this owner from one about somebody else.
+  if (layer.verified_identity !== undefined) {
+    const carried = c.obj(layer.verified_identity, `${path}.verified_identity`);
+    if (carried) {
+      if (typeof carried.jws !== "string" || carried.jws.length === 0) {
+        c.fail(`${path}.verified_identity.jws`, "must be a compact JWS");
+      }
+      for (const key of Object.keys(carried)) {
+        if (key !== "jws") c.fail(`${path}.verified_identity.${key}`, "is not a member: this carries the credential and nothing about the person");
+      }
+    }
+  }
 
   const keys = c.obj(layer.cryptographic_keys, `${path}.cryptographic_keys`);
   if (keys) {

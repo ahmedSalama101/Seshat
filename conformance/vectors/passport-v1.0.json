@@ -82,6 +82,8 @@
       "layer-credentials",
       "live-freshness",
       "meta-consistency",
+      "owner-identity",
+      "owner-link",
       "passport-expiry",
       "passport-hash",
       "passport-meta",
