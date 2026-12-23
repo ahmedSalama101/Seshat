@@ -338,6 +338,18 @@ export {
 } from "./action-log.js";
 export type { ActionEntry, ActionEntryBody, ActionKindSpec, ActionLogVerdict, ActionScore, AppendActionOptions, VerifyActionLogOptions } from "./action-log.js";
 export { REPUTATION_RECORD_TYP, issueReputationRecord, verifyReputationRecord } from "./reputation-record.js";
+export {
+  REVOCATION_RECORD_TYP,
+  REVOCATION_AUTHORITIES,
+  REVOCATION_REASONS,
+  issueRevocationRecord,
+  verifyRevocationRecord,
+  type RevocationAuthority,
+  type RevocationReason,
+  type RevocationRecordClaims,
+  type RevocationRecordVerdict,
+  type VerifyRevocationRecordOptions,
+} from "./revocation-record.js";
 export { EXTENSION_REGISTER, EXTENSION_REGISTER_VERSION } from "./extension-register.js";
 export {
   TRUST_CERTIFICATE_TYP,
