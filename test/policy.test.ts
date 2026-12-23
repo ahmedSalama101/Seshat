@@ -550,3 +550,67 @@ test("without --policy the output and the exit codes are what they were", async 
 // Keep the type import honest: a policy is data, and the tests above build it as data.
 const example: AcceptancePolicy = { name: "unused", layers: [{ layer: "C1_core_identity" }] };
 assert.equal(example.layers?.length, 1);
+
+test("a policy can require C2 and C3 to be issuer-signed, and fails closed on a self-issued one (R-034)", async () => {
+  const fx = await fixture();
+  const verdict = await verdictFor(fx);
+  assert.equal(verdict.valid, true, verdict.errors?.join("; "));
+
+  // The relying party that asks for it: both layers are issued by a guild and a guard, so both pass.
+  const strict: AcceptancePolicy = { requireIssuerSignedLayers: ["C2_technical_qualifications", "C3_security_record"] };
+  const accepted = evaluateAcceptancePolicy(verdict, strict, { now: NOW });
+  assert.equal(accepted.decision, "accept", JSON.stringify(accepted.violations));
+
+  // The same passport, with C2 re-issued by the agent itself: labelled self-asserted, which is the
+  // protocol's answer, and refused by this policy, which is the relying party's.
+  const selfIssued = await assemblePassport({
+    subjectDid: fx.subject.did,
+    now: NOW,
+    issuerCards: fx.trustedCards,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(fx.subject, SAMPLE_SCRIBE, NOW),
+        issuerDid: fx.subject.did,
+        issuerRole: "agent",
+        issuerKey: fx.subject.keys.verification,
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        issuerDid: fx.subject.did,
+        issuerRole: "guild",
+        issuerKey: fx.subject.keys.verification,
+      },
+    ],
+  });
+  const selfVerdict = await verifyPassport(selfIssued, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: fx.trustedCards,
+    trustedCardSource: "own-list",
+  });
+  assert.equal(selfVerdict.valid, true, "a self-issued C2 is still a valid passport: the default refuses nothing");
+  const c2 = selfVerdict.layers.find((layer) => layer.layer === "C2_technical_qualifications");
+  assert.equal(c2?.trust, "self-asserted");
+
+  const refused = evaluateAcceptancePolicy(selfVerdict, strict, { now: NOW });
+  assert.equal(refused.decision, "reject");
+  const violation = refused.violations.find((entry) => entry.rule === "requireIssuerSignedLayers");
+  assert.ok(violation, JSON.stringify(refused.violations));
+  assert.match(violation.detail, /C2_technical_qualifications is self-asserted/);
+  assert.match(violation.detail, /R-034/);
+
+  // And the policy that asks for nothing gets today's behaviour: the label, no refusal.
+  const lenient = evaluateAcceptancePolicy(selfVerdict, {}, { now: NOW });
+  assert.equal(lenient.decision, "accept");
+});
+
+test("the policy parser refuses a layer name it does not know, rather than silently requiring nothing (R-034)", () => {
+  assert.throws(
+    () => parseAcceptancePolicy({ requireIssuerSignedLayers: ["C9_made_up"] }),
+    /requireIssuerSignedLayers names/,
+  );
+  const parsed = parseAcceptancePolicy({ requireIssuerSignedLayers: ["C2_technical_qualifications"] });
+  assert.deepEqual(parsed.requireIssuerSignedLayers, ["C2_technical_qualifications"]);
+});
