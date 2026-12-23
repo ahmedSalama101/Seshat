@@ -9,6 +9,19 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: `seshat work payment --rails`, so the command line can read the chain
+
+The rail check was in the library and unreachable from the command line, which meant the only way to
+verify a settlement against a chain was to write code. `seshat work payment --rails <config.json>`
+takes a rail configuration - keyed by rail token, with `rpc`, `asset`, `currency`, `decimals`,
+`addresses` and `minFinality` - reads the transfer, and prints what it compared: the transaction, the
+amount in base units, the two addresses, and the depth against the configured bar.
+
+A malformed configuration is an error with the offending member named, never a silent skip: a verifier
+that misspelled `addresses` would otherwise be told "not checked" about a rail it meant to check. The
+reference line now says which of the three happened - read from the chain, no rail configured, or no
+transfer matched - instead of always saying the protocol cannot look it up.
+
 ### Added: a verifier can read an x402 transfer from the chain, and says what it compared
 
 `external_ref` was a handle a reader took to the rail out of band. A verifier configured with the rail
