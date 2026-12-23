@@ -15,6 +15,38 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { startStudioServer } from "../studio/server.js";
+import type { JsonRpcCall } from "../src/index.js";
+
+const RAIL = "x402:eip155:84532:usdc";
+const ASSET = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+const WORKER_ADDRESS = `0x${"22".repeat(20)}`;
+const PAYER_ADDRESS = `0x${"11".repeat(20)}`;
+const TX = `0x${"ab".repeat(32)}`;
+
+/** A chain that reports one transfer of `value` base units from the payer to the worker. */
+function chain(value: bigint): JsonRpcCall {
+  const topic = (address: string): string => `0x${address.slice(2).padStart(64, "0")}`;
+  return async (method) => {
+    if (method === "eth_chainId") return "0x14a34";
+    if (method === "eth_blockNumber") return "0x1f5";
+    if (method === "eth_getTransactionReceipt") {
+      return {
+        blockNumber: "0x1f4",
+        status: "0x1",
+        logs: [{
+          address: ASSET,
+          topics: [
+            "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+            topic(PAYER_ADDRESS),
+            topic(WORKER_ADDRESS),
+          ],
+          data: `0x${value.toString(16).padStart(64, "0")}`,
+        }],
+      };
+    }
+    throw new Error(`unexpected method ${method}`);
+  };
+}
 
 async function tap(base: string, path: string, fields: Record<string, string> = {}): Promise<Response> {
   return await fetch(`${base}${path}`, {
@@ -32,7 +64,19 @@ async function page(base: string, path = "/"): Promise<string> {
 
 test("the whole job, from an empty page to a stranger's verdict", async () => {
   const dir = mkdtempSync(join(tmpdir(), "seshat-studio-"));
-  const running = await startStudioServer({ dir, port: 0 });
+  const running = await startStudioServer({
+    dir,
+    port: 0,
+    rpc: chain(450_000_000n),
+    rail: {
+      rail: RAIL,
+      asset: ASSET,
+      currency: "USDC",
+      address: WORKER_ADDRESS,
+      payer: PAYER_ADDRESS,
+      cap: "500.00",
+    },
+  });
   try {
     const base = running.url;
 
@@ -50,10 +94,10 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     assert.match(afterPassport, /valid · weak · 3 layers · revocation: status-lists pass/);
 
     // 2. The limit is a real capability, and the passport answers for it.
-    assert.equal((await tap(base, "/limit", { amount: "500.00", currency: "EUR" })).status, 303);
-    assert.match(await page(base), /May pay up to 500\.00 EUR/);
+    assert.equal((await tap(base, "/limit", { amount: "500.00", currency: "USDC" })).status, 303);
+    assert.match(await page(base), /May pay up to 500\.00 USDC/);
     await tap(base, "/limit/ask", { value: "600.00" });
-    assert.match(await page(base), /600\.00 EUR is above the passport's stated limit of 500\.00 EUR/);
+    assert.match(await page(base), /600\.00 USDC is above the passport's stated limit of 500\.00 USDC/);
     await tap(base, "/limit/ask", { value: "450.00" });
     const allowed = await page(base);
     assert.match(allowed, /Allowed/);
@@ -62,7 +106,7 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
 
     // 3. A price above the limit is refused before anything is signed.
     await tap(base, "/terms", { title: "Translate a product sheet", price: "900.00", days: "3" });
-    assert.match(await page(base), /allows up to 500\.00 EUR, and this job is 900\.00 EUR/);
+    assert.match(await page(base), /allows up to 500\.00 USDC, and this job is 900\.00 USDC/);
 
     await tap(base, "/terms", { title: "Translate a product sheet", price: "450.00", days: "3" });
     const terms = await page(base);
@@ -89,12 +133,28 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     assert.match(attested, /verified completion/);
     assert.match(attested, /Step 5 of 6/);
 
-    // 6. One signature is a claim, two make a settlement.
-    await tap(base, "/pay");
+    // 6. The payment step says what to pay, and records nothing until the chain says it was paid.
+    const request = await page(base);
+    assert.match(request, /Pay from your own wallet/);
+    assert.match(request, /450\.00 USDC/);
+    assert.match(request, new RegExp(WORKER_ADDRESS));
+    assert.match(request, new RegExp(RAIL.replace(/[.:]/g, "\\$&")));
+    assert.match(request, /up to 500\.00 USDC in one payment/);
+    assert.match(request, /No tax line on this job/);
+    assert.doesNotMatch(request, /VAT 14%/, "a USDC price carries no tax line");
+
+    // A hash that is not a transaction is refused, and nothing is recorded.
+    await tap(base, "/pay/settle", { transaction: "0x1234" });
+    assert.match(await page(base), /not a transaction hash/);
+
+    // The transaction the wallet produced settles it, because the page read the chain itself.
+    await tap(base, "/pay/settle", { transaction: TX });
     const claim = await page(base);
-    assert.match(claim, /not settled, because only one side signed/);
-    assert.match(claim, /the rail is simulated/i);
+    assert.match(claim, /settled by the rail/);
+    assert.match(claim, /role-attested/);
+    assert.match(claim, /rail-settlement/);
     assert.doesNotMatch(claim, /settled by both parties/);
+
     await tap(base, "/pay/agree");
     const settled = await page(base);
     assert.match(settled, /settled by both parties/);
@@ -103,7 +163,7 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     // the terms block where it means net of tax. A reversal row exists only when one was presented.
     assert.match(settled, /<div class="k">Paid<\/div>/);
     assert.match(settled, /<div class="k">Owed<\/div>/);
-    assert.match(settled, /<div class="k">VAT 14%<\/div>/);
+    assert.doesNotMatch(settled, /<div class="k">VAT 14%<\/div>/, "a token price has no tax line to show");
     assert.doesNotMatch(settled, /<div class="k">Net<\/div>[\s\S]{0,400}<div class="k">Paid/, "the receipt block must not be labelled Net");
     assert.doesNotMatch(settled, /Reversals/, "no reversal was presented, so there is no reversals row");
 
@@ -119,7 +179,7 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     assert.equal(verdict.match(/<span class="mark ok">/g)?.length, 7, "the verdict did not pass all seven checks");
     assert.match(verdict, /agreement …/);
     assert.match(verdict, /The payment covers the price/);
-    assert.match(verdict, /450\.00 EUR paid against 450\.00 owed/);
+    assert.match(verdict, /450\.00 USDC paid against 450\.00 owed/);
     assert.match(verdict, /this link is published/i);
 
     // 8. A token nobody minted opens nothing.

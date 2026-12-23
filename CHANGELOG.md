@@ -9,6 +9,26 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Changed: the studio's payment step pays on a real rail, from the person's own wallet
+
+The studio paid on a rail called `simulated`: a label on a signed statement, with the page saying no
+money moved. It now takes a real payment, and the page never holds a key. The step says what to pay
+(amount, the worker's address, the rail token), the person pays from their own wallet, and the page
+takes the transaction hash back and reads the chain itself with `verifyPaymentReceiptWithRail`.
+
+With no wallet configured the step refuses and says what to set: an address and a per-payment cap are
+both required before anything moves, and a job above the cap is refused with the cap named. A hash
+that is not a transaction is refused with what one looks like. A transfer to anybody else records
+nothing, and the refusal carries the check that failed.
+
+A USDC price carries no tax line, because a tax in USDC invites the reader to think something here
+converted a fiat amount into a token amount; the page says that in one sentence and points at the
+two-owners demo for the VAT mechanics. A fiat price still carries VAT 14%.
+
+The page shows the rail checks the verdict came from, so a reader sees what was compared rather than
+a summary of it. A payment the rail settled reads "settled by the rail" on one signature, and the
+payee's co-signature is described as agreement rather than as the fact of the payment.
+
 ### Added: `seshat work payment --rails`, so the command line can read the chain
 
 The rail check was in the library and unreachable from the command line, which meant the only way to

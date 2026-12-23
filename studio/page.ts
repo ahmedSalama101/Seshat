@@ -249,6 +249,7 @@ function cannotShowBlock(lines: string[]): string {
 /** The money, read two ways: what one signature says, and what two make shared. */
 function paymentBlock(payment: PaymentView): string {
   const claim = payment.claim;
+  const settledBy = payment.settled?.settledBy ?? null;
   const settled = payment.settled;
   // "Paid" and "Owed" against the price, never "net": the terms block above already uses "net" for
   // net of tax, and a receipt's net is net of reversals. Two meanings on one screen is a reader
@@ -259,18 +260,24 @@ function paymentBlock(payment: PaymentView): string {
       ${payment.reversed === null ? "" : `<div><div class="k">Reversals</div><div class="v">${esc(payment.reversed)} ${esc(payment.currency)}</div></div>`}
     </div>
     <div class="kv"><span class="k">Rail</span><span class="v">${esc(payment.rail)} · ${esc(payment.externalRef)}</span></div>
-    <p class="hint strong" style="margin-top:10px">The rail is simulated: no money moved, and the receipt is a signed statement about a transfer rather than a transfer.</p>
+    <p class="hint strong" style="margin-top:10px">${payment.settled?.settledBy === "rail"
+      ? "This page read the transfer on the chain itself: the amount, and both addresses, against the wallet it was configured with. The chain names no DID, so which address is whose is this page's own claim."
+      : "Nothing here has been read from a chain yet: the receipt is a signed statement about a transfer, not the transfer."}</p>
     <div class="kv"><span class="k">Receipt</span><span class="v">${esc(shortDid(payment.receiptId))}</span></div>
     <div class="kv"><span class="k">Signatures on it</span><span class="v plain">${payment.signatures}</span></div>
-    <div class="kv"><span class="k">One signature</span><span class="v plain">${
-      claim
-        ? `${esc(claim.state)}: claimed by the ${esc(claim.by.join(" and the "))}, ${esc(claim.net)} ${esc(payment.currency)} after reversals · not settled, because only one side signed`
-        : "no record"
+    <div class="kv"><span class="k">${settledBy === "rail" ? "The rail spoke" : "One signature"}</span><span class="v plain">${
+      settledBy === "rail"
+        ? `${esc(settled?.state ?? "?")}, settled by the rail on one signature, ${esc(settled?.net ?? "?")} ${esc(payment.currency)} after reversals · the worker has not signed, and does not have to for the money to have moved`
+        : claim
+          ? `${esc(claim.state)}: claimed by the ${esc(claim.by.join(" and the "))}, ${esc(claim.net)} ${esc(payment.currency)} after reversals · not settled, because only one side signed`
+          : "no record"
     }</span></div>
     <div class="kv"><span class="k">Both signatures</span><span class="v plain">${
-      settled
-        ? `${esc(settled.state)}, settled by ${esc(settled.settledBy === "rail" ? "the rail" : "both parties")}, ${esc(settled.net)} ${esc(payment.currency)} after reversals`
-        : "not yet: the worker has not signed"
+      settledBy === "both-parties"
+        ? `${esc(settled?.state ?? "?")}, settled by both parties, ${esc(settled?.net ?? "?")} ${esc(payment.currency)} after reversals`
+        : settledBy === "rail"
+          ? "the payee's signature adds agreement, not the fact of the payment"
+          : "not yet: the worker has not signed"
     }</span></div>`;
 }
 
@@ -448,20 +455,48 @@ function stepFourBody(view: StudioView): string {
 
 function stepFiveBody(view: StudioView): string {
   const payment = view.payment;
+  const step = view.paymentStep;
   if (!payment) {
-    return `<p class="blurb">The client signs a receipt. On its own that is a claim about what the client did, not a fact about money.</p>
-      <form method="post" action="/pay">
-        <button type="submit">Pay on the simulated rail</button>
+    // Nothing has been paid yet. What the page can say depends on whether it was given a wallet: with
+    // one it says exactly what to pay and where, and takes the transaction back; without one it says
+    // what to set, because a page that cannot take a payment must not pretend it did.
+    if (!step.request) {
+      return `<p class="blurb">This page has no wallet, so it cannot take a payment. Nothing moves until one is configured.</p>
+        <p class="hint">${esc(step.refusal ?? "")}</p>`;
+    }
+    const tax = view.price?.taxLine === null
+      ? `<p class="hint">No tax line on this job: the price is in ${esc(step.request.currency)} and nothing here converts a fiat amount into a token amount. The two-owners demo is where the VAT mechanics are shown.</p>`
+      : "";
+    return `<p class="blurb">Pay from your own wallet. This page never holds the key: it tells you what to pay, and then reads the chain to check that you paid it.</p>
+      ${tax}
+      <div class="kv"><span class="k">Pay</span><span class="v plain">${esc(step.request.amount)} ${esc(step.request.currency)}</span></div>
+      <div class="kv"><span class="k">To</span><span class="v plain">${esc(step.request.address)}</span></div>
+      <div class="kv"><span class="k">Rail</span><span class="v plain">${esc(step.request.rail)}</span></div>
+      <div class="kv"><span class="k">This page may take</span><span class="v plain">up to ${esc(step.request.cap)} ${esc(step.request.currency)} in one payment</span></div>
+      <form method="post" action="/pay/settle" style="margin-top:14px">
+        <label for="transaction">The transaction your wallet shows</label>
+        <input id="transaction" name="transaction" placeholder="0x…" autocomplete="off" spellcheck="false">
+        <button type="submit">Check that I paid</button>
       </form>
-      <p class="hint">No money moves. The rail is a label on a signed statement, and the next screen says so.</p>`;
+      <p class="hint">Nothing is recorded until the transfer is read from the chain and matches this job: the amount exactly, from your address to Nadia's.</p>`;
   }
+  const settledBy = payment.settled?.settledBy ?? null;
   const coSign = payment.settled
     ? ""
     : `<form method="post" action="/pay/agree" style="margin-top:14px">
         <button type="submit">Nadia agrees the money arrived</button>
       </form>
-      <p class="hint">One signature is the client's word. Two make the record a shared fact, and the block above changes from a claim to a settlement.</p>`;
-  return `${paymentBlock(payment)}${coSign}`;
+      <p class="hint">${settledBy === "rail"
+        ? "The rail spoke: this page read the transfer on the chain, so the record is already a shared fact. Nadia's signature adds her agreement, not the fact of the payment."
+        : "One signature is the client's word. Two make the record a shared fact, and the block above changes from a claim to a settlement."}</p>`;
+  // The checks the verdict came from, on the page: a reader deciding whether to trust the block above
+  // should see what was compared rather than a summary of it.
+  const railChecks = step.checks.length === 0
+    ? ""
+    : `<div class="kv"><span class="k">Read from the chain</span><span class="v plain">${step.checks
+        .map((entry) => `${esc(entry.id)}: ${esc(entry.status)} · ${esc(entry.detail)}`)
+        .join("<br>")}</span></div>`;
+  return `${paymentBlock(payment)}${railChecks}${coSign}`;
 }
 
 function stepSixBody(view: StudioView): string {
@@ -490,7 +525,7 @@ export function renderStudio(view: StudioView, error: string | null): string {
       ? `${view.you?.agentName ?? "The client"} says ${view.them?.agentName ?? "the worker"} completed it · ${view.attestation.trust ?? ""}`
       : "",
     view.payment
-      ? `${view.payment.settled ? "Settled by both parties" : "One signature: a claim"} · ${view.payment.amount} ${view.payment.currency}`
+      ? `${view.payment.settled?.settledBy === "rail" ? "Settled by the rail" : view.payment.settled ? "Settled by both parties" : "One signature: a claim"} · ${view.payment.amount} ${view.payment.currency}`
       : "",
     view.shareToken ? "Anyone who can reach this machine" : "",
   ];
