@@ -2067,6 +2067,28 @@ are different facts and neither is "unknown".
 reconstruct it, and this section does not pretend otherwise: it makes a series that *is* held
 checkable, which is the part a protocol can do.
 
+### 12.24 How strong the identity behind a reference is
+
+With `did:web` resolvable (§12.22), a passport can name a party whose identity rests on a domain rather
+than on a hash. Those are not the same strength, and a verdict that reads the same for both lets a reader
+assume the stronger one.
+
+**Two bases, named.** A **self-certifying** identifier - `did:seshat`, and `did:key` for the same reason -
+is derived from the subject's own key material: nothing outside the identifier has to be trusted to know
+that the party holding the key is the party the identifier names, which is what makes offline
+verification possible at all. A **domain-backed** identifier - `did:web` - is a name on the web: it is as
+good as whoever answers for that domain at the moment you ask, and the name can be re-pointed tomorrow by
+whoever controls it. Anything else is **unknown**, which is stated rather than rounded to one of the two.
+
+**The verdict names them.** The `identity-basis` check lists every party a passport names - its layer
+issuers, `creator_did`, `owner_did`, `home_registry`, the guild and partner DIDs in C5 - and reports the
+ones that are not self-certifying, with what that means. When every reference is self-certifying the
+check says so; it is `skipped` either way, because **it is a label and not a policy**.
+
+**Nothing is refused over it.** The papers do not say a domain-backed party is unacceptable, and a
+verifier that wants to refuse one has the label to do it with. Making it a refusal is a policy decision
+for an operator, recorded in `docs/PAPER-GAPS.md` as such rather than taken here.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
