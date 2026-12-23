@@ -1,0 +1,54 @@
+# The paper-versus-build gaps, and the order they are being closed
+
+The requirements map is **OAP-Requirements-and-Conformance.md** in Drive (105 requirements, 95 of them
+MUST). This page is the working record: what is still unmet, what each item costs, and what was decided
+about it. It lives in the repo because a note in a scratch directory is a note that disappears, and
+because the next person to touch this needs the same list.
+
+**This page is only useful while it is current.** The pull request that closes an item updates its row.
+
+## Order, and why that order
+
+The rule the order follows: an unmet MUST beats a SHOULD, and among SHOULDs interoperability beats
+completeness.
+
+| # | Item | Requirement | Modality | State |
+| --- | --- | --- | --- | --- |
+| 1 | The mandated layer blocks the papers require and the schema does not carry | R-075, R-076, R-077 (C₂), R-079, R-080 (C₄), R-082, R-083 (C₇) | MUST | C₄ done (§12.15): `trust_network` carried and not verified, `trust_certificate` verified with the paper's three rules. C₂ trio and C₇ pair not started |
+| 2 | OpenID4VC presentation of layer credentials | R-069, with R-067 and R-068 beside it | SHOULD (R-067/R-068 MUST) | not started |
+| 3 | Score porting between networks | R-057, R-058 | MUST | not started |
+
+### 1. The mandated layer blocks
+
+None of `legal_compliance`, `federated_learning_policy`, `kubs_scores` (C₂), `trust_network`,
+`trust_certificate` (C₄), `environmental`, `cognitive_partnership` (C₇) appears anywhere in `src/` or
+`docs/SPEC.md`. Each is a MUST in the register, and each is a named block in a layer this protocol
+already carries, so the work is schema, validation, spec text and tests rather than a new mechanism.
+That is why it goes first: cheaper than OpenID4VC and a MUST rather than a SHOULD.
+
+### 2. OpenID4VC
+
+A Seshat layer credential is a compact JWS with a VC type and context claim, and the only way to present
+one today is this repository's own selective-disclosure path. R-069 asks for the ecosystem's own wallet
+and verifier flow. The rule for building it: **the interop path, not a second format.** Our disclosure
+path stays as it is; the point is that a third-party wallet can hold and present a layer credential and
+that our verifier can read a presentation that came from one. Where a flow needs an endpoint this
+repository does not run, the spec says so rather than half-implementing it.
+
+### 3. Porting
+
+Decided: the distribution comes from the network itself and nobody else. Each network publishes its own
+parameters as a signed object naming the network, the formula version and the distribution
+(R-058's ⟨μ, σ, n, ρ^(q) for q ∈ {10,25,50,75,90}, family⟩). A verifier ports only between two networks
+whose published parameters it holds. No parameters, no porting, and the score stays a claim by whoever
+ported it - the same rule as everywhere else: a verifier asserts only what it can recompute from
+something it trusts.
+
+## Notes that are not gaps
+
+- The agent identifier in this build is `did:seshat`, not the paper's `did:kemet` (R-003). That is a
+  naming decision recorded in the vault, not an unmet requirement; it is listed here so a reader of the
+  register does not think it was missed.
+- Requirements that describe an operator's behaviour rather than the wire (R-096, R-097, R-099) are not
+  something a protocol can enforce; where this repository runs an operator, the behaviour is described in
+  the spec's operations section.

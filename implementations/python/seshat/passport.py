@@ -368,6 +368,9 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
         # §12.14: an extension is published or refused. This implementation does not read the register,
         # so it reports that it did not look rather than reporting that there was nothing to see.
         result.checks["extensions"] = "skipped"
+        # §12.15: C4's trust network block and Trust Certificate. This implementation does not read
+        # either, and says so rather than staying silent about them.
+        result.checks["trust-certificate"] = "skipped"
         result.checks["update-proof"] = "skipped"
         if previous is not None:
             hdr, body = claims(passport.get("update_proof"))
