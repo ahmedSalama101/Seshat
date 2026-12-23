@@ -2638,6 +2638,17 @@ The honest limits: the counter is in memory and per process, so a restart forget
 processes do not share it; and this is a guard against a runaway script, not a defence against a
 distributed client. Both are stated here rather than solved here.
 
+## 14.7 The bootstrap bound, and what it is a bound on
+
+An agent goes from nothing to a C1-only passport in one local step: keygen, the C1 credential, and the
+passport file. R-091 puts 60 seconds on that step, and the suite measures the whole of it rather than
+naming a duration: the assertion is the paper's window, not this machine's speed, because a duration
+pinned to one runner fails on a loaded one for reasons that say nothing about the protocol.
+
+Nothing else is waited for, which is what makes the bound meaningful. A bootstrap that needed C2 to C4
+would be waiting on a guild and an economic record, and no bound an agent can hold would apply to it.
+The rest of onboarding is R-092, and who runs it is an operator's job, not this repository's.
+
 ## 15. Storage and the browser surface
 
 ### 15.1 Two backends, one interface
