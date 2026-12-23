@@ -1395,16 +1395,28 @@ transfer.
 * It does not prove the payment stands. A transfer can be reversed by a later transfer, and no chain
   read makes a chargeback impossible.
 
-**Where this stands.** The reading half is proven against a live chain. A payment receipt naming a
-settlement this implementation did not create verifies with `settled: true`, `settledBy: "rail"` and
-`role-attested`, its block and depth reported from the endpoint, and the same receipt fails against a
-payee the configuration binds to a different address and against a hash the chain does not hold. The
-paying half stops at the balance. A throwaway key's authorization verifies at a facilitator and is
-decoded against the token contract itself, down to the `transferWithAuthorization` call the chain would
-run, and the transfer reverts only for want of funds. No settlement signed by a key this build controls
-exists, because a Base Sepolia faucet is not reachable from the build environment without an account or
-a captcha. Read this section as the rule a
-verifier follows, not as a claim that this implementation has driven a payment end to end.
+**Where this stands.** Both halves are proven against a live chain. The reading half was proven first,
+against a settlement this implementation did not create: a receipt naming it verifies with `settled:
+true`, `settledBy: "rail"` and `role-attested`, its block and depth read from the endpoint, and the same
+receipt fails against a payee the configuration binds to a different address and against a hash the
+chain does not hold.
+
+The paying half is proven too, on Base Sepolia, with a key this build held and then destroyed. The
+numbers, so the claim can be checked rather than believed:
+
+| What | Value |
+| --- | --- |
+| Transaction | `0x526b089fec2c3b3c6619669a1cb30bc4812ee960ea979cd4f028bbdf7d20407a` |
+| Block | 75686478, status success |
+| Amount moved | 10000 base units, 0.01 test USDC |
+| Payer | `0xb6e685Ff09C03B69314060532032818376C3A644`, the throwaway key |
+| Payee | `0x6f66d201b90077f51d3e913ba986e28c63ec1174`, an address this build holds no key for |
+| Payer balance | 20.000000 before, 19.990000 after |
+| Gas | 102856, paid by the facilitator: the transaction was broadcast by `0xd407e409...f1bf`, so the payer spent no ETH |
+| Key | deleted after the run; never in the repository, the logs or a report |
+
+The receipt naming that hash then verified `settled: true`, `settledBy: "rail"`, `role-attested`, with
+the transfer read back from the chain rather than taken from the facilitator's answer.
 
 ### 12.8 An account's wallet: one address, and no key on the platform
 
