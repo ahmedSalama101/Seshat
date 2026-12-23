@@ -1269,6 +1269,7 @@ and nothing more:
 | the payee (worker) alone | `peer-attested` | the payee says it was paid |
 | both parties | `peer-attested` | the two parties agree the transfer happened. Agreement is not evidence that it did |
 | a rail whose card the verifier holds from its own configuration | `role-attested` | the party this verifier accepts as the rail says the transfer exists |
+| a rail this verifier was configured with, read from the chain (§12.7) | `role-attested` | the transfer this verifier accepts exists, between the addresses it binds to the parties |
 | anything else | none | nothing about this payment |
 
 A receipt's signatures are kept in one order - the client, then the worker, then any rail, each
@@ -1331,6 +1332,13 @@ payment", never "the DID paid", and it is **no stronger** than `role-attested`. 
 addresses and says which one came from configuration, because that is the half the receipt cannot
 speak for.
 
+**A matching transfer settles the record.** §12.6 already says what makes a payment's state a shared
+fact: both parties signed, **or a rail this verifier was configured with spoke**. A chain read is that
+rail speaking - this verifier asked it and got an answer it could check - so the record settles with
+`settledBy: "rail"`, even on a receipt only one party signed. No new value is needed and none is
+added. A configured rail whose check failed, was skipped, or was never run settles nothing: the record
+stays `claimed` and the failing check is what a reader sees.
+
 A rail the verifier did not configure is skipped, not failed: nothing was read, and the verdict says
 so. A rail it did configure and could not match - a different recipient, a different amount, a
 different sender, a failed transaction, a depth below the bar, an endpoint on another chain - makes
@@ -1344,10 +1352,9 @@ count, whatever its signatures say.
   configuration binds to the payer, to the address it binds to the payee.
 * It does not convert. The token's unit must be the statement's unit, and a receipt in one unit
   against a rail that settles another fails rather than being priced.
-* It does not raise the receipt's trust. The binding is the verifier's own claim, so a chain read
-  confirms a transfer between addresses the verifier named, not that the payer's DID controls the
-  address. `settledBy` is unchanged: a chain read is reported beside the verdict, in `railTransfer`,
-  and a receipt signed by one party is still one side's claim.
+* It does not raise the receipt's trust above `role-attested`. The binding is the verifier's own
+  claim, so a chain read confirms a transfer between addresses the verifier named, not that the
+  payer's DID controls the address.
 * It does not prove the payment stands. A transfer can be reversed by a later transfer, and no chain
   read makes a chargeback impossible.
 
