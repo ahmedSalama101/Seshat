@@ -1897,6 +1897,51 @@ and leaves the two networks' own rules alone. It does not verify the parameters 
 network is trusting it, which is what naming it means - and it does not port anything when either
 object is missing, which is the same rule §12.9 applies to every number a verifier cannot recompute.
 
+### 12.19 The claim library: an answer without the evidence
+
+R-044 asks for a standard claim library, and names seven claims: `claim:tasks-gt-N`, `quality-gte-Q`,
+`no-P0-incident`, `domain-proficiency-gte`, `collab-count-gt-N`, `active-guild-member` and
+`gratis-tier-gte`. The reason they exist is the reason this section does: a verifier that wants to know
+whether an agent has done more than a hundred tasks should not be shown the layer that says so, because
+that layer carries client names, rates and dates.
+
+**A claim is a signed statement by the party that holds the data.** It says the predicate holds for this
+agent and names a hash of the layer it was computed from:
+
+| Member | Meaning |
+| --- | --- |
+| `iss`, `sub` | the party asserting it, and the agent it is about |
+| `claim` | one of the seven types |
+| `value` | the number for a threshold claim, the tier for a tier claim; absent for a flag |
+| `domain` | for `domain-proficiency-gte`, which domain |
+| `basis_hash` | a hash over the layer it was computed from, so it can be tied to evidence without carrying it |
+| `at` | when it was asserted |
+
+Any other member is refused. A claim carries the answer, not the record behind it, and a claim that
+could carry a client name would be a way to move the layer it exists to avoid.
+
+**A request** is written the way the papers write it - `claim:quality-gte-0.8`,
+`claim:tasks-gt-100`, `claim:domain-proficiency-gte-0.9@welding`, `claim:no-P0-incident` - and read by
+matching the type before the value, because a type may contain a digit (`no-P0-incident`) and a pattern
+that split on the last hyphen would read `P0-incident` as a value.
+
+**What a verifier holds a claim to.** Three things: it is about the agent being asked about; it comes
+from a party this verifier accepts, with a key that party held when it signed; and it answers the
+question asked. `quality-gte-0.8` is not answered by a claim of `quality-gte-0.7`, `tasks-gt-100` is not
+answered by `tasks-gt-50`, a `T2` tier claim answers a `T1` question and not a `T3` one, and a claim
+about `welding` does not answer a question about `plumbing`. Everything that fails is a line saying
+which part failed, so a holder learns why rather than being told no.
+
+**Three outcomes, and the third is not false.** `satisfied` names the party whose claim answered it and
+the basis hash it named; `unprovable` says nothing presented answers the question, which is not the same
+as the claim being false. The verdict says that in those words, because a verifier that reads
+"unprovable" as "false" would turn a privacy mechanism into an accusation.
+
+**What it does not do.** It does not verify the claim is true: the basis hash ties it to the layer, and
+a verifier that wants to check the arithmetic asks for the layer and computes. That is the disclosure
+the claim exists to avoid, so it is the verifier's choice, and the verdict reports which of the two it
+did rather than implying it did the stronger one.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
