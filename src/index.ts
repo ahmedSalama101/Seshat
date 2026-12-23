@@ -357,6 +357,22 @@ export { LIFECYCLE_STATES, LIFECYCLE_TRANSITIONS, checkTransition, readLifecycle
 export { DID_WEB, DidWebSource, didWebToUrl, documentForDid, isDidWeb } from "./didweb.js";
 export { verifySeries, versionAt } from "./history.js";
 export { distinct, identityBasis } from "./identity-basis.js";
+export {
+  VERIFICATION_LOG_VERSION,
+  VERIFICATION_OUTCOMES,
+  recordVerification,
+  summariseVerifications,
+  validateVerificationEntry,
+  verificationHash,
+  verifyVerificationLog,
+} from "./verification-log.js";
+export type {
+  RecordVerificationOptions,
+  VerificationEntry,
+  VerificationEntryBody,
+  VerificationLogVerdict,
+  VerificationOutcome,
+} from "./verification-log.js";
 export type { BasisReading, IdentityBasis } from "./identity-basis.js";
 export type { SeriesVerdict, VersionAtReading, VersionWindow } from "./history.js";
 export type { DidWebSourceOptions } from "./didweb.js";
