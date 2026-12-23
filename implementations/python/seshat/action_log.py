@@ -149,6 +149,11 @@ def action_score(entries, now):
     }
 
 
+def _role_for(fragment):
+    """Which key role a kid names: an agent may sign with its assertion key, not only its verification key."""
+    return "assertion" if fragment.startswith("assertion") else "verification"
+
+
 def _key_id(jws):
     """The kid of a compact JWS, without verifying it."""
     try:
@@ -205,7 +210,7 @@ def verify_action_log(entries, *, witness_cards=None, subject=None, now):
             else:
                 try:
                     card = verify_card_signature(cards[origin], origin, check_key_time=True)
-                    key = archive_key(card, kid, at=instant(entry.get("at")))
+                    key = archive_key(card, kid, _role_for(bare), at=instant(entry.get("at")))
                     verify(entry["witness_sig"], key, typ="seshat-action-entry+jws", check="witness-signature")
                     witnesses.add(origin)
                 except WireError as exc:
