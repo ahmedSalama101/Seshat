@@ -182,7 +182,7 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    registries' TLS
               [--require-revocation-checked]       refuse a passport whose revocation was not
                                                    checked, instead of reporting valid-unchecked
-              [--require-fresh-live] [--verbose] [--json]
+              [--allow-stale-live] [--verbose] [--json]
   seshat inspect <passport>                           print the claims, unverified
   seshat capability --passport <p> --capability <name> [--amount <a> --currency <C>]
                   [--count <n>] [--json]           may this passport do this, within its own limits
@@ -327,6 +327,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "authorised-by",
   "accept-voucher",
   "allow-local",
+  "allow-stale-live",
   "allow-no-challenge",
   "admin-port",
   "amount",
@@ -1081,6 +1082,7 @@ async function cmdVerify(args: Args): Promise<number> {
     ...(maxAgeSeconds !== undefined ? { maxStatusListAgeSeconds: maxAgeSeconds } : {}),
     ...(flagBool(args, "allow-unchecked-revocation") ? { allowUncheckedRevocation: true } : {}),
     ...(flagBool(args, "require-fresh-live") ? { requireFreshLive: true } : {}),
+    ...(flagBool(args, "allow-stale-live") ? { requireFreshLive: false } : {}),
     ...(flagBool(args, "require-revocation-checked") ? { requireRevocationChecked: true } : {}),
   });
   const decision = policy === null ? null : evaluateAcceptancePolicy(result, policy, { now: at });
