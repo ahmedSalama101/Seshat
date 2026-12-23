@@ -87,7 +87,7 @@ Re-derived from the tree at main `9a53310`, not from the extraction's status col
 described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 38 met, 24 partial, 4 diverging on purpose,
+**Totals over the 105 requirements: 39 met, 23 partial, 4 diverging on purpose,
 34 missing, 5 future.** That is 17 more met than the review of this morning, which said
 18 met, 24 partial, 4 diverging, 54 missing, 5 future at main `b4a12cd`.
 
@@ -166,7 +166,7 @@ is correctly absent).
 | R-061 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-062 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-063 | MUST | MISSING | any 32 random bytes make a DID; no proof of unique possession, no hardware binding. |
-| R-064 | MUST | PARTIAL | the work loop records a two-party agreement and a client-signed completion attestation with a timestamp, deduped by id (src/work.ts, test/work.test.ts); nothing bounds a reputation because there is no reputation. |
+| R-064 | MUST | MET | the score is computed only from facts the verifier read itself, and every input carries its own id, its own `at` and the DID that signed it (`src/reputation.ts`). Replay is refused by id rather than by timestamp: "the same object presented twice counts once, and says so", a self-asserted issuer is worth nothing, and a circular pair gains neither side. Two tasks in the same second are allowed on purpose, because the id is what stops a replay and a clock is not. The score is bounded by the inputs that counted: `100 x SUM w / (SUM w + 8)` rises with weight, so an agent with one verified task cannot reach what ten reach |
 | R-065 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-066 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-067 | MUST | PARTIAL | layers are VC-JWT (VC Data Model 1.1 section 6.3.1) with type and context; the DID document uses DID Core member names but no conformance is claimed (docs/DID-METHOD-SESHAT.md:387) and the method is not self-certifying or registered. |
