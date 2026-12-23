@@ -1788,6 +1788,36 @@ the interval and the history hash are carried, and a verifier that wants to chec
 history and computes for itself. It does not make a trust signer honest; naming one is trusting it,
 which is what naming it means.
 
+### 12.16 The other blocks the papers mandate
+
+Five more blocks the register states as mandatory, in layers this protocol already carries: C₂'s
+`legal_compliance` (R-075), `federated_learning_policy` (R-076) and `kubs_scores` (R-077), and C₇'s
+`environmental` (R-082) and `cognitive_partnership` (R-083). Each is **carried and not verified**, and
+the verdict says so in those words.
+
+**What is enforced is the shape**, where the layer is validated:
+
+| Block | Members |
+| --- | --- |
+| `legal_compliance` | `jurisdictions[]` with `jurisdiction`, `certificate_ref`, `authorisation`, `status`; `prohibited_jurisdictions[]` |
+| `federated_learning_policy` | `participation_level`, `privacy_budget_total`, `privacy_budget_remaining`, `domains_shared[]`, `domains_excluded[]` |
+| `kubs_scores` | `competencies[]` with `competency`, `score`, `domain_accuracy`, `guild_percentile`, `global_percentile`; `certificate` with `certificate_id`, `evaluator_did`, `issued_at` |
+| `environmental` | `green_score`, `carbon_value_index`, `carbon_neutral`, `renewable_share`, `lifetime_gross_emissions`, `lifetime_net_emissions` |
+| `cognitive_partnership` | `cpi_current`, `cpi_trend`, `partnership_stage`, `days_since_human_review`, `core_skill_retention`, `reverse_learning_rate` |
+
+Unit values outside 0 to 1, negative counts, and a missing required member are refused. **One rule the
+papers do give is enforced**: a KUBS certificate names its evaluator, so `evaluator_did` must be a DID -
+a name nobody can resolve is not an evaluator.
+
+**What is not verified, and is said plainly.** The figures themselves. The papers define what is in each
+block and not what would make a figure wrong, so the `paper-blocks` check reports
+`carried and not verified here, because the papers define what is in them and not what would make a
+figure wrong`, naming every block a passport carries. A passport carrying none of them says
+`no layer carries one of the papers' mandated blocks` rather than staying silent.
+
+Each block sits inside its layer's payload, so the layer's issuer signature covers it: C₂'s blocks by
+the guild or platform, C₇'s by the network monitor, exactly the issuers §7.1 assigns those layers.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the

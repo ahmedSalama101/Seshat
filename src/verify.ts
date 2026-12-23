@@ -1488,6 +1488,34 @@ async function verifyPassportUnguarded(
     for (const line of reading.checks) checks.push(line);
   }
 
+  // --- the paper's other mandated blocks (§12.16) ---------------------------
+  {
+    // C2's legal, federated-learning and KUBS blocks, and C7's environmental and cognitive-partnership
+    // blocks. Their shapes are enforced where the layer is validated; their figures are carried and not
+    // verified, and the verdict says so in those words rather than letting a reader assume otherwise.
+    const carried: string[] = [];
+    for (const [key, credential] of Object.entries(doc.credentials ?? {})) {
+      if (typeof credential !== "string") continue;
+      let layer: Record<string, unknown> | null = null;
+      try {
+        const payload = JSON.parse(Buffer.from(credential.split(".")[1] as string, "base64url").toString("utf8")) as {
+          layer?: Record<string, unknown>;
+        };
+        layer = payload.layer ?? null;
+      } catch {
+        continue;
+      }
+      for (const block of ["legal_compliance", "federated_learning_policy", "kubs_scores", "environmental", "cognitive_partnership"]) {
+        if (layer && layer[block] !== undefined) carried.push(`${key}.${block}`);
+      }
+    }
+    if (carried.length === 0) {
+      skip("paper-blocks", "no layer carries one of the papers' mandated blocks");
+    } else {
+      skip("paper-blocks", `${carried.join(", ")}: carried and not verified here, because the papers define what is in them and not what would make a figure wrong`);
+    }
+  }
+
   // --- extensions: published, handled or reported (§12.14) -----------------
   {
     const perLayer: string[] = [];
