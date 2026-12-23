@@ -268,6 +268,37 @@ test("a payment in another currency is refused", async () => {
   assert.ok(failedChecks(verdict.checks).includes("currency"));
 });
 
+test("an agreement priced in USDC is paid in USDC, and the receipt verifies", async () => {
+  const p = await parties();
+  const agreement = await signedAgreement(p, { amount: "12.50", currency: "USDC" });
+  const receipt = await paidReceipt(p, {
+    agreement,
+    rail: "x402:eip155:8453:usdc",
+    externalRef: `0x${"b".repeat(64)}`,
+  });
+  const verdict = await verifyPaymentReceipt({ receipt, ctx: { cards: p.cards }, now: NOW });
+  assert.equal(verdict.valid, true);
+  assert.equal(verdict.currency, "USDC");
+  assert.equal(verdict.coversPrice, true);
+  assert.equal(failedChecks(verdict.checks).includes("currency"), false);
+});
+
+test("a USDC receipt is not a payment of a fiat price, whatever it is worth", async () => {
+  const p = await parties();
+  const receipt = await paidReceipt(p);
+  assert.equal(receipt.statement.currency, "EUR");
+  // The same amount, relabelled as a token: nothing in the protocol converts one into the other,
+  // so this is a payment of something else and not a payment of this price.
+  const altered: PaymentReceipt = { ...receipt, statement: { ...receipt.statement, currency: "USDC" } };
+  const verdict = await verifyPaymentReceipt({ receipt: altered, ctx: { cards: p.cards }, now: NOW });
+  assert.equal(verdict.valid, false);
+  assert.ok(failedChecks(verdict.checks).includes("currency"));
+  const currency = verdict.checks.find((check) => check.id === "currency");
+  assert.match(currency?.detail ?? "", /USDC/);
+  assert.match(currency?.detail ?? "", /EUR/);
+  assert.equal(verdict.state, null);
+});
+
 test("a receipt against an agreement whose terms moved is refused", async () => {
   const p = await parties();
   const receipt = await paidReceipt(p);

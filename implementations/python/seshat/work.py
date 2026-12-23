@@ -22,6 +22,16 @@ TREATMENTS = ("inclusive", "exclusive", "none")
 AMOUNT = re.compile(r"^\d+(?:\.\d{1,6})?$")
 TAX_RATE = re.compile(r"^\d{1,3}(?:\.\d{1,4})?$")
 
+# A unit name: a three-letter fiat code (EUR) or a named token (USDC). Case is part of the name, so
+# `usdc` is refused rather than folded: a fold would make two different strings the same money in
+# some places and not others. Nothing here converts between units - the name is a label, not a rate.
+CURRENCY = re.compile(r"^[A-Z][A-Z0-9]{2,11}$")
+
+
+def is_currency(text):
+    """Whether a value names a unit this protocol will compare amounts in."""
+    return isinstance(text, str) and CURRENCY.match(text) is not None
+
 
 def _decimal(text, field, pattern):
     require(isinstance(text, str) and pattern.match(text) is not None, "invalidPrice",

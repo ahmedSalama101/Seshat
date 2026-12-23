@@ -34,6 +34,7 @@ import {
   evaluateCapability,
   generateAgentIdentity,
   HttpStatusListFetcher,
+  isCurrency,
   issueCompletionAttestation,
   issuePaymentReceipt,
   PassportError,
@@ -335,7 +336,7 @@ export class Studio {
   async issueLimit(amountInput: string, currency: string): Promise<void> {
     const you = this.requireYou();
     const amount = normaliseMoney(amountInput);
-    if (!/^[A-Z]{3}$/.test(currency)) throw new StudioRefused("A currency is three capital letters, like EUR.");
+    if (!isCurrency(currency)) throw new StudioRefused("A currency is a unit name: three capital letters like EUR, or a token like USDC.");
     if (BigInt(amount.replace(".", "")) <= 0n) throw new StudioRefused("A limit of zero allows nothing. Give it something to spend.");
     const capabilities: Capability[] = [{ capability: "payments.pay", limits: [{ kind: "amount", max: amount, currency }] }];
     await this.register(you, capabilities);
