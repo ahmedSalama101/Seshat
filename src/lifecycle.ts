@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The passport's lifecycle states, derived from what a passport carries (SPEC §12.21, R-028).
+ *
+ * The papers define a state machine - BOOTSTRAP → ONBOARDING → ACTIVE → {UPDATING, SUSPENDED,
+ * MIGRATING} → REVOKED - and this repository never had one: a passport was issued or it was not, and
+ * the only lifecycle fact anything read was `passport_meta.revocation_status`.
+ *
+ * **The state is derived, not stored.** Adding a state member to the wire would be a change that makes
+ * older verifiers read newer passports differently, and the states the papers describe are all
+ * *observable* from what a passport already carries: which layers are present, whether it supersedes an
+ * earlier one, what it says about its own standing, and whether a revocation is recorded against it. So
+ * this module reads the state off the document, and adds nothing to it.
+ *
+ * **Nothing here refuses a passport.** The transition table says which moves the papers allow, and the
+ * verdict reports the state a passport is in and whether the move it implies is one the papers name.
+ * That is additive by construction: a passport that verified before this module existed verifies now,
+ * and a caller that wants the stricter reading asks for it explicitly.
+ */
+
+import type { PassportEnvelope } from "./types.js";
+
+/** The states the papers name, in the order they occur. */
+export const LIFECYCLE_STATES = ["BOOTSTRAP", "ONBOARDING", "ACTIVE", "UPDATING", "SUSPENDED", "MIGRATING", "REVOKED"] as const;
+export type LifecycleState = (typeof LIFECYCLE_STATES)[number];
+
+/**
+ * The transitions the papers define.
+ *
+ * `SUSPENDED → ACTIVE` is R-031's remediation path: a suspension the agent cannot come back from is a
+ * revocation with extra steps, and the papers say so by requiring the way back.
+ */
+export const LIFECYCLE_TRANSITIONS: Record<LifecycleState, readonly LifecycleState[]> = {
+  BOOTSTRAP: ["ONBOARDING"],
+  ONBOARDING: ["ACTIVE"],
+  ACTIVE: ["UPDATING", "SUSPENDED", "MIGRATING", "REVOKED"],
+  UPDATING: ["ACTIVE", "SUSPENDED", "REVOKED"],
+  SUSPENDED: ["ACTIVE", "REVOKED"],
+  MIGRATING: ["ACTIVE", "REVOKED"],
+  REVOKED: [],
+};
+
+/** The layers a passport carries, as layer keys. */
+function layersOf(passport: PassportEnvelope): string[] {
+  return Object.entries(passport.credentials ?? {})
+    .filter(([, credential]) => typeof credential === "string")
+    .map(([layer]) => layer);
+}
+
+export interface LifecycleReading {
+  state: LifecycleState;
+  /** Why that state, in words a person can read. */
+  because: string;
+  /** The moves the papers allow from here. */
+  may_move_to: readonly LifecycleState[];
+}
+
+/**
+ * Read the state off a passport.
+ *
+ * The order matters, and it is the order of the paper's machine: a passport that says it is out of
+ * service is out of service whatever else it carries; one that supersedes another is UPDATING; one with
+ * only C1 is in BOOTSTRAP; one with C1 and C2 but no economic record is still ONBOARDING; anything with
+ * the full set is ACTIVE.
+ */
+export function readLifecycle(passport: PassportEnvelope): LifecycleReading {
+  const declared = passport.passport_meta?.revocation_status;
+  if (declared === "revoked") {
+    return { state: "REVOKED", because: "the passport declares itself revoked", may_move_to: LIFECYCLE_TRANSITIONS.REVOKED };
+  }
+  if (declared === "suspended") {
+    return {
+      state: "SUSPENDED",
+      because: "the passport declares itself suspended, and R-031 gives it a path back to ACTIVE",
+      may_move_to: LIFECYCLE_TRANSITIONS.SUSPENDED,
+    };
+  }
+  const layers = layersOf(passport);
+  if (passport.passport_meta?.previous_version_hash) {
+    return {
+      state: "UPDATING",
+      because: "the passport supersedes an earlier version, which is the paper's UPDATING state until the new one is accepted",
+      may_move_to: LIFECYCLE_TRANSITIONS.UPDATING,
+    };
+  }
+  if (layers.length <= 1) {
+    return { state: "BOOTSTRAP", because: "the passport carries only its core identity, which is the paper's bootstrap", may_move_to: LIFECYCLE_TRANSITIONS.BOOTSTRAP };
+  }
+  if (!layers.includes("C4_economic_reputation")) {
+    return {
+      state: "ONBOARDING",
+      because: "the passport has its qualifications but no economic record yet, which is the paper's onboarding",
+      may_move_to: LIFECYCLE_TRANSITIONS.ONBOARDING,
+    };
+  }
+  return { state: "ACTIVE", because: "the passport carries an economic record and declares no suspension", may_move_to: LIFECYCLE_TRANSITIONS.ACTIVE };
+}
+
+export interface TransitionReading {
+  allowed: boolean;
+  from: LifecycleState;
+  to: LifecycleState;
+  detail: string;
+}
+
+/**
+ * Whether the papers allow one move.
+ *
+ * `REVOKED` is a one-way door: a revoked passport has no moves, which is what makes revocation mean
+ * something. Everything else follows the table, and a move the table does not name is refused with the
+ * moves that are allowed, so a caller learns what it can do rather than only that it cannot.
+ */
+export function checkTransition(from: LifecycleState, to: LifecycleState): TransitionReading {
+  const allowed = LIFECYCLE_TRANSITIONS[from] ?? [];
+  if (allowed.includes(to)) {
+    return { allowed: true, from, to, detail: `${from} → ${to} is a move the papers define` };
+  }
+  return {
+    allowed: false,
+    from,
+    to,
+    detail:
+      allowed.length === 0
+        ? `${from} has no moves: a revoked passport is the end of the machine`
+        : `${from} → ${to} is not a move the papers define; from ${from} the moves are ${allowed.join(", ")}`,
+  };
+}
