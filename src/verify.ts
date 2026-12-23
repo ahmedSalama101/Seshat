@@ -969,6 +969,22 @@ async function verifyPassportUnguarded(
   // A check that only speaks when it fails is invisible in a diagnostics list, and SPEC §8 lists
   // `passport-meta` as check 2: a reader counting checks against the specification saw one missing.
   pass("passport-meta", "passport_meta is structurally valid");
+  // `revocation_status` is the passport's own claim about itself, and reading it can only ever refuse.
+  // A passport that says it is revoked or suspended is refused whatever the status lists say: an
+  // agent that declares itself out of service has said so in its own file. A passport that says
+  // `active` gains nothing from it - the lists still decide - so this is a one-way check, which is
+  // the only shape in which a claim by the subject is safe to read (SPEC §9.2).
+  if (doc.passport_meta.revocation_status === "revoked" || doc.passport_meta.revocation_status === "suspended") {
+    fail(
+      "passport-status",
+      `the passport declares itself ${doc.passport_meta.revocation_status}: a passport that says it is out of service is refused, and nothing here reads that claim the other way`,
+    );
+    return result;
+  }
+  pass(
+    "passport-status",
+    "the passport declares itself active, which is its own claim and not a revocation check: the status lists are what decide that",
+  );
   // The version says what the file is, so it has to agree with what the file carries: a passport
   // with a selective layer is v0.4 (a v0.3 reader refuses the version rather than reading the layer
   // with its disclosable claims missing), and a passport with none is v0.3.
