@@ -732,3 +732,43 @@ test("a home registry that is not a did:seshat identifier is refused", async () 
     JSON.stringify(verdict.layers.map((layer) => layer.checks)),
   );
 });
+
+test("a passport may not outlive the paper's rolling 90-day window (R-012)", async () => {
+  const subject = generateAgentIdentity();
+  const c1 = sampleC1(subject, SAMPLE_SCRIBE, NOW);
+  const layer = {
+    layer: "C1_core_identity" as const,
+    payload: c1,
+    issuerDid: subject.did,
+    issuerRole: "agent" as const,
+    issuerKey: subject.keys.verification,
+  };
+
+  // The window the paper names is accepted, and the passport's own meta carries it.
+  const window = await assemblePassport({ subjectDid: subject.did, now: NOW, validForSeconds: 90 * 86_400, layers: [layer] });
+  assert.equal(
+    Date.parse(window.passport_meta.valid_until) - Date.parse(window.passport_meta.issued_at),
+    90 * 86_400 * 1000,
+  );
+
+  // One day past it is refused, and the refusal names the requirement rather than a magic number.
+  await assert.rejects(
+    () => assemblePassport({ subjectDid: subject.did, now: NOW, validForSeconds: 91 * 86_400, layers: [layer] }),
+    /R-012/,
+  );
+  // The same bound holds for the credential a caller issues directly: a credential that outlives the
+  // passport would let an assembly quietly extend the window past what the paper allows.
+  await assert.rejects(
+    () => issueLayerCredential({
+      layer: "C1_core_identity",
+      payload: c1,
+      subjectDid: subject.did,
+      issuerDid: subject.did,
+      issuerRole: "agent",
+      issuerKey: subject.keys.verification,
+      now: NOW,
+      validForSeconds: 91 * 86_400,
+    }),
+    /R-012/,
+  );
+});

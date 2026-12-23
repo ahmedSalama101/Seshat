@@ -87,7 +87,7 @@ Re-derived from the tree at main `9a53310`, not from the extraction's status col
 described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 36 met, 26 partial, 4 diverging on purpose,
+**Totals over the 105 requirements: 37 met, 25 partial, 4 diverging on purpose,
 34 missing, 5 future.** That is 17 more met than the review of this morning, which said
 18 met, 24 partial, 4 diverging, 54 missing, 5 future at main `b4a12cd`.
 
@@ -114,7 +114,7 @@ is correctly absent).
 | R-009 | MUST | MET | all members (oap_version renamed seshat_version; issuing_registry, revocation_status, revocation_registry present). |
 | R-010 | MUST | PARTIAL | /DIVERGING: passport_hash is SHA3-256; passport_signature is either counted Ed25519 shares over one statement (passport_meta.threshold {k,n,signers}, SPEC 20.1-20.4) or one FROST RFC 9591 signature (SPEC 20.5, src/frost.ts over @noble/curves). k and n come from configuration (PR #228), not a... |
 | R-011 | MUST | MET | previous_version_hash. |
-| R-012 | MUST | PARTIAL | default 90 days per credential (src/issue.ts:32), valid_until is the earliest exp; renewal is a manual CLI call, nothing rolls it. |
+| R-012 | MUST | MET | the rolling 90-day window is the default and now the ceiling: `assemblePassport` and `issueLayerCredential` refuse a longer one rather than shortening it (`src/issue.ts`), because a passport quietly shorter than what its issuer asked for is a different document from the one that was signed. "a passport may not outlive the paper's rolling 90-day window (R-012)" proves both refusals and the accepted window, and SPEC §5 carries the rule |
 | R-013 | MUST | MET | every field the requirement names is enforced on the C2 credential at issue time (`src/schema.ts`, the `layer.credentials` block: `vc_id`, `issuer_did`, `domain`, `subdomain`, `proficiency_score`, `verified_tasks_count`, `benchmark_version`, `assessment_date`, `expiry`), and `c.unit` bounds the score to [0,1]. The refusal is proved twice: "an invalid layer payload is refused at issue time with a field path" (`test/passport.test.ts`, score 1.5) and the CLI path (`test/cli.test.ts`, score 4). The morning review's PARTIAL did not survive the read |
 | R-014 | MUST | MET | declared_capabilities and declared_limitations (not_suitable_for, known_biases, training_cutoff), plus a newer optional capabilities list with limits (SPEC 6, src/capabilities.ts). |
 | R-015 | MUST | DIVERGING | base_model is a required non-empty string; there is no structured justified refusal. I probed the validator: "confidential-justified" passes as an ordinary model name, with no justification field. |
