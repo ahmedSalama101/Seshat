@@ -354,6 +354,18 @@ export type {
 } from "./trust.js";
 export { verifyExtensions } from "./extensions.js";
 export {
+  CLAIM_TYPES,
+  CLAIM_TYP,
+  GRATIS_TIERS,
+  answerClaim,
+  decodeClaim,
+  formatClaimRequest,
+  issueClaim,
+  parseClaimRequest,
+  validateClaim,
+} from "./claims.js";
+export type { ClaimAnswer, ClaimAssertion, ClaimRequest, ClaimType, IssueClaimOptions } from "./claims.js";
+export {
   NETWORK_PARAMETERS_TYP,
   PORTING_FORMULA,
   PORTING_FAMILIES,
