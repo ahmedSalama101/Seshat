@@ -3069,6 +3069,14 @@ not grant a new trust anchor or produce an equivocation proof. See `DID-DISCOVER
 
 ## 17. Policy: what a relying party requires
 
+**A rule is applied to the state at its own evaluation, never backwards.** A decision names the policy
+that produced it and the instant it was evaluated (`policy_name`, `evaluated_at`), so a stored decision
+is reproducible and a reader can tell which rules were in force when it was made. Nothing in this
+protocol re-judges a passport state that predates a policy: history is read as a series (§12.23), not
+re-scored against later rules, and a verdict carries the window it was reached in rather than being
+re-interpreted later. A rule whose own content looks at an old timestamp, an age or a deadline, is
+asking about the past on purpose; that is the rule's meaning and not retroactivity.
+
 Verification answers what a passport is. It does not answer whether that is enough, because "enough"
 is the relying party's judgement and not a fact about the passport. A policy is that judgement,
 written once as data, evaluated against a verdict that has already been reached.

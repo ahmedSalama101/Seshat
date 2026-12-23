@@ -87,7 +87,7 @@ Re-derived from the tree at main `9a53310`, not from the extraction's status col
 described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 39 met, 23 partial, 4 diverging on purpose,
+**Totals over the 105 requirements: 40 met, 22 partial, 4 diverging on purpose,
 34 missing, 5 future.** That is 17 more met than the review of this morning, which said
 18 met, 24 partial, 4 diverging, 54 missing, 5 future at main `b4a12cd`.
 
@@ -144,7 +144,7 @@ is correctly absent).
 | R-039 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-040 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-041 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
-| R-042 | MUST | PARTIAL | non-retroactivity exists only for signatures, through the eligibility clock (SPEC 8.1); no rule-version model. |
+| R-042 | MUST | MET | a decision names the policy and the instant it was evaluated (`policy_name`, `evaluated_at` in `src/policy.ts`), so a rule is applied to the state at its own evaluation and a stored decision is reproducible. History is read as a series rather than re-scored against later rules (§12.23), and a verdict carries its own window. SPEC §17 states the rule and the one case that is not retroactivity: a rule whose own content asks about an old timestamp is asking on purpose |
 | R-043 | MUST | PARTIAL | field-level SD-JWT presentations (SPEC 19) and a tier commitment that hides the client (SPEC 13); no named F_public/F_selective/F_private sets and no R_claims. |
 | R-044 | MUST | MET | the seven-claim library, answered from the layer without disclosing it (#279, `src/claims.ts`, SPEC §12.19) |
 | R-045 | MUST | MISSING | zk_security_proof and zk_economic_proof are accepted and never produced or verified. |
