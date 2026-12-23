@@ -54,6 +54,8 @@ something it trusts.
 
 | R-051 follow-up, how strong a reference's identity is | Done (§12.24): the verdict names every party whose identity is domain-backed rather than self-certifying. | The label is not a policy: nothing is refused over it, and making it a refusal is an operator decision not yet taken. |
 
+| R-048, the verification log | Done (§12.25), with the papers' "requester's identity" narrowed on Ahmed's instruction: the fact and the outcome are logged, the requester only when they ask to be named, and the member set is closed so the log cannot become the request. | The log does not prove completeness, and it does not store the verdict itself. |
+
 ## Named gaps still open
 
 | Gap | State | What remains |
