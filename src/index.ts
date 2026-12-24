@@ -1067,3 +1067,10 @@ export type {
   SuccessionCredentialClaims,
   SuccessionCredentialVerdict,
 } from "./retirement.js";
+export {
+  detectionProbability,
+  DETECTION_MECHANISMS,
+  DETECTION_PARAMETERS,
+  DETECTION_TARGET,
+} from "./sybil.js";
+export type { DetectionResult } from "./sybil.js";
