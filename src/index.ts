@@ -634,6 +634,8 @@ export {
   DIDCOMM_SIGNED_TYPE,
 } from "./didcomm.js";
 export type { AuthcryptSenderKey, DidcommMessage, RecipientKey, SenderKey, UnpackedMessage } from "./didcomm.js";
+export { LiveRefreshScheduler, startLiveRefresh } from "./live-scheduler.js";
+export type { LiveRefreshSchedulerOptions, LiveRefreshTarget, TickReport } from "./live-scheduler.js";
 export {
   anchorCredential,
   latestSnapshot,
