@@ -2705,6 +2705,32 @@ is about; an endorsement from the creator is not one of them.
 verifying party says it did; the gate checks that somebody other than the creator said it, at or above
 the bar the price sets. A party that lies about its own thoroughness is a party the verifier has to
 weigh, exactly as everywhere else here.
+### 12.39 Passport coverage, measured over a named population (R-096)
+
+R-096 says at least 95% of agents must hold a full passport, and that MQI Gate 3 requires 100%
+compliance for core agents. A target is not a measurement, and this repository has no traffic to
+measure. What it can do is take a population somebody names and report, from records that exist, what
+fraction of it holds a full passport - and refuse to produce a number when the population is empty,
+because "0% of nobody" and "100% of nobody" are both lies with a decimal point.
+
+**What "full" means here.** A passport carrying every mandated layer, C1 to C7, and verifying. The
+requirement does not define "full" beyond the word, so the definition is stated rather than assumed; a
+seven-layer passport that fails verification does not count as full, because a full passport nobody can
+rely on is not coverage of anything.
+
+**The two thresholds, kept separate.** The population as a whole is measured against 95%, and exactly
+95% passes because that is the requirement's number rather than a hair above it. Gate 3 is absolute and
+about core agents only: one core agent short fails it at 99% coverage, and a population that names no
+core agents does not pass Gate 3 by default - it has nothing to pass it with.
+
+**What the number is a number about.** The report carries the population's own name and a caveat saying
+that it describes that list and nothing outside it. A caller that measures the agents it can see gets
+the coverage of the agents it can see; that is a real measurement, and it is not a claim about the
+network. Two more refusals protect the denominator: an agent listed twice is an error rather than a
+doubled count, and a layer that is not a passport layer is refused rather than ignored.
+
+**What this cannot do.** It cannot measure the network without the network. R-096's row says the
+measurement exists and the population does not, which is the honest state of it.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
