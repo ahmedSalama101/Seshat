@@ -147,3 +147,20 @@ test("a verifier with no feed says so rather than implying it looked", async () 
   assert.equal(check?.status, "skipped");
   assert.match(check?.detail ?? "", /configured with no revocation feed/);
 });
+
+test("a consulted feed makes the verdict say so, as a field rather than a word", async () => {
+  // A relying party's minimum policy is a field it can check. `valid-unchecked` is the word for "no
+  // revocation path ran"; a feed that was read and passed is a revocation check, and the verdict says
+  // both things in machine-readable form.
+  const { passport } = await passportFor();
+  const feed = feedWith([{ sub: "did:seshat:someone-else", at: NOW, effectiveAt: NOW.toISOString() }]);
+  const withFeed = await verifyPassport(passport, { now: NOW, revocationFeed: { snapshot: snapshotOf(feed) } });
+  assert.equal(withFeed.revocation_consulted, true);
+  assert.equal(withFeed.policy.revocation_paths.feed, true);
+  assert.equal(withFeed.status, "valid", "a consulted feed is a revocation check, so the passport is not unchecked");
+
+  const without = await verifyPassport(passport, { now: NOW });
+  assert.equal(without.revocation_consulted, false);
+  assert.equal(without.policy.revocation_paths.feed, false);
+  assert.equal(without.status, "valid-unchecked", "nothing consulted is still said in the word");
+});
