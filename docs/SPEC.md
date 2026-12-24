@@ -2616,6 +2616,28 @@ counting it as satisfied.
 **What this does not do.** It cannot make a third party look. The feed and the bound are what the
 protocol offers; whether a verifier consults them is the verifier's behaviour. R-037 stays partial on
 exactly that half, and says the protocol has a feed and a bound and cannot make anyone read them.
+**The feed is consulted, and an unreadable feed is a refusal.** A verifier that is configured with a
+feed passes it to `verifyPassport` as `revocationFeed`, and the verdict gains a `revocation-feed` check
+that answers four questions in order (`readFeedForVerification` in `src/revocation-feed.ts`):
+
+1. **Readable.** A snapshot of `null` fails the check with the caller's reason. A skipped check reads as
+   a clean passport, which is why an unreadable feed is not skipped.
+2. **Forward.** The entries must hash into the head they came with, and when the verifier pinned an
+   earlier head, the head must not be behind it and the entry at that serial must hash the same. A feed
+   that lost entries, or had one rewritten, is refused rather than read.
+3. **Fresh.** The head's own instant must be within 900 seconds, R-038's bound.
+4. **Not this subject.** An entry naming the subject's DID fails the verdict, with the serial and the
+   instant it was carried.
+
+The snapshot is handed in rather than fetched inside the verdict: `verifyPassport` is synchronous, and a
+library that reached for the network while computing a verdict would decide a caller's timeout for them.
+
+**What is not decided here.** A verifier that configures no feed skips the check and the verdict says
+so, which keeps every existing caller's verdicts as they were. Making the feed mandatory by default
+would turn `valid` into `invalid` for every implementer who has not configured one, which is a change to
+the protocol's guarantees for implementers rather than a gap in the mechanism, and it is the owner's
+call.
+
 ### 12.35 The quarterly transparency surface (R-099)
 
 KRS-003 §6.2 makes the MTP report mandatory: every quarter an agent discloses nine blocks of itself,
