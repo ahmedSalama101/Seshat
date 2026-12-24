@@ -112,18 +112,21 @@ test("the verdict fails cross-layer for it, and the passport is not valid", asyn
 
 test("C2's issuer is held to the same rule", async () => {
   const identity = generateAgentIdentity();
-  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
-  c2.credentials[0]!.issuer_did = "the guild";
+  // A bare DID that is not the DID that signed C2: the field is well formed, and the claim inside it
+  // is about a party who did not sign this layer (R-023).
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
+  c2.credentials[0]!.issuer_did = generateAgentIdentity().did;
   const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), c2);
 
   const problems = crossLayerProblems(passport);
   assert.equal(problems.length, 1);
   assert.match(problems[0]!, /C2\.credentials\[0\]\.issuer_did/);
+  assert.match(problems[0]!, /but C2 was issued by/);
 });
 
 test("a qualification dated before the identity was created is refused, by path", async () => {
   const identity = generateAgentIdentity();
-  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
   c2.credentials[0]!.assessment_date = "2025-01-01T00:00:00.000Z";
   const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), c2);
 
