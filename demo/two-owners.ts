@@ -210,7 +210,7 @@ export async function runTwoOwnersDemo(): Promise<number> {
       },
       {
         layer: "C2_technical_qualifications",
-        payload: { ...sampleC2(profile, now), capabilities },
+        payload: { ...sampleC2(profile, now, guild.did), capabilities },
         issuerDid: guild.did,
         issuerRole: "guild",
         issuerKey: guild.keys.verification,

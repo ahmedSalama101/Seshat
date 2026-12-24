@@ -201,7 +201,7 @@ export async function runDemo(): Promise<number> {
         issuer_role: "guild",
         issuer_keys: guildKeys,
         issuer_name: "Guild of Surveying Agents",
-        payload: sampleC2(SAMPLE_CARTOGRAPHER, now),
+        payload: sampleC2(SAMPLE_CARTOGRAPHER, now, guild.did),
       },
       C3_security_record: {
         issuer_role: "guard",
