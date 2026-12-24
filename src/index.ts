@@ -959,3 +959,24 @@ export {
   type GossipSplitView,
 } from "./gossip-store.js";
 export { startGossipMonitor, publishGossipConflict, publishGossipProof, GOSSIP_HEADS_PATH, type GossipEndpoint, type GossipWatch, type GossipMonitorOptions } from "./gossip-monitor.js";
+export {
+  applyExclusion,
+  EXCLUSION_DRIFT_THRESHOLD,
+  EXCLUSION_EVENT_TYP,
+  isExclusion,
+  issueExclusionEvent,
+  issueRehabilitation,
+  REHABILITATION_TYP,
+  reissueAllowed,
+  verifyExclusionEvent,
+  VIOLATION_TYPES,
+} from "./exclusion.js";
+export type {
+  ExclusionEventClaims,
+  ExclusionRecord,
+  ExclusionVerdict,
+  ReissueVerdict,
+  RehabilitationClaims,
+  Violation,
+  ViolationType,
+} from "./exclusion.js";

@@ -2836,6 +2836,43 @@ agreement between parties, no replication, and no protection against a writer wh
 precisely what "on-chain" would add, and it is why R-088 is recorded as PARTIAL: attribution is met, on-chain
 logging is not, and a hash chain is not a substitute for consensus.
 
+### 12.43 The Exclusion Event, and the paper's two sentences about permanence (R-089)
+
+KRS-037's enforcement pseudocode is explicit about EXCLUSION: the agent is excluded, the network is told,
+contracts are finalised, the remaining value is distributed, the log entry is written permanent, the trust
+certificate is invalidated, and `OpenAgentPassport.Revoke(agent)` is called. This section is that last call:
+the intake that decides whether an event is an exclusion at all, and the terminal state it leaves behind.
+
+**The paper contradicts itself, and the row says so rather than smoothing it.** §3.3's enforcement branch
+writes `EXCLUSION, permanent=true`, and the sanction ladder in §5.1 labels the same state "إقصاء دائم"
+(permanent exclusion). The same ladder also draws a Rehabilitation Path from Exclusion back to Compliant on
+a pass. Both sentences are the paper's. This build takes the stricter reading, terminal until a
+rehabilitation record exists, because a permanence that a fresh issuance can undo is not permanence, and
+because the rehabilitation path is the paper's own route out.
+
+**The threshold is the ladder's.** §5.1 moves from suspension to exclusion at `Drift ≥ 0.85 أو Type III`:
+either the Drift Index is past the line, or the violation is the third collusion type, which excludes on
+its type because it looks compliant from outside. `isExclusion` is that rule and nothing else; an event
+below the line that is not Type III is refused at issue as a suspension wearing the wrong name.
+
+**The authority has to be one the verifier names.** A signature that verifies against a key proves who
+signed, not who may exclude anyone. `verifyExclusionEvent` takes the authorities a verifier recognises and
+refuses an event from anyone else, naming the mismatch. A verifier that names no authority cannot accept an
+exclusion from anyone at all: that is a configuration error, refused rather than treated as trust-nothing.
+
+**The state is terminal in the data.** `applyExclusion` produces a record with no field a later call can
+set back to active, and a second exclusion of the same subject is refused rather than layered on the first.
+The only way out is `reissueAllowed`, which requires a rehabilitation record that names this exclusion's
+hash, is signed by the authority that excluded, comes from an authority the verifier names, and says the
+path was passed. No record, a failed outcome, another exclusion's record, or another authority's record are
+each refused with the check that caught it.
+
+**What this cannot do.** It cannot be the Institutional Alignment Layer. There is no drift monitor here, no
+evidence adjudication, no broadcast, no contract finalisation, no value distribution, and no MIZAN
+certificate to invalidate. What it can do is refuse an event that is not an exclusion, refuse one from an
+authority the verifier does not name, and make the resulting state one that re-issuance cannot quietly
+leave.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
