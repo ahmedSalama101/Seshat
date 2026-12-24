@@ -296,6 +296,17 @@ def run(v, *, strict=True):
                    "the expected failure is missing", "; ".join(verdict["errors"]))
         return (f"{len(v['entries'])} entries: valid={verdict['valid']}, score={verdict['score']}, "
                 "on the same chain rules and the same integer arithmetic as the TypeScript side")
+    elif kind == "oracle-distribution":
+        # The same rule, computed in another language from the same vector: the distribution is the one
+        # object in this protocol that a reader is most likely to compute differently, so the vector
+        # pins the rule and this implementation is checked against it rather than against the other.
+        from .oracle import platform_distribution
+        for index, case in enumerate(v["cases"]):
+            actual = platform_distribution(case["scores"])
+            expect(actual == case["expected"], f"case {index}: the distribution differs",
+                   f"{actual} != {case['expected']}")
+        return (f"{len(v['cases'])} cases: the quantile rule, the population deviation and the empty set "
+                "computed here as they are there")
     elif kind == "reputation-record":
         # The same recompute-or-refuse rule as the TypeScript side, over the same bytes. The reputation
         # number is not computed here, so a record that states one is reported as unchecked rather than

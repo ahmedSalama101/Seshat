@@ -9,6 +9,34 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: the reference reputation oracle, and a migration that runs in four signed phases
+
+R-053 asks for an oracle that recomputes the platform distribution every 24 hours, R-050 has L3 hold
+quarterly snapshots signed by it, and R-058 has calibration consume it. §12.18 built the reader of
+those parameters and nothing published them, so the porting path could only be run against numbers
+somebody typed. `src/oracle.ts` and `src/oracle-store.ts` are the writer: a service that verifies the
+signed records it is given, computes Θ_P from them by a stated rule, signs one snapshot per boundary,
+and has the network publish the parameters object a porter reads at each quarter.
+
+The snapshot is checkable by a stranger, which is the point: it carries the population, each subject's
+score and the ids of the records behind it, and a digest over the record set. A reader holding the
+snapshot, the oracle's card and the records recomputes every score and the distribution and gets the
+same digits, or the snapshot fails - the same rule §12.9 applies to every number a verifier cannot
+recompute. An oracle with no records, or records that count for nothing, publishes nothing and says
+why, because a distribution of zeros is a statement about the platform it cannot make.
+
+`src/migration.ts` builds R-059's four phases as four signed objects - a registry-signed export, an
+agent's intent with its L3 receipt, an oracle-signed calibration, and the destination's admission -
+and a gate that runs them in order. R-061 is enforced there rather than stated: the destination
+verifies the passport with its own cards before it admits anything. R-062's history is imported only
+after its chain verifies, the score is calibrated, and MIZAN's beliefs are reported `skipped` because
+there is no store in this repository to convert from.
+
+Nothing here invents data or claims a market. The seeded demo takes the same code path a live feed
+would - every object is verified on the way in - and `docs/PAPER-GAPS.md` records that a distribution
+over a seeded population proves the mechanism, not that two platforms exist. `npm run demo:oracle`
+runs it end to end.
+
 ### Changed: a stale live layer fails by default, because it is not live
 
 The five-minute C7 rule was opt-in, so a passport carrying a day-old "live" layer verified as valid

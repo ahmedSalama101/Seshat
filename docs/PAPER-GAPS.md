@@ -17,6 +17,7 @@ completeness.
 | 1 | The mandated layer blocks the papers require and the schema does not carry | R-075, R-076, R-077 (C₂), R-079, R-080 (C₄), R-082, R-083 (C₇) | MUST | C₄ done (§12.15): `trust_network` carried and not verified, `trust_certificate` verified with the paper's three rules. C₂ trio and C₇ pair done (§12.16): shapes enforced, figures carried and not verified, and the verdict says so. Nothing left in this row. |
 | 2 | OpenID4VC presentation of layer credentials | R-069, with R-067 and R-068 beside it | SHOULD (R-067/R-068 MUST) | Done (§12.17): presentation definition, submission and `vp_token`, the five rules checked in order, and the credential verified by the same code that verifies a passport rather than a second implementation. What remains: no OpenID4VCI endpoint, no OAuth 2.0 authorization server and no DIDComm service, so a wallet cannot obtain a credential here; the section says so instead of half-implementing it. |
 | 3 | Score porting between networks | R-057, R-058 | MUST | Done (§12.18): the rank travels and the number does not, read by interpolation between the five published quantiles from parameters each network signs itself, `gamma` limited to the paper's three values, and no parameters means `claim` rather than `ported`. What remains: naming a network is trusting its parameters, and the tails are clamped to the 10th and 90th points because the parameters say nothing about them. |
+| 4 | The oracle that publishes the distribution, and migration between two networks | R-053, R-050, R-059, R-061, R-062 | MUST | Done as far as one repository can (§12.27, §12.28): a reference oracle recomputes Θ_P every 24 hours from verified records, signs a snapshot per boundary, publishes the network's parameters each quarter, and a migration runs as four signed objects through a gate that checks a valid passport. What remains is the world: a second platform, a real L3, MIZAN's belief store, and R-060's post-transfer convergence. |
 
 ### 1. The mandated layer blocks
 
@@ -75,6 +76,9 @@ something it trusts.
 | R-029, register the DID before C1 is issued | **Keep our order:** the passport is assembled and then registered, because a registry record needs something to hold, and a DID registered before anything exists under it is a name with no content to verify. Ahmed's call, 23 December. | The paper's order assumes a registry that records names. This one records passports, and reversing it would change what a record means. The C1-only half of the requirement is built and tested; this is the ordering half. |
 
 | R-031, who may lift a suspension | **The authority that imposed it.** A self-suspension the subject can lift; a security suspension only the guard that imposed it, or governance above it; a governance suspension only governance. The registry already records which authority acted, so the check needs no new state, and it fails closed when the imposing authority is not recorded, because a suspension nobody can attribute is a suspension nobody can lift safely. Ahmed's call, 23 December. | A subject that can lift its own security suspension is escaping it, not remediating it, and the remediation path is worth nothing if the party it was applied to holds the key out. |
+| R-053 and R-058, how the oracle publishes | **One snapshot per boundary; the quarter boundary produces the quarterly one; the network signs the parameters and the oracle signs the snapshots.** The population is every subject the oracle holds a verified record about, and a subject with a log and no attestations scores 0.00 rather than being dropped. Nothing is published when nothing counted. | A daily and a quarterly snapshot of the same instant stating the same numbers is a way to disagree with yourself later, and two identities keep a platform's own statement apart from a third party's computation. The empty case is stated because a distribution of zeros is a claim about the platform that an oracle with no records cannot make. |
+| R-059's second phase, what L3 has to provide | **Append, a sequence number, a head, and a signed receipt.** The reference ledger is a file-backed hash chain with those properties, and a deployment points the same interface at its registry's log. | The requirement asks that the intent be recorded, not that this repository invent a chain. A defined interface with a stated implementation is honest; a simulated L3 that claimed to be one would not be. |
+| R-062's second preservation, MIZAN's beliefs | **Reported as `skipped`, with the reason.** | There is no belief store in this repository to convert from. A field filled with a plausible empty value would read as "converted, and there was nothing to convert", which is worse than an absent one. |
 | R-073, who governs changes to the schema | **With Ahmed**, as a question about his project rather than the protocol. | It is his to answer, and it goes to him with the rest of what needs him rather than alone. |
 
 | R-048, the verification log | Done (§12.25), with the papers' "requester's identity" narrowed on Ahmed's instruction: the fact and the outcome are logged, the requester only when they ask to be named, and the member set is closed so the log cannot become the request. | The log does not prove completeness, and it does not store the verdict itself. |
@@ -84,17 +88,20 @@ something it trusts.
 | Gap | State | What remains |
 | --- | --- | --- |
 | The x402 rail, driven end to end by this build | **Proven, both halves.** Reading: a receipt naming a settlement this build did not create verifies `settled: true`, `settledBy: "rail"`, `role-attested`, and fails against a wrong payee or a hash the chain does not hold. Paying: transaction `0x526b089fec2c3b3c6619669a1cb30bc4812ee960ea979cd4f028bbdf7d20407a`, block 75686478, moved 0.01 test USDC (10000 base units) from the throwaway payer `0xb6e685Ff09C03B69314060532032818376C3A644` (balance 20.000000 to 19.990000) to the payee `0x6f66d201b90077f51d3e913ba986e28c63ec1174`, which this build holds no key for. The facilitator broadcast it and paid the gas (102856, sender `0xd407e409...f1bf`), so the payer needed no ETH. The key was deleted after the run. | Nothing on the rail itself. **To reproduce**, with a new key of your own: `node demo/rail-settlement.mjs --key <key.json> --payee <0x address> --amount 10000`, fund the address with Base Sepolia test USDC first, then verify the printed hash with `seshat work payment --rails <rails.json>`. **What a real deployment still adds** is a human paying from their own wallet, which changes nothing about the protocol, and the legal advice the scope note requires before any real-value payment. |
+| The reference oracle, and what it proves | **The mechanism, not a market.** Θ_P is recomputed from verified records on the stated cadence, the snapshot is checkable by a stranger, and the parameters port (§12.27). | A distribution over a seeded population is not two platforms, and no run of this code shows that agents would move between networks or that an operator would publish honestly. The S8 test in the requirements map says the same thing: build it against a simulated platform first, and do not claim conformance from simulation alone. |
 | R-051, `did:web` beside this protocol's method | Resolution done (§12.22): the HTTPS mapping as a `DidSource`, HTTPS only, the URL built from the identifier, the document's `id` checked. | A passport's subject and issuers are still `did:seshat`, and `did:ion` is not implemented: widening identity to `did:web` is a decision about trust, not about resolution. |
 
 ## The register scoreboard, 23 December 2026
 
-Re-derived from the tree at main `9a53310`, not from the extraction's status column (which judged a
-described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
+Re-derived from the tree on the branch that closes R-053 and R-059 to R-062, not from the extraction's
+status column (which judged a described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 43 met, 19 partial, 4 diverging on purpose,
-34 missing, 5 future.** That is 17 more met than the review of this morning, which said
-18 met, 24 partial, 4 diverging, 54 missing, 5 future at main `b4a12cd`.
+**Totals over the 105 requirements: 46 met, 20 partial, 4 diverging on purpose,
+30 missing, 5 future.** Counted from the rows below rather than typed from this sentence. Two more are
+met than in the tree this branched from (44 met, 18 partial, 4 diverging, 34 missing, 5 future):
+R-053 and R-061 are met, R-059 and R-062 are partial, and R-050's quarterly snapshots are now produced
+by the oracle even though the registry does not ingest them yet.
 
 **The morning review's own numbers did not add up.** Its headline counted 24 partial and 54 missing, but
 its per-requirement statuses give 23 and 55: R-028, the lifecycle state machine, was marked MISSING in
@@ -157,19 +164,19 @@ is correctly absent).
 | R-047 | MUST | MISSING | no prover to time. |
 | R-048 | MUST | MET | a hash-chained log of the fact and the outcome, with the requester recorded only when they ask to be named (#286, `src/verification-log.ts`, SPEC §12.25) |
 | R-049 | MUST | MET | the Agent Card as a projection over the published field set, with required fields that cannot be omitted (#280, `src/agent-card.ts`, SPEC §12.20) |
-| R-050 | MUST | PARTIAL | DID registry, append-only signed log with Merkle head, status list, trust list, vouches, contests (src/registry.ts, log.ts). No VC anchors and no quarterly reputation snapshots. |
+| R-050 | MUST | PARTIAL | DID registry, append-only signed log with Merkle head, status list, trust list, vouches, contests (src/registry.ts, log.ts). Quarterly reputation snapshots are now produced and stored by the reference oracle (§12.27); the registry does not ingest them into L3 yet, and there are still no VC anchors. |
 | R-051 | MUST | PARTIAL | `did:web` resolves as a `DidSource` with the URL built from the identifier (#283, SPEC §12.22); `did:ion` is absent, and `did:kemet` is the naming decision recorded under R-003 |
 | R-052 | SHOULD | MISSING | no resolver cache at all. |
-| R-053 | MUST | MISSING | no oracle. |
+| R-053 | MUST | MET | the reference oracle recomputes Θ_P on the 24-hour cadence from records it has verified, signs one snapshot per boundary, and has the network publish the parameters each quarter (§12.27, `src/oracle.ts`, `src/oracle-store.ts`; "a cycle publishes one snapshot per boundary, and the snapshot checks out"). What a seeded population cannot show is a market: that is the named gap below, not a code gap. |
 | R-054 | MUST | PARTIAL | REST plus POST /verify plus a server-rendered UI; no DIDComm v2. |
 | R-055 | MUST | MET | a version series is verified as a chain with no holes and `versionAt` reads the version covering an instant (#284, SPEC §12.23) |
 | R-056 | MUST | MET | measured POST /verify p50 21-35 ms, p99 53-86 ms on one pinned core (docs/PERFORMANCE.md). Caveat: single process, in-process client, no TLS. |
 | R-057 | MUST | MET | the paper's formula, `gamma` limited to 1.00/0.85/0.70, another factor refused (#278, `src/porting.ts`, SPEC §12.18) |
 | R-058 | MUST | MET | signed network parameters carrying the five quantiles; no parameters means `claim`, never a ported number (#278) |
-| R-059 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-059 | MUST | PARTIAL | the four phases are four signed objects and a gate that runs them in order (§12.28, `src/migration.ts`): a registry-signed export, an intent with its L3 receipt, an oracle-signed calibration, and the destination's admission. "the four phases hold in order, and the destination signs the admission" proves the sequence; a destination registry and a real L3 are what a deployment adds. |
 | R-060 | SHOULD | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
-| R-061 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
-| R-062 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-061 | MUST | MET | the gate verifies the passport with the destination's own cards before it admits anything and refuses without one ("R-061: a passport that does not verify stops the migration at the door"), so the condition is enforced rather than stated. |
+| R-062 | MUST | PARTIAL | two of the three are built: the historical record is imported only after its chain verifies (`importHistory`, "a history that does not verify is not imported, and the migration stops"), and the score is calibrated by the destination's oracle. MIZAN's beliefs have no store here, so the conversion is reported `skipped` with the reason rather than claimed. |
 | R-063 | MUST | MISSING | any 32 random bytes make a DID; no proof of unique possession, no hardware binding. |
 | R-064 | MUST | MET | the score is computed only from facts the verifier read itself, and every input carries its own id, its own `at` and the DID that signed it (`src/reputation.ts`). Replay is refused by id rather than by timestamp: "the same object presented twice counts once, and says so", a self-asserted issuer is worth nothing, and a circular pair gains neither side. Two tasks in the same second are allowed on purpose, because the id is what stops a replay and a clock is not. The score is bounded by the inputs that counted: `100 x SUM w / (SUM w + 8)` rises with weight, so an agent with one verified task cannot reach what ten reach |
 | R-065 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
@@ -214,7 +221,8 @@ is correctly absent).
 | R-104 | FUTURE | FUTURE | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-105 | FUTURE | FUTURE | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 
-**What moved today**, in the order it merged: revocation status read by verify (#264), C7 freshness
+**What moved today**, in the order it merged: the reference oracle and migration (§12.27, §12.28, this
+branch), revocation status read by verify (#264), C7 freshness
 failing by default (#266), the C4 trust network and Trust Certificate (#275), the other mandated layer
 blocks (#276), OpenID4VC (#277), porting (#278, #282), the claim library (#279), the Agent Card (#280),
 the lifecycle states (#281), `did:web` (#283), version history (#284), and the verification log (#286).
@@ -235,9 +243,9 @@ do anything about it. This protocol is the wire format those parties would speak
 | R-027, C7 produced as a live feed by network monitoring | a monitoring network that observes agents and signs a live layer per agent, plus a feed format this protocol would read. Nothing in the repository can observe an agent it does not run |
 | R-045, a claim provable as a zero-knowledge proof | a proving system, a circuit per claim, and a verifier for each; plus the answer to what a verifier trusts about the setup. The claim library (§12.19) answers without disclosing the layer, which is a different mechanism and says so |
 | R-047, proof generation under 800 ms and verification under 100 ms | the same proving system, and a measured hardware envelope. A timing bound on a mechanism that does not exist is a number without a subject |
-| R-059, transfer in four phases | two platforms, each with its own registry, an oracle signing a calibration credential, and a shared record of migration intent |
-| R-061, migration conditional on holding a valid passport | a destination platform that checks a passport at registration. One platform cannot make a cross-platform condition true |
-| R-062, migration preserving history, beliefs and score | MIZAN's belief store, and an import path between two networks that can verify what it imports |
+| R-059, transfer in four phases | two platforms, each with its own registry, an oracle signing a calibration credential, and a shared record of migration intent. §12.28 now builds all four objects and the gate that checks them; what is missing is a second platform to register the agent and a real L3 to hold the intent |
+| R-061, migration conditional on holding a valid passport | a destination platform that checks a passport at registration. The check is built and tested (§12.28); a destination that runs it is what a second platform adds |
+| R-062, migration preserving history, beliefs and score | MIZAN's belief store, and an import path between two networks that can verify what it imports. The import path is built (`importHistory`); the belief store does not exist |
 | R-063, proof of unique possession | a hardware attestation chain per agent, and a ZK circuit over the entropy source. Neither exists, and the second depends on R-045 |
 | R-065, verified collaboration edges | a network of verifiers that record who worked with whom, with a rule for what makes an edge verified |
 | R-066, Sybil detection at 1 - 10^-6 | the three mechanisms together, and an empirical study of detection on a real population |
