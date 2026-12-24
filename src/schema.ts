@@ -676,6 +676,24 @@ function checkC5(c: Checker, value: unknown, path: string): void {
     c.nullableStr(entry.cert_vc, `${itemPath}.cert_vc`);
   });
 
+  // R-085: the flash companies an agent served in, and the Shapley value each finally awarded it.
+  if (layer.flash_companies_history !== undefined) {
+    c.each(layer.flash_companies_history, `${path}.flash_companies_history`, (item, itemPath) => {
+      const entry = c.obj(item, itemPath);
+      if (!entry) return;
+      c.str(entry.company_id, `${itemPath}.company_id`);
+      c.str(entry.role, `${itemPath}.role`);
+      if (typeof entry.final_shapley_value !== "number" || !Number.isFinite(entry.final_shapley_value)) {
+        c.fail(`${itemPath}.final_shapley_value`, "must be the number the distribution awarded");
+      }
+      c.oneOf(entry.dissolution_type, `${itemPath}.dissolution_type`, ["completed", "bargaining-dissolution", "abandoned"]);
+      if (typeof entry.reputation_delta !== "number" || !Number.isFinite(entry.reputation_delta)) {
+        c.fail(`${itemPath}.reputation_delta`, "must be a number, and may be negative");
+      }
+      c.str(entry.timestamp, `${itemPath}.timestamp`, { iso: true });
+    });
+  }
+
   c.each(layer.peer_endorsements, `${path}.peer_endorsements`, (item, itemPath) => {
     const entry = c.obj(item, itemPath);
     if (!entry) return;
