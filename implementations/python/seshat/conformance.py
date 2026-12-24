@@ -145,7 +145,10 @@ def run(v, *, strict=True):
         verify(jws, archive_key(card, header["kid"], at=body["iat"]))
         check_payload_hash(body)
         expect({v["disclosed_claim"], v["hidden_claim"]} <= body["layer"].keys())
-        result = verify_presentation(p, expected_aud=aud, nonce=nonce, now=now)
+        # The presented layer is issued by a party other than the agent (R-034), so the verifier is
+        # given that party's card as a source it names: a presentation carries no issuer chain.
+        result = verify_presentation(p, expected_aud=aud, nonce=nonce, now=now,
+                                     trusted_issuer_cards={body["iss"]: v["issuer_card"]})
         want = v["expected"]
         expect(result["status"] == want["status"] and all(result["checks"][k] == y for k, y in want["presentation_checks"]))
         layer = result["layers"][C2]
