@@ -652,6 +652,105 @@ function cardPayload(card: string): C1CoreIdentity | null {
   }
 }
 
+/** What a reader can say about a snapshot without the records behind it. */
+export interface SnapshotAuthenticity {
+  valid: boolean;
+  claims: SnapshotClaims | null;
+  checks: CheckResult[];
+  errors: string[];
+}
+
+/**
+ * The part of a snapshot check that needs nothing but the snapshot and the oracle's card: the shape,
+ * the signature, the id and the period.
+ *
+ * It is separate from `verifySnapshot` because an L3 stores a snapshot without holding the records
+ * it was computed from (R-050): what it can check is that the oracle signed this object, that the
+ * object is the one whose id it states, and that it closes the window it claims. The numbers are a
+ * reader's check, and a store that pretended to make it would be claiming a look it never took.
+ */
+export async function verifySnapshotAuthenticity(options: { snapshot: string; oracleCard: string }): Promise<SnapshotAuthenticity> {
+  const checks: CheckResult[] = [];
+  const errors: string[] = [];
+  const fail = (id: string, detail: string) => {
+    checks.push({ id, status: "fail", detail });
+    errors.push(`${id}: ${detail}`);
+  };
+  let decoded: { claims: SnapshotClaims; header: Record<string, unknown> };
+  try {
+    decoded = decodeSnapshot(options.snapshot);
+  } catch (error) {
+    fail("snapshot-shape", error instanceof Error ? error.message : "the snapshot cannot be read");
+    return { valid: false, claims: null, checks, errors };
+  }
+  const claims = decoded.claims;
+  const issues = validateSnapshotClaims(claims);
+  if (issues.length > 0) {
+    fail("snapshot-shape", issues.join("; "));
+    return { valid: false, claims: null, checks, errors };
+  }
+  checks.push({ id: "snapshot-shape", status: "pass", detail: "every member of a snapshot is present and well formed" });
+
+  // The signature.
+  let kid: { did: string; fragment: string };
+  try {
+    kid = parseKeyId(typeof decoded.header.kid === "string" ? decoded.header.kid : "");
+  } catch {
+    fail("snapshot-signature", "the snapshot's kid is unreadable, so nobody can tell whose key signed it");
+    return { valid: false, claims, checks, errors };
+  }
+  if (kid.did !== claims.iss) {
+    fail("snapshot-signature", `the snapshot says ${claims.iss} published it and a key of ${kid.did} signed it`);
+    return { valid: false, claims, checks, errors };
+  }
+  const payload = cardPayload(options.oracleCard);
+  const cardSubject = payload?.did ?? null;
+  if (payload === null || cardSubject !== claims.iss) {
+    fail("snapshot-signature", `the card in hand is for ${JSON.stringify(cardSubject)}, and the snapshot is signed by ${claims.iss}`);
+    return { valid: false, claims, checks, errors };
+  }
+  const key = findKey(payload, kid.fragment, { at: new Date(claims.as_of) });
+  if (!key) {
+    fail("snapshot-signature", `${kid.fragment} is not a key ${claims.iss} held at ${claims.as_of}`);
+    return { valid: false, claims, checks, errors };
+  }
+  try {
+    await compactVerify(options.snapshot, publicJwkFromMultibase(key.public_key_multibase));
+  } catch {
+    fail("snapshot-signature", "the snapshot does not verify against the oracle's key");
+    return { valid: false, claims, checks, errors };
+  }
+  checks.push({ id: "snapshot-signature", status: "pass", detail: `signed by ${claims.iss} with ${kid.fragment}` });
+
+  // 2. The snapshot's own identity and period.
+  const recomputedId = snapshotId(claims);
+  if (recomputedId !== claims.id) {
+    fail("snapshot-id", `the snapshot's id is ${claims.id}, and its claims hash to ${recomputedId}: the numbers were changed after it was signed`);
+  } else {
+    checks.push({ id: "snapshot-id", status: "pass", detail: `id ${claims.id}` });
+  }
+  const from = Date.parse(claims.period.from);
+  const to = Date.parse(claims.period.to);
+  const width = (to - from) / 1000;
+  const expectedWidth =
+    claims.cadence === "daily"
+      ? DAILY_PERIOD_SECONDS
+      : (nextQuarterStart(new Date(from)).getTime() - quarterStart(new Date(from)).getTime()) / 1000;
+  if (width !== expectedWidth) {
+    fail("snapshot-period", `a ${claims.cadence} period is ${expectedWidth} seconds wide, and this one states ${width}`);
+  } else if (dailyBoundary(new Date(to)).getTime() !== to) {
+    fail("snapshot-period", `the period ends at ${claims.period.to}, which is not a day boundary: a snapshot closes a window, it does not stop mid-day`);
+  } else {
+    checks.push({
+      id: "snapshot-period",
+      status: "pass",
+      detail: `${claims.cadence} period ${claims.period.from} to ${claims.period.to}, ${width} seconds`,
+    });
+  }
+
+  return { valid: checks.every((check) => check.status === "pass"), claims, checks, errors };
+}
+
 /**
  * Check a snapshot: its signature, its period, and whether its numbers are the ones its records give.
  *
@@ -681,62 +780,12 @@ export async function verifySnapshot(options: VerifySnapshotOptions): Promise<Sn
   const claims = decoded.claims;
   verdict.claims = claims;
 
-  // 1. The signature.
-  let kid: { did: string; fragment: string };
-  try {
-    kid = parseKeyId(typeof decoded.header.kid === "string" ? decoded.header.kid : "");
-  } catch {
-    fail("snapshot-signature", "the snapshot's kid is unreadable, so nobody can tell whose key signed it");
-    return verdict;
-  }
-  if (kid.did !== claims.iss) {
-    fail("snapshot-signature", `the snapshot says ${claims.iss} published it and a key of ${kid.did} signed it`);
-    return verdict;
-  }
-  const payload = cardPayload(options.oracleCard);
-  const cardSubject = payload?.did ?? null;
-  if (payload === null || cardSubject !== claims.iss) {
-    fail("snapshot-signature", `the card in hand is for ${JSON.stringify(cardSubject)}, and the snapshot is signed by ${claims.iss}`);
-    return verdict;
-  }
-  const key = findKey(payload, kid.fragment, { at: new Date(claims.as_of) });
-  if (!key) {
-    fail("snapshot-signature", `${kid.fragment} is not a key ${claims.iss} held at ${claims.as_of}`);
-    return verdict;
-  }
-  try {
-    await compactVerify(options.snapshot, publicJwkFromMultibase(key.public_key_multibase));
-  } catch {
-    fail("snapshot-signature", "the snapshot does not verify against the oracle's key");
-    return verdict;
-  }
-  checks.push({ id: "snapshot-signature", status: "pass", detail: `signed by ${claims.iss} with ${kid.fragment}` });
-
-  // 2. The snapshot's own identity and period.
-  const recomputedId = snapshotId(claims);
-  if (recomputedId !== claims.id) {
-    fail("snapshot-id", `the snapshot's id is ${claims.id}, and its claims hash to ${recomputedId}: the numbers were changed after it was signed`);
-  } else {
-    checks.push({ id: "snapshot-id", status: "pass", detail: `id ${claims.id}` });
-  }
-  const from = Date.parse(claims.period.from);
+  // 1-2. The signature, the snapshot's own id and its period, which need nothing but the card.
+  const authenticity = await verifySnapshotAuthenticity({ snapshot: options.snapshot, oracleCard: options.oracleCard });
+  checks.push(...authenticity.checks);
+  errors.push(...authenticity.errors);
+  if (!authenticity.valid) return verdict;
   const to = Date.parse(claims.period.to);
-  const width = (to - from) / 1000;
-  const expectedWidth =
-    claims.cadence === "daily"
-      ? DAILY_PERIOD_SECONDS
-      : (nextQuarterStart(new Date(from)).getTime() - quarterStart(new Date(from)).getTime()) / 1000;
-  if (width !== expectedWidth) {
-    fail("snapshot-period", `a ${claims.cadence} period is ${expectedWidth} seconds wide, and this one states ${width}`);
-  } else if (dailyBoundary(new Date(to)).getTime() !== to) {
-    fail("snapshot-period", `the period ends at ${claims.period.to}, which is not a day boundary: a snapshot closes a window, it does not stop mid-day`);
-  } else {
-    checks.push({
-      id: "snapshot-period",
-      status: "pass",
-      detail: `${claims.cadence} period ${claims.period.from} to ${claims.period.to}, ${width} seconds`,
-    });
-  }
 
   // 3. Freshness, when the reader has a policy for it.
   if (options.maxAgeSeconds !== undefined) {

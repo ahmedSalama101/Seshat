@@ -40,6 +40,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { acquireRegistryServeLock, type RegistryServeLock, withRegistryDirectoryLock } from "./registry-lock.js";
+import { anchorCredential, latestSnapshot, snapshotRefusal, storedSnapshot, verifyStorableSnapshot, type StoredSnapshot, type VcAnchor } from "./l3.js";
 export { readServeLock, REGISTRY_SERVE_LOCK, STALE_LOCK_MS, withRegistryDirectoryLock } from "./registry-lock.js";
 import { join } from "node:path";
 import {
@@ -200,6 +201,16 @@ export interface RegistryState {
    * than merely suspicious.
    */
   log?: LogEntry[];
+  /**
+   * The credentials this L3 anchors, by the hash of their bytes (R-050). Anchoring is idempotent:
+   * the same credential twice is one record, and a different credential is a different one.
+   */
+  anchors?: Record<string, VcAnchor>;
+  /**
+   * The reputation snapshots the oracle signed, by the snapshot's own id (R-050). The L3 keeps the
+   * signed object, not a summary: a reader recomputes the numbers from the records it names.
+   */
+  snapshots?: Record<string, StoredSnapshot>;
   updated_at: string;
 }
 
@@ -287,6 +298,18 @@ export interface RegistryBackend {
    * holds its lock across the body; the SQLite store serializes its own writes, so it just runs it.
    */
   transaction<T>(body: () => T): T;
+  /** Anchor a credential by its bytes (R-050). The same credential twice is one record. */
+  putAnchor(anchor: VcAnchor): VcAnchor;
+  /** The anchor for a credential's hash, or null. */
+  getAnchor(vcHash: string): VcAnchor | null;
+  anchors(): VcAnchor[];
+  /**
+   * Store a snapshot the oracle signed. Returns the reason it was refused, or null when stored:
+   * a window has one snapshot, and an L3 does not take a state it has moved past.
+   */
+  putSnapshot(record: StoredSnapshot): { stored: boolean; reason: string | null };
+  getSnapshot(id: string): StoredSnapshot | null;
+  snapshots(): StoredSnapshot[];
 }
 
 /** A tiny persistent store: one JSON file, replaced atomically. */
@@ -542,6 +565,8 @@ export class RegistryStore implements RegistryBackend {
       next_index: this.nextIndex(),
       records: this.all(),
       reservations: this.reservations(),
+      anchors: this.anchors(),
+      snapshots: this.snapshots(),
       log: this.logEntries(),
     }));
   }
@@ -638,6 +663,46 @@ export class RegistryStore implements RegistryBackend {
     const path = join(this.dir, REGISTRY_FILE);
     if (!existsSync(path)) return;
     this.state = JSON.parse(readFileSync(path, "utf8")) as RegistryState;
+  }
+
+  putAnchor(anchor: VcAnchor): VcAnchor {
+    return this.withLock(() => {
+      const anchors = this.state.anchors ?? {};
+      const existing = anchors[anchor.vc_hash];
+      if (existing) return existing;
+      anchors[anchor.vc_hash] = anchor;
+      this.state.anchors = anchors;
+      this.touch();
+      return anchor;
+    });
+  }
+
+  getAnchor(vcHash: string): VcAnchor | null {
+    return this.state.anchors?.[vcHash] ?? null;
+  }
+
+  anchors(): VcAnchor[] {
+    return Object.values(this.state.anchors ?? {});
+  }
+
+  putSnapshot(record: StoredSnapshot): { stored: boolean; reason: string | null } {
+    return this.withLock(() => {
+      const snapshots = this.state.snapshots ?? {};
+      const reason = snapshotRefusal(Object.values(snapshots), record);
+      if (reason !== null) return { stored: false, reason };
+      snapshots[record.snapshot_id] = record;
+      this.state.snapshots = snapshots;
+      this.touch();
+      return { stored: true, reason: null };
+    });
+  }
+
+  getSnapshot(id: string): StoredSnapshot | null {
+    return this.state.snapshots?.[id] ?? null;
+  }
+
+  snapshots(): StoredSnapshot[] {
+    return Object.values(this.state.snapshots ?? {});
   }
 
   private persist(): void {
@@ -785,6 +850,15 @@ export interface RegistryServerOptions {
    * rate limit and the cap (docs/REGISTRY-CLIENT-AUTH-DESIGN.md §7).
    */
   requireSignedReservations?: boolean;
+  /**
+   * The oracle cards this registry will store a reputation snapshot from, by the oracle's DID (R-050).
+   *
+   * The card comes from the operator and never from the request: a snapshot is worth what its
+   * signer is worth, and a registry that accepted whatever card arrived with the snapshot would let
+   * the sender choose who speaks for the network. Empty means this registry has no oracle, and it
+   * says so rather than storing a snapshot it cannot check.
+   */
+  oracleCards?: Record<string, string>;
   /** Defaults to the JSON-file store. Pass a SqliteRegistryStore for the database backend. */
   store?: RegistryBackend;
   port?: number;
@@ -2820,6 +2894,92 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           return json(response, { status: 201, body: { vouched: true, voucher: store.registryDid, subject: subject.did } });
         }
 
+        // --- the L3's other two records (R-050) ---------------------------------------------
+        // Anchoring and storing a snapshot are writes, so they carry the same authority every other
+        // write does. Reading them is public: an anchor is a statement about a credential whose bytes
+        // the reader already has, and a snapshot is the oracle's public statement about a period.
+        if (method === "POST" && path === "/anchors") {
+          if (!isAdmin(store, request)) {
+            return json(response, { status: 401, body: { error: "anchoring a credential is an operator action" } });
+          }
+          const body = (await readBody(request)) as { credential?: unknown } | null;
+          if (typeof body?.credential !== "string" || body.credential.trim() === "") {
+            return json(response, { status: 400, body: { error: "credential is required: the credential itself, as presented" } });
+          }
+          let anchor;
+          try {
+            anchor = anchorCredential({ credential: body.credential, anchoredAt: new Date() });
+          } catch (error) {
+            return json(response, { status: 422, body: { error: error instanceof Error ? error.message : "the credential cannot be read" } });
+          }
+          const stored = store.putAnchor(anchor);
+          return json(response, { status: stored.anchored_at === anchor.anchored_at ? 201 : 200, body: { anchor: stored } });
+        }
+        if (method === "GET" && path.startsWith("/anchors/")) {
+          const wanted = decodeURIComponent(path.slice("/anchors/".length));
+          const anchor = store.getAnchor(wanted);
+          if (anchor === null) return json(response, { status: 404, body: { error: "no anchor for that hash" } });
+          return json(response, { status: 200, body: { anchor } });
+        }
+        if (method === "GET" && path === "/anchors") {
+          const all = store.anchors();
+          return json(response, { status: 200, body: { count: all.length, anchors: all } });
+        }
+        if (method === "POST" && path === "/snapshots") {
+          if (!isAdmin(store, request)) {
+            return json(response, { status: 401, body: { error: "storing a snapshot is an operator action" } });
+          }
+          const body = (await readBody(request)) as { snapshot?: unknown } | null;
+          if (typeof body?.snapshot !== "string" || body.snapshot.trim() === "") {
+            return json(response, { status: 400, body: { error: "snapshot is required: the oracle's signed object" } });
+          }
+          // Which card to check it against comes from the operator, keyed by the oracle the snapshot
+          // names. The request cannot supply it, or the sender would choose who speaks for the network.
+          let oracleDid: string | null = null;
+          try {
+            const claims = JSON.parse(Buffer.from(body.snapshot.split(".")[1] ?? "", "base64url").toString("utf8")) as { iss?: unknown };
+            oracleDid = typeof claims.iss === "string" ? claims.iss : null;
+          } catch {
+            return json(response, { status: 422, body: { error: "the snapshot is not readable" } });
+          }
+          const card = oracleDid === null ? undefined : (options.oracleCards ?? {})[oracleDid];
+          if (card === undefined) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: "this registry holds no card for that oracle, so it cannot say who signed the snapshot",
+                oracle: oracleDid,
+              },
+            });
+          }
+          const verdict = await verifyStorableSnapshot({ snapshot: body.snapshot, oracleCard: card });
+          if (!verdict.valid || verdict.claims === null) {
+            return json(response, { status: 422, body: { error: "the snapshot does not verify", errors: verdict.errors } });
+          }
+          const record = storedSnapshot({ snapshot: body.snapshot, claims: verdict.claims, storedAt: new Date() });
+          const outcome = store.putSnapshot(record);
+          if (!outcome.stored) return json(response, { status: 409, body: { error: outcome.reason } });
+          return json(response, { status: 201, body: { snapshot: record } });
+        }
+        if (method === "GET" && path === "/snapshots") {
+          const cadence = url.searchParams.get("cadence");
+          if (cadence === null) {
+            const all = store.snapshots();
+            return json(response, { status: 200, body: { count: all.length, snapshots: all } });
+          }
+          if (cadence !== "daily" && cadence !== "quarterly") {
+            return json(response, { status: 400, body: { error: "cadence must be daily or quarterly" } });
+          }
+          const latest = latestSnapshot(store.snapshots(), cadence);
+          if (latest === null) return json(response, { status: 404, body: { error: `no ${cadence} snapshot is stored` } });
+          return json(response, { status: 200, body: { snapshot: latest } });
+        }
+        if (method === "GET" && path.startsWith("/snapshots/")) {
+          const wanted = decodeURIComponent(path.slice("/snapshots/".length));
+          const record = store.getSnapshot(wanted);
+          if (record === null) return json(response, { status: 404, body: { error: "no snapshot with that id" } });
+          return json(response, { status: 200, body: { snapshot: record } });
+        }
         if (method === "GET" && path.startsWith("/vouches/")) {
           let subject: string;
           try {
