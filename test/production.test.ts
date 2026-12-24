@@ -52,16 +52,31 @@ async function waitFor(running: Running, needle: string, timeoutMs = 40_000): Pr
   throw new Error(`the registry never printed ${JSON.stringify(needle)}. Output so far: ${running.output()}`);
 }
 
-async function freePort(): Promise<number> {
-  const net = await import("node:net");
-  const server = net.createServer();
-  await listenForTest(server);
+/** The banner the registry prints once it is listening, and the address it actually bound. */
+const BANNER = /registry listening on (https?):\/\/([^:\s]+):(\d+)/;
+
+/**
+ * Start a registry on a port the operating system chooses, and read back the one it bound.
+ *
+ * The alternative - reserving a port by opening a socket, closing it, and passing the number on - is a
+ * race: another process can take the port in the window between the close and the child's bind, which
+ * is how this suite once failed on CI with EADDRINUSE on a port nothing had asked for. Asking for port
+ * 0 and reading the banner removes the window instead of retrying around it.
+ */
+async function startServing(dir: string, extra: string[] = []): Promise<Running & { base: string; port: number }> {
+  const running = serve(["--dir", dir, "--port", "0", ...extra]);
   try {
-    const address = server.address();
-    return typeof address === "object" && address ? address.port : 0;
-  } finally {
-    await closeServerForTest(server);
+    await waitFor(running, "registry listening on");
+  } catch (error) {
+    if (running.child.exitCode === null) running.child.kill("SIGKILL");
+    throw error;
   }
+  const match = BANNER.exec(running.output());
+  if (!match) {
+    if (running.child.exitCode === null) running.child.kill("SIGKILL");
+    throw new Error(`the banner named no address: ${running.output()}`);
+  }
+  return Object.assign(running, { base: `${match[1]}://${match[2]}:${match[3]}`, port: Number(match[3]) });
 }
 
 /** A keep-alive GET, so the same socket can be used again during the drain. */
@@ -141,10 +156,10 @@ test("a bad configuration is refused at start-up, not at the first request", asy
 // was already open is still served, and the store keeps what it wrote across a restart.
 test("SIGTERM announces the stop on /ready, still serves an open connection, and the store survives a restart", async () => {
   const dir = mkdtempSync(join(tmpdir(), "seshat-drain-"));
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
   const did = "did:seshat:" + "a1".repeat(32);
-  const running = serve(["--dir", dir, "--port", String(port), "--drain-delay", "2", "--drain-timeout", "10"]);
+  const started = await startServing(dir, ["--drain-delay", "2", "--drain-timeout", "10"]);
+  const { base } = started;
+  const running = started;
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   let index = -1;
   try {
@@ -178,7 +193,7 @@ test("SIGTERM announces the stop on /ready, still serves an open connection, and
     assert.match(running.output(), /closed/);
     assert.ok(existsSync(join(dir, "registry.json")), "the store was written to disk");
 
-    const again = serve(["--dir", dir, "--port", String(port)]);
+    const again = serve(["--dir", dir, "--port", String(started.port)]);
     try {
       await waitFor(again, "registry listening on");
       const sameIndex = await reserve(base, did);
@@ -204,18 +219,7 @@ test("SIGTERM announces the stop on /ready, still serves an open connection, and
 // The same, over TLS: the deployment path a container uses.
 test("it serves HTTPS from a certificate on disk and drains the same way", async () => {
   const dir = mkdtempSync(join(tmpdir(), "seshat-tls-serve-"));
-  const port = await freePort();
-  const running = serve([
-    "--dir",
-    dir,
-    "--port",
-    String(port),
-    "--tls-cert",
-    TLS_CERT,
-    "--tls-key",
-    TLS_KEY,
-    "--require-https",
-  ]);
+  const running = await startServing(dir, ["--tls-cert", TLS_CERT, "--tls-key", TLS_KEY, "--require-https"]);
   try {
     await waitFor(running, "registry listening on");
     // Node's fetch() cannot be handed the fixture's CA, so the certificate check belongs to
@@ -237,8 +241,7 @@ test("a signal that arrives while the registry is still starting still drains cl
   // byte, which is the earliest point a caller can react to, and the exit code must still be 0.
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const dir = mkdtempSync(join(tmpdir(), "seshat-early-signal-"));
-    const port = await freePort();
-    const running = serve(["--dir", dir, "--port", String(port)]);
+    const running = serve(["--dir", dir, "--port", "0"]);
     try {
       const deadline = Date.now() + 20_000;
       while (running.output() === "" && Date.now() < deadline) {
@@ -257,10 +260,9 @@ test("a signal that arrives while the registry is still starting still drains cl
 // An operator who asks twice means it.
 test("a second signal leaves without waiting", async () => {
   const dir = mkdtempSync(join(tmpdir(), "seshat-double-signal-"));
-  const port = await freePort();
   // The drain delay has to outlast the test's own scheduling jitter, or the process finishes the
   // drain and exits 0 before the second signal lands and the test fails for the wrong reason.
-  const running = serve(["--dir", dir, "--port", String(port), "--drain-delay", "10000", "--drain-timeout", "10000"]);
+  const running = serve(["--dir", dir, "--port", "0", "--drain-delay", "10000", "--drain-timeout", "10000"]);
   try {
     await waitFor(running, "registry listening on");
     running.child.kill("SIGTERM");
@@ -275,6 +277,45 @@ test("a second signal leaves without waiting", async () => {
   } finally {
     if (running.child.exitCode === null) running.child.kill("SIGKILL");
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Two registries asking for port 0 get two ports the operating system chose, and each banner has to
+// name its own: a banner that echoed the flag would print 0 for both and a caller could reach neither.
+test("two registries started on port 0 each print the port they actually bound", async () => {
+  const dirA = mkdtempSync(join(tmpdir(), "seshat-port-a-"));
+  const dirB = mkdtempSync(join(tmpdir(), "seshat-port-b-"));
+  const started: Running[] = [];
+  try {
+    const [a, b] = await Promise.all([startServing(dirA, ["--admin-port", "0"]), startServing(dirB)]);
+    started.push(a, b);
+    assert.notEqual(a.port, b.port, "two registries cannot be listening on one port");
+    assert.ok(a.port > 0 && b.port > 0, `both banners have to name a real port: ${a.port}, ${b.port}`);
+    assert.equal(a.base, `http://127.0.0.1:${a.port}`);
+
+    // Each is reachable at the port its own banner named, and each answers for itself.
+    const healthA = await get(`${a.base}/health`);
+    const healthB = await get(`${b.base}/health`);
+    assert.equal(healthA.status, 200, healthA.body);
+    assert.equal(healthB.status, 200, healthB.body);
+    const didA = /registry did\s+(did:seshat:[0-9a-f]+)/.exec(a.output())?.[1];
+    const didB = /registry did\s+(did:seshat:[0-9a-f]+)/.exec(b.output())?.[1];
+    assert.ok(didA && didB && didA !== didB, "two registries are two registries");
+
+    // The admin listener prints the port it bound too, and it is not the main one.
+    const admin = /admin loopback\s+(https?):\/\/([^:\s]+):(\d+)/.exec(a.output());
+    assert.ok(admin, `the admin line has to name the address it bound: ${a.output()}`);
+    assert.notEqual(Number(admin[3]), a.port, "the admin listener is a separate listener on its own port");
+    assert.ok(Number(admin[3]) > 0, "the admin line names a port the operating system chose, not 0");
+  } finally {
+    for (const running of started) {
+      if (running.child.exitCode === null) running.child.kill("SIGKILL");
+    }
+    // Both children are killed outright rather than drained: this test is about the banner, and a
+    // drain would add a window in which the port is still held while the directories are removed.
+    await Promise.allSettled(started.map((running) => running.exited.catch(() => null)));
+    rmSync(dirA, { recursive: true, force: true });
+    rmSync(dirB, { recursive: true, force: true });
   }
 });
 
@@ -295,11 +336,10 @@ test("a store written by an older version opens and keeps a field it does not kn
         field_from_a_future_version: "keep me",
       }),
     );
-    const port = await freePort();
-    const base = `http://127.0.0.1:${port}`;
-    const running = serve(["--dir", dir, "--port", String(port)]);
+    const started = await startServing(dir);
+    const { base } = started;
+    const running = started;
     try {
-      await waitFor(running, "registry listening on");
       assert.equal((await get(`${base}/health`)).status, 200);
       assert.equal((await get(`${base}/ready`)).status, 200);
       // The reservation is the record of an upgrade: the DID still holds bit 7 and is not given a

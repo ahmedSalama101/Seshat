@@ -892,6 +892,14 @@ export interface RegistryServerOptions {
 
 export interface RunningRegistry {
   url: string;
+  /**
+   * The address the main listener actually bound.
+   *
+   * With `port: 0` the operating system chooses, and this is the only place that knows what it chose:
+   * a caller that pre-reserves a port to pass in has to close its socket first, and another process
+   * can take the port in that window.
+   */
+  bound: { host: string; port: number };
   /** Loopback admin endpoint when listener separation is enabled. */
   adminUrl?: string;
   registryDid: string;
@@ -3243,6 +3251,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
 
   return {
     url: publicBaseUrl,
+    bound: { host: typeof address === "object" && address ? address.address : (options.host ?? "127.0.0.1"), port },
     ...(adminUrl !== undefined ? { adminUrl } : {}),
     registryDid: store.registryDid,
     listId: listId(),
