@@ -37,6 +37,7 @@ import {
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
+import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
@@ -121,7 +122,7 @@ const OPTIONS = { now: NOW, allowUncheckedStatusList: true, allowUncheckedRevoca
 test("three of five declared signers meet the quorum", async () => {
   const { passport, signers } = await fixture();
   const signed: PassportEnvelope = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 3)) } };
-  const result = await verifyPassport(signed, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "pass", check?.detail);
   assert.match(check?.detail ?? "", /3 of 3 required/);
@@ -130,7 +131,7 @@ test("three of five declared signers meet the quorum", async () => {
 test("two of five is recorded as skipped, and a policy that asks for a quorum refuses it", async () => {
   const { passport, signers } = await fixture();
   const signed: PassportEnvelope = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 2)) } };
-  const result = await verifyPassport(signed, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "skipped", "a missing assurance is not a failure of the passport");
   assert.match(check?.detail ?? "", /2 of 3 required/);
@@ -143,7 +144,7 @@ test("two of five is recorded as skipped, and a policy that asks for a quorum re
 test("a passport with no quorum signature at all is valid, and says it is attested per layer only", async () => {
   const { passport } = await fixture();
   const bare: PassportEnvelope = { ...passport, passport_meta: { ...passport.passport_meta, threshold: undefined } };
-  const result = await verifyPassport(bare, OPTIONS);
+  const result = await verifyPassport(bare, { ...OPTIONS, allowSelfIssuedLayers: SELF_ISSUED_LAYERS });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "skipped");
   assert.match(check?.detail ?? "", /per layer only/);
@@ -160,7 +161,7 @@ test("a share from a DID the passport did not declare never counts", async () =>
     now: NOW,
   });
   const signed: PassportEnvelope = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares: [...shares, intruder] } };
-  const result = await verifyPassport(signed, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "skipped", "the intruder does not make up the third share");
   assert.match(check?.detail ?? "", /2 of 3 required/);
@@ -174,7 +175,7 @@ test("one signer cannot fill a quorum by signing twice", async () => {
     ...passport,
     passport_signature: { statement: thresholdStatement(passport), shares: [share, share, share] },
   };
-  const result = await verifyPassport(signed, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "skipped");
   assert.match(check?.detail ?? "", /1 of 3 required/);
@@ -187,7 +188,7 @@ test("shares over another passport's statement are a failure, not a shortfall", 
     ...passport,
     passport_signature: { statement: thresholdStatement(other), shares: await sharesFor(other, signers.slice(0, 3)) },
   };
-  const result = await verifyPassport(signed, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "fail");
   assert.match(check?.detail ?? "", /sign a different statement/);
@@ -195,9 +196,9 @@ test("shares over another passport's statement are a failure, not a shortfall", 
 
 test("a partial quorum does not lift the passport's strength", async () => {
   const { passport, signers } = await fixture();
-  const withoutQuorum = await verifyPassport(passport, OPTIONS);
+  const withoutQuorum = await verifyPassport(passport, { ...OPTIONS, allowSelfIssuedLayers: SELF_ISSUED_LAYERS });
   const withTwo: PassportEnvelope = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 2)) } };
-  const withPartial = await verifyPassport(withTwo, OPTIONS);
+  const withPartial = await verifyPassport(withTwo, { ...OPTIONS, allowSelfIssuedLayers: SELF_ISSUED_LAYERS });
   assert.equal(withPartial.strength, withoutQuorum.strength, "a quorum that is not met is not an assurance");
 });
 
@@ -205,7 +206,7 @@ test("the subject named as a quorum signer is refused by DID", async () => {
   const { passport, identity, signers } = await fixture();
   passport.passport_meta.threshold = { k: 3, n: 3, signers: [identity.did, signers[0]!.did, signers[1]!.did] };
   passport.passport_signature = { statement: thresholdStatement(passport), shares: await sharesFor(passport, [identity, ...signers.slice(0, 2)]) };
-  const result = await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "fail");
   assert.ok(check?.detail.includes(identity.did));
@@ -225,7 +226,7 @@ test("signer cards carried in the passport do not authenticate a quorum", async 
 test("the relying party checks its own allowed signers, even when the verifier counted a quorum", async () => {
   const { passport, signers } = await fixture();
   passport.passport_signature = { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 3)) };
-  const verdict = await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   assert.equal(verdict.checks.find((entry) => entry.id === "threshold-quorum")?.status, "pass");
   const restrictedPolicy = { requireThresholdQuorum: true, trustedQuorumSigners: [signers[0]!.did, signers[1]!.did, signers[4]!.did] };
   const decision = evaluateAcceptancePolicy(verdict, restrictedPolicy, { now: NOW });
@@ -241,7 +242,7 @@ test("the relying party's quorum minimum applies to counted shares and the decla
   const verify = async (k: number, n: number, count: number) => {
     passport.passport_meta.threshold = { k, n, signers: allowed.slice(0, n) };
     passport.passport_signature = { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, count)) };
-    return await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+    return await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   };
   const policy = { trustedQuorumSigners: allowed, minQuorumSigners: 3 };
   const two = await verify(2, 2, 2);
@@ -265,7 +266,7 @@ test("the relying party's quorum minimum applies to counted shares and the decla
 test("JSON quorum policy accepts only booleans and counts the enabled rule", async () => {
   const { passport, signers } = await fixture();
   passport.passport_signature = { statement: thresholdStatement(passport), shares: await sharesFor(passport, signers.slice(0, 3)) };
-  const verdict = await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const strict = parseAcceptancePolicy({ requireThresholdQuorum: true });
   assert.equal(evaluateAcceptancePolicy(verdict, strict, { now: NOW }).decision, "accept");
   assert.equal(evaluateAcceptancePolicy(verdict, { requireThresholdQuorum: true }, { now: NOW }).rules_checked, 3);
@@ -282,7 +283,7 @@ test("an authenticated share for a different statement fails even after its sign
   const different = await sharesFor(other, signers.slice(0, 1));
   for (const shares of [[...correct, ...different], [...different, ...correct]]) {
     passport.passport_signature = { statement: thresholdStatement(passport), shares };
-    const result = await verifyPassport(passport, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+    const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
     assert.equal(result.checks.find((entry) => entry.id === "threshold-quorum")?.status, "fail");
     assert.match(result.quorum?.problems.join(" ") ?? "", /signed a different statement/);
     assert.equal(result.valid, false);
@@ -300,7 +301,7 @@ test("a quorum share signed by a key the signer has rotated away from is refused
   const { passport, signers } = await fixture();
   const shares = await sharesFor(passport, signers.slice(0, 3));
   const withShares = { ...passport, passport_signature: { statement: thresholdStatement(passport), shares } };
-  const met = await verifyPassport(withShares, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const met = await verifyPassport(withShares, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   assert.equal(met.checks.find((check) => check.id === "threshold-quorum")?.status, "pass");
 
   // The first signer rotates its verification key, so its card publishes a new current key and keeps
@@ -390,7 +391,7 @@ test("a FROST envelope verifies, and the verdict says frost rather than a count"
   const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
   const signed = frostSigned(passport, group, 2);
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
-  const result = await verifyPassport(signed, {
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     ...OPTIONS,
     trustedCards: passport.issuers,
     trustedCardSource: "own-list",
@@ -475,7 +476,7 @@ test("a FROST envelope is refused when the verifier does not accept the group ke
   const { passport } = await fixture();
   const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
   const signed = frostSigned(passport, group, 2);
-  const result = await verifyPassport(signed, { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "skipped", "an unaccepted group key is not a failure of the passport, it is an assurance nobody offered");
   assert.match(check?.detail ?? "", /not a group key this verifier accepts/);
@@ -487,7 +488,7 @@ test("a FROST envelope under a retired group key is refused", async () => {
   const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
   const signed = frostSigned(passport, group, 2);
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
-  const result = await verifyPassport(signed, {
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     ...OPTIONS,
     trustedCards: passport.issuers,
     trustedCardSource: "own-list",
@@ -532,7 +533,7 @@ test("a passport that declares a different threshold than the accepted key fails
   // A two-share signature under a group key this verifier knows is 2-of-3, with the passport claiming
   // 5-of-5. The claim is bearer-controlled, so the disagreement is a failure and not a note.
   const signed = frostSigned(passport, group, 2, { k: 5, n: 5 });
-  const result = await verifyPassport(signed, {
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     ...OPTIONS,
     trustedCards: passport.issuers,
     trustedCardSource: "own-list",
@@ -548,7 +549,7 @@ test("a group key configured without a threshold is refused rather than counted 
   const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
   const signed = frostSigned(passport, group, 2);
-  const result = await verifyPassport(signed, {
+  const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     ...OPTIONS,
     trustedCards: passport.issuers,
     trustedCardSource: "own-list",

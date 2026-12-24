@@ -26,6 +26,7 @@ import {
   verifyPassport,
   type PassportEnvelope,
 } from "../src/index.js";
+import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 
@@ -81,7 +82,7 @@ test("the disclosures put back reconstruct the layer the issuer hashed", async (
 
 test("a passport with a selective layer verifies, and says the disclosures resolved", async () => {
   const passport = await selectivePassport();
-  const result = await verifyPassport(passport, {
+  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     now: NOW,
     allowUncheckedStatusList: true,
     allowUncheckedRevocation: true,
@@ -104,7 +105,7 @@ test("a disclosure the holder kept back is a failure, not an absent claim", asyn
     ...passport,
     credentials: { ...passport.credentials, C2_technical_qualifications: trimmed },
   };
-  const result = await verifyPassport(doctored, {
+  const result = await verifyPassport(doctored, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     now: NOW,
     allowUncheckedStatusList: true,
     allowUncheckedRevocation: true,
@@ -129,7 +130,7 @@ test("a selective layer inside a 1.0 passport is refused, so an old reader canno
     seshat_passport_version: SESHAT_VERSION,
     passport_meta: { ...passport.passport_meta, seshat_version: SESHAT_VERSION },
   };
-  const result = await verifyPassport(doctored, {
+  const result = await verifyPassport(doctored, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     now: NOW,
     allowUncheckedStatusList: true,
     allowUncheckedRevocation: true,
@@ -198,10 +199,10 @@ test("a selective passport says 1.1 in both places, and a disagreement is refuse
   const passport = await selectivePassport();
   assert.equal(passport.seshat_passport_version, SESHAT_VERSION_SELECTIVE, "the envelope member moves");
   assert.equal(passport.passport_meta.seshat_version, SESHAT_VERSION_SELECTIVE, "and so does the metadata");
-  assert.equal((await verifyPassport(passport, { now: NOW })).valid, true);
+  assert.equal((await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW })).valid, true);
 
   const outerOld = { ...passport, seshat_passport_version: SESHAT_VERSION };
-  const outerVerdict = await verifyPassport(outerOld, { now: NOW });
+  const outerVerdict = await verifyPassport(outerOld, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   assert.equal(outerVerdict.valid, false, "an envelope that says 1.0 around 1.1 metadata is refused");
   assert.equal(
     outerVerdict.checks.find((check) => check.id === "envelope-format")?.status,
@@ -213,7 +214,7 @@ test("a selective passport says 1.1 in both places, and a disagreement is refuse
     passport_meta: { ...passport.passport_meta, seshat_version: SESHAT_VERSION },
     seshat_passport_version: SESHAT_VERSION_SELECTIVE,
   };
-  const innerVerdict = await verifyPassport(outerNew, { now: NOW });
+  const innerVerdict = await verifyPassport(outerNew, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   assert.equal(innerVerdict.valid, false, "and so is 1.1 around 1.0 metadata");
   assert.equal(
     innerVerdict.checks.find((check) => check.id === "envelope-format")?.status,
@@ -236,7 +237,7 @@ test("a plain passport is 1.0 in both places", async () => {
   });
   assert.equal(passport.seshat_passport_version, SESHAT_VERSION);
   assert.equal(passport.passport_meta.seshat_version, SESHAT_VERSION);
-  assert.equal((await verifyPassport(passport, { now: NOW })).valid, true);
+  assert.equal((await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW })).valid, true);
 });
 
 /**

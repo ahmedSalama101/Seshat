@@ -57,6 +57,7 @@ import {
   type WorkTerms,
   issueIssuerVouch,
 } from "../src/index.js";
+import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 import { httpRequest } from "../src/http.js";
 import { registrationPossession } from "../src/registration.js";
 
@@ -328,7 +329,7 @@ test("one DID holding all three mandated roles does not make a strong passport",
     // Offline, with only the passport and no issuer cards, those three layers do not verify at
     // all: a layer whose issuer's key cannot be resolved fails closed. The registry's free
     // registration is what turns that into a verdict a verifier acts on.
-    const offline = await verifyPassport(passport, { now: NOW, allowUncheckedRevocation: true });
+    const offline = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
     assert.equal(offline.headline, "INVALID");
     assert.match(offline.errors.join(" "), /layer-credentials/);
 
@@ -417,8 +418,8 @@ test("shipping a genuine issuer card does not make a passport weaker online than
 
     // And offline the two properties are mutually exclusive: the passport that is strong online
     // does not verify at all without a registry, because its issuer's key cannot be resolved.
-    const shippedOffline = await verifyPassport(shipped, { now: NOW, allowUncheckedRevocation: true });
-    const strippedOffline = await verifyPassport(stripped, { now: NOW, allowUncheckedRevocation: true });
+    const shippedOffline = await verifyPassport(shipped, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
+    const strippedOffline = await verifyPassport(stripped, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
     assert.equal(shippedOffline.strength, "weak");
     assert.equal(strippedOffline.headline, "INVALID");
   } finally {
@@ -717,8 +718,8 @@ test("poc: one decoy attestation turns 'independence not checked' into 'independ
 
   const passport = await farmPassport({ worker, clients, attestations });
 
-  const withoutEvidence = await verifyPassport(passport, { now: NOW, allowUncheckedRevocation: true });
-  const withDecoy = await verifyPassport(passport, {
+  const withoutEvidence = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
+  const withDecoy = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     now: NOW,
     allowUncheckedRevocation: true,
     counterpartAttestations: [decoy],
@@ -827,7 +828,7 @@ test("poc: one signed attestation, carried twenty times, is counted twenty times
     attestations: Array.from({ length: 20 }, () => one),
   });
 
-  const result = await verifyPassport(passport, { now: NOW, allowUncheckedRevocation: true });
+  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
   assert.equal(result.work?.present, 20);
   assert.equal(result.work?.valid, 20);
   assert.equal(result.work?.counted, 20);
@@ -867,7 +868,7 @@ test("poc: five purchased attestations for work that never happened verify, and 
     );
   }
   const passport = await farmPassport({ worker, clients, attestations, selfSignedC4: true });
-  const result = await verifyPassport(passport, { now: NOW, allowUncheckedRevocation: true });
+  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
 
   assert.equal(result.valid, true);
   assert.equal(result.work?.counted, 5);
@@ -921,7 +922,7 @@ test("an attestation about another DID is refused, not counted in this passport'
     clients: [realClient, workerA],
     attestations: [real],
   });
-  const verdict = await verifyPassport(resold, { now: NOW, allowUncheckedRevocation: true });
+  const verdict = await verifyPassport(resold, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
 
   assert.equal(verdict.subject?.did, workerB.did);
   assert.equal(verdict.work?.attestations[0]?.subject, workerA.did, "the attestation is about workerA");
