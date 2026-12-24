@@ -616,6 +616,15 @@ export type {
   VerifyParametersOptions,
   VerifySnapshotOptions,
 } from "./oracle.js";
+export {
+  anchorCredential,
+  latestSnapshot,
+  snapshotRefusal,
+  storedSnapshot,
+  verifyAnchor,
+  verifyStorableSnapshot,
+} from "./l3.js";
+export type { AnchorVerdict, StorableSnapshotVerdict, StoredSnapshot, VcAnchor } from "./l3.js";
 export { OracleStore, canonicalSnapshot, startOracleServer } from "./oracle-store.js";
 export type {
   CycleResult,
