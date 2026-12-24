@@ -13,6 +13,15 @@
  */
 
 export * from "./types.js";
+export { charter, referenceGuild } from "./guild.js";
+export type {
+  C2Declarations,
+  Charter,
+  CharterRequest,
+  GuildAssessment,
+  GuildPolicy,
+  ReferenceGuild,
+} from "./guild.js";
 export {
   canIssueIndependentClaims,
   checkInteroperability,

@@ -2511,6 +2511,38 @@ or verify a credential. Those are fetches and signature checks, and they belong 
 it trusts. What it does is refuse a declaration that cannot meet a condition, name the condition, and
 never round a gap or a coefficient in the partner's favour.
 
+### 12.32 The reference guild: C2 issued by a party that is not the agent (R-030, R-092)
+
+KRS-006 §4 gives C2 - technical qualifications - to a guild or a platform, issued after a benchmark,
+and its onboarding lifecycle runs BOOTSTRAP (a self-issued C1) → ONBOARDING (pass the guild's
+benchmarks, receive C2) → ACTIVE. Until this section there was no issuer for C2 anywhere in the
+repository: every C2 was signed by the agent itself, which is why a passport could only ever verify as
+`weak` and why `Strong()` was unreachable rather than merely unverified. `src/guild.ts` is that issuer,
+and `demo/guild.ts` runs the whole path.
+
+**A charter is a policy applied to an assessment.** The guild publishes the benchmarks it runs, the
+score it requires, the number of verified tasks below which a score is not evidence, how long a charter
+lasts and how old an assessment may be. It reads the agent's C1 - the only thing an agent can issue for
+itself - and refuses, naming the rule, when the assessment is against another guild's benchmark, scores
+under the minimum, rests on too few verified tasks, is older than the guild accepts, or is dated after
+the moment of the charter. A refusal that does not name its rule is a charter an agent cannot fix and a
+verifier cannot audit.
+
+**A charter says what it attested and what it carried.** The credential inside C2 names the guild as its
+issuer, because the issuer inside a layer must be the party that signs the layer (R-023); the benchmark
+result, the domain and the expiry are what the guild attests; the agent's declared capabilities,
+declared limitations and base-model disclosure are carried as the agent stated them, and the charter
+lists them as carried rather than checked. A reader can therefore tell an attested claim from a
+repeated one.
+
+**The path it completes.** With C2 from a guild, C3 from a guard and C4 from a reputation registry, a
+passport verifies as `role-attested`; with those three issuers vouched for, it verifies as `strong`
+(§12.4's strength rules). `demo/guild.ts` runs an agent from a self-issued C1 to a `strong` verdict and
+prints each step.
+
+**What it does not prove.** That a guild has chartered anyone. The benchmark score is supplied, because
+running a benchmark is a guild's business and this repository cannot run one; what it can do is refuse
+an assessment that does not meet the policy the guild published, and it does.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
