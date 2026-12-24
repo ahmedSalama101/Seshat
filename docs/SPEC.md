@@ -2652,6 +2652,34 @@ rule exists to catch.
 **What is not gated.** A plan moving only L3 - the on-chain record - needs neither consent: it is not the
 memory this rule protects. It still waits out the guild's window, because the window belongs to the
 succession rather than to the memory.
+### 12.37 Verification with no service, and what degradation means (R-097)
+
+R-097 says OAP verification is a P0 service that is never stopped, including in catastrophic degradation.
+Half of that is a promise an operator makes and this repository cannot keep. The other half is a design
+property, and it is the half `src/degraded.ts` builds: verification does not *need* a service to answer,
+and when it is running on stale or absent inputs it says so instead of answering the way it would with
+everything to hand.
+
+**What needs nothing.** With a passport and the pinned material, a verifier checks every signature
+against the keys the passport carries, every payload against its layer's schema, every expiry and stated
+freshness bound, the passport hash, and consistency across layers. Those five are listed as the
+protocol's own guarantee, and they run in every mode.
+
+**What needs a service.** Three things: whether a credential was revoked since the verifier last looked,
+a registry record for a DID whose card the passport does not carry, and a trust list the verifier has
+not pinned. A crisis mode that pretended otherwise would be the thing that makes "never stopped" mean
+"never correct".
+
+**Two modes and one refusal.** `full` when the registry answered. `degraded` when it did not and the
+pinned revocation evidence is inside the caller's freshness bound: verification continues, and the
+verdict says revocation is as of a stated instant and how old that is. `refused` when the evidence is
+older than the bound or there is none: revocation cannot be established, so the answer is no, with the
+age and the bound in the reason. A degraded verdict never reads like a complete one - that is the whole
+property, and it is what the tests hold.
+
+**The operator's half stays a departure.** Who keeps the service up, and what a P0 commitment means in
+an incident, is not something a library can state about itself. `docs/PAPER-GAPS.md` keeps R-097 partial
+on that, while the crisis mode and the offline guarantee are built.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
