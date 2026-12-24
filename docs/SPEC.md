@@ -2938,6 +2938,33 @@ status; it does not check them against a crystal network, a history or an audit.
 as everywhere else in this protocol: it carries claims and refuses contradictions, and the party behind the
 claims is the party.
 
+### 12.46 Refreshing C7 every five minutes (R-093)
+
+KRS-000 FR-009.3 says the live operational layer refreshes automatically every five minutes. The verifier
+already refused a stale one (§12's `live-freshness` check, `LIVE_FRESHNESS_SECONDS`); nothing produced the
+next layer. `src/live-refresh.ts` is that end of it: when a refresh is due, what the refreshed layer is, and
+what makes a refresh a refresh rather than a rewrite.
+
+**A refresh moves the timestamp strictly forward.** A layer re-signed at the same instant is the same claim
+wearing a new signature, and one signed at an earlier instant is a rollback that would make a stale layer
+look fresh. Both are refused, with the two instants named.
+
+**The timestamp is the refresher's, not the caller's.** It comes from the clock the caller passes in, and an
+update that tries to set it is refused, so an update cannot claim an instant the refresher did not observe.
+
+**The refreshed layer is checked before it is returned**, against the ranges the schema enforces: a refresh
+cannot smuggle in an availability of 1.4 or a negative capacity that the original layer could not have
+carried.
+
+**Serving is separate from refreshing.** `assertServeable` refuses to hand out a layer past its window and
+names its age and the instant it stopped being live, which is what an operator's endpoint needs to answer
+with. Due is the boundary itself, so "every five minutes" is a schedule rather than a ceiling.
+
+**What this cannot do: run a clock.** Nothing here fires on its own. The caller, which is an operator's
+scheduler, decides when to call the refresh, and the layer's freshness is only as good as that scheduler.
+The protocol can say when a refresh is due and refuse a bad one; it cannot promise anyone ran it. That is why
+R-093 is recorded as PARTIAL rather than MET.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a

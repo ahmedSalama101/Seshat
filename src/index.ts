@@ -1020,3 +1020,12 @@ export type {
   Metamorphosis,
   UbcStanding,
 } from "./institutional.js";
+export {
+  ageSeconds,
+  assertServeable,
+  C7_REFRESH_SECONDS,
+  isRefreshDue,
+  refreshed,
+  refreshDueAt,
+} from "./live-refresh.js";
+export type { C7Update } from "./live-refresh.js";
