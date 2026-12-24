@@ -417,6 +417,31 @@ export interface C5Affiliations {
     scope: string;
     since: IsoDateTime;
   }[];
+  /**
+   * The flash companies this agent was part of, and what it was finally awarded (R-085).
+   *
+   * KRS-039 makes a flash company a cooperative game whose payoff is a Shapley distribution; this is
+   * where the agent's own record of those distributions lives, so a passport carries what it earned
+   * rather than pointing at a company that may no longer exist. Optional, so every passport written
+   * before it still validates.
+   */
+  flash_companies_history?: FlashCompanyEntry[];
+}
+
+/** One flash company the agent served in, and the distribution that closed it. */
+export interface FlashCompanyEntry {
+  /** The company's id. */
+  company_id: string;
+  /** The role the agent held in it. */
+  role: string;
+  /** The Shapley value it was finally awarded, in the company's unit. */
+  final_shapley_value: number;
+  /** How the company ended: a completed task, a bargaining dissolution, or an abandonment. */
+  dissolution_type: "completed" | "bargaining-dissolution" | "abandoned";
+  /** How the agent's reputation moved as a result, in the unit the caller tracks it. */
+  reputation_delta: number;
+  /** When the distribution was recorded, RFC 3339. */
+  timestamp: IsoDateTime;
 }
 
 // ---------------------------------------------------------------------------

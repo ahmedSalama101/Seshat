@@ -99,8 +99,8 @@ Re-derived from the tree on the branch that closes R-053 and R-059 to R-062, not
 status column (which judged a described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 60 met, 20 partial, 4 diverging on purpose,
-16 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
+**Totals over the 105 requirements: 61 met, 20 partial, 4 diverging on purpose,
+15 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
 on every run: `node scripts/scoreboard.mjs --check` rewrites nothing and fails if the sentence and the
 rows disagree, and `test/scoreboard.test.ts` runs that comparison as part of the suite.
 
@@ -200,7 +200,7 @@ is correctly absent).
 | R-082 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
 | R-083 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
 | R-084 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
-| R-085 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-085 | MUST | MET | the passport carries it in C5: `flash_companies_history`, each entry naming the company, the role, the final Shapley value, the dissolution type, the reputation delta and the timestamp, validated when the layer is (`src/types.ts`, `src/schema.ts`, SPEC 12.40). The number is computed rather than claimed: `shapleyDistribution` evaluates the exact Shapley value over a caller-supplied characteristic function and `dynamicShapley` sums it over the intervals a company ran through, which is the paper's `phi^dyn` evaluated over measured intervals (`src/flash-company.ts`, test/flash-company.test.ts). Efficiency, symmetry and the null-player property are asserted, a coalition over twelve members is refused rather than sampled, and a history entry for an agent who was not in the company is refused. What it does not do is prove a market of flash companies exists: the characteristic function is the caller's |
 | R-086 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-087 | MUST | MET | the asset moves and the identity does not: a transfer changes `owner_did` and nothing else, is signed by the owner leaving and countersigned by the owner arriving over the same canonical claims, and is hash-chained so "who owned this passport when" is answerable (`src/ownership.ts`, SPEC §12.28, test/ownership.test.ts, vector `asset-value`). The value is computed from C4's attested facts with the formula published, and a test proves a transfer moves no strength, layer trust or reputation. What it does not do is hold the price, move money or arbitrate a sale - the record states what was paid and a rail settles it - and it does not decide who may own a passport |
 | R-088 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |

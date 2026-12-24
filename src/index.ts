@@ -13,6 +13,8 @@
  */
 
 export * from "./types.js";
+export { dynamicShapley, flashCompanyEntry, MAX_EXACT_MEMBERS, shapleyDistribution } from "./flash-company.js";
+export type { CharacteristicFunction, CompanyInterval, DissolutionOptions, FlashCompanyRecord, ShapleyOptions } from "./flash-company.js";
 export { COVERAGE_THRESHOLD, measureCoverage } from "./coverage.js";
 export type { CoverageReport, CoveredAgent } from "./coverage.js";
 export { checkLaunch, PRICE_DEPTH_LADDER, requiredDepth, VERIFICATION_DEPTHS } from "./launch-gate.js";
