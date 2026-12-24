@@ -120,7 +120,7 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
   assert.match(verifyWork.stdout, /VALID completion attestation/);
   assert.match(verifyWork.stdout, /peer-attested/);
 
-  const verifyPassport = seshat(["verify", updated], dir);
+  const verifyPassport = seshat(["verify", updated, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"], dir);
   assert.equal(verifyPassport.status, 2, verifyPassport.stdout);
   assert.match(verifyPassport.stdout, /WORK RECORD  1\/1/);
   assert.match(verifyPassport.stdout, /verified client completion/);

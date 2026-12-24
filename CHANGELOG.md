@@ -9,6 +9,29 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Changed: a credential the agent signed for a guild's, a guard's or a registry's layer is refused
+
+The papers assign each layer to a party: C2 to a guild or a platform, C3 to a guard, C4 to a registry,
+C5 to an authorised entity, C6 to a science guild, C7 to a network monitor. The verifier accepted a
+credential the agent signed for any of them, labelled the layer `self-asserted` and reported the
+passport valid - which meant an agent could hold the guild's role, the guard's and the registry's at
+once by signing all three itself, and the only thing standing in the way was a policy the relying party
+had to think to write.
+
+`verifyPassport` now refuses such a layer and names it: the `issuer-role` check fails with the layer,
+the role the papers give it and the rule (R-034). C1 is the agent's own layer and is untouched, and a
+layer's trust label is still `self-asserted`, because the refusal is about validity, not about what the
+claim is.
+
+**Migrating.** A verifier that means to accept a self-issued layer names it:
+`allowSelfIssuedLayers: ["C4_economic_reputation"]` in the options, or `--allow-self-issued
+C4_economic_reputation` on `seshat verify` and on `seshat present --presentation`. Naming one layer
+opens that layer and no other, and the check records that the verifier accepted it. A deployment with
+no registry yet - the work record path, where a verified client attestation is what lifts C4 - names
+C4 and keeps working; that is the intended shape, and it puts the absence of a registry in the verdict
+where a reader can see it. An unreadable layer name in the flag is refused rather than ignored, so a
+typo cannot read as an escape that was granted.
+
 ### Added: the reference reputation oracle, and a migration that runs in four signed phases
 
 R-053 asks for an oracle that recomputes the platform distribution every 24 hours, R-050 has L3 hold

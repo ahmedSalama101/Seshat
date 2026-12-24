@@ -318,9 +318,14 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
   // key binding, and what a verifier is supposed to conclude.
   const holder = fixedIdentity(impl, "presenter");
   const holderCard = await cardOf(impl, holder, now);
+  // C2 belongs to a guild, not to the agent (R-034), so the fixture has one: the passport carries
+  // the guild's card and the payload names the guild, which is what a verifier resolves.
+  const guild = fixedIdentity(impl, "sdjwt-guild");
+  const guildCard = await cardOf(impl, guild, now);
   const issued = await impl.assemblePassport({
     subjectDid: holder.did,
     now,
+    issuerCards: { [guild.did]: guildCard },
     layers: [{
       layer: "C1_core_identity",
       payload: impl.sampleC1(holder, impl.SAMPLE_SCRIBE, now),
@@ -330,10 +335,10 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
       credentialId: stableCredentialId("layer", "C1_core_identity", holder.did, now.toISOString()),
     }, {
       layer: "C2_technical_qualifications",
-      payload: impl.sampleC2(impl.SAMPLE_SCRIBE, now, holder.did),
-      issuerDid: holder.did,
+      payload: impl.sampleC2(impl.SAMPLE_SCRIBE, now, guild.did),
+      issuerDid: guild.did,
       issuerRole: "guild",
-      issuerKey: holder.keys.verification,
+      issuerKey: guild.keys.verification,
       selective: ["declared_capabilities", "base_model_disclosure"],
       required: ["declared_capabilities"],
       credentialId: stableCredentialId("layer", "C2_technical_qualifications", holder.did, now.toISOString()),
@@ -353,7 +358,14 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     nonce,
     now,
   });
-  const presentationVerdict = await impl.verifyPresentation(presentation, { aud: verifier, nonce, now });
+  // The guild's card, as a source the verifier names: a presentation carries no issuer chain.
+  const presentationVerdict = await impl.verifyPresentation(presentation, {
+    aud: verifier,
+    nonce,
+    now,
+    trustedCards: { [guild.did]: guildCard },
+    trustedCardSource: "own-list",
+  });
   write("sdjwt-issuance-and-presentation.json", {
     kind: "sdjwt-presentation",
     now: now.toISOString(),
@@ -371,7 +383,9 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     presentation,
     audience: verifier,
     nonce,
-    issuer_card: holderCard,
+    // The card of the party that issued the presented credential: the guild, now that C2 belongs to a
+    // guild rather than to the agent (R-034). A verifier resolves the layer's key from it.
+    issuer_card: guildCard,
     expected: {
       status: presentationVerdict.status,
       presentation_checks: presentationVerdict.presentationChecks.map((check) => [check.id, check.status]),

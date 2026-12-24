@@ -39,6 +39,7 @@ import {
   type RevocationList,
   type VerifyResult,
 } from "../src/index.js";
+import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T09:00:00.000Z");
 const DAY = 86400 * 1000;
@@ -239,7 +240,7 @@ test("after rotating the verification key, layers signed by the old key still ve
   // later, so its C7 data is a day old and freshness is switched off deliberately. What the test
   // asserts - that layers signed by the retired key still verify - is unaffected by that, and the
   // freshness rule has its own test above.
-  const result = await verifyPassport(renewed, { revocations: emptyRevocationList(later), now: later, requireFreshLive: false });
+  const result = await verifyPassport(renewed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(later), now: later, requireFreshLive: false });
 
   assert.equal(result.status, "valid", JSON.stringify(result.errors));
   assert.equal(result.subject?.did, subject.did);
@@ -263,7 +264,7 @@ test("an update without an assertion-key proof is rejected", async () => {
     passport_meta: { ...passport.passport_meta, previous_version_hash: "a".repeat(64) },
     update_proof: null,
   };
-  const result = await verifyPassport(forged, { revocations: emptyRevocationList(NOW), now: NOW });
+  const result = await verifyPassport(forged, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(result.status, "invalid");
   assert.ok(failing(result).includes("update-proof"));
   assert.equal(subject.did, passport.passport_meta.passport_hash === "" ? "" : subject.did);
@@ -310,7 +311,7 @@ test("a creator attestation resolves against the creator's card", async () => {
   // The creator's card is supplied from a source the verifier chose, not only from the passport:
   // a card the presenter shipped cannot vouch for an attestation the presenter also shipped.
   const trustedCreator = { [creator.did]: creatorCard };
-  const recomputed = await verifyPassport(withCreator, {
+  const recomputed = await verifyPassport(withCreator, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: trustedCreator,
@@ -320,7 +321,7 @@ test("a creator attestation resolves against the creator's card", async () => {
   assert.ok(failing(recomputed).includes("passport-hash"));
 
   const tampered: PassportEnvelope = { ...withCreator, creator_attestation: `${attestation.slice(0, -4)}AAAA` };
-  const tamperedResult = await verifyPassport(tampered, {
+  const tamperedResult = await verifyPassport(tampered, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: trustedCreator,
@@ -335,7 +336,7 @@ test("a creator attestation resolves against the creator's card", async () => {
 
 test("a fully self-issued passport verifies as valid but weak, in words", async () => {
   const { passport } = await build();
-  const result = await verifyPassport(passport, { revocations: emptyRevocationList(NOW), now: NOW });
+  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
 
   assert.equal(result.status, "valid", JSON.stringify(result.errors));
   assert.equal(result.strength, "weak");
@@ -354,7 +355,7 @@ test("the same passport with attested C2, C3 and C4 is strong when the verifier 
   // A card that came with the passport is the presenter's word, so `role-attested` needs the
   // verifier to hold the same cards from a source it trusts (spec 7, 11). Offline that source is
   // the caller; online it is the registry.
-  const result = await verifyPassport(passport, {
+  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: { ...(passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const,
@@ -385,7 +386,7 @@ test("the same passport with attested C2, C3 and C4 is strong when the verifier 
       (layer) => result.layers.find((l) => l.layer === layer)?.issuer as string,
     ),
   );
-  const accepted = await verifyPassport(passport, {
+  const accepted = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: { ...(passport.issuers ?? {}) },
@@ -400,7 +401,7 @@ test("the same passport with attested C2, C3 and C4 is strong when the verifier 
 
 test("one missing attested layer keeps the passport weak", async () => {
   const { passport } = await build({ c2Issuer: generateAgentIdentity(), c3Issuer: generateAgentIdentity() });
-  const result = await verifyPassport(passport, { revocations: emptyRevocationList(NOW), now: NOW });
+  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(result.status, "valid");
   assert.equal(result.strength, "weak");
   assert.ok(result.strengthReasons.some((r) => /C4_economic_reputation is self-asserted/.test(r)));
@@ -412,15 +413,15 @@ test("the same C2 claims under two signers read at different trust", async () =>
   const selfIssued = await build({ subject });
   const attested = await build({ subject, c2Issuer: guild });
 
-  const selfC2 = await verifyPassport(selfIssued.passport, { revocations: emptyRevocationList(NOW), now: NOW });
-  const attestedC2 = await verifyPassport(attested.passport, {
+  const selfC2 = await verifyPassport(selfIssued.passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
+  const attestedC2 = await verifyPassport(attested.passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: { ...(attested.passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const,
   });
   // The same passport without a trusted card for the guild is worth less: somebody signed the
   // layer, and this verifier cannot say who.
-  const untrusted = await verifyPassport(attested.passport, {
+  const untrusted = await verifyPassport(attested.passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
   });
@@ -506,7 +507,7 @@ test("a layer re-signed by the agent over a guild credential is rejected", async
     ...passport,
     credentials: { ...passport.credentials, C2_technical_qualifications: resigned },
   };
-  const result = await verifyPassport(laundered, { revocations: emptyRevocationList(NOW), now: NOW });
+  const result = await verifyPassport(laundered, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(result.status, "invalid");
   assert.ok(failing(result).includes("C2_technical_qualifications/derived-from"));
 });
@@ -518,7 +519,7 @@ test("a third-party layer whose issuer card is missing fails closed", async () =
     ...passport,
     issuers: Object.fromEntries(Object.entries(passport.issuers).filter(([did]) => did !== guild.did)),
   };
-  const result = await verifyPassport(withoutCard, { revocations: emptyRevocationList(NOW), now: NOW });
+  const result = await verifyPassport(withoutCard, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(result.status, "invalid");
   assert.ok(failing(result).includes("C2_technical_qualifications/issuer-key"));
 });
@@ -532,7 +533,7 @@ test("a modified claim inside a layer fails", async () => {
   const tampered = rewriteLayer(passport, "C2_technical_qualifications", (layer) => {
     (layer.credentials as { proficiency_score: number }[])[0]!.proficiency_score = 0.99;
   });
-  const result = await verifyPassport(tampered, { revocations: emptyRevocationList(NOW), now: NOW });
+  const result = await verifyPassport(tampered, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(result.status, "invalid");
   assert.ok(failing(result).includes("C2_technical_qualifications/signature"));
   assert.ok(failing(result).includes("passport-hash"));
@@ -548,7 +549,7 @@ test("swapping a layer credential for another passport's is detected", async () 
       C5_affiliations: second.passport.credentials.C5_affiliations as string,
     },
   };
-  const result = await verifyPassport(spliced, { revocations: emptyRevocationList(NOW), now: NOW });
+  const result = await verifyPassport(spliced, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(result.status, "invalid");
   // The spliced credential's issuer is the other agent, whose card is not in this file,
   // so the layer fails closed before its subject is even compared.
@@ -568,7 +569,7 @@ test("swapping a layer credential for another passport's is detected", async () 
 test("an expired layer credential invalidates the passport", async () => {
   const { passport } = await build();
   const later = new Date(NOW.getTime() + 91 * DAY);
-  const result = await verifyPassport(passport, { revocations: emptyRevocationList(later), now: later });
+  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(later), now: later });
   assert.equal(result.status, "invalid");
   assert.ok(failing(result).includes("C1_core_identity/validity-window"));
   assert.match(result.checks.find((c) => c.id === "passport-expiry")?.detail ?? "", /expired/);
@@ -584,7 +585,7 @@ test("revocation by layer credential id and by subject DID both fail", async () 
     reason: "test",
     revoked_at: NOW.toISOString(),
   });
-  const idResult = await verifyPassport(passport, { revocations: byId, now: NOW });
+  const idResult = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: byId, now: NOW });
   assert.equal(idResult.status, "invalid");
   assert.ok(failing(idResult).includes("revocation"));
 
@@ -594,14 +595,14 @@ test("revocation by layer credential id and by subject DID both fail", async () 
     reason: "test",
     revoked_at: NOW.toISOString(),
   });
-  const didResult = await verifyPassport(passport, { revocations: byDid, now: NOW });
+  const didResult = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: byDid, now: NOW });
   assert.equal(didResult.status, "invalid");
   assert.ok(failing(didResult).includes("revocation"));
 });
 
 test("without a revocation list the verdict is valid-unchecked, not valid", async () => {
   const { passport } = await build();
-  const result = await verifyPassport(passport, { now: NOW });
+  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   assert.equal(result.status, "valid-unchecked");
   assert.equal(result.valid, true);
   assert.equal(result.checks.find((c) => c.id === "revocation")?.status, "skipped");
@@ -646,7 +647,7 @@ test("tampered passport_meta dates are caught", async () => {
     ...passport,
     passport_meta: { ...passport.passport_meta, valid_until: "2030-01-01T00:00:00.000Z" },
   };
-  const result = await verifyPassport(shifted, { revocations: emptyRevocationList(NOW), now: NOW });
+  const result = await verifyPassport(shifted, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(result.status, "invalid");
   assert.ok(failing(result).includes("meta-consistency"));
 });
@@ -673,21 +674,21 @@ test("C7 freshness is only checked when the verifier asks", async () => {
   // A stale live layer is stale, and it now fails by default: the check is a timestamp comparison,
   // so nothing about the offline path justified leaving it off. A caller that deliberately verifies
   // an archived passport says so, and the verdict reports the check as skipped with the reason.
-  const byDefault = await verifyPassport(fresh, { revocations: emptyRevocationList(NOW), now: NOW });
+  const byDefault = await verifyPassport(fresh, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(byDefault.status, "invalid");
   assert.ok(failing(byDefault).includes("live-freshness"));
 
-  const archived = await verifyPassport(fresh, { revocations: emptyRevocationList(NOW), now: NOW, requireFreshLive: false });
+  const archived = await verifyPassport(fresh, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW, requireFreshLive: false });
   assert.equal(archived.status, "valid");
   const skippedLine = archived.checks.find((check) => check.id === "live-freshness");
   assert.equal(skippedLine?.status, "skipped");
   assert.match(skippedLine?.detail ?? "", /switched off by this verifier/);
 
-  const strict = await verifyPassport(fresh, { revocations: emptyRevocationList(NOW), now: NOW, requireFreshLive: true });
+  const strict = await verifyPassport(fresh, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW, requireFreshLive: true });
   assert.equal(strict.status, "invalid");
   assert.ok(failing(strict).includes("live-freshness"));
 
-  const tampered = await verifyPassport(staleC7, { revocations: emptyRevocationList(NOW), now: NOW });
+  const tampered = await verifyPassport(staleC7, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(tampered.status, "invalid");
 });
 
@@ -698,7 +699,7 @@ test("canonical JSON ignores key order", () => {
 
 test("a malformed passport is rejected without throwing", async () => {
   for (const bad of ["", "{}", "not json", JSON.stringify({ seshat_passport_version: "0.2" })]) {
-    const result = await verifyPassport(bad, { now: NOW });
+    const result = await verifyPassport(bad, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
     assert.equal(result.status, "invalid");
     assert.ok(result.checks.length >= 1);
   }
@@ -713,11 +714,11 @@ test("strong is bound to attested: a known issuer does not make a passport stron
   const base = { revocations: emptyRevocationList(NOW), now: NOW, trustedCards: { ...(passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const };
   const issuerDids = Object.keys(passport.issuers ?? {});
 
-  const known = await verifyPassport(passport, { ...base, attestedIssuers: new Set<string>() });
+  const known = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...base, attestedIssuers: new Set<string>() });
   assert.equal(known.strength, "weak");
   assert.match(known.strengthReasons.join(" "), /no party has vouched for it/);
 
-  const vouched = await verifyPassport(passport, { ...base, attestedIssuers: new Set(issuerDids) });
+  const vouched = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...base, attestedIssuers: new Set(issuerDids) });
   assert.equal(vouched.strength, "strong");
 });
 
@@ -752,7 +753,7 @@ test("a home registry that is not a did:seshat identifier is refused", async () 
     .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: `${subject.did}#verification-1` })
     .sign(await signingKey(subject.keys.verification));
   const withHome: PassportEnvelope = { ...passport, credentials: { ...passport.credentials, C1_core_identity: resigned } };
-  const verdict = await verifyPassport(withHome, { revocations: emptyRevocationList(NOW), now: NOW });
+  const verdict = await verifyPassport(withHome, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(verdict.status, "invalid");
   assert.ok(
     verdict.layers.some((layer) => layer.checks.some((check) => check.status === "fail" && /home_registry must be a did:seshat/.test(check.detail))),

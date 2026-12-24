@@ -947,10 +947,16 @@ checks["sdjwt-presentation"] = async (vector) => {
   const expectedHash = createHash("sha256").update(Buffer.from(covered, "utf8")).digest("base64url");
   if (binding.sd_hash !== expectedHash) problems.push("the key binding's sd_hash does not cover exactly these disclosures");
 
+  // The presented C2 is issued by a guild, so the verifier is given the guild's card as a source it
+  // names: a presentation carries no issuer chain, and a card the passport carried would be the
+  // presenter's word (spec 7, 11).
   const verdict = await impl.verifyPresentation(vector.presentation, {
     aud: vector.audience,
     nonce: vector.nonce,
     now: new Date(vector.now),
+    ...(typeof vector.issuer_card === "string" && typeof issuerPayload.iss === "string"
+      ? { trustedCards: { [issuerPayload.iss]: vector.issuer_card }, trustedCardSource: "own-list" }
+      : {}),
   });
   if (verdict.status !== vector.expected.status) problems.push(`status is ${verdict.status}, expected ${vector.expected.status}`);
   for (const [id, status] of vector.expected.presentation_checks) {
@@ -962,6 +968,9 @@ checks["sdjwt-presentation"] = async (vector) => {
     aud: "did:seshat:somebody-else",
     nonce: vector.nonce,
     now: new Date(vector.now),
+    ...(typeof vector.issuer_card === "string" && typeof issuerPayload.iss === "string"
+      ? { trustedCards: { [issuerPayload.iss]: vector.issuer_card }, trustedCardSource: "own-list" }
+      : {}),
   });
   if (wrongAudience.status !== "invalid") problems.push("the presentation verifies for another audience");
   return problems;

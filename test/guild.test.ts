@@ -36,6 +36,7 @@ import {
   type LayerKey,
   type PassportEnvelope,
 } from "../src/index.js";
+import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T09:00:00.000Z");
 const DAY = 86400 * 1000;
@@ -203,7 +204,7 @@ test("an agent that starts with only a self-issued C1 ends strong, because three
 
   // BOOTSTRAP: C1 and nothing else. The paper's own word for this passport is weak.
   const bootstrapPassport = await bootstrap(subject);
-  const weak = await verifyPassport(bootstrapPassport, { revocations: emptyRevocationList(NOW), now: NOW });
+  const weak = await verifyPassport(bootstrapPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(weak.strength, "weak");
 
   // ONBOARDING: the guild charters the agent, and its C2 is signed by the guild's key.
@@ -242,7 +243,7 @@ test("an agent that starts with only a self-issued C1 ends strong, because three
   const passport = await assemblePassport({ subjectDid: subject.did, now: NOW, layers });
   const attested = new Set([guildIdentity.did, guard.did, reputation.did]);
 
-  const roleAttested = await verifyPassport(passport, {
+  const roleAttested = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: cards,
@@ -251,7 +252,7 @@ test("an agent that starts with only a self-issued C1 ends strong, because three
   assert.equal(roleAttested.status, "valid", JSON.stringify(roleAttested.errors));
   assert.equal(roleAttested.strength, "role-attested", "three independent issuers, with their standing not yet checked");
 
-  const strong = await verifyPassport(passport, {
+  const strong = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: cards,

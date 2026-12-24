@@ -26,6 +26,7 @@ import {
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
+import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 const VERIFIER = "did:seshat:verifier";
@@ -71,7 +72,7 @@ test("a presentation shows the claims the holder opened and keeps the rest back"
     now: NOW,
   });
 
-  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, true, result.errors.join("; "));
   const kb = result.presentationChecks.find((check) => check.id === "kb-jwt:C2_technical_qualifications");
   assert.equal(kb?.status, "pass", kb?.detail);
@@ -88,7 +89,7 @@ test("a presentation cannot reproduce the passport hash, and says so rather than
     aud: VERIFIER, nonce: NONCE,
     now: NOW,
   });
-  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   const hash = result.checks.find((check) => check.id === "passport-hash");
   assert.equal(hash?.status, "skipped");
   assert.match(hash?.detail ?? "", /cannot be reproduced/);
@@ -103,7 +104,7 @@ test("a required claim kept back fails the presentation", async () => {
     aud: VERIFIER, nonce: NONCE,
     now: NOW,
   });
-  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, false);
   const required = result.presentationChecks.find((check) => check.id === "sd-required:C2_technical_qualifications");
   assert.equal(required?.status, "fail");
@@ -119,7 +120,7 @@ test("a presentation made for another verifier does not verify for this one", as
     aud: "did:seshat:someone-else", nonce: NONCE,
     now: NOW,
   });
-  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, false);
   const kb = result.presentationChecks.find((check) => check.id === "kb-jwt:C2_technical_qualifications");
   assert.equal(kb?.status, "fail");
@@ -151,7 +152,7 @@ test("a disclosure added after the binding was made breaks it", async () => {
       }),
     },
   };
-  const result = await verifyPresentation(tampered, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation(tampered, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, false);
   const kb = result.presentationChecks.find((check) => check.id === "kb-jwt:C2_technical_qualifications");
   assert.equal(kb?.status, "fail");
@@ -168,7 +169,7 @@ test("a presentation without C1 is refused: it would be credentials about nobody
     now: NOW,
   });
   const withoutC1 = { ...document, layers: { C2_technical_qualifications: document.layers.C2_technical_qualifications } };
-  await assert.rejects(verifyPresentation(withoutC1 as typeof document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE }), /must carry C1/);
+  await assert.rejects(verifyPresentation(withoutC1 as typeof document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE }), /must carry C1/);
 });
 
 test("a failed mandatory presentation check produces invalid status even when revocation is unchecked", async () => {
@@ -180,7 +181,7 @@ test("a failed mandatory presentation check produces invalid status even when re
     aud: VERIFIER, nonce: NONCE,
     now: NOW,
   });
-  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, false);
   assert.equal(result.status, "invalid");
   assert.equal(evaluateAcceptancePolicy(result, {}, { now: NOW }).decision, "reject");
@@ -195,7 +196,7 @@ test("the outer audience must match the verifier even when all layer bindings do
     aud: VERIFIER, nonce: NONCE,
     now: NOW,
   });
-  const result = await verifyPresentation({ ...document, aud: "did:seshat:someone-else" }, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation({ ...document, aud: "did:seshat:someone-else" }, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.presentationChecks.find((check) => check.id === "kb-jwt:C1_core_identity")?.status, "pass");
   assert.equal(result.valid, false);
   assert.equal(result.status, "invalid");
@@ -206,7 +207,7 @@ test("the policy engine rejects a false validity flag even if the status string 
   const { identity, passport } = await selectivePassport();
   const document = await presentPassport({ passport, holderKey: identity.keys.verification, aud: VERIFIER, nonce: NONCE, now: NOW,
     disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] } });
-  const result = await verifyPresentation(document, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, true);
   const decision = evaluateAcceptancePolicy({ ...result, valid: false, status: "valid-unchecked" }, {}, { now: NOW });
   assert.equal(decision.decision, "reject");
@@ -218,7 +219,7 @@ test("a presentation preserves its subject's signed home registry", async () => 
   const { identity, passport } = await selectivePassport(home);
   const presentation = await presentPassport({ passport, holderKey: identity.keys.verification,
     aud: VERIFIER, nonce: NONCE, now: NOW, disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] } });
-  const result = await verifyPresentation(presentation, { ...OPTIONS, aud: VERIFIER, nonce: NONCE });
+  const result = await verifyPresentation(presentation, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.checks.find((check) => check.id === "registry-binding")?.status, "pass");
   assert.equal(result.homeRegistry, home);
   assert.equal(result.valid, true, result.errors.join("; "));
@@ -230,9 +231,9 @@ test("a presentation has no challenge only after explicit opt-in, which is visib
     disclose: { C1_core_identity: [] } };
   await assert.rejects(presentPassport(draft), /verifier-supplied nonce/);
   const document = await presentPassport({ ...draft, allowNoChallenge: true });
-  const strict = await verifyPresentation(document, { now: NOW, aud: VERIFIER });
+  const strict = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, aud: VERIFIER });
   assert.equal(strict.status, "invalid");
-  const explicit = await verifyPresentation(document, { now: NOW, aud: VERIFIER, allowNoChallenge: true });
+  const explicit = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, aud: VERIFIER, allowNoChallenge: true });
   assert.equal(explicit.valid, true);
   const notice = explicit.presentationChecks.find((check) => check.id === "verifier-nonce");
   assert.equal(notice?.status, "skipped");
