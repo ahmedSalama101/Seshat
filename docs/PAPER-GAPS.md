@@ -99,8 +99,8 @@ Re-derived from the tree on the branch that closes R-053 and R-059 to R-062, not
 status column (which judged a described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 54 met, 19 partial, 4 diverging on purpose,
-23 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
+**Totals over the 105 requirements: 56 met, 19 partial, 4 diverging on purpose,
+21 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
 on every run: `node scripts/scoreboard.mjs --check` rewrites nothing and fails if the sentence and the
 rows disagree, and `test/scoreboard.test.ts` runs that comparison as part of the suite.
 
@@ -145,7 +145,7 @@ is correctly absent).
 | R-027 | MUST | MISSING | no live monitoring feed. |
 | R-028 | MUST | PARTIAL | the states and transitions are declared and read off the passport (#281, `src/lifecycle.ts`, SPEC §12.21); nothing enforces a transition or refuses an illegal one |
 | R-029 | MUST | PARTIAL | the C1-only half is real: `assemblePassport` refuses a passport without C1, a passport whose only credential is C1 reads `BOOTSTRAP` (§12.21), and "an agent goes from nothing to a C1-only passport" proves the path. The ordering clause is a recorded decision, not work: this build assembles then registers, because a registry record needs something to hold (decisions table, R-029, Ahmed's call 23 December) |
-| R-030 | MUST | MISSING | no guild benchmark onboarding path. |
+| R-030 | MUST | MET | a guild publishes the benchmarks it runs, the score it requires and the number of verified tasks below which a score is not evidence, and applies them the same way to every charter (`src/guild.ts`, SPEC 12.32, test/guild.test.ts); `demo/guild.ts` runs an agent through it. What it does not do is run a benchmark: the score is supplied, because running one is a guild's business, and the honest limit is stated in the module |
 | R-031 | MUST | MET | the remediation path exists and is now attributed. `renewPassport` writes `revocation_status: "active"` on every new version, so a passport that declares itself suspended comes back as a linked new version (§12.21), and it refuses to do that without a lift attestation naming the authority that imposed the suspension: `self` is lifted by the subject, `security` by the guard that imposed it or a governance authority above it, `governance` only by governance. The attestation is a compact JWS over `{sub, previous_version_hash, authority, iat}` whose key the caller resolves, so the check is a signature check; a wrong signer, another DID, another version, a future `iat`, or a caller relabelling the authority are each refused by name, and a suspension with no recorded authority fails closed (`src/issue.ts`, SPEC §12.21, test/suspension-lift.test.ts). What is not built is the CLI half: there is no `seshat renew --lift-*` flag yet, because a suspension is reached through a registry's status list and the CLI lift path lands with that flow rather than before it. Ahmed's call, 23 December |
 | R-032 | OPTION | MISSING | . |
 | R-033 | MUST | MET | update_proof signed by the assertion key, judged on the iat/now clocks (SPEC 3, 8.1). |
@@ -207,7 +207,7 @@ is correctly absent).
 | R-089 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-090 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-091 | MUST | MET | the bound is measured rather than assumed: "an agent goes from nothing to a C1-only passport inside the paper's 60 seconds (R-091)" runs keygen, the C1 credential and the passport file and asserts the paper's window rather than a duration (`test/bootstrap-bound.test.ts`), and SPEC §14.7 says what the bound is a bound on and why nothing else is waited for |
-| R-092 | MUST | MISSING | no path completes C2-C4 because there is no guild issuance flow. |
+| R-092 | MUST | MET | the path completes: an agent with a self-issued C1 is chartered by a reference guild, which signs a C2 naming itself as issuer, and with C3 from a guard and C4 from a reputation registry the passport verifies as `role-attested`, and as `strong` once those three issuers are vouched for (`src/guild.ts`, `demo/guild.ts`, SPEC 12.32, test/guild.test.ts - the last test walks BOOTSTRAP to a `strong` verdict and asserts the three layers carry three distinct issuers). Strong() was unreachable before this because nothing issued C2 but the agent |
 | R-093 | MUST | MISSING | no 5-minute refresh. |
 | R-094 | MUST | DIVERGING | "seshat renew" re-issues C1, optionally rotating a key, signed by the subject's assertion key; the creating professional signs nothing (creator_attestation is optional and only at issue). The paper contradicts itself here (C-04), and the build took the self-sovereign reading. |
 | R-095 | MUST | MISSING | . |
