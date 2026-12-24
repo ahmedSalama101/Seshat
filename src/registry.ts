@@ -3214,9 +3214,34 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         resolve();
       });
     });
+  /**
+   * The sockets each listener accepted, so a shutdown can end them rather than wait for them.
+   *
+   * `server.close()` waits for every connection to finish, and `closeIdleConnections()` only reaches
+   * the ones between requests. A connection that sent headers and then stalled is neither idle nor
+   * finished, so it holds the close callback open for as long as the client keeps it: that is how a
+   * keep-alive socket on an unauthenticated route becomes a shutdown that never completes.
+   */
+  const accepted = new WeakMap<HttpServer | HttpsServer, Set<net.Socket>>();
+  const trackAccepted = (server: HttpServer | HttpsServer): void => {
+    const sockets = new Set<net.Socket>();
+    accepted.set(server, sockets);
+    server.on("connection", (socket: net.Socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+    });
+  };
   const stopListening = (server: HttpServer | HttpsServer): Promise<void> => {
+    const sockets = accepted.get(server);
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
     server.closeIdleConnections?.();
+    // End what was accepted, then await the callback: both, not one or the other. A straggler still
+    // running is dropped here, which is what the timeout path already did for a request that
+    // outlived the deadline.
+    if (sockets !== undefined) {
+      for (const socket of sockets) socket.destroy();
+      sockets.clear();
+    }
     return closed;
   };
   let draining = false;
@@ -3225,8 +3250,10 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
   try {
     await startReplicaRefresh();
     server = makeServer(false);
+    trackAccepted(server);
     if (adminPort !== undefined) {
       adminServer = makeServer(true);
+      trackAccepted(adminServer);
       await listen(adminServer, adminPort, "127.0.0.1");
     }
     await listen(server, options.port ?? 8080, options.host ?? "127.0.0.1");
