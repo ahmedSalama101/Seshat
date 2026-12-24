@@ -30,7 +30,8 @@
     "conformance": "npm run build && node conformance/run.mjs",
     "conformance:update": "npm run build && node conformance/generate.mjs",
     "fuzz": "npm run build && node dist/src/fuzz/cli.js",
-    "demo:oracle": "npm run build && node dist/demo/oracle.js"
+    "demo:oracle": "npm run build && node dist/demo/oracle.js",
+    "scoreboard": "node scripts/scoreboard.mjs"
   },
   "keywords": [
     "agent-identity",
