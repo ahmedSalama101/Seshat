@@ -242,7 +242,7 @@ async function threeHatPassport(options: {
     },
     {
       layer: "C2_technical_qualifications",
-      payload: sampleC2(SAMPLE_SCRIBE, NOW),
+      payload: sampleC2(SAMPLE_SCRIBE, NOW, issuer.did),
       issuerDid: issuer.did,
       issuerRole: "guild",
       issuerKey: issuer.keys.verification,

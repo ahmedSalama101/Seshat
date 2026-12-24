@@ -91,7 +91,7 @@ async function fixture(options: { now?: Date; omit?: string[]; noStatus?: boolea
     },
   ];
   const specs: { layer: "C2_technical_qualifications" | "C3_security_record" | "C4_economic_reputation"; payload: unknown; issuer: AgentIdentity }[] = [
-    { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, now), issuer: guild },
+    { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, now, guild.did), issuer: guild },
     { layer: "C3_security_record", payload: sampleC3(now), issuer: guard },
     { layer: "C4_economic_reputation", payload: sampleC4(), issuer: registry },
   ];
@@ -577,7 +577,7 @@ test("a policy can require C2 and C3 to be issuer-signed, and fails closed on a 
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, fx.subject.did),
         issuerDid: fx.subject.did,
         issuerRole: "guild",
         issuerKey: fx.subject.keys.verification,

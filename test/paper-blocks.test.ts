@@ -46,7 +46,7 @@ async function passportWith(extra: { c2?: Record<string, unknown>; c7?: Record<s
       { layer: "C1_core_identity", payload: sampleC1(agent, SAMPLE_SCRIBE, NOW), issuerDid: agent.did, issuerRole: "agent", issuerKey: agent.keys.verification },
       {
         layer: "C2_technical_qualifications",
-        payload: { ...(sampleC2(SAMPLE_SCRIBE, NOW) as unknown as Record<string, unknown>), ...(extra.c2 ?? {}) } as never,
+        payload: { ...(sampleC2(SAMPLE_SCRIBE, NOW, guild.did) as unknown as Record<string, unknown>), ...(extra.c2 ?? {}) } as never,
         issuerDid: guild.did,
         issuerRole: "guild",
         issuerKey: guild.keys.verification,

@@ -92,10 +92,13 @@ function writeDraft(dir: string, options: { withGuild?: boolean } = {}): { draft
       issuer_role: "guild",
       issuer_keys: guildKeys,
       issuer_name: "Guild of Legal Agents",
-      payload: sampleC2(SAMPLE_SCRIBE),
+      payload: sampleC2(SAMPLE_SCRIBE, undefined, guild.did),
     };
   } else {
-    layers.C2_technical_qualifications = { payload: sampleC2(SAMPLE_SCRIBE) };
+    // A self-issued C2 is signed by the agent, so the credential inside it has to name the agent
+    // (R-023). keygen has already written the key file by the time a draft is made.
+    const agentDid = (JSON.parse(readFileSync(join(dir, "agent.keys.json"), "utf8")) as { did: string }).did;
+    layers.C2_technical_qualifications = { payload: sampleC2(SAMPLE_SCRIBE, undefined, agentDid) };
   }
   const draft = join(dir, "passport.draft.json");
   writeFileSync(
@@ -500,7 +503,7 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, now),
+          payload: sampleC2(SAMPLE_SCRIBE, now, identity.did),
           issuerDid: identity.did,
           issuerRole: "guild",
           issuerKey: identity.keys.verification,
@@ -642,6 +645,29 @@ test("verify --max-status-list-age refuses a value it cannot read, instead of ig
     // A duration a person would actually type is accepted.
     const good = seshat(["verify", passportPath, "--max-status-list-age", "10m", "--allow-unchecked-revocation"]);
     assert.equal(good.status, 2, good.stdout + good.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("issue refuses a self-issued C2 whose payload names somebody else (R-023)", () => {
+  const dir = workspace();
+  try {
+    assert.equal(seshat(["keygen", "--out", dir]).status, 0);
+    const { draft } = writeDraft(dir);
+    const parsed = JSON.parse(readFileSync(draft, "utf8")) as {
+      layers: { C2_technical_qualifications: { payload: { credentials: { issuer_did: string }[] } } };
+    };
+    // The draft names a guild inside C2 and gives the layer no issuer keys, so the agent would sign
+    // it: the credential would claim a party that did not sign anything.
+    parsed.layers.C2_technical_qualifications.payload.credentials[0]!.issuer_did = SAMPLE_SCRIBE.guildDid;
+    const wrong = join(dir, "wrong.draft.json");
+    writeFileSync(wrong, JSON.stringify(parsed, null, 2));
+
+    const refused = seshat(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", wrong, "--out", join(dir, "p.json"), "--no-status"]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /C2\.credentials\[0\]\.issuer_did names/);
+    assert.match(refused.stderr, /has to name the party that signs C2/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

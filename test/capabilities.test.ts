@@ -116,7 +116,7 @@ async function passportWith(capabilities: Capability[]): Promise<PassportEnvelop
       },
       {
         layer: "C2_technical_qualifications",
-        payload: { ...sampleC2(SAMPLE_SCRIBE, NOW), capabilities },
+        payload: { ...sampleC2(SAMPLE_SCRIBE, NOW, identity.did), capabilities },
         issuerDid: identity.did,
         issuerRole: "guild",
         issuerKey: identity.keys.verification,

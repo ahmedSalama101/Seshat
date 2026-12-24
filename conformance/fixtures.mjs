@@ -76,7 +76,9 @@ export async function cardOf(impl, identity, now) {
 }
 
 const ROLES = [
-  ["C2_technical_qualifications", "guild", (impl, now) => impl.sampleC2(impl.SAMPLE_SCRIBE, now)],
+  // C2 names the party that issues the benchmark inside it, and that has to be the party that signs
+  // C2 (R-023), so the sample takes the issuer's DID rather than the profile's fixed guild.
+  ["C2_technical_qualifications", "guild", (impl, now, issuer) => impl.sampleC2(impl.SAMPLE_SCRIBE, now, issuer.did)],
   ["C3_security_record", "guard", (impl, now) => impl.sampleC3(now)],
   ["C4_economic_reputation", "registry", (impl) => impl.sampleC4()],
   ["C5_affiliations", "authorised-entity", (impl, now) => impl.sampleC5(impl.SAMPLE_SCRIBE, now)],
@@ -101,7 +103,7 @@ export async function fullPassport(impl, { now, issuerCards = true, selective = 
     cards[issuer.did] = await cardOf(impl, issuer, now);
     layers.push({
       layer,
-      payload: sample(impl, now),
+      payload: sample(impl, now, issuer),
       issuerDid: issuer.did,
       issuerRole: role,
       issuerKey: issuer.keys.verification,
@@ -328,7 +330,7 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
       credentialId: stableCredentialId("layer", "C1_core_identity", holder.did, now.toISOString()),
     }, {
       layer: "C2_technical_qualifications",
-      payload: impl.sampleC2(impl.SAMPLE_SCRIBE, now),
+      payload: impl.sampleC2(impl.SAMPLE_SCRIBE, now, holder.did),
       issuerDid: holder.did,
       issuerRole: "guild",
       issuerKey: holder.keys.verification,

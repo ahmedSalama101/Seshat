@@ -66,7 +66,7 @@ async function fixture(): Promise<Fixture> {
     },
   ];
   for (const spec of [
-    { layer: "C2_technical_qualifications" as const, payload: sampleC2(SAMPLE_SCRIBE, NOW), issuer: guild },
+    { layer: "C2_technical_qualifications" as const, payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did), issuer: guild },
     { layer: "C3_security_record" as const, payload: sampleC3(NOW), issuer: guard },
     { layer: "C4_economic_reputation" as const, payload: sampleC4(), issuer: registry },
   ]) {

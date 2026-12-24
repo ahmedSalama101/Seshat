@@ -169,7 +169,7 @@ test("online verification fills in an issuer card the passport did not ship", as
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
           issuerDid: guild.did,
           issuerRole: "guild",
           issuerKey: guild.keys.verification,
@@ -221,7 +221,7 @@ test("an unregistered issuer is reported as unknown, and the passport is not val
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
           issuerDid: guild.did,
           issuerRole: "guild",
           issuerKey: guild.keys.verification,
