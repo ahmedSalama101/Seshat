@@ -297,6 +297,29 @@ export interface C2TechnicalQualifications {
     base_model: string;
     fine_tuning_domains: string[];
   };
+  /**
+   * The agent's specialisation, declared rather than inferred (R-078).
+   *
+   * The paper puts `current_specializations` in C7's routing hints, which is a pattern a router reads
+   * off behaviour and cannot refuse anything. This block is the protocol's addition: each domain names
+   * the C2 credential that backs it, so a declaration with no evidence behind it is refused by name.
+   * Optional, so every passport written before it still validates and still means what it meant.
+   */
+  declared_specialisation?: DeclaredSpecialisation;
+}
+
+/** One domain an agent declares itself for, and the credential that backs the declaration. */
+export interface DeclaredDomain {
+  domain: string;
+  subdomain?: string;
+  /** The `vc_id` of the credential in this C2 that supports the declaration. */
+  credential_vc_id: string;
+}
+
+/** An explicit specialisation, and the lifecycle phase the agent says it is in (R-078). */
+export interface DeclaredSpecialisation {
+  domains: DeclaredDomain[];
+  lifecycle_phase: string;
 }
 
 // ---------------------------------------------------------------------------

@@ -2543,6 +2543,33 @@ prints each step.
 **What it does not prove.** That a guild has chartered anyone. The benchmark score is supplied, because
 running a benchmark is a guild's business and this repository cannot run one; what it can do is refuse
 an assessment that does not meet the policy the guild published, and it does.
+### 12.33 Specialisation declared, not inferred (R-078)
+
+R-078 says C2 must declare the agent's specialisation explicitly and its current lifecycle phase, and
+that silent automatic specialisation is not acceptable. **The requirement and the paper disagree, and
+the requirement wins.** KRS-006's C2 block carries no specialisation field and no lifecycle phase; what
+the paper has is `routing_hints.current_specializations` inside C7, next to `preferred_domains` and
+`collaboration_openness`, commented as "information for smart routing in ACCORD". That is a pattern a
+router reads off behaviour, and a routing hint cannot refuse anything - which is exactly what the
+requirement's sentence is about. So the protocol adds the block, and this section records the
+disagreement rather than presenting the addition as the paper's design.
+
+**The shape.** `declared_specialisation` is optional on C2, so every passport written before it still
+validates and still means what it meant. It carries `domains`, each naming the `domain`, an optional
+`subdomain`, and the `credential_vc_id` of the C2 credential that backs it, plus `lifecycle_phase` - the
+phase the declaration is made in, stated rather than defaulted, because a phase nobody stated is a
+phase nobody can check.
+
+**Three ways a declaration fails, and none of them falls back.** A declared domain naming a credential
+the C2 does not carry is refused by the schema. A credential that has expired by the time the claim is
+checked does not support the domain any more. A credential the caller knows was revoked does not either.
+In all three cases the domain moves to `unsupported` with the reason, and `holds` is false: a claim
+stops being true when its evidence does, and "declared" is not a fallback state. A C2 that declares
+nothing yields `declared: false` and `holds: false` - silence is not evidence either.
+
+**What is not changed.** C7's routing hints stay exactly as the paper defines them. A router still reads
+them, and what they say is still a hint; the difference is that a specialisation a verifier is asked to
+rely on now has a credential behind it and a refusal when it does not.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
