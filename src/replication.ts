@@ -32,6 +32,7 @@ import { findKey, instantOf } from "./identity.js";
 import { decodeCredentialHeader, PassportError } from "./issue.js";
 import { identityFromFile, signingKey, type AgentKeyFile } from "./keys.js";
 import { leafHash, merkleRoot, verifyTreeHead, type LogEntry } from "./log.js";
+import type { StoredSnapshot, VcAnchor } from "./l3.js";
 import { acquireRegistryServeLock, type RegistryServeLock } from "./registry-lock.js";
 import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
 import { bitAt, decodeStatusListCredential, verifyStatusListCredential } from "./statuslist.js";
@@ -60,9 +61,19 @@ export interface ReplicationState {
   /** The exact signed status-list bytes, so a replica serves them and never re-signs. */
   status_list: string;
   log: LogEntry[];
+  /**
+   * The credentials this registry anchors and the snapshots it holds (R-050). A replica serves what
+   * the primary stored, so a reader of a replica gets the same answer about an anchor as a reader of
+   * the primary, and the record is the same object rather than a second one computed here.
+   */
+  anchors?: VcAnchor[];
+  snapshots?: StoredSnapshot[];
 }
 
-export type CheckpointSnapshot = Pick<ReplicationState, "registry_did" | "next_index" | "records" | "reservations" | "log">;
+export type CheckpointSnapshot = Pick<
+  ReplicationState,
+  "registry_did" | "next_index" | "records" | "reservations" | "log" | "anchors" | "snapshots"
+>;
 
 export interface CheckpointPayload {
   iss: string;
@@ -592,6 +603,34 @@ export class ReplicaStore implements RegistryBackend {
   /** The checkpoint this replica serves, once one has been verified and installed. */
   installedCheckpoint(): VerifiedCheckpoint | null {
     return this.view()?.checkpoint ?? null;
+  }
+
+  /**
+   * Anchors and snapshots as the primary stored them, read out of the checkpoint this replica serves.
+   * A replica computes nothing and writes nothing: what it answers with is what the primary signed.
+   */
+  putAnchor(_anchor: VcAnchor): VcAnchor {
+    throw new PassportError(`${READ_ONLY}: a replica stores nothing; an anchor belongs to the primary`);
+  }
+
+  getAnchor(vcHash: string): VcAnchor | null {
+    return (this.view()?.checkpoint.payload.state.anchors ?? []).find((anchor) => anchor.vc_hash === vcHash) ?? null;
+  }
+
+  anchors(): VcAnchor[] {
+    return this.view()?.checkpoint.payload.state.anchors ?? [];
+  }
+
+  putSnapshot(_record: StoredSnapshot): { stored: boolean; reason: string | null } {
+    throw new PassportError(`${READ_ONLY}: a replica stores nothing; a snapshot is stored by the primary`);
+  }
+
+  getSnapshot(id: string): StoredSnapshot | null {
+    return (this.view()?.checkpoint.payload.state.snapshots ?? []).find((record) => record.snapshot_id === id) ?? null;
+  }
+
+  snapshots(): StoredSnapshot[] {
+    return this.view()?.checkpoint.payload.state.snapshots ?? [];
   }
 
   adopt(verified: VerifiedCheckpoint): void {

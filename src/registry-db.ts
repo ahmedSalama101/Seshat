@@ -29,6 +29,7 @@ import {
   assertExpectedPrevious,
 } from "./registry.js";
 import type { LogEntry } from "./log.js";
+import { snapshotRefusal, type StoredSnapshot, type VcAnchor } from "./l3.js";
 import type { CheckpointSnapshot } from "./replication.js";
 import type { AgentIdentity, IssuerRole } from "./types.js";
 import type { DidDocument } from "./didresolver.js";
@@ -83,6 +84,14 @@ CREATE TABLE IF NOT EXISTS reservations (
 CREATE TABLE IF NOT EXISTS log_entries (
   seq   INTEGER PRIMARY KEY AUTOINCREMENT,
   entry TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS anchors (
+  vc_hash TEXT PRIMARY KEY,
+  record  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS snapshots (
+  snapshot_id TEXT PRIMARY KEY,
+  record      TEXT NOT NULL
 );
 `;
 
@@ -270,6 +279,42 @@ export class SqliteRegistryStore implements RegistryBackend {
     this.db.prepare("INSERT INTO log_entries(entry) VALUES(?)").run(JSON.stringify(entry));
   }
 
+  putAnchor(anchor: VcAnchor): VcAnchor {
+    this.db.prepare("INSERT OR IGNORE INTO anchors(vc_hash, record) VALUES(?, ?)").run(anchor.vc_hash, JSON.stringify(anchor));
+    return this.getAnchor(anchor.vc_hash) ?? anchor;
+  }
+
+  getAnchor(vcHash: string): VcAnchor | null {
+    const row = this.db.prepare("SELECT record FROM anchors WHERE vc_hash = ?").get(vcHash) as unknown as { record: string } | undefined;
+    return row === undefined ? null : (JSON.parse(row.record) as VcAnchor);
+  }
+
+  anchors(): VcAnchor[] {
+    const rows = this.db.prepare("SELECT record FROM anchors ORDER BY rowid").all() as unknown as { record: string }[];
+    return rows.map((row) => JSON.parse(row.record) as VcAnchor);
+  }
+
+  putSnapshot(record: StoredSnapshot): { stored: boolean; reason: string | null } {
+    return this.atomic(() => {
+      const reason = snapshotRefusal(this.snapshots(), record);
+      if (reason !== null) return { stored: false, reason };
+      this.db
+        .prepare("INSERT OR IGNORE INTO snapshots(snapshot_id, record) VALUES(?, ?)")
+        .run(record.snapshot_id, JSON.stringify(record));
+      return { stored: true, reason: null };
+    });
+  }
+
+  getSnapshot(id: string): StoredSnapshot | null {
+    const row = this.db.prepare("SELECT record FROM snapshots WHERE snapshot_id = ?").get(id) as unknown as { record: string } | undefined;
+    return row === undefined ? null : (JSON.parse(row.record) as StoredSnapshot);
+  }
+
+  snapshots(): StoredSnapshot[] {
+    const rows = this.db.prepare("SELECT record FROM snapshots ORDER BY rowid").all() as unknown as { record: string }[];
+    return rows.map((row) => JSON.parse(row.record) as StoredSnapshot);
+  }
+
   /** SQLite serializes its own writes, and this store is one writer in one process. */
   transaction<T>(body: () => T): T {
     return body();
@@ -410,6 +455,8 @@ export class SqliteRegistryStore implements RegistryBackend {
       records: this.all(),
       reservations: this.reservations(),
       log: this.logEntries(),
+      anchors: this.anchors(),
+      snapshots: this.snapshots(),
     }));
   }
 
