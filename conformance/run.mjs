@@ -272,6 +272,35 @@ const checks = {
     if (verdict.valid) problems.push(`a passport declaring itself ${vector.declared_status} verified as valid`);
     return problems;
   },
+  "asset-value": (vector) => {
+    // The formula is the vector's, not the implementation's: this recomputes it from the note and
+    // compares, so a change to either side shows up here rather than in a green build.
+    const now = new Date("2026-01-01T00:00:00.000Z");
+    const problems = [];
+    for (const entry of vector.refused ?? []) {
+      try {
+        impl.computeAssetValue({ ...entry.inputs, now });
+        problems.push(`accepted an asset value that must be refused (${entry.why})`);
+      } catch {
+        // Refused, as it must be.
+      }
+    }
+    if (problems.length > 0) return problems;
+    const multipliers = { bronze: 1, silver: 1.25, gold: 1.5, platinum: 2 };
+    for (const entry of vector.cases ?? []) {
+      const { reputation, verifiedTasks, tier } = entry.inputs;
+      const recomputed = ((reputation / 100) * (1 + Math.min(verifiedTasks, 10000) / 10000) * multipliers[tier]).toFixed(6);
+      if (recomputed !== entry.expected) {
+        problems.push(`the vector's own arithmetic gives ${recomputed}, it says ${entry.expected}`);
+        continue;
+      }
+      const value = impl.computeAssetValue({ ...entry.inputs, now });
+      if (value.amount !== recomputed) {
+        problems.push(`asset value is ${value.amount} for ${JSON.stringify(entry.inputs)}, the formula gives ${recomputed}`);
+      }
+    }
+    return problems;
+  },
   "work-price-tax": (vector) => {
     // Both implementations have to refuse the same prices: a verifier that accepts a price the other
     // refuses disagrees about whether the agreement exists at all.
