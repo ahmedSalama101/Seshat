@@ -144,7 +144,7 @@ test("poc: a passport's own card for a trusted issuer reaches strong identity", 
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
         issuerDid: guild.did,
         issuerRole: "guild",
         issuerKey: attacker.keys.verification,
@@ -232,7 +232,7 @@ test("poc: a layer signed before its issuer rotated the key stops verifying afte
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
         issuerDid: guild.did,
         issuerRole: "guild",
         issuerKey: guild.keys.verification,

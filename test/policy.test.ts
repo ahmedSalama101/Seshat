@@ -577,7 +577,7 @@ test("a policy can require C2 and C3 to be issuer-signed, and fails closed on a 
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, fx.subject.did),
         issuerDid: fx.subject.did,
         issuerRole: "guild",
         issuerKey: fx.subject.keys.verification,

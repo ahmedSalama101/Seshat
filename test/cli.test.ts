@@ -500,7 +500,7 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, now),
+          payload: sampleC2(SAMPLE_SCRIBE, now, identity.did),
           issuerDid: identity.did,
           issuerRole: "guild",
           issuerKey: identity.keys.verification,

@@ -103,7 +103,7 @@ async function corpus(): Promise<Corpus> {
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE),
+        payload: sampleC2(SAMPLE_SCRIBE, undefined, guild.did),
         issuerDid: guild.did,
         issuerRole: "guild",
         issuerKey: guild.keys.verification,

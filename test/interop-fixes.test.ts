@@ -73,7 +73,7 @@ test("a forged card echoed back through trustedCards does not lift the cap", asy
     },
     {
       layer: "C2_technical_qualifications",
-      payload: sampleC2(SAMPLE_SCRIBE, NOW),
+      payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
       issuerDid: guild.did,
       issuerRole: MANDATED_ROLES.C2_technical_qualifications[0],
       issuerKey: attacker.keys.verification,
@@ -124,7 +124,7 @@ test("a key retired after it signed a layer still verifies that layer", async ()
   // The guild signs the C2 today...
   const c2 = await issueLayerCredential({
     layer: "C2_technical_qualifications",
-    payload: sampleC2(SAMPLE_SCRIBE, NOW),
+    payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
     subjectDid: subject.did,
     issuerDid: guild.did,
     issuerRole: MANDATED_ROLES.C2_technical_qualifications[0],
@@ -154,7 +154,7 @@ test("a key retired after it signed a layer still verifies that layer", async ()
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
         issuerDid: guild.did,
         issuerRole: MANDATED_ROLES.C2_technical_qualifications[0],
         issuerKey: guild.keys.verification,
@@ -184,7 +184,7 @@ test("a key retired after it signed a layer still verifies that layer", async ()
   // after it was retired.
   const afterRotation = await issueLayerCredential({
     layer: "C2_technical_qualifications",
-    payload: sampleC2(SAMPLE_SCRIBE, NOW),
+    payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
     subjectDid: subject.did,
     issuerDid: guild.did,
     issuerRole: MANDATED_ROLES.C2_technical_qualifications[0],

@@ -143,12 +143,19 @@ export function sampleC1(identity: AgentIdentity, profile: SampleProfile, now: D
   };
 }
 
-export function sampleC2(profile: SampleProfile, now: Date = new Date()): C2TechnicalQualifications {
+export function sampleC2(
+  profile: SampleProfile,
+  now: Date = new Date(),
+  issuerDid?: string,
+): C2TechnicalQualifications {
   return {
     credentials: [
       {
         vc_id: `vc-${profile.name.toLowerCase()}-bench`,
-        issuer_did: profile.guildDid,
+        // Who the benchmark credential inside C2 says issued it. It has to be the party that signs
+        // C2 (R-023, §18.2): a guild named inside a layer the agent signed is the agent's claim about
+        // the guild, not the guild's credential.
+        issuer_did: issuerDid ?? profile.guildDid,
         domain: profile.domain,
         subdomain: profile.subdomain,
         proficiency_score: 0.88,
