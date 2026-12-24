@@ -2430,6 +2430,49 @@ the record it keeps. Phase 2's L3 is a ledger with the right shape, not a networ
 post-transfer convergence of the score through the paper's Bayesian update - is not built at all: it
 describes a score moving over the thirty tasks after a migration, which needs a destination that
 receives thirty tasks from a real population. `docs/PAPER-GAPS.md` carries all three as named gaps.
+### 12.30 Reading a partner's record (R-072, R-074)
+
+The paper asks that a passport be readable by GRATIS, ACCORD and MIZAN without bespoke adapters, and
+that a partner's record translate into five things: reliability, specialisations, trust tier,
+interaction count and last-verified time. §12.16 built the projection in the other direction - a
+passport rendered into a partner's ontology. This is the reader: a partner's own record, read into
+those five.
+
+The paths below are the ones the partner papers publish, read from the source rather than derived from
+a requirements summary. Where a paper defines a thing without publishing a field for it, this build
+says so and does not invent a name.
+
+| Partner | The record its paper defines | Reliability | Specialisations | Trust tier | Interactions | Last verified |
+| --- | --- | --- | --- | --- | --- | --- |
+| GRATIS (KRS-003 §6.2) | the MTP quarterly report, `mtp_report`, `report_version` "2.0" | `mtp_report.performance.completion_rate` | `mtp_report.social_impact.domains_served` | `mtp_report.gratis_score.tier`, one of Active, Trusted, Elite, Probation, Suspended | `mtp_report.performance.tasks_completed` | `mtp_report.metadata.submission_date` |
+| ACCORD (KRS-001 def. 1, appendix د) | a session, `accord_version` "3.0" | `economics.auction_result.quality` | not stated: a session records what was negotiated, not what the agent is for | `audit.governance_tier`, HAI-1/2/3 | not stated: a session is one interaction and carries no count | the last `audit.entries` timestamp |
+| ACCORD (def. 1) | an agent, as its DID document | opaque: `R`, the reputation record, is encrypted by definition | not stated: `C` is defined and its serialisation is not | not stated: tiers belong to sessions | not stated: the count is inside `R` | not stated: the audit trail is per session |
+| MIZAN (KRS-002 §3.1) | the type vector θ | `Rep` | the keys of `Exp` | not stated: MIZAN has no tiers | not stated: `k` is a round, not a tally | not stated: θ carries no timestamp |
+
+Three of these entries are worth reading twice, because they are the places a plausible table would have
+lied. GRATIS publishes no agent profile at all - what it publishes is a quarterly transparency report,
+so a reader that wants a GRATIS figure is reading a period's disclosure, not a standing fact. ACCORD
+publishes per-session economics and keeps an agent's reputation record encrypted, so there is no
+plaintext reliability for an ACCORD party anywhere in the paper. MIZAN publishes no record schema: the
+paper defines θ's members and a Bayesian belief over other agents' types, and fixes no serialisation,
+so this build reads an object keyed by the member names and says plainly that the paper does not say.
+
+**A reading has three states, not a value-or-null.** `stated` carries the value and the path it came
+from. `absent` means the partner's record is defined and this thing is not in it, with a note saying
+what the record carries instead - so a caller stops looking for a field that will never come. `opaque`
+means the partner keeps the thing and keeps it unreadable, which is ACCORD's reputation record by
+design; reporting it as missing would send a caller hunting for a field that is present and encrypted.
+
+Two lists come back beside the readings, and neither is a dump: `not_mapped` names the partner fields
+the reader recognised but this ontology has no place for, such as GRATIS's acceptance rate or its total
+score, so a caller can see what the partner said that this protocol does not model. `unread` names the
+fields the reader did not recognise at all. A field a partner publishes in a shape the paper does not
+fix lands in `unread`, which is where an implementer extending this reader will look.
+
+What a reader does not do: it does not authenticate the record, and it does not make the partner
+honest. A signature check is the caller's, against a key the caller trusts, as everywhere else. A
+verifier that weights a partner record is trusting that partner, not this reader.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
