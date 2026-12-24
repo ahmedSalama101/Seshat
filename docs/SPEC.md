@@ -2438,26 +2438,40 @@ interaction count and last-verified time. §12.16 built the projection in the ot
 passport rendered into a partner's ontology. This is the reader: a partner's own record, read into
 those five.
 
-| Partner | Schema this build reads | The field it takes for each of the five |
-| --- | --- | --- |
-| GRATIS | `gratis.agent.v1` | `reliability_score`, `domains`, `guild_tier`, `task_count`, `verified_at` |
-| ACCORD | `accord.party.v1` | `completion_rate`, `scopes`, `standing`, `agreements`, `last_agreement_at` |
-| MIZAN | `mizan.subject.v1` | `reliability`, `domains`, `tier`, `verified_tasks`, `last_updated` |
+The paths below are the ones the partner papers publish, read from the source rather than derived from
+a requirements summary. Where a paper defines a thing without publishing a field for it, this build
+says so and does not invent a name.
 
-Three rules make the reader trustworthy, and they are the same rules everywhere else here:
+| Partner | The record its paper defines | Reliability | Specialisations | Trust tier | Interactions | Last verified |
+| --- | --- | --- | --- | --- | --- | --- |
+| GRATIS (KRS-003 §6.2) | the MTP quarterly report, `mtp_report`, `report_version` "2.0" | `mtp_report.performance.completion_rate` | `mtp_report.social_impact.domains_served` | `mtp_report.gratis_score.tier`, one of Active, Trusted, Elite, Probation, Suspended | `mtp_report.performance.tasks_completed` | `mtp_report.metadata.submission_date` |
+| ACCORD (KRS-001 def. 1, appendix د) | a session, `accord_version` "3.0" | `economics.auction_result.quality` | not stated: a session records what was negotiated, not what the agent is for | `audit.governance_tier`, HAI-1/2/3 | not stated: a session is one interaction and carries no count | the last `audit.entries` timestamp |
+| ACCORD (def. 1) | an agent, as its DID document | opaque: `R`, the reputation record, is encrypted by definition | not stated: `C` is defined and its serialisation is not | not stated: tiers belong to sessions | not stated: the count is inside `R` | not stated: the audit trail is per session |
+| MIZAN (KRS-002 §3.1) | the type vector θ | `Rep` | the keys of `Exp` | not stated: MIZAN has no tiers | not stated: `k` is a round, not a tally | not stated: θ carries no timestamp |
 
-- **A shape it has not seen is refused, not read optimistically.** A schema string this build does not
-  know is an error, because a shape change is exactly when a field means something else.
-- **A field it does not know is reported, not dropped.** Anything outside the table comes back in
-  `unread`, so a reader can see what it did not understand rather than trusting a view that looks
-  complete.
-- **Nothing stated is null, never zero.** A partner that says nothing about reliability yields `null`,
-  because zero is a claim about the agent rather than the absence of one.
+Three of these entries are worth reading twice, because they are the places a plausible table would have
+lied. GRATIS publishes no agent profile at all - what it publishes is a quarterly transparency report,
+so a reader that wants a GRATIS figure is reading a period's disclosure, not a standing fact. ACCORD
+publishes per-session economics and keeps an agent's reputation record encrypted, so there is no
+plaintext reliability for an ACCORD party anywhere in the paper. MIZAN publishes no record schema: the
+paper defines θ's members and a Bayesian belief over other agents' types, and fixes no serialisation,
+so this build reads an object keyed by the member names and says plainly that the paper does not say.
 
-**What a reader does not do.** It does not authenticate the record: a signature check is the caller's,
-against a key the caller trusts, as everywhere else. And it does not make the partner honest - it makes
-the partner's claim legible, with the fields it could not read named. A verifier that weights a partner
-record is trusting that partner, not this reader.
+**A reading has three states, not a value-or-null.** `stated` carries the value and the path it came
+from. `absent` means the partner's record is defined and this thing is not in it, with a note saying
+what the record carries instead - so a caller stops looking for a field that will never come. `opaque`
+means the partner keeps the thing and keeps it unreadable, which is ACCORD's reputation record by
+design; reporting it as missing would send a caller hunting for a field that is present and encrypted.
+
+Two lists come back beside the readings, and neither is a dump: `not_mapped` names the partner fields
+the reader recognised but this ontology has no place for, such as GRATIS's acceptance rate or its total
+score, so a caller can see what the partner said that this protocol does not model. `unread` names the
+fields the reader did not recognise at all. A field a partner publishes in a shape the paper does not
+fix lands in `unread`, which is where an implementer extending this reader will look.
+
+What a reader does not do: it does not authenticate the record, and it does not make the partner
+honest. A signature check is the caller's, against a key the caller trusts, as everywhere else. A
+verifier that weights a partner record is trusting that partner, not this reader.
 
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
