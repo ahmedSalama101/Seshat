@@ -99,8 +99,8 @@ Re-derived from the tree on the branch that closes R-053 and R-059 to R-062, not
 status column (which judged a described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 58 met, 19 partial, 4 diverging on purpose,
-19 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
+**Totals over the 105 requirements: 59 met, 19 partial, 4 diverging on purpose,
+18 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
 on every run: `node scripts/scoreboard.mjs --check` rewrites nothing and fails if the sentence and the
 rows disagree, and `test/scoreboard.test.ts` runs that comparison as part of the suite.
 
@@ -210,7 +210,7 @@ is correctly absent).
 | R-092 | MUST | MET | the path completes: an agent with a self-issued C1 is chartered by a reference guild, which signs a C2 naming itself as issuer, and with C3 from a guard and C4 from a reputation registry the passport verifies as `role-attested`, and as `strong` once those three issuers are vouched for (`src/guild.ts`, `demo/guild.ts`, SPEC 12.32, test/guild.test.ts - the last test walks BOOTSTRAP to a `strong` verdict and asserts the three layers carry three distinct issuers). Strong() was unreachable before this because nothing issued C2 but the agent |
 | R-093 | MUST | MISSING | no 5-minute refresh. |
 | R-094 | MUST | DIVERGING | "seshat renew" re-issues C1, optionally rotating a key, signed by the subject's assertion key; the creating professional signs nothing (creator_attestation is optional and only at issue). The paper contradicts itself here (C-04), and the build took the self-sovereign reading. |
-| R-095 | MUST | MISSING | . |
+| R-095 | MUST | MET | three rules, each of which refuses by name: moving L1 or L2 needs two consents from two distinct professionals scoped to the transfer (one consent is not both, one professional signing twice is one person, a consent scoped to something else is not this one); the guild's 48-hour window runs from notification and a plan that has not outlived it does not proceed, with the seconds remaining and the closing instant in the refusal; and a plan that takes the predecessor out of service is refused, because the agent keeps serving through its own succession (`src/succession.ts`, SPEC 12.36, test/succession.test.ts). A plan moving only L3 needs no consent, since L3 is the on-chain record rather than the memory this protects, but it still waits out the window |
 | R-096 | MUST | MISSING | coverage is not measured. |
 | R-097 | MUST | PARTIAL | offline verification needs no service, so it survives an outage; no P0 commitment and no crisis mode, and deactivation is still terminal. |
 | R-098 | MUST | PARTIAL | registry backup and restore with digests, a directory lock, stale-lock handling and older-store upgrade (src/backup.ts, test/ops.test.ts); no L3, no IPFS, and C3 has no recovery-rate field. |
