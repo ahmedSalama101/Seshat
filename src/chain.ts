@@ -26,6 +26,7 @@ import { passportHashFrom } from "./issue.js";
 import { validateEnvelopeShell } from "./schema.js";
 import { materializeSdLayer } from "./sdjwt-layer.js";
 import { isDateSeconds } from "./time.js";
+import { transitionProblems } from "./lifecycle.js";
 import type { LayerKey, PassportEnvelope } from "./types.js";
 
 export interface ChainVersion {
@@ -228,6 +229,28 @@ export function verifyPassportChain(passports: PassportEnvelope[]): ChainVerdict
           .map((version) => version.passportHash.slice(0, 16) + "…")
           .join(", ")}`,
       );
+    }
+  }
+
+  // Every step in the history is a move in the lifecycle, so a chain that contains a move the machine
+  // does not define is not this DID's history however well the hashes link (R-028). The write path asks
+  // the same question before it makes a renewal (`issue.ts`); this is the verifier asking it about a
+  // history it was handed, which is the half that was missing: a passport can be written by something
+  // other than this build, and a verifier that only reads the state cannot refuse a move.
+  const byHash = new Map<string, PassportEnvelope>();
+  for (const passport of passports) {
+    try {
+      byHash.set(versionHash(passport).hash, passport);
+    } catch {
+      // A version that cannot be read is already a problem above; it cannot be asked about here.
+    }
+  }
+  for (let index = 1; index < ordered.length; index += 1) {
+    const before = byHash.get((ordered[index - 1] as ChainVersion).passportHash);
+    const after = byHash.get((ordered[index] as ChainVersion).passportHash);
+    if (!before || !after) continue;
+    for (const problem of transitionProblems(before, after)) {
+      problems.push(`version ${index + 1} is not a move the lifecycle defines: ${problem}`);
     }
   }
 
