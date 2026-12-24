@@ -250,3 +250,100 @@ export class RevocationFeed {
     return late;
   }
 }
+
+
+/**
+ * What a verifier is configured with, and what it does when it cannot read it.
+ *
+ * The paper says every verification consults the revocation registry; the protocol cannot make a
+ * verifier look, but it can make looking the only way to get a verdict. A verifier that is configured
+ * with a feed and cannot read it fails the check rather than skipping it, because a skipped check reads
+ * as a clean passport.
+ *
+ * The snapshot is handed in rather than fetched here: `verifyPassport` is synchronous, and a library
+ * that reached for the network inside a verdict would decide a caller's timeout for them. The caller
+ * fetches, says whether it could, and the verdict judges what it was given.
+ */
+export interface FeedConsultation {
+  /** The feed as the caller last read it, or null when it could not be read at all. */
+  snapshot: { entries: FeedEntry[]; head: FeedHead } | null;
+  /** Why the snapshot is null, in the caller's words. Used in the refusal. */
+  unreachableReason?: string;
+  /**
+   * The head this verifier pinned on an earlier run. A feed whose head is behind it, or whose entry at
+   * that serial hashes differently, has gone backwards and is refused.
+   */
+  pinnedHead?: FeedHead;
+  /** How stale the head may be before the check fails. R-038's fifteen minutes by default. */
+  maxHeadAgeSeconds?: number;
+}
+
+export interface FeedReading {
+  status: "pass" | "fail";
+  detail: string;
+  /** The serial the record revoking this subject sits at, when the subject is revoked. */
+  revokedAtSerial?: number;
+}
+
+/**
+ * Judge one consultation: readable, forward, fresh, and not naming this subject.
+ *
+ * The order is deliberate. An unreadable feed is refused before anything else, because every later
+ * question is about content this verifier does not have; a feed that has gone backwards is refused
+ * before freshness, because a head that is behind the pinned one is not a head this verifier can date.
+ */
+export function readFeedForVerification(
+  consultation: FeedConsultation,
+  subjectDid: string,
+  now: Date,
+): FeedReading {
+  if (consultation.snapshot === null) {
+    const why = consultation.unreachableReason ? `: ${consultation.unreachableReason}` : "";
+    return {
+      status: "fail",
+      detail: `the revocation feed could not be read${why}. A verifier configured with a feed does not read an unreadable one as a clean passport`,
+    };
+  }
+  const { entries, head } = consultation.snapshot;
+  const chain = new RevocationFeed().verifyHead(entries, head);
+  if (!chain.ok) {
+    return { status: "fail", detail: `the feed is not the feed that produced its head: ${chain.detail}` };
+  }
+  const pinned = consultation.pinnedHead;
+  if (pinned !== undefined) {
+    if (head.serial < pinned.serial) {
+      return {
+        status: "fail",
+        detail: `the feed's head is at serial ${head.serial} and this verifier pinned serial ${pinned.serial}: the feed has gone backwards`,
+      };
+    }
+    const atPinned = entries.find((entry) => entry.serial === pinned.serial);
+    if (atPinned !== undefined && atPinned.hash !== pinned.hash) {
+      return {
+        status: "fail",
+        detail: `entry ${pinned.serial} hashes to ${atPinned.hash.slice(0, 16)}… and this verifier pinned ${pinned.hash.slice(0, 16)}…: the history was rewritten`,
+      };
+    }
+  }
+  const maxAge = consultation.maxHeadAgeSeconds ?? REVOCATION_PROPAGATION_SECONDS;
+  const headAt = Date.parse(head.at);
+  if (Number.isNaN(headAt)) {
+    return { status: "fail", detail: "the feed's head carries no readable instant, so this verifier cannot tell how stale it is" };
+  }
+  const ageSeconds = Math.floor((now.getTime() - headAt) / 1000);
+  if (ageSeconds > maxAge) {
+    return {
+      status: "fail",
+      detail: `the feed's head is ${ageSeconds}s old and this verifier accepts ${maxAge}s: a revocation could have been carried since`,
+    };
+  }
+  const hit = entries.find((entry) => entry.sub === subjectDid);
+  if (hit !== undefined) {
+    return {
+      status: "fail",
+      detail: `the subject is revoked by the feed at serial ${hit.serial}, carried ${hit.carriedAt}`,
+      revokedAtSerial: hit.serial,
+    };
+  }
+  return { status: "pass", detail: `consulted the feed at serial ${head.serial}, head ${head.hash.slice(0, 16)}…, ${ageSeconds}s old` };
+}

@@ -20,6 +20,7 @@ import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportH
 import { describeKeyRefusal, findKey, instantOf, keyRefusal } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
+import { readFeedForVerification, type FeedConsultation } from "./revocation-feed.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
 import { verifyOwnerLink, type OwnerSource } from "./verified-identity.js";
@@ -121,7 +122,7 @@ function emptyPolicy(options: { maxStatusListAgeSeconds?: number; attestedIssuer
     attested_issuers_supplied: options.attestedIssuers !== undefined,
     freshness: { max_age_seconds: options.maxStatusListAgeSeconds ?? null, oldest_list_age_seconds: null },
     rollback_memory: { seen_list_serials: null },
-    revocation_paths: { local_list: false, status_lists: false },
+    revocation_paths: { local_list: false, status_lists: false, feed: false },
     trusted_card_source: "caller-asserted: none",
     status_lists_skipped: false,
   };
@@ -146,8 +147,13 @@ export interface VerifyPolicy {
   freshness: { max_age_seconds: number | null; oldest_list_age_seconds: number | null };
   /** How many issuers' list serials this verifier remembers, or null when it remembers none. */
   rollback_memory: { seen_list_serials: number | null };
-  /** Which revocation paths ran. A path that did not run is false, not "unclear". */
-  revocation_paths: { local_list: boolean; status_lists: boolean };
+  /**
+   * Which revocation paths ran. A path that did not run is false, not "unclear". The feed is one of
+   * them: a verifier configured with a feed and given a readable, forward, fresh one has consulted a
+   * revocation source, and the verdict says so here rather than leaving a relying party to read it out
+   * of a check id.
+   */
+  revocation_paths: { local_list: boolean; status_lists: boolean; feed: boolean };
   /** Where the cards came from, as the caller stated it: a claim, printed as one. */
   trusted_card_source: string;
   /** True when a credential declared a status list and the list was not checked. */
@@ -309,6 +315,14 @@ export interface VerifyResult {
   verdict_window: VerdictWindow;
   /** What this verification rested on: the counts and sources behind the verdict. */
   policy: VerifyPolicy;
+  /**
+   * Whether any revocation path ran and passed: a local list, a status list, or the feed.
+   *
+   * A relying party's minimum policy is a field, not a sentence: `status` says `valid-unchecked` when
+   * nothing was consulted, and this says the same thing as a boolean so a caller can refuse a verdict
+   * without parsing a word or hunting for a check id. False is not "unknown"; it is "not consulted".
+   */
+  revocation_consulted: boolean;
   /** Authenticated signers, for relying-party policy. A pass label alone carries no signer provenance. */
   quorum?: ThresholdVerdict;
   checks: CheckResult[];
@@ -375,6 +389,15 @@ export interface VerifyOptions {
   statusLists?: StatusListFetcher | null;
   /** Downgrade a missing status list from a failure to a skipped check. Off by default. */
   allowUncheckedRevocation?: boolean;
+  /**
+   * The revocation feed this verifier is configured with (R-037).
+   *
+   * When this is present the feed is consulted on every verification and an unreadable, backwards or
+   * stale feed fails the check rather than skipping it: a skipped check reads as a clean passport, and
+   * a verifier that cannot be made to look is the same as no revocation at all. Absent means the
+   * verifier is not configured for the feed, which is a different statement from having read it.
+   */
+  revocationFeed?: FeedConsultation;
   /**
    * Read the envelope as a presentation: a subset of layers, each possibly with claims kept back.
    * `passport-hash` and `meta-consistency` are recorded as skipped rather than checked, because a
@@ -933,6 +956,7 @@ export async function verifyPassport(
       freshness: { maxAgeSeconds: options.maxStatusListAgeSeconds ?? null, oldestListAgeSeconds: null },
       verdict_window: verdictWindowFor(options.now ?? new Date(), options),
       policy: emptyPolicy(options),
+    revocation_consulted: false,
       checks: [{ id: "envelope-format", status: "fail", detail: reason }],
       errors: [`envelope-format: ${reason}`],
       subject: null,
@@ -983,6 +1007,7 @@ async function verifyPassportUnguarded(
     freshness: { maxAgeSeconds: options.maxStatusListAgeSeconds ?? null, oldestListAgeSeconds: null },
     verdict_window: verdictWindowFor(now, options),
     policy: emptyPolicy(options),
+    revocation_consulted: false,
     checks,
     errors,
     subject: null,
@@ -1722,6 +1747,15 @@ async function verifyPassportUnguarded(
     }
   }
 
+  // --- the revocation feed, when this verifier is configured with one ------
+  if (options.revocationFeed === undefined) {
+    skip("revocation-feed", "this verifier is configured with no revocation feed; the record and the feed were not consulted");
+  } else {
+    const reading = readFeedForVerification(options.revocationFeed, subjectDid, now);
+    if (reading.status === "pass") pass("revocation-feed", reading.detail);
+    else fail("revocation-feed", reading.detail);
+  }
+
   // --- C7 freshness (on by default) ---------------------------------------
   const live = result.layers.find((l) => l.layer === "C7_live_operational");
   if (options.requireFreshLive === false) {
@@ -1925,6 +1959,7 @@ async function verifyPassportUnguarded(
     revocation_paths: {
       local_list: (options.revocations ?? null) !== null,
       status_lists: result.checks.find((check) => check.id === "status-lists")?.status === "pass",
+      feed: result.checks.find((check) => check.id === "revocation-feed")?.status === "pass",
     },
     trusted_card_source: `caller-asserted: ${options.trustedCardSource ?? "none"}`,
     status_lists_skipped: result.checks.find((check) => check.id === "status-lists")?.status === "skipped",
@@ -1965,7 +2000,8 @@ async function verifyPassportUnguarded(
   const declaresStatusEntry = result.layers.some((layer) => layer.present && layer.credentialStatus !== null);
   const declaredListUnread =
     declaresStatusEntry && checks.find((c) => c.id === "status-lists")?.status === "skipped";
-  const unchecked = declaredListUnread || (!revocationChecked && !statusListsChecked);
+  const feedChecked = checks.find((c) => c.id === "revocation-feed")?.status === "pass";
+  const unchecked = declaredListUnread || (!revocationChecked && !statusListsChecked && !feedChecked);
   // A caller's minimum policy: unchecked revocation is not a verdict this verifier accepts, so it
   // is a failed check with a name rather than a word on a passport that otherwise passed.
   const refusedUnchecked = options.requireRevocationChecked === true && unchecked;
@@ -1979,6 +2015,7 @@ async function verifyPassportUnguarded(
     });
     result.errors.push("revocation was required to be checked, and it was not");
   }
+  result.revocation_consulted = revocationChecked || statusListsChecked || feedChecked;
   result.valid = !anyFail && !refusedUnchecked;
   result.status = result.valid ? (unchecked ? "valid-unchecked" : "valid") : "invalid";
 
