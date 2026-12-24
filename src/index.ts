@@ -1047,3 +1047,23 @@ export {
   verifyEdge,
 } from "./collaboration.js";
 export type { EdgeClaims, EdgeVerdict, OpenEdgeOptions } from "./collaboration.js";
+export {
+  issueRetirementIntent,
+  issueSuccessionCredential,
+  openPeerWindow,
+  PEER_REVIEWER_COUNT,
+  PEER_WINDOW_SECONDS,
+  readRetirementIntent,
+  RETIREMENT_INTENT_TYP,
+  RETIREMENT_TRIGGER,
+  SUCCESSION_CREDENTIAL_TYP,
+  verifyRetirementIntent,
+  verifySuccessionCredential,
+} from "./retirement.js";
+export type {
+  PeerWindow,
+  RetirementIntentClaims,
+  RetirementVerdict,
+  SuccessionCredentialClaims,
+  SuccessionCredentialVerdict,
+} from "./retirement.js";

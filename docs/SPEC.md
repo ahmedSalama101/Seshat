@@ -2987,36 +2987,33 @@ the other one. The verifier checks that the signer is the subject, so a platform
 **What this cannot do.** It cannot make the source platform act on the record. It says what the agent chose
 and what the choice means; the registrar that honours it is a party, like every other registrar here.
 
-### 12.48 Post-transfer score convergence, and the rate the formula actually has (R-060)
+### 12.49 Retirement intent, and a credential that waits for the peer window (R-086)
 
-KRS-006 §6.3 gives the updater and then a bound:
+KRS-027 §4.1's deliberate trigger D1 is the agent announcing retirement intent through the passport, and
+KRS-019 §10.1 puts that in Φ₅, the legacy phase: the succession paper runs the process, the knowledge-transfer
+paper moves the knowledge, the passport documents the legacy. What the credential hangs on is the peer
+evaluation window, which KEMET-GUARD §6 and GRATIS both put at seven days with three randomly chosen Elite
+agents reviewing the file. `src/retirement.ts` carries all three parts and the rule that binds them.
 
-    s(T+1) = (n_prior · s(T) + q(T+1)) / (n_prior + 1)
-    |s(T) - s*| <= δ0 · e^(-κT)
+**The credential cannot be issued inside the window.** That is the point of the module. A succession
+credential issued the same day as the announcement would be a formality with a signature on it, so
+`issueSuccessionCredential` refuses a date before `closes_at` and names both instants, and
+`verifySuccessionCredential` re-checks the same relation from the credential's own `iat` - a credential
+issued early and then presented is refused at verification too.
 
-with a practical note that the gap is below 5% by T* = 30 tasks. `src/score-convergence.ts` implements the
-updater exactly and measures both claims rather than restating them.
+**The window needs every reviewer it named.** Three distinct reviewers at open, one verdict each, all
+accepting: a missing review is "the window is not closed", a reviewer the window did not name is refused, a
+second review by the same agent is refused, and any rejection means no credential, because a credential is
+what a passed evaluation produces.
 
-**The formula is an exponential moving average, and the theorem's rate follows from it.** With `n_prior`
-fixed, the ported score's weight is multiplied by `n_prior/(n_prior+1)` at every task, so the gap is
-`δ0 · (n_prior/(n_prior+1))^T` and the rate is `κ = ln(1 + 1/n_prior)`. The exponential bound therefore holds
-at every task, and the test checks it against the run rather than against a constant.
+**The announcement is the agent's.** The intent is signed by the agent for itself, on trigger D1, with a
+reason. A record signed by a platform or a guild about someone else's retirement is refused: the paper's
+trigger is an announcement, and an announcement is made by the person leaving.
 
-**The proof's sentence describes a different rule.** The paper explains the theorem by saying that "with
-accumulating T tasks the effect of n_prior fades and the new data dominates", which is an average over every
-task - denominator `n_prior + T`, gap decaying as `δ0 · n_prior/(n_prior + T)`, harmonic rather than
-exponential. That rule is not the printed formula: at 300 tasks the formula has forgotten the prior to
-floating-point zero while the described rule is still `δ0/301` away. The module reports both
-(`kappa`, `running_average_gap`) so the two cannot be confused, and the row says the theorem matches the
-formula rather than the sentence.
-
-**The practical claim holds, with a limit the paper does not state.** Below 5% by the thirtieth task is true
-for a ported weight up to about nine: at `n_prior = 10` it just fits (gap 0.034 against a 0.038 threshold on
-the run the tests use), and at `n_prior = 40` it does not, and the result says so instead of rounding to the
-claim. A destination that weights the ported score more heavily than that needs more than thirty tasks.
-
-**What this cannot do.** It cannot observe a real post-transfer run. The qualities are the caller's, and
-whether a destination platform applies this updater at all is that platform's business.
+**What this cannot do.** It cannot choose the reviewers fairly. The paper says randomly selected Elite
+agents; this build checks that three distinct DIDs were named and that the credential was signed by the
+guild, and cannot check that the selection was random or that the reviewers are Elite. Those are facts about
+a guild that exists, not about a record.
 
 ### 12.50 Verified collaboration edges, and the network binding they produce (R-065)
 
