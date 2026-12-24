@@ -18,8 +18,25 @@ import {
   sampleC1,
   SAMPLE_SCRIBE,
   type AgentIdentity,
+  type LayerKey,
   type PassportEnvelope,
 } from "../../src/index.js";
+
+/**
+ * Every layer the papers give to a party other than the agent (R-034).
+ *
+ * A test that is about some other rule - a status list, a presentation, a quorum - names these so the
+ * verifier accepts the fixture's self-issued layers, and the assertion it was making stays the same.
+ * A test that is about issuer trust itself uses `guildParty` and `cardsOf` instead.
+ */
+export const SELF_ISSUED_LAYERS: LayerKey[] = [
+  "C2_technical_qualifications",
+  "C3_security_record",
+  "C4_economic_reputation",
+  "C5_affiliations",
+  "C6_scientific_record",
+  "C7_live_operational",
+];
 
 /** An issuing party: who it is, the passport that names it, and the card a verifier resolves it by. */
 export interface IssuingParty {

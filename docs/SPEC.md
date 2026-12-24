@@ -4197,14 +4197,27 @@ not grant a new trust anchor or produce an equivocation proof. See `DID-DISCOVER
 
 ## 17. Policy: what a relying party requires
 
-**A relying party can require C2 and C3 to be issued by somebody other than the agent** (R-034). By
-default nothing refuses a self-issued C2: the layer reads `self-asserted`, the verdict says so, and the
-passport is valid, because a protocol that refused every claim it could not attribute would refuse most
-passports that verify today. Whether that is enough is the relying party's judgement, so it is a policy
-rule and not a check: `requireIssuerSignedLayers` names the layers, and a layer the agent signed is a
-rejection whose detail names the layer and the rule. A policy that names none gets the labelling and
-nothing more. The rule can only narrow: a passport the verifier refused is refused whatever the policy
-asks, the same as every other rule here.
+**A layer the papers give to somebody other than the agent is refused when the agent signs it**
+(R-034). §3.1 assigns C2 to a guild or a platform, C3 to a guard, C4 to a registry, C5 to an authorised
+entity, C6 to a science guild and C7 to a network monitor. A credential the subject signs for one of
+those layers is the agent's own account of itself wearing a role it cannot hold, so a verifier refuses
+it by default and the `issuer-role` check names the layer, the rule and the way out. The layer's trust
+label stays `self-asserted`: the refusal does not change what the layer is, it decides that the
+passport is not valid.
+
+A deployment that means to accept one says so per layer: `allowSelfIssuedLayers` names the layers this
+verifier will take from the agent itself, and the check records that it did (`... which this verifier
+accepts for this layer (allowSelfIssuedLayers)`). Naming one layer opens that layer and no other. An
+early deployment with no guild, no guard or no registry names the layers it has none of, so the absence
+is a stated fact in the verdict rather than an invisible default - and the passport it produces still
+reads `weak`, because a self-issued claim is still the agent's own. The command line carries the same
+option as `--allow-self-issued <layer>[,<layer>]` on `verify` and on `present --presentation`; a layer
+name it cannot read is refused rather than ignored.
+
+A relying party can still require more: `requireIssuerSignedLayers` names layers that must be issued by
+somebody other than the agent, and a layer the agent signed is a rejection whose detail names the layer
+and the rule. A policy that names none gets the labelling and nothing more. The rule can only narrow: a
+passport the verifier refused is refused whatever the policy asks, the same as every other rule here.
 
 **A rule is applied to the state at its own evaluation, never backwards.** A decision names the policy
 that produced it and the instant it was evaluated (`policy_name`, `evaluated_at`), so a stored decision

@@ -77,11 +77,11 @@ test("present from the terminal, then check it as the verifier it was made for",
     const document = JSON.parse(readFileSync(join(dir, "presentation.json"), "utf8")) as { layers: Record<string, string> };
     assert.ok(document.layers.C2_technical_qualifications?.includes("~"), "the presented layer is an SD-JWT");
 
-    const checked = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:seshat:verifier", "--nonce", "test-challenge"]);
+    const checked = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:seshat:verifier", "--nonce", "test-challenge", "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(checked.status, 0, `${checked.out}\n${checked.err}`);
     assert.match(checked.out, /PRESENTATION {2}valid/);
 
-    const wrongAudience = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:seshat:someone-else", "--nonce", "test-challenge"]);
+    const wrongAudience = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:seshat:someone-else", "--nonce", "test-challenge", "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(wrongAudience.status, 1, "a presentation checked by a verifier it was not made for is refused");
     assert.match(wrongAudience.out, /rather than this verifier/);
   } finally {
