@@ -11,6 +11,7 @@
  */
 
 import assert from "node:assert/strict";
+import { cardsOf, guildParty, type IssuingParty } from "./fixtures/identities.js";
 import test from "node:test";
 import { CompactSign, importJWK } from "jose";
 import {
@@ -67,7 +68,7 @@ function terms(client: AgentIdentity, worker: AgentIdentity): WorkTerms {
   };
 }
 
-async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
+async function passportFor(identity: AgentIdentity, guild: IssuingParty): Promise<PassportEnvelope> {
   return await assemblePassport({
     subjectDid: identity.did,
     now: NOW,
@@ -80,11 +81,13 @@ async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
         issuerKey: identity.keys.verification,
       },
       {
+        // C2 is the guild's statement, so the guild signs it: a fixture that has the agent sign its own
+        // guild credential exercises a shortcut no real verifier takes.
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
-        issuerDid: identity.did,
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.identity.did),
+        issuerDid: guild.identity.did,
         issuerRole: "guild",
-        issuerKey: identity.keys.verification,
+        issuerKey: guild.identity.keys.verification,
       },
       {
         layer: "C4_economic_reputation",
@@ -97,17 +100,19 @@ async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
   });
 }
 
-async function parties(): Promise<Parties> {
+async function parties(): Promise<Parties & { guild: IssuingParty }> {
   const client = generateAgentIdentity();
   const worker = generateAgentIdentity();
-  const clientPassport = await passportFor(client);
-  const workerPassport = await passportFor(worker);
+  const guild = await guildParty(NOW);
+  const clientPassport = await passportFor(client, guild);
+  const workerPassport = await passportFor(worker, guild);
   return {
     client,
     worker,
+    guild,
     clientPassport,
     workerPassport,
-    cards: cardsFromPassports(clientPassport, workerPassport),
+    cards: { ...cardsFromPassports(clientPassport, workerPassport), ...cardsOf(guild) },
   };
 }
 
@@ -335,7 +340,7 @@ test("an attestation from someone who was not the client is refused", async () =
     outsider.keys.verification,
     outsider.did,
   );
-  const cards = { ...p.cards, [outsider.did]: (await passportFor(outsider)).credentials.C1_core_identity as string };
+  const cards = { ...p.cards, [outsider.did]: (await passportFor(outsider, p.guild)).credentials.C1_core_identity as string };
   const verdict = await verifyCompletionAttestation({ attestation: forged, ctx: { cards }, now: NOW });
   assert.equal(verdict.valid, false);
   assert.ok(failedChecks(verdict.checks).includes("issuer-is-client"));
@@ -407,13 +412,13 @@ test("a verified attestation lands in the passport and the work record says so",
   });
   const at = new Date(NOW.getTime() + 3 * DAY);
 
-  const before = await verifyPassport(p.workerPassport, { now: at });
+  const before = await verifyPassport(p.workerPassport, { now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(before.valid, true);
   assert.equal(before.work.present, 0);
   assert.equal(before.strength, "weak");
 
   const updated = attachAttestation(p.workerPassport, attestation, { cards: cardsFromPassports(p.clientPassport) });
-  const after = await verifyPassport(updated, { now: at });
+  const after = await verifyPassport(updated, { now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(after.valid, true, after.errors.join("\n"));
   assert.equal(after.work.present, 1);
   assert.equal(after.work.valid, 1);
@@ -438,7 +443,7 @@ test("a self-issued attestation does not lift the work record", async () => {
     p.worker.did,
   );
   const updated = attachAttestation(p.workerPassport, forged);
-  const after = await verifyPassport(updated, { now: NOW });
+  const after = await verifyPassport(updated, { now: NOW, trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(after.valid, false);
   assert.equal(after.work.valid, 0);
   assert.equal(after.work.bestTrust, null);
@@ -448,7 +453,7 @@ test("a self-issued attestation does not lift the work record", async () => {
 test("an attestation cannot be attached to someone else's passport", async () => {
   const p = await parties();
   const stranger = generateAgentIdentity();
-  const strangerPassport = await passportFor(stranger);
+  const strangerPassport = await passportFor(stranger, p.guild);
   const agreement = await signedAgreement(p);
   const attestation = await issueCompletionAttestation({
     agreement,
@@ -494,7 +499,7 @@ test("renewing a passport keeps its attestations", async () => {
     now: new Date(NOW.getTime() + 30 * DAY),
   });
   assert.equal(renewed.attestations?.length, 1);
-  const verdict = await verifyPassport(renewed, { now: new Date(NOW.getTime() + 30 * DAY) });
+  const verdict = await verifyPassport(renewed, { now: new Date(NOW.getTime() + 30 * DAY), trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(verdict.valid, true, verdict.errors.join("\n"));
   assert.equal(verdict.work.valid, 1);
 });
