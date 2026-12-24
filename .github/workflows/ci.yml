@@ -42,6 +42,32 @@ jobs:
       - name: Conformance vectors
         run: npm run conformance
 
+  zk:
+    # The ZK package is separate on purpose: the job below installs it and runs its tests, and the
+    # `verify` job above runs the core suite with it absent, which is the separation this PR claims.
+    name: the ZK package proves and verifies, from its own pinned reference string
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: zk/package-lock.json
+
+      - name: Install the package
+        run: npm ci --prefix zk
+
+      # No network for the reference string: the bytes are in the tree and their hashes are pinned.
+      # A changed byte is a red job rather than a quiet re-download.
+      - name: The vendored reference string matches its pins
+        run: node zk/scripts/fetch-crs.mjs --verify-only
+
+      - name: Prove and verify
+        run: npm test --prefix zk
+
   fuzz:
     name: the stateful fuzzer breaks no invariant on fixed seeds
     runs-on: ubuntu-latest

@@ -1,0 +1,7 @@
+[package]
+name = "no_p0"
+type = "bin"
+authors = ["Seshat"]
+compiler_version = ">=1.1.0"
+
+[dependencies]
