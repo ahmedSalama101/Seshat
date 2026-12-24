@@ -13,6 +13,8 @@
  */
 
 export * from "./types.js";
+export { checkLaunch, PRICE_DEPTH_LADDER, requiredDepth, VERIFICATION_DEPTHS } from "./launch-gate.js";
+export type { CreatorVerification, Endorsement, LaunchPlan, LaunchVerdict, VerificationDepth } from "./launch-gate.js";
 export { degradationPlan, P0_OFFLINE_GUARANTEES, P0_SERVICE_DEPENDENT } from "./degraded.js";
 export type { DegradationInput, DegradationPlan, VerificationMode } from "./degraded.js";
 export { checkSuccession, SUCCESSION_MEMORY_LAYERS, SUCCESSION_OBJECTION_SECONDS } from "./succession.js";

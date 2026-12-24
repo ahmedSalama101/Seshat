@@ -2680,6 +2680,31 @@ property, and it is what the tests hold.
 **The operator's half stays a departure.** Who keeps the service up, and what a P0 commitment means in
 an incident, is not something a library can state about itself. `docs/PAPER-GAPS.md` keeps R-097 partial
 on that, while the crisis mode and the offline guarantee are built.
+### 12.38 The launch gate: who verified the human, and how hard (R-100)
+
+R-100 asks three things before an agent may launch: human verification of the creating professional's
+expertise, verification depth that scales with the agent's price, and a community endorsement network
+for new experts. KRS-006 carries `creator_did` and an optional `creator_attestation`, and says nothing
+about depth or about price. So the ladder is this build's, the SPEC says so here, and the gate refuses
+four things rather than implying any of it.
+
+**The ladder.** Four depths - `self-declared`, `peer-endorsed`, `guild-verified`,
+`independently-audited` - and a price band for each: under 100 needs a peer, under 10,000 a guild, above
+that an independent audit. The paper gives no numbers, so these are stated as the protocol's rule rather
+than attributed to it, and a caller that disagrees can see exactly what to change.
+
+**Four refusals.** No creator verification at all, naming the depth the price requires. A verification
+shallower than the price requires, naming the depth held, the depth required and the price that set the
+bar. A verification signed by the creator, because a professional vouching for their own expertise is
+the self-assertion the gate exists to catch - and that verification does not count towards the depth
+held, so a creator cannot clear the bar with their own signature. And a creator with no guild
+verification and fewer than two distinct endorsements, which is the "new expert" case the third clause
+is about; an endorsement from the creator is not one of them.
+
+**What the gate does not do.** It does not verify anyone. The depth of a verification is what the
+verifying party says it did; the gate checks that somebody other than the creator said it, at or above
+the bar the price sets. A party that lies about its own thoroughness is a party the verifier has to
+weigh, exactly as everywhere else here.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
