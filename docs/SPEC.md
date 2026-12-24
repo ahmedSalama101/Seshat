@@ -4431,6 +4431,40 @@ credential, so `iss` stays in the clear, `exp` must stay in the clear, and `sub`
 credential about nobody is not a credential about the agent the verifier is talking to. Hiding *which
 client* remains the tier credential's job, because that field names a third party.
 
+#### When two fields are the same claim
+
+A cross-layer contradiction is only a contradiction if the two fields are about one thing, and the
+papers do not say when they are. The reading this build uses, written down so a refusal can be argued
+with: **two fields are the same claim when all three hold** - they name the same property of the same
+subject in the same unit; both are dated, so one can be shown to be at least as recent as the other; and
+the newer one's window contains the older one's.
+
+Where that holds, the check enforces the two cases the reading settles without knowing anything about
+the world:
+
+- **A fact cannot be later than the credential that records it.** C2's `credentials[].assessment_date`,
+  C3's `agentHarm_certification.last_assessed`, `incident_summary.last_P0` and `last_P1`, and C5's four
+  dated fields are compared with their own credential's `iat`. A credential that reports an assessment
+  that had not happened when it was signed is attesting to the future:
+  `C2.credentials[0].assessment_date is 2026-07-10T00:00:00.000Z, which is after C2_technical_qualifications was issued at 2026-01-01T00:00:00.000Z`.
+- **A rate cannot disagree with its own numerator and denominator.** C4's `lifetime_stats.success_rate`
+  against `tasks_completed / (tasks_completed + tasks_failed)`, and C3's `gratis_score_current` against
+  the last entry of its own `gratis_score_history`. The tolerance is 0.001, the precision the papers
+  print, and the refusal prints both figures.
+
+#### What this deliberately leaves undecided
+
+The papers do not settle these, and a build that guessed would refuse passports whose issuers counted
+differently. Each is listed with the reason, rather than enforced quietly:
+
+| Pair | Why it is not a rule here |
+| --- | --- |
+| C7 `routing_hints.current_specializations` against C2's declared capabilities | R-078 records that the papers disagree with themselves about which governs, so neither does |
+| C4 `lifetime_stats.tasks_failed` against C3's incident counts | the papers never say an incident is a failed task |
+| C7 `current_sla.quality_floor` against C4 `avg_quality_score` | a commitment and a record over different windows are not the same claim |
+| C3's GRATIS score against C4's MIZAN tier | two systems with their own scales, and no mapping between them in the papers |
+| C2's `capabilities[]` against C5's guild memberships | the papers do not say a capability must come from a listed guild |
+
 ### 19.1 Issuance
 
 Selective disclosure is decided at signing: the digests go inside the signed payload, so a holder
