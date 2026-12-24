@@ -21,6 +21,28 @@
  * certification were dated January and February while C1 said the identity was created in March.
  * The samples were wrong, not the rule, and they are fixed.
  *
+ * **When two fields are the same claim.** A cross-layer contradiction is only a contradiction if the two
+ * fields are about one thing, so the reading is written down rather than assumed. Two fields are the
+ * same claim when all three hold: they name the same property of the same subject in the same unit; both
+ * are dated, so one can be shown to be at least as recent as the other; and the newer one's window
+ * contains the older one's. Where that holds, the cases this enforces are the ones where a value cannot
+ * move in the direction it moved - a fact cannot be later than the credential that records it, and a
+ * rate cannot disagree with its own numerator and denominator.
+ *
+ * **What it deliberately leaves undecided**, because the papers do not settle it and a guess would be a
+ * rule the protocol does not have:
+ *  - C7's `routing_hints.current_specializations` against C2's declared capabilities: R-078 records that
+ *    the papers disagree with themselves about which of the two governs, so neither does here.
+ *  - C4's `lifetime_stats.tasks_failed` against C3's incident counts: the papers never say an incident
+ *    is a failed task, and a build that assumed it would refuse passports whose issuers counted
+ *    differently.
+ *  - C7's `current_sla.quality_floor` against C4's `avg_quality_score`: a commitment and a record over
+ *    different windows are not the same claim.
+ *  - C3's GRATIS score against C4's MIZAN tier: two systems with their own scales, and the papers give no
+ *    mapping between them.
+ *  - C2's `capabilities[]` against C5's guild memberships: the papers do not say a capability must come
+ *    from a guild the passport lists, and this build refuses to invent that rule.
+ *
  * It does not judge whether a layer's claims are true - whether the guild really assessed the agent,
  * whether an endorsement was meant - because that is what the issuer's signature and the verifier's
  * trusted issuers are for.
@@ -61,6 +83,9 @@ function datedEntries(layer: LayerKey, payload: unknown): DatedEntry[] {
   if (layer === "C3_security_record") {
     const certification = recordOf(record.agentHarm_certification);
     add("C3.agentHarm_certification.last_assessed", certification?.last_assessed);
+    const incidents = recordOf(record.incident_summary);
+    add("C3.incident_summary.last_P0", incidents?.last_P0);
+    add("C3.incident_summary.last_P1", incidents?.last_P1);
   }
   if (layer === "C5_affiliations") {
     const fields: [string, string][] = [
@@ -167,6 +192,47 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
           `C2.credentials[${index}].issuer_did names ${named}, but C2 was issued by ${signer}: a credential carried inside C2 has to name the party that signed C2, or C2 is the agent's claim about that party rather than that party's credential`,
         );
       });
+    }
+    // A credential cannot record something that had not happened when it was signed: the signer would
+    // be attesting to the future. This is the reading applied to one layer's own two fields - the date
+    // a fact carries and the instant the credential was issued - and it is the case the reading settles
+    // without knowing anything about the world.
+    if (issuedAt !== null) {
+      for (const entry of datedEntries(layer, payload)) {
+        if (Date.parse(entry.value) > issuedAt) {
+          problems.push(
+            `${entry.path} is ${entry.value}, which is after ${layer} was issued at ${new Date(issuedAt).toISOString()}: a credential cannot record an event that had not happened when it was signed`,
+          );
+        }
+      }
+    }
+    // A rate and its own numerator and denominator are the same claim in two forms, so they have to
+    // agree. This is the second case the reading settles: the two fields name one property, the same
+    // window, and one is derived from the other. The tolerance is the precision the papers print.
+    const c4 = layer === "C4_economic_reputation" ? recordOf(payload) : null;
+    const lifetime = c4 === null ? null : recordOf(c4.lifetime_stats);
+    if (c4 !== null && lifetime !== null) {
+      const completed = lifetime.tasks_completed;
+      const failed = lifetime.tasks_failed;
+      const rate = lifetime.success_rate;
+      if (typeof completed === "number" && typeof failed === "number" && typeof rate === "number" && completed + failed > 0) {
+        const derived = completed / (completed + failed);
+        if (Math.abs(derived - rate) > 0.001) {
+          problems.push(
+            `C4.lifetime_stats.success_rate is ${rate} and ${completed} completed of ${completed + failed} is ${derived.toFixed(4)}: a rate and the counts it is computed from are the same claim, and these disagree`,
+          );
+        }
+      }
+    }
+    const c3 = layer === "C3_security_record" ? recordOf(payload) : null;
+    if (c3 !== null && typeof c3.gratis_score_current === "number" && Array.isArray(c3.gratis_score_history)) {
+      const history = recordsIn(c3.gratis_score_history).filter((entry): entry is Record<string, unknown> => entry !== null);
+      const last = history[history.length - 1];
+      if (last !== undefined && typeof last.score === "number" && Math.abs(last.score - c3.gratis_score_current) > 0.001) {
+        problems.push(
+          `C3.gratis_score_current is ${c3.gratis_score_current} and the last entry of its own history (${String(last.period)}) is ${last.score}: a current score and the latest score it reports are the same claim`,
+        );
+      }
     }
     for (const reference of didReferences(layer, payload)) {
       if (!isDid(reference.value)) {
