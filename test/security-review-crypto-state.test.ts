@@ -907,7 +907,8 @@ test("a resolver refuses a DID document older than the one it already accepted",
   // itself still verifies on its own terms - its proof covers the document in front of it - so the
   // resolver is where "older" has to be caught, by remembering the newest it accepted.
   const source = new MemoryDidSource({ [subject.did]: after });
-  const resolver = new SeshatResolver({ sources: [source] });
+  // Cache off, so the replay actually reaches the resolver and the refusal is the thing observed.
+  const resolver = new SeshatResolver({ sources: [source], cache: false });
   const first = await resolver.resolve(subject.did);
   assert.equal(first.didDocumentMetadata.deactivated, true);
   source.set(subject.did, before);
@@ -916,6 +917,17 @@ test("a resolver refuses a DID document older than the one it already accepted",
   assert.match(String(replayed.didResolutionMetadata.errorMessage), /older than the .* this resolver already accepted/);
   assert.equal(replayed.didDocumentMetadata.deactivated, undefined);
   assert.equal((await verifyDidDocument(before)).valid, true, "the old document is internally consistent, and still refused");
+
+  // With the cache on (the default), the source is not consulted again inside the TTL, so the same
+  // replay is prevented rather than refused: the caller still gets the newer document, which is the
+  // property that matters, and the refusal above is what a caller sees when it asks every time.
+  const cachedSource = new MemoryDidSource({ [subject.did]: after });
+  const cached = new SeshatResolver({ sources: [cachedSource] });
+  assert.equal((await cached.resolve(subject.did)).didDocumentMetadata.deactivated, true);
+  cachedSource.set(subject.did, before);
+  const fromCache = await cached.resolve(subject.did);
+  assert.equal(fromCache.didResolutionMetadata.error, undefined);
+  assert.equal(fromCache.didDocumentMetadata.deactivated, true, "the older document is not served");
 });
 
 // ---------------------------------------------------------------------------
