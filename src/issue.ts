@@ -6,6 +6,7 @@ import type { RevocationAuthority } from "./revocation-record.js";
 import { duplicateMemberName, hashOf } from "./canonical.js";
 import { disclosureDigest, makeDisclosure, serializeSdJwt, SD_ALG } from "./sdjwt.js";
 import { keyIdFor } from "./didseshat.js";
+import { transitionProblems } from "./lifecycle.js";
 import { signingKey } from "./keys.js";
 import { validateLayers } from "./schema.js";
 import {
@@ -709,26 +710,14 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
 
   // A renewal is a move in the paper's state machine, so the machine is asked before the move is
   // made rather than only after somebody reads it (R-028). The machine has two axes and they are not
-  // the same axis: the stage a passport has reached (BOOTSTRAP, ONBOARDING, ACTIVE) only ever moves
-  // forward, and the declaration (active, suspended, revoked) says whether it may be used. Reading
-  // them as one state is what made a suspended C1-only passport look like a move to BOOTSTRAP.
-  const stageOf = (passport: PassportEnvelope): number => {
-    const layers = Object.values(passport.credentials ?? {}).filter((credential) => typeof credential === "string").length;
-    if (layers <= 1) return 0;
-    return Object.prototype.hasOwnProperty.call(passport.credentials ?? {}, "C4_economic_reputation") ? 2 : 1;
-  };
-  const stageName = (stage: number): string => ["BOOTSTRAP", "ONBOARDING", "ACTIVE"][stage] ?? "UNKNOWN";
-  const declaredBefore = options.previous.passport_meta?.revocation_status ?? "active";
-  if (declaredBefore === "revoked") {
+  // the same axis - the stage a passport has reached, which only moves forward, and the declaration,
+  // which says whether it may be used - so the check lives in one place and both callers read it the
+  // same way (`transitionProblems`, SPEC §12.21).
+  const move = transitionProblems(options.previous, renewed);
+  if (move.length > 0) {
     throw new PassportError(
-      "this passport declares itself revoked, and REVOKED has no moves: a revoked passport is the end of the machine",
-      ["reissue a new identity, or appeal the revocation; a renewal cannot revive a revoked passport"],
-    );
-  }
-  if (stageOf(renewed) < stageOf(options.previous)) {
-    throw new PassportError(
-      `this renewal would move the passport back from ${stageName(stageOf(options.previous))} to ${stageName(stageOf(renewed))}`,
-      ["a passport's stage only moves forward: layers can be added, not dropped, and dropping one is a new identity rather than a renewal"],
+      `this renewal is not a move the lifecycle defines: ${move.join("; ")}`,
+      ["a renewal is a transition in the lifecycle, and a transition the papers do not define is not a renewal"],
     );
   }
   return renewed;
