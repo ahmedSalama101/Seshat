@@ -3070,21 +3070,25 @@ is not the claim a verifier asked. The entries themselves never travel, which is
 **Verification needs the reference string on disk, and that is a decision this build takes too.** The paper
 says nothing about where a setup artefact lives or who may hold it. Measured rather than assumed: `bb.js`
 initialises the reference string for a verification as well as for a proof, so a verifier does need the
-bytes. They are vendored in `zk/crs` (4,194,432 bytes), their SHA-256 is pinned in `zk/crs/SHA256SUMS`, and
+bytes. They are vendored in `zk/crs` (8,388,736 bytes: the BN254 points and the Grumpkin string the proof system initialises), their SHA-256 is pinned in `zk/crs/SHA256SUMS`, and
 the verifier seeds a cache from them and checks the hashes on the way in; it never fetches them, and
 `scripts/fetch-crs.mjs` is the maintainer's tool for refreshing them from Aztec's two hosts. So: verifying
 a ZK claim requires the reference string on disk, it comes from the package rather than a network, and the
 verify path downloads zero bytes.
 
-**The size, stated for both sides.** Installing `@seshat/zk` costs 4.1 MB of reference string plus the
+**The size, stated for both sides.** Installing `@seshat/zk` costs 8.2 MB of reference string plus the
 proof-system wasm; installing the core package costs nothing for this, because the core has no dependency on
 `zk/` and never imports it. An implementer who verifies passports without ZK claims inherits neither.
 
 **The numbers, and the one bound this build misses.** Node 22.24 on one CI-class box: verification 18-28 ms
-steady state, 133 ms for the first call in a process; proving 362-599 ms. Browser on a phone-class profile:
-1,110 ms to prove. KRS-000 FR-010.3's 100 ms for verification is met in both; FR-010.2's 800 ms for
+steady state, 133 ms for the first call in a process; proving 362-599 ms. Chrome, cross-origin isolated,
+with the reference string served from the package's own origin and Aztec unreachable: 4,481 ms from page
+load to a verified proof - 2,306 ms fetching the 8.2 MB of points, 294 ms the witness, 1,041 ms the proof,
+41 ms the verification. KRS-000 FR-010.3's 100 ms for verification is met in both; FR-010.2's 800 ms for
 generation is met in Node and missed in the browser, which is where a claim is most likely to be generated.
-That is why R-047 is PARTIAL and not MET.
+That is why R-047 is PARTIAL and not MET. The library defaults to 2^19 points, which is 16 MB of BN254
+points plus 4 MB of Grumpkin ones; the package asks for 2^17, which is what it vendors, so a runtime without
+the native binary reads the same bytes as one with it rather than downloading a larger set.
 
 **What this cannot do.** It cannot prove a claim about a window longer than sixteen entries - the circuits
 hold sixteen slots and a longer window is refused rather than truncated, so a log proves a narrower window

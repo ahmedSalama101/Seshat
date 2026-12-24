@@ -17,7 +17,7 @@ import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
 import { Noir } from "@noir-lang/noir_js";
 import type { ClaimStatement, LogWindow, ZkClaim } from "./claim.js";
 import { CIRCUIT_FOR_CLAIM, encodeInputs, loadArtifact } from "./circuit.js";
-import { checkCrs, defaultCrsDir } from "./crs.js";
+import { checkCrs, defaultCrsDir, SRS_SIZE } from "./crs.js";
 import { bytesToField, fieldToBytes } from "./log-root.js";
 
 export interface ProveOptions {
@@ -54,7 +54,7 @@ export async function proveClaim(
   }
   const circuit = CIRCUIT_FOR_CLAIM[statement.claim];
   const artifact = loadArtifact(circuit);
-  const api = await Barretenberg.new({ crsPath: crs.dir });
+  const api = await Barretenberg.new({ crsPath: crs.dir, srsSize: SRS_SIZE });
   try {
     const noir = new Noir(artifact as never);
     const { witness, returnValue } = await noir.execute(encodeInputs(window, statement) as never);
