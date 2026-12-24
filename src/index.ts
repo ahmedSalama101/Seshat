@@ -385,7 +385,15 @@ export type {
   VerifyTrustCertificateOptions,
 } from "./trust.js";
 export { verifyExtensions } from "./extensions.js";
-export { LIFECYCLE_STATES, LIFECYCLE_TRANSITIONS, checkTransition, readLifecycle } from "./lifecycle.js";
+export {
+  LIFECYCLE_STAGES,
+  LIFECYCLE_STATES,
+  LIFECYCLE_TRANSITIONS,
+  checkTransition,
+  readLifecycle,
+  stageOf,
+  transitionProblems,
+} from "./lifecycle.js";
 export { DID_WEB, DidWebSource, didWebToUrl, documentForDid, isDidWeb } from "./didweb.js";
 export { verifySeries, versionAt } from "./history.js";
 export { distinct, identityBasis } from "./identity-basis.js";

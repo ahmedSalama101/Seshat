@@ -2021,8 +2021,29 @@ already carries. So `readLifecycle` reads it off the document, in the paper's ow
 **The transition table is the papers'.** `ACTIVE` moves to `UPDATING`, `SUSPENDED`, `MIGRATING` or
 `REVOKED`; `SUSPENDED` moves back to `ACTIVE` (R-031's remediation path: a suspension with no way back
 is a revocation with extra steps) or to `REVOKED`; `REVOKED` has no moves at all, which is what makes
-revocation mean something. A move the table does not name is refused with the moves that are allowed, so
-a caller learns what it can do rather than only that it cannot.
+
+
+**Two axes, drawn as one line.** The papers write the machine as a single chain of states, and it is
+not one: a passport has a *stage* - how far it has got, `BOOTSTRAP`, `ONBOARDING`, `ACTIVE` - and a
+*declaration* - whether it may be used, `active`, `suspended` or `revoked`. Reading them as one state
+gives a wrong answer for a case this build already had: a suspended passport carrying only C1, lifted
+back after R-031's attestation, is `SUSPENDED` becoming... `BOOTSTRAP`, which the single line rightly
+refuses, when what happened is that the suspension was lifted and the stage never moved.
+
+So the rules are stated on their own axes and enforced rather than only read (R-028):
+
+- **A stage only moves forward.** `BOOTSTRAP` → `ONBOARDING` → `ACTIVE`, or staying where it is.
+  Dropping a layer to move back is refused, because that is a new identity rather than a renewal.
+- **A revoked passport has no moves at all.** No version may follow one, which is what makes revocation
+  mean something.
+- **Staying in the same stage is not a transition.** An ordinary revision of a passport in place is the
+  common case, and treating it as a move would refuse every revision.
+- **A suspension is lifted by the authority that imposed it** (§12.21 above, R-031), not by a renewal
+  on its own.
+
+`renewPassport` asks these before it writes a new version, and `transitionProblems` is the same check
+for a caller holding two versions; both read the same rules, so a renewal cannot produce a series the
+verifier would refuse.
 
 **Lifting a suspension takes the authority that imposed it (R-031).** A renewal writes
 `revocation_status: "active"`, so renewal is also the way back from `SUSPENDED` - and that makes it the
