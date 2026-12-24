@@ -629,9 +629,34 @@ export interface DidResolutionResult {
 
 const CONTENT_TYPE = "application/did+json";
 
+export interface ResolverCacheOptions {
+  /** How many DIDs to keep. The paper says 10,000, which is also the default here. */
+  maxEntries?: number;
+  /** How long an answer stays usable. The paper says 15 minutes, which is the default here. */
+  ttlMs?: number;
+  /** The clock, so a test can age an entry without waiting for it. */
+  now?: () => number;
+}
+
 export interface ResolverOptions {
   sources: DidSource[];
+  /**
+   * A bounded, time-limited cache of resolved documents (R-052).
+   *
+   * `false` turns it off. A cache is an answer this resolver gave a moment ago, so a caller that
+   * wants every resolution to reach the source asks for that.
+   */
+  cache?: ResolverCacheOptions | false;
 }
+
+/** What the resolver remembers about one DID. */
+interface CachedResolution {
+  at: number;
+  result: DidResolutionResult;
+}
+
+const DEFAULT_CACHE_ENTRIES = 10_000;
+const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000;
 
 /**
  * Resolve did:seshat identifiers against an ordered list of sources.
@@ -654,11 +679,64 @@ export class SeshatResolver {
    */
   private readonly newest: Map<string, string> = new Map();
 
+  /**
+   * The cache (R-052): the last `maxEntries` documents this resolver accepted, each good for `ttlMs`.
+   *
+   * Only answers are cached. A miss is not a fact worth remembering - a DID that is not in a file
+   * source today may be there in a minute - and an error is a statement about a source rather than
+   * about the DID. The map's insertion order is the eviction order: a hit moves the entry to the end,
+   * so the oldest *unused* entry is the one that goes.
+   */
+  private readonly cache: Map<string, CachedResolution> | null;
+  private readonly cacheMax: number;
+  private readonly cacheTtlMs: number;
+  private readonly cacheNow: () => number;
+
   constructor(options: ResolverOptions) {
     if (!options.sources || options.sources.length === 0) {
       throw new PassportError("a resolver needs at least one document source");
     }
     this.sources = [...options.sources];
+    const cache: ResolverCacheOptions = options.cache === false || options.cache === undefined ? {} : options.cache;
+    this.cache = options.cache === false ? null : new Map();
+    this.cacheMax = Math.max(1, Math.trunc(cache.maxEntries ?? DEFAULT_CACHE_ENTRIES));
+    this.cacheTtlMs = Math.max(0, cache.ttlMs ?? DEFAULT_CACHE_TTL_MS);
+    this.cacheNow = cache.now ?? (() => Date.now());
+  }
+
+  /** How many answers the cache is holding. */
+  cacheSize(): number {
+    return this.cache?.size ?? 0;
+  }
+
+  /** Forget everything, as a caller does when it has reason to doubt what it was told. */
+  clearCache(): void {
+    this.cache?.clear();
+  }
+
+  private cached(did: string): DidResolutionResult | null {
+    if (this.cache === null) return null;
+    const entry = this.cache.get(did);
+    if (entry === undefined) return null;
+    if (this.cacheNow() - entry.at >= this.cacheTtlMs) {
+      this.cache.delete(did);
+      return null;
+    }
+    // A hit is a use: move it to the end so the eviction order stays least-recently-used.
+    this.cache.delete(did);
+    this.cache.set(did, entry);
+    return entry.result;
+  }
+
+  private remember(did: string, result: DidResolutionResult): void {
+    if (this.cache === null) return;
+    this.cache.delete(did);
+    this.cache.set(did, { at: this.cacheNow(), result });
+    while (this.cache.size > this.cacheMax) {
+      const oldest = this.cache.keys().next();
+      if (oldest.done === true) break;
+      this.cache.delete(oldest.value);
+    }
   }
 
   async resolve(did: string): Promise<DidResolutionResult> {
@@ -691,6 +769,9 @@ export class SeshatResolver {
         didDocumentMetadata: {},
       };
     }
+
+    const cached = this.cached(did);
+    if (cached !== null) return cached;
 
     let lastError: DidResolutionMetadata | null = null;
     for (const source of this.sources) {
@@ -760,11 +841,13 @@ export class SeshatResolver {
       // registry-side deactivation arrives the second way, because only the subject can
       // sign a document that says it is deactivated.
       if (document.seshat?.deactivated || metadata.deactivated) resolvedMetadata.deactivated = true;
-      return {
+      const answer: DidResolutionResult = {
         didResolutionMetadata: { contentType: CONTENT_TYPE },
         didDocument: document,
         didDocumentMetadata: resolvedMetadata,
       };
+      this.remember(did, answer);
+      return answer;
     }
 
     if (lastError) {
