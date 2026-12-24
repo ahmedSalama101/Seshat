@@ -12,15 +12,17 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { Barretenberg } from "@aztec/bb.js";
 import { checkCrs } from "../src/crs.js";
 import { MAX_ENTRIES, rootOf } from "../src/log-root.js";
 import { proveClaim, windowRoot } from "../src/prover.js";
-import { verifyClaim } from "../src/verifier.js";
+import { closeVerifier, verifyClaim } from "../src/verifier.js";
 import type { LogEntry, LogWindow, ClaimStatement } from "../src/claim.js";
 
 const ISSUER_FIELD = "12345678901234567890";
+
+after(() => closeVerifier());
 const ISSUER = "did:seshat:zQ3sh guild-log";
 
 function windowOf(entries: LogEntry[]): LogWindow {
