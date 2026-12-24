@@ -968,7 +968,7 @@ export class Studio {
     if (capabilities) {
       layers.splice(1, 0, {
         layer: "C2_technical_qualifications",
-        payload: { ...sampleC2(participant.profile, now), capabilities },
+        payload: { ...sampleC2(participant.profile, now, guild.did), capabilities },
         issuerDid: guild.did,
         issuerRole: "guild",
         issuerKey: guild.keys.verification,

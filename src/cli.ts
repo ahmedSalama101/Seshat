@@ -785,6 +785,20 @@ async function cmdIssue(args: Args): Promise<number> {
       );
     }
 
+/** A C2 credential has to name the party that signs C2 (R-023, §18.2). */
+function refuseC2ThatNamesSomebodyElse(layer: LayerKey, payload: unknown, signerDid: string): void {
+  if (layer !== "C2_technical_qualifications") return;
+  const credentials = (payload as { credentials?: unknown } | null)?.credentials;
+  if (!Array.isArray(credentials)) return;
+  credentials.forEach((entry, index) => {
+    const named = (entry as { issuer_did?: unknown } | null)?.issuer_did;
+    if (typeof named !== "string" || named === signerDid) return;
+    throw new Error(
+      `C2.credentials[${index}].issuer_did names ${named}, but this draft leaves C2 to be signed by ${signerDid}: a C2 credential has to name the party that signs C2 (R-023). Give the layer issuer_role and issuer_keys so a guild signs it, or name ${signerDid} in the payload`,
+    );
+  });
+}
+
     if (spec.issuer_keys) {
       const issuer = loadIdentity(spec.issuer_keys);
       if (issuer.did === identity.did) {
@@ -804,6 +818,7 @@ async function cmdIssue(args: Args): Promise<number> {
           issuerKey: issuer.keys.verification,
         });
       }
+      refuseC2ThatNamesSomebodyElse(layer, spec.payload, issuer.did);
       layers.push({
         layer,
         payload: spec.payload as LayerPayload,
@@ -812,6 +827,7 @@ async function cmdIssue(args: Args): Promise<number> {
         issuerKey: issuer.keys.verification,
       });
     } else {
+      refuseC2ThatNamesSomebodyElse(layer, spec.payload, identity.did);
       layers.push({
         layer,
         payload: spec.payload as LayerPayload,

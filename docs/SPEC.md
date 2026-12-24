@@ -3386,6 +3386,21 @@ C3's certification February, while C1 put the identity's creation in March. The 
 not the rule. Their dates now count back from `now` rather than naming fixed month indices, so the
 order holds whatever the caller's clock says, and the samples satisfy the rule they exposed.
 
+**A C2 credential has to name the party that signed C2.** C2 carries the benchmark credentials that
+justify the agent's qualifications, and each one names its issuer in `credentials[].issuer_did`. That
+name is a claim inside a payload, and the fact is the signature on the layer: a C2 signed by the agent
+while its payload names a guild is the agent's claim about the guild, not the guild's credential. The
+check compares the two and refuses a mismatch by path:
+
+```
+cross-layer: C2.credentials[0].issuer_did names did:seshat:1111…, but C2 was issued by did:seshat:9a3f…: a credential carried inside C2 has to name the party that signed C2, or C2 is the agent's claim about that party rather than that party's credential
+```
+
+A guild-signed C2 names the guild; a self-issued C2 names the agent and reads `self-asserted`, which is
+what R-025 already says about a layer the agent issues itself. `seshat issue` refuses the same mismatch
+at the draft, before a passport exists, because that is where a caller can still fix it: give the layer
+`issuer_role` and `issuer_keys` so the guild signs it, or name the agent in the payload.
+
 **A field a layer uses to name another party by DID must carry a DID.** That covers C2's
 `credentials[].issuer_did` and C5's `guild_did`, `issuer_did`, `endorser_did` and `partner_did`. A
 name that merely looks like an identifier is refused, by path:
