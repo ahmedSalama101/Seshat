@@ -533,7 +533,8 @@ The one it skips is signer-side, not verifier-side: reusing a nonce pair produce
 
 <<<<<<< HEAD
 <<<<<<< HEAD
-**The test suite** is 1092 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
+<<<<<<< HEAD
+**The test suite** is 1100 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
 =======
 <<<<<<< HEAD
 >>>>>>> 415783b (test: fail a hang with the name of the test that hung, not with silence)
@@ -542,6 +543,8 @@ The one it skips is signer-side, not verifier-side: reusing a nonce pair produce
 =======
 >>>>>>> 7c8b8b9 (registry: a shutdown ends the connections it accepted instead of waiting for them)
 >>>>>>> d89019d (registry: a shutdown ends the connections it accepted instead of waiting for them)
+=======
+>>>>>>> 85c8312 (R-088: a signed delegation grant, actions bound to it, and a local log)
 ```bash
 npm test
 npm run typecheck

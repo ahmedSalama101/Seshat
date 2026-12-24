@@ -2797,6 +2797,45 @@ their own inputs, and a verifier that recomputes instead of trusting a signature
 scheme has been adopted or that any rate has been calibrated against observed careers. The rates are
 KRS-024 §4's, and this repository has measured no decay.
 
+### 12.42 Delegation: a signed grant, an action bound to it, and a local log (R-088)
+
+KRS-028 §4.2 puts two burdens in one sentence: "every delegated action is cryptographically attributable to
+its authorised scope", and "all delegated actions logged on-chain via the Open Agent Passport". Only the
+first is a property this protocol can hold, and the row says so rather than letting the word "chain" do
+work the code does not do.
+
+**The grant.** A principal signs a grant naming the delegate, the authority layer (L1 immutable scope
+through L4 executive, as the paper's hierarchy prints them), an explicit permission set and an expiry. The
+scope is a list of `resource:action` pairs, exact match only: a wildcard is where scope creep lives, so
+there is none. An empty scope is refused, because a grant that delegates nothing is a signature with no
+authority behind it, and a grant with no expiry is refused too, because an authority nobody can withdraw in
+time is not revocable.
+
+**The action.** Every action is signed by the delegate and binds the hash of the grant it acts under. That
+is what makes attribution cryptographic rather than asserted: an action cannot be moved to a different
+grant, a party holding the grant and the action can tell which delegate acted under which authority, and an
+action signed by anyone but the delegate is refused at issue and at verification.
+
+**Scope creep is refused, not noted.** An action outside the permission set does not verify, and the verdict
+carries a suspension signal. The paper answers scope creep with ACCORD suspension; this protocol says what
+should happen and cannot make it happen, which is the same split as every other authority in it.
+
+**Revocation and expiry.** A revocation names the grant's hash and the instant it took effect, so an action
+taken before the revocation stays attributable and an action taken after it is refused. The grant's window is
+checked against the moment the action claims it happened, not against the moment someone checks: a grant that
+has since expired does not retroactively invalidate an action taken while it was live, and an action dated
+after expiry is refused however long afterwards it is verified.
+
+**Sub-delegation narrows.** A delegate may hand on part of its authority: the child scope has to sit inside
+the parent's, and the child cannot sit at a more permissive layer than the parent. An L1 scope cannot be
+sub-delegated at all, because the paper gives L1 no path out short of multi-signature confirmation.
+
+**The log is a local hash-chained log, and that is its name in the code.** `LocalActionLog` chains entries so
+a holder of the head can see that an entry was changed and in what order the entries came. It provides no
+agreement between parties, no replication, and no protection against a writer who keeps two chains. That is
+precisely what "on-chain" would add, and it is why R-088 is recorded as PARTIAL: attribution is met, on-chain
+logging is not, and a hash chain is not a substitute for consensus.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
