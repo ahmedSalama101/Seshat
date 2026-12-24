@@ -22,7 +22,7 @@
 import { Barretenberg } from "@aztec/bb.js";
 import type { ZkClaim, ZkClaimVerdict } from "./claim.js";
 import { CIRCUIT_FOR_CLAIM, loadVerificationKey, PUBLIC_INPUT_COUNT } from "./circuit.js";
-import { ensureCrsDir } from "./crs.js";
+import { ensureCrsDir, SRS_SIZE } from "./crs.js";
 import { bytesToField, fieldToBytes } from "./log-root.js";
 
 export interface VerifyOptions {
@@ -59,7 +59,7 @@ async function backendFor(crsDir: string): Promise<Barretenberg> {
   if (backend && backend.crsDir === crsDir) return backend.api;
   if (backend) await backend.api.destroy();
   process.env.CRS_PATH = crsDir;
-  const api = await Barretenberg.new({ crsPath: crsDir });
+  const api = await Barretenberg.new({ crsPath: crsDir, srsSize: SRS_SIZE });
   backend = { api, crsDir };
   return api;
 }

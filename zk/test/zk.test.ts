@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -135,7 +135,32 @@ process.exit(0);
   const touched = readdirSync(empty).filter((name) => name !== "verify.mjs" && name !== "cache");
   assert.deepEqual(touched, [], "verification wrote outside its cache directory");
   const cached = readdirSync(join(empty, "cache")).sort().filter((name) => name !== "crs.lock");
-  assert.deepEqual(cached, ["SHA256SUMS", "bn254_g1.dat", "bn254_g1_compressed.dat", "bn254_g2.dat"], "the cache was not seeded from the vendored bytes");
+  assert.deepEqual(cached, ["SHA256SUMS", "bn254_g1.dat", "bn254_g1_compressed.dat", "bn254_g2.dat", "grumpkin_g1_v2.flat.dat"], "the cache was not seeded from the vendored bytes");
+});
+
+test("a wasm runtime uses the same vendored bytes rather than a larger download", async () => {
+  // The library defaults to 2^19 points; at that size it would fetch 16 MB of BN254 points and 4 MB of
+  // Grumpkin ones. The package asks for 2^17, which is what the vendored files hold, so a runtime with
+  // no native binary reads the same bytes as one with it.
+  const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
+  const dir = mkdtempSync(join(tmpdir(), "seshat-zk-wasm-"));
+  const script = join(dir, "verify-wasm.mjs");
+  const module = new URL("../src/index.js", import.meta.url).pathname;
+  const bb = new URL("../../node_modules/@aztec/bb.js/dest/node/index.js", import.meta.url).pathname;
+  writeFileSync(script, `
+import { Barretenberg, BackendType } from ${JSON.stringify(bb)};
+import { ensureCrsDir, SRS_SIZE } from ${JSON.stringify(module)};
+const dir = ensureCrsDir(${JSON.stringify(join(dir, "cache"))});
+const api = await Barretenberg.new({ backend: BackendType.Wasm, crsPath: dir, srsSize: SRS_SIZE });
+await api.destroy();
+process.stdout.write("ok");
+process.exit(0);
+`);
+  const child = spawnSync(process.execPath, [script], { env: { ...process.env, HOME: dir, SESHAT_ZK_CRS: join(dir, "cache") }, encoding: "utf8", timeout: 110_000 });
+  assert.equal(child.status, 0, child.stderr);
+  const compressed = statSync(join(dir, "cache", "bn254_g1_compressed.dat")).size;
+  assert.equal(compressed, 4_194_304, "the wasm runtime replaced the vendored points with a larger download");
+  assert.ok(claim.bytes > 0);
 });
 
 test("the verifier does not import the prover or the reference string", () => {
@@ -149,5 +174,5 @@ test("the verifier does not import the prover or the reference string", () => {
 test("the vendored reference string matches its pins", () => {
   const check = checkCrs();
   assert.equal(check.ok, true, check.problems.join("; "));
-  assert.equal(check.bytes, 4_194_432, "the vendored bytes are not the ones this test expects");
+  assert.equal(check.bytes, 8_388_736, "the vendored bytes are not the ones this test expects");
 });

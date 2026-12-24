@@ -20,8 +20,17 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The files a prover needs, and the only two this package reads. */
-export const CRS_FILES = ["bn254_g1_compressed.dat", "bn254_g2.dat"] as const;
+/**
+ * The number of points both sides ask the library for.
+ *
+ * The library defaults to 2^19 points, which is 16 MB of compressed BN254 G1 and would be a second
+ * download on a runtime without its native binary. These circuits are 5,241 and 5,535 gates, so 2^17
+ * points is four times what they need and keeps the reference string to the bytes vendored here.
+ */
+export const SRS_SIZE = 131072;
+
+/** The files both sides need, and the only three this package reads. */
+export const CRS_FILES = ["bn254_g1_compressed.dat", "bn254_g2.dat", "grumpkin_g1_v2.flat.dat"] as const;
 
 /** The directory holding the vendored reference string, relative to the built package. */
 export function defaultCrsDir(): string {
