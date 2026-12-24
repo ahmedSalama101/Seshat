@@ -92,7 +92,7 @@ function writeDraft(dir: string, options: { withGuild?: boolean } = {}): { draft
       issuer_role: "guild",
       issuer_keys: guildKeys,
       issuer_name: "Guild of Legal Agents",
-      payload: sampleC2(SAMPLE_SCRIBE),
+      payload: sampleC2(SAMPLE_SCRIBE, undefined, guild.did),
     };
   } else {
     layers.C2_technical_qualifications = { payload: sampleC2(SAMPLE_SCRIBE) };
