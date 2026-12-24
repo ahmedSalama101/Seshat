@@ -1074,3 +1074,5 @@ export {
   DETECTION_TARGET,
 } from "./sybil.js";
 export type { DetectionResult } from "./sybil.js";
+
+export { readFeedForVerification, type FeedConsultation, type FeedReading } from "./revocation-feed.js";
