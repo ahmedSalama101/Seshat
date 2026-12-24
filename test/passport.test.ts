@@ -92,7 +92,9 @@ async function build(options: BuildOptions = {}): Promise<{ passport: PassportEn
   ];
 
   const specs: { layer: LayerKey; payload: unknown; issuer?: AgentIdentity; name?: string }[] = [
-    { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, now), ...(options.c2Issuer ? { issuer: options.c2Issuer, name: "Guild" } : {}) },
+    // C2's payload names the party that issued the benchmark inside it, and that has to be whoever
+    // signs C2 here: the guild when one is given, the subject when the layer is self-issued.
+    { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, now, (options.c2Issuer ?? subject).did), ...(options.c2Issuer ? { issuer: options.c2Issuer, name: "Guild" } : {}) },
     { layer: "C3_security_record", payload: sampleC3(now), ...(options.c3Issuer ? { issuer: options.c3Issuer, name: "GUARD" } : {}) },
     { layer: "C4_economic_reputation", payload: sampleC4(), ...(options.c4Issuer ? { issuer: options.c4Issuer, name: "MIZAN" } : {}) },
     { layer: "C5_affiliations", payload: sampleC5(SAMPLE_SCRIBE, now) },
