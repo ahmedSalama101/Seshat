@@ -2241,6 +2241,24 @@ that names an `authorityPolicy` decides: `governance` may be spoken for by the r
 a `skipped` check that says so, rather than a pass it did not earn. This is the same shape as the card
 rule and the rail's address binding: the signature is the record's, the entitlement is the reader's.
 
+**A decision carries the way to answer it (R-039, R-040, R-041).** One shape for the three: the
+record names an `appeal.body` - the party that hears an appeal, by DID - and an `appeal.opens_at` and
+`appeal.closes_at`, which is the window it can be filed in. All three members are required, and a
+record is refused when the body is not a bare DID, when the window closes at or before it opens, or
+when it opens before the decision was made. A right of appeal that closes at an unstated moment is not
+one, and a body named in prose is a body nobody can file with.
+
+An appeal is its own signed statement (`seshat-appeal+jws`) over `{sub, record_hash, body, iat,
+grounds}`, signed by the DID the decision was about and by nobody else, filed with the body the record
+names, and naming the record by its canonical hash so an appeal is about exactly one decision. It is
+refused when the signer is not the subject, when it names another record, when it goes to another body,
+or when it is filed outside the window. The grounds are the appellant's own words: the record's reason
+is the published code, and an appeal's grounds are not.
+
+`describeDecision` is the sentence the agent is told - who decided, the reason code, when it takes
+effect, and where and by when it can answer - built from the record rather than written beside it, so
+the two cannot drift.
+
 **What it does not do.** It does not broadcast itself and it does not make a revocation reach a
 verifier that never looks, which are R-037's other two clauses and need a network rather than a
 module. It does not stop the DID being used: a status list is what a verifier consults for that, and

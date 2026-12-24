@@ -29,7 +29,7 @@
  */
 
 import { CompactSign, compactVerify } from "jose";
-import { canonicalize } from "./canonical.js";
+import { canonicalize, sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
 
 /** The record's `typ`, so a JWS for something else cannot be passed off as a revocation record. */
@@ -76,6 +76,21 @@ export interface RevocationRecordClaims {
   reason: RevocationReason;
   /** When the revocation takes effect. Never earlier than `iat`: a record cannot act before it exists. */
   effective_at: string;
+  /**
+   * How the decision can be answered (R-039, R-040, R-041).
+   *
+   * One shape for all three: the body that hears an appeal, and the window in which it can be filed.
+   * The body is a DID rather than a name, so an appeal has somewhere to go that a reader can check,
+   * and the window is stated because a right of appeal that closes at an unstated moment is not one.
+   */
+  appeal: {
+    /** The party that hears the appeal, by DID. */
+    body: string;
+    /** When the window opens: the record's own instant, never earlier. */
+    opens_at: string;
+    /** When it closes. After `opens_at`. */
+    closes_at: string;
+  };
 }
 
 export interface IssueRevocationRecordOptions {
@@ -88,7 +103,14 @@ export interface IssueRevocationRecordOptions {
   now: Date;
   /** When it takes effect. Defaults to `now`. An earlier instant is refused. */
   effectiveAt?: Date;
+  /** The party that hears an appeal, by DID. Defaults to the signer: the authority that decided. */
+  appealBody?: string;
+  /** How long the window stays open. Defaults to 14 days. */
+  appealWindowSeconds?: number;
 }
+
+/** The default window a decision can be answered in. */
+export const DEFAULT_APPEAL_WINDOW_SECONDS = 14 * 86_400;
 
 /** Build and sign a revocation record. */
 export async function issueRevocationRecord(options: IssueRevocationRecordOptions): Promise<string> {
@@ -105,6 +127,14 @@ export async function issueRevocationRecord(options: IssueRevocationRecordOption
   if (effective.getTime() < options.now.getTime()) {
     throw new PassportError("a revocation cannot take effect before the record that states it exists");
   }
+  const appealBody = options.appealBody ?? options.signer.did;
+  if (!/^did:[a-z0-9]+:[A-Za-z0-9._:-]+$/.test(appealBody)) {
+    throw new PassportError(`the appeal body must be a bare DID, got ${JSON.stringify(appealBody)}`);
+  }
+  const windowSeconds = options.appealWindowSeconds ?? DEFAULT_APPEAL_WINDOW_SECONDS;
+  if (!Number.isInteger(windowSeconds) || windowSeconds <= 0) {
+    throw new PassportError(`an appeal window must be a positive whole number of seconds, got ${JSON.stringify(options.appealWindowSeconds)}`);
+  }
   const claims: RevocationRecordClaims = {
     iss: options.signer.did,
     sub: options.subject,
@@ -112,6 +142,11 @@ export async function issueRevocationRecord(options: IssueRevocationRecordOption
     authority: options.authority,
     reason: options.reason,
     effective_at: effective.toISOString(),
+    appeal: {
+      body: appealBody,
+      opens_at: options.now.toISOString(),
+      closes_at: new Date(options.now.getTime() + windowSeconds * 1000).toISOString(),
+    },
   };
   return await new CompactSign(new TextEncoder().encode(canonicalize(claims)))
     .setProtectedHeader({ alg: "EdDSA", typ: REVOCATION_RECORD_TYP, kid: options.signer.keyId })
@@ -249,6 +284,28 @@ export async function verifyRevocationRecord(
     pass("record-effective", `effective ${claims.effective_at}`);
   }
 
+  // The decision has to say how it can be answered: a body to hear it and a window to file in.
+  const appeal = (claims as { appeal?: unknown }).appeal as
+    | { body?: unknown; opens_at?: unknown; closes_at?: unknown }
+    | undefined;
+  if (appeal === undefined || appeal === null || typeof appeal !== "object") {
+    fail("record-appeal", "the record names no appeal body and no window: a decision nobody can answer is not due process");
+  } else if (typeof appeal.body !== "string" || !/^did:[a-z0-9]+:[A-Za-z0-9._:-]+$/.test(appeal.body)) {
+    fail("record-appeal", `the appeal body must be a bare DID, got ${JSON.stringify(appeal.body)}`);
+  } else {
+    const opens = Date.parse(String(appeal.opens_at));
+    const closes = Date.parse(String(appeal.closes_at));
+    if (Number.isNaN(opens) || Number.isNaN(closes)) {
+      fail("record-appeal", "the appeal window is not a pair of timestamps");
+    } else if (closes <= opens) {
+      fail("record-appeal", `the appeal window closes at ${String(appeal.closes_at)}, at or before it opens at ${String(appeal.opens_at)}`);
+    } else if (!Number.isNaN(iat) && opens < iat) {
+      fail("record-appeal", `the appeal window opens at ${String(appeal.opens_at)}, before the decision was made at ${claims.iat}`);
+    } else {
+      pass("record-appeal", `appeals go to ${appeal.body} until ${String(appeal.closes_at)}`);
+    }
+  }
+
   // Who may speak for which authority is the verifier's own answer. Saying nothing is an answer too,
   // and the check says which one it got rather than passing silently.
   if (options.authorityPolicy === undefined) {
@@ -272,4 +329,142 @@ export async function verifyRevocationRecord(
   }
 
   return { valid: errors.length === 0, claims, checks, errors };
+}
+
+// ---------------------------------------------------------------------------
+// The appeal: what the agent files, and who reads it (R-039, R-040, R-041)
+// ---------------------------------------------------------------------------
+
+/** The appeal's `typ`, so a JWS for something else cannot be filed as one. */
+export const APPEAL_TYP = "seshat-appeal+jws";
+
+/** What an appeal states. */
+export interface AppealClaims {
+  /** The DID appealing: the record's subject, and nobody else. */
+  sub: string;
+  /** The record being appealed, by its canonical hash, so an appeal names one decision. */
+  record_hash: string;
+  /** The body the appeal is filed with, copied from the record. */
+  body: string;
+  /** When it was filed, RFC 3339. */
+  iat: string;
+  /** The grounds, in the appellant's own words. Not a code: the record's reason is the published set. */
+  grounds: string;
+}
+
+export interface IssueAppealOptions {
+  /** The record being appealed, as it was issued. */
+  record: string;
+  /** The record's claims, which the appeal is checked against. */
+  claims: RevocationRecordClaims;
+  /** The subject's signing key. An appeal by anybody else is not an appeal. */
+  signer: { did: string; keyId: string; privateKeyJwk: Record<string, unknown> };
+  grounds: string;
+  now: Date;
+}
+
+/** SHA3-256 of a record's canonical claims: what an appeal names. */
+export function revocationRecordHash(claims: RevocationRecordClaims): string {
+  return sha3_256Hex(canonicalize(claims));
+}
+
+/** File an appeal against a decision, signed by the DID it was made about. */
+export async function issueAppeal(options: IssueAppealOptions): Promise<string> {
+  if (options.signer.did !== options.claims.sub) {
+    throw new PassportError(
+      `the record is about ${options.claims.sub}, and this appeal is signed by ${options.signer.did}: the right of appeal is the appellant's`,
+    );
+  }
+  if (typeof options.grounds !== "string" || options.grounds.trim().length === 0) {
+    throw new PassportError("an appeal has to say what it is appealing, and the grounds are empty");
+  }
+  const claims: AppealClaims = {
+    sub: options.signer.did,
+    record_hash: revocationRecordHash(options.claims),
+    body: options.claims.appeal.body,
+    iat: options.now.toISOString(),
+    grounds: options.grounds.trim(),
+  };
+  return await new CompactSign(new TextEncoder().encode(canonicalize(claims)))
+    .setProtectedHeader({ alg: "EdDSA", typ: APPEAL_TYP, kid: options.signer.keyId })
+    .sign(options.signer.privateKeyJwk);
+}
+
+export interface VerifyAppealOptions {
+  /** The record's claims, which the appeal must be about. */
+  claims: RevocationRecordClaims;
+  /** The subject's key, resolved by the caller. Never fetched here. */
+  resolveKey: (keyId: string) => Record<string, unknown> | null;
+  /** The instant to judge the filing against, which is what the window is measured in. */
+  now: Date;
+  /** Clock skew allowed on `iat`, in seconds. Defaults to 60. */
+  clockSkewSeconds?: number;
+}
+
+export interface AppealVerdict {
+  valid: boolean;
+  claims: AppealClaims | null;
+  errors: string[];
+}
+
+/**
+ * Check an appeal: signed by the subject, about this record, filed with the body the record names,
+ * inside the window it states.
+ */
+export async function verifyAppeal(jws: string, options: VerifyAppealOptions): Promise<AppealVerdict> {
+  const errors: string[] = [];
+  const header = headerOf(jws);
+  if (header.typ !== APPEAL_TYP) {
+    return { valid: false, claims: null, errors: [`the header says ${JSON.stringify(header.typ)}, not ${APPEAL_TYP}`] };
+  }
+  const keyId = typeof header.kid === "string" ? header.kid : null;
+  if (keyId === null) return { valid: false, claims: null, errors: ["the appeal names no key"] };
+  const key = options.resolveKey(keyId);
+  if (key === null) return { valid: false, claims: null, errors: [`no key is held for ${keyId}`] };
+  let payload: Uint8Array;
+  try {
+    ({ payload } = await compactVerify(jws, key as never));
+  } catch (error) {
+    return { valid: false, claims: null, errors: [`the appeal does not verify: ${(error as Error).message}`] };
+  }
+  const claims = JSON.parse(new TextDecoder().decode(payload)) as AppealClaims;
+  if (claims.sub !== options.claims.sub) {
+    errors.push(`the appeal is signed by ${claims.sub}, and the decision was about ${options.claims.sub}`);
+  }
+  if (claims.record_hash !== revocationRecordHash(options.claims)) {
+    errors.push("the appeal names a different record than the one it is filed against");
+  }
+  if (claims.body !== options.claims.appeal.body) {
+    errors.push(`the appeal was filed with ${claims.body}, and the record names ${options.claims.appeal.body}`);
+  }
+  const filedAt = Date.parse(claims.iat);
+  const opens = Date.parse(options.claims.appeal.opens_at);
+  const closes = Date.parse(options.claims.appeal.closes_at);
+  const skew = (options.clockSkewSeconds ?? 60) * 1000;
+  if (Number.isNaN(filedAt)) {
+    errors.push(`the appeal's instant ${JSON.stringify(claims.iat)} is not a date`);
+  } else if (filedAt < opens) {
+    errors.push(`the appeal was filed at ${claims.iat}, before the window opened at ${options.claims.appeal.opens_at}`);
+  } else if (filedAt > closes + skew) {
+    errors.push(`the appeal was filed at ${claims.iat}, after the window closed at ${options.claims.appeal.closes_at}`);
+  } else if (filedAt > options.now.getTime() + skew) {
+    errors.push(`the appeal is dated ${claims.iat}, later than ${options.now.toISOString()}`);
+  }
+  return { valid: errors.length === 0, claims, errors };
+}
+
+/**
+ * The decision as the agent is told it (R-041).
+ *
+ * A verdict that says "revoked" and nothing else is the thing R-041 exists to prevent: the agent has
+ * to be told who decided, why, when it takes effect, and where and by when it can answer. This is that
+ * sentence, built from the record so it cannot drift from it.
+ */
+export function describeDecision(claims: RevocationRecordClaims): string {
+  return [
+    `${claims.sub} was ${claims.authority === "governance" ? "revoked" : "suspended"} by the ${claims.authority} authority (${claims.iss}).`,
+    `Reason: ${claims.reason}.`,
+    `It takes effect at ${claims.effective_at}, decided at ${claims.iat}.`,
+    `Appeals go to ${claims.appeal.body}, from ${claims.appeal.opens_at} until ${claims.appeal.closes_at}.`,
+  ].join(" ");
 }
