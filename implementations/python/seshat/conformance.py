@@ -11,6 +11,7 @@ from .passport import C1, C2, archive_key, check_payload_hash, layer_hash, passp
 from .sd import decode_layer, verify_presentation
 from .quorum import quorum_statement
 from .frost import verify_frost_quorum, verify_quorum_signature
+from .asset import asset_value
 from .work import evaluate_capability, is_currency, price_breakdown, receipt_statement_id
 from .wire import canonical, claims, decode_multibase, instant, json_loads, jwk_key, sha3, unb64, verify, WireError
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -377,6 +378,20 @@ def run(v, *, strict=True):
         for case in v["cases"]:
             expect(price_breakdown(case["price"]) == case["expected"])
         return f"{len(v['cases'])} prices read as net, tax and total, exact on the decimal strings"
+    elif kind == "asset-value":
+        # A value the buyer recomputes: the refusals have to match, and so does the sixth decimal
+        # place, or two implementations quote two prices for the same asset.
+        for entry in v.get("refused", []):
+            try:
+                asset_value(entry["inputs"]["reputation"], entry["inputs"]["verifiedTasks"], entry["inputs"]["tier"])
+            except WireError:
+                pass
+            else:
+                raise AssertionError(f"accepted an asset value that must be refused: {entry['why']}")
+        for case in v["cases"]:
+            got = asset_value(case["inputs"]["reputation"], case["inputs"]["verifiedTasks"], case["inputs"]["tier"])
+            expect(got == case["expected"], "the asset value differs", f"{got} != {case['expected']}")
+        return f"{len(v['cases'])} asset values computed from attested facts, to six decimal places"
     elif kind == "capability-limits":
         for case in v["cases"]:
             allowed, reason = evaluate_capability(v["capabilities"], case["request"])
