@@ -584,13 +584,18 @@ test("a policy can require C2 and C3 to be issuer-signed, and fails closed on a 
       },
     ],
   });
+  // R-034: the default refuses a credential the agent signed for a layer the papers give to somebody
+  // else, so the verifier here names C2 and gets a verdict at all. What this test is about is the
+  // step after that: a passport the verifier accepted still does not answer a policy that asks for
+  // an issuer other than the agent.
   const selfVerdict = await verifyPassport(selfIssued, {
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: fx.trustedCards,
     trustedCardSource: "own-list",
+    allowSelfIssuedLayers: ["C2_technical_qualifications"],
   });
-  assert.equal(selfVerdict.valid, true, "a self-issued C2 is still a valid passport: the default refuses nothing");
+  assert.equal(selfVerdict.valid, true, "a verifier that names C2 accepts it, and the verdict says so");
   const c2 = selfVerdict.layers.find((layer) => layer.layer === "C2_technical_qualifications");
   assert.equal(c2?.trust, "self-asserted");
 
