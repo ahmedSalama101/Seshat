@@ -13,6 +13,12 @@
  */
 
 export * from "./types.js";
+export {
+  propagationTiming,
+  REVOCATION_PROPAGATION_SECONDS,
+  RevocationFeed,
+} from "./revocation-feed.js";
+export type { FeedEntry, FeedHead, PropagationTiming } from "./revocation-feed.js";
 export { checkSpecialisation, declareSpecialisation } from "./specialisation.js";
 export type {
   SpecialisationCheckOptions,
