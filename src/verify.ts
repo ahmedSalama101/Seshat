@@ -390,6 +390,16 @@ export interface VerifyOptions {
   /** Downgrade a missing status list from a failure to a skipped check. Off by default. */
   allowUncheckedRevocation?: boolean;
   /**
+   * Layers whose credential this verifier will accept from the agent itself (R-034).
+   *
+   * The papers give C2 to a guild or a platform, C3 to a guard, C4 to a registry, and so on. A
+   * credential the subject signs for one of those layers is the agent's own account of itself in a
+   * role it cannot hold, so the default refuses it and names the layer and the rule. Naming a layer
+   * here is a deployment saying it knows that and accepts it - an early deployment with no guild
+   * yet, or a test of some other rule. The verdict records which layers were accepted this way.
+   */
+  allowSelfIssuedLayers?: LayerKey[];
+  /**
    * The revocation feed this verifier is configured with (R-037).
    *
    * When this is present the feed is consulted on every verification and an unreadable, backwards or
@@ -610,6 +620,8 @@ async function verifyLayerCredential(
     /** A presentation may keep claims back; a passport may not. */
     allowPartialDisclosure?: boolean;
     allowUncheckedStatusList?: boolean;
+    /** Layers whose credential this verifier accepts from the subject itself (R-034). */
+    allowSelfIssuedLayers?: LayerKey[];
     knownRegistries?: { has(did: string): boolean };
     maxStatusListAgeSeconds?: number;
   },
@@ -714,10 +726,29 @@ async function verifyLayerCredential(
     fail("issuer-role", `seshat.issuer_role must be one of ${ISSUER_ROLES.join(", ")}`);
   } else {
     const mandated = MANDATED_ROLES[layer];
-    pass(
-      "issuer-role",
-      `claims role "${verdict.issuerRole}"; this layer is mandated to ${mandated.join(" or ")}`,
-    );
+    // R-034. The papers give this layer to a party other than the agent, and a credential the
+    // subject signs for it is the agent's own account of itself wearing a role it cannot hold: a
+    // verifier that accepts one has let the subject choose who speaks for it. Refused by default,
+    // naming the layer and the rule. `allowSelfIssuedLayers` is how a deployment that means to
+    // accept one says so - an early deployment with no guild, a fixture, a test of another rule.
+    const selfIssued = payload.iss === subjectDid && !mandated.includes("agent");
+    const accepted = selfIssued && (options.allowSelfIssuedLayers?.includes(layer) ?? false);
+    if (selfIssued && !accepted) {
+      fail(
+        "issuer-role",
+        `claims role "${verdict.issuerRole}"; ${layer} is mandated to ${mandated.join(" or ")}, and the subject signed it. A credential the agent issues for this layer is its own account of itself, so this verifier refuses it (R-034). A verifier that means to accept one names ${layer} in allowSelfIssuedLayers`,
+      );
+    } else if (accepted) {
+      pass(
+        "issuer-role",
+        `claims role "${verdict.issuerRole}"; ${layer} is mandated to ${mandated.join(" or ")} and the subject signed it, which this verifier accepts for this layer (allowSelfIssuedLayers)`,
+      );
+    } else {
+      pass(
+        "issuer-role",
+        `claims role "${verdict.issuerRole}"; this layer is mandated to ${mandated.join(" or ")}`,
+      );
+    }
   }
 
   const resolved = await resolveSignerKey(
@@ -1180,6 +1211,7 @@ async function verifyPassportUnguarded(
       skew,
       statusFetcher: options.statusLists ?? null,
       ...(options.allowUncheckedStatusList ? { allowUncheckedStatusList: true } : {}),
+      ...(options.allowSelfIssuedLayers ? { allowSelfIssuedLayers: options.allowSelfIssuedLayers } : {}),
       ...(options.knownRegistries ? { knownRegistries: new Set(options.knownRegistries) } : {}),
       statusCache,
       ...(options.seenListSerials ? { seenListSerials: options.seenListSerials } : {}),
