@@ -1036,3 +1036,5 @@ export {
   verifySourceStatus,
 } from "./source-status.js";
 export type { SourceState, SourceStatusClaims, SourceStatusVerdict } from "./source-status.js";
+export { bayesianUpdate, convergence } from "./score-convergence.js";
+export type { ConvergenceOptions, ConvergenceResult } from "./score-convergence.js";
