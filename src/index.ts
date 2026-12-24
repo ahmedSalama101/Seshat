@@ -14,6 +14,17 @@
 
 export * from "./types.js";
 export {
+  claimsInSet,
+  DISCLOSURE_SETS,
+  disclosureSetFor,
+  PRIVATE_CLAIMS,
+  PUBLIC_CLAIMS,
+  refusePrivateDisclosure,
+  refusePrivateDisclosures,
+  whyPrivate,
+} from "./disclosure-policy.js";
+export type { DisclosureSet } from "./disclosure-policy.js";
+export {
   ASSET_VALUE_TIER_MULTIPLIERS,
   computeAssetValue,
   issueOwnershipTransfer,
