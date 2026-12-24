@@ -99,8 +99,8 @@ Re-derived from the tree on the branch that closes R-053 and R-059 to R-062, not
 status column (which judged a described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 61 met, 20 partial, 4 diverging on purpose,
-15 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
+**Totals over the 105 requirements: 62 met, 20 partial, 4 diverging on purpose,
+14 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
 on every run: `node scripts/scoreboard.mjs --check` rewrites nothing and fails if the sentence and the
 rows disagree, and `test/scoreboard.test.ts` runs that comparison as part of the suite.
 
@@ -199,7 +199,7 @@ is correctly absent).
 | R-081 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-082 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
 | R-083 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
-| R-084 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
+| R-084 | MUST | MET | the score is stored as a signed attestation a stranger can check: `issueTedAttestation` signs a JWS carrying the domain, the inputs and the score, and `verifyTedAttestation` recomputes the score from those inputs and refuses an attestation whose number does not follow from its own evidence (`src/ted.ts`, SPEC §12.41, test/ted.test.ts). The scheme is published rather than assumed: `TED_SCHEME_V1` carries KRS-024 §4's eight decay rates, and a domain the scheme does not list is refused instead of given a default. The formula is §3.1 evaluated exactly, and the tests hold §5.1's boundary behaviour and §5.2's bounded recovery - activity alone cannot lift a score above the last verified one, only a declared refresh can. What it does not do is prove any scheme has been adopted or any rate calibrated: the rates are the paper's table, and this repository has measured no decay |
 | R-085 | MUST | MET | the passport carries it in C5: `flash_companies_history`, each entry naming the company, the role, the final Shapley value, the dissolution type, the reputation delta and the timestamp, validated when the layer is (`src/types.ts`, `src/schema.ts`, SPEC 12.40). The number is computed rather than claimed: `shapleyDistribution` evaluates the exact Shapley value over a caller-supplied characteristic function and `dynamicShapley` sums it over the intervals a company ran through, which is the paper's `phi^dyn` evaluated over measured intervals (`src/flash-company.ts`, test/flash-company.test.ts). Efficiency, symmetry and the null-player property are asserted, a coalition over twelve members is refused rather than sampled, and a history entry for an agent who was not in the company is refused. What it does not do is prove a market of flash companies exists: the characteristic function is the caller's |
 | R-086 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-087 | MUST | MET | the asset moves and the identity does not: a transfer changes `owner_did` and nothing else, is signed by the owner leaving and countersigned by the owner arriving over the same canonical claims, and is hash-chained so "who owned this passport when" is answerable (`src/ownership.ts`, SPEC §12.28, test/ownership.test.ts, vector `asset-value`). The value is computed from C4's attested facts with the formula published, and a test proves a transfer moves no strength, layer trust or reputation. What it does not do is hold the price, move money or arbitrate a sale - the record states what was paid and a rail settles it - and it does not decide who may own a passport |
@@ -253,7 +253,6 @@ do anything about it. This protocol is the wire format those parties would speak
 | R-071, every platform in a relationship issuing W3C identities | partner platforms that run the check. The protocol now refuses a partner that fails S2 (SPEC §12.31) and grades one that passes; a platform to declare against does not exist |
 | R-074, readable by GRATIS, ACCORD and MIZAN without adapters | those three implementations. A mapping this repository writes for them is an adapter, which is what the requirement forbids |
 | R-081, C6 recording scientific outcomes | an institution that issues outcomes and novelty rates for scientific contributions |
-| R-084, TED scores as signed attestations | the TED scheme and its issuers |
 | R-085, a flash companies history | Flash Companies as an operating form, with final Shapley values to record |
 | R-086, retirement intent and a succession credential | a guild that runs the paper's peer evaluation window and issues the credential |
 | R-087, an AssetValue evaluation | a valuation body, and a mechanism for transferring a passport with its memory |
