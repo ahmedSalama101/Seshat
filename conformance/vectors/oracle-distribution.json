@@ -1,0 +1,57 @@
+{
+  "kind": "oracle-distribution",
+  "note": "Θ_P computed from scores by the stated rule: sort, read position (n-1)*q/100, interpolate between the two order statistics, round half-up to two decimals. σ is the population deviation (divide by n). An empty set has no distribution, and an oracle that published one would be stating something it does not know.",
+  "cases": [
+    {
+      "scores": [
+        "0.00",
+        "12.34",
+        "12.34",
+        "40.00",
+        "63.21",
+        "77.00",
+        "88.88",
+        "100.00",
+        "5.50",
+        "29.75"
+      ],
+      "expected": {
+        "formula": "seshat-platform-distribution-v1",
+        "family": "empirical",
+        "mu": "42.90",
+        "sigma": "34.98",
+        "n": 10,
+        "quantiles": {
+          "10": "4.95",
+          "25": "12.34",
+          "50": "34.88",
+          "75": "73.55",
+          "90": "89.99"
+        }
+      }
+    },
+    {
+      "scores": [
+        "42.50"
+      ],
+      "expected": {
+        "formula": "seshat-platform-distribution-v1",
+        "family": "empirical",
+        "mu": "42.50",
+        "sigma": "0.00",
+        "n": 1,
+        "quantiles": {
+          "10": "42.50",
+          "25": "42.50",
+          "50": "42.50",
+          "75": "42.50",
+          "90": "42.50"
+        }
+      }
+    },
+    {
+      "scores": [],
+      "expected": null
+    }
+  ]
+}
