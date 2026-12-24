@@ -62,8 +62,17 @@ if (failures.length > 0) {
     const at = tap.indexOf(`not ok`);
     process.stderr.write(`  ${name}\n`);
   }
-  const details = tap.split("\n").filter((line) => /^\s+(error|code|expected|actual|duration_ms):/.test(line));
-  for (const line of details.slice(0, 40)) process.stderr.write(`${line}\n`);
+  // The block after each "not ok" line is where the reason is. Print those blocks and the last lines of
+  // the run, rather than a filtered guess at which fields matter: the first version printed every
+  // duration_ms line in the run, which is noise and says nothing about why a file failed.
+  const lines = tap.split("\n");
+  for (const name of failures) {
+    const at = lines.findIndex((line) => line.startsWith("not ok") && line.includes(name));
+    if (at === -1) continue;
+    for (const line of lines.slice(at, at + 16)) process.stderr.write(`${line}\n`);
+  }
+  process.stderr.write("--- the last lines of the run ---\n");
+  for (const line of lines.slice(-30)) process.stderr.write(`${line}\n`);
   process.exit(1);
 }
 
