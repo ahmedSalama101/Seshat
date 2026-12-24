@@ -888,6 +888,7 @@ to look. Only its issuer can add the entry, by reissuing it.
 | A published DID method with a DID document and a resolution path | method specified in `DID-METHOD-SESHAT.md`, documents built and signed, resolver implemented for file and HTTPS sources, and a registry that serves the document at `GET /did/seshat/<id>` | The method is written and runs. It is not registered with the W3C DID Extensions registry — that submission is handled separately from this repository — it is not self-certifying, and no DID Core conformance is claimed. |
 | `did_document_url` published to IPFS (R-005) | the location the registry publishes, written at registration into a new version, validated as an absolute http(s) URL | No IPFS publishing. A registry serves the document at `GET /did/seshat/<id>` and says where in its registration answer (`document_url`); `seshat registry register --out` writes the new version that carries it, and `seshat renew --document-url` does the same by hand. It is set at registration and not at issue because at issue there is no registry yet, and the link is the registry's claim rather than the agent's. |
 | `issuing_registry`, on-chain revocation | `seshat.home_registry` in C1 and `passport_meta.issuing_registry`, bound to the registry that serves the DID document; revocation by a status list credential | A registry exists and one home per DID makes the claim checkable (§16.1). Nothing is on-chain, and there is no chain. |
+| Every layer of the seven is mandatory in the paper | a passport must carry C1, and the other six are optional; a passport with only C1 reads `BOOTSTRAP` (§12.21) | A real agent starts with nothing and gains layers as parties issue them, so requiring seven at issue would make the bootstrap state unrepresentable. This is a design decision, not an oversight: whether the default should change is a separate call, and it has not been taken. |
 | ZK proofs (`zk_security_proof`, `zk_economic_proof`) | fields accepted, never produced or verified | Out of scope. |
 | Nested VCs per C2 credential with `vc_signature` | carried as data, never verified | The layer credential is the signature that counts. |
 | Field-level selective disclosure (BBS+/SD-JWT) | SD-JWT (RFC 9901) presentations: a layer is issued with disclosable claims, and a holder opens the ones it chooses (§19) | It hides claims from the verifier, not the issuer or the subject: RFC 9901 keeps `iss` and `exp` in the clear and this keeps `sub` there too. So it does not replace §13 - hiding *which client* still needs the commitment, because that field names a third party. It is not zero knowledge, and the same issuer-signed JWT appears in presentations of one credential and makes them linkable. |
@@ -2375,6 +2376,56 @@ the record it keeps. Phase 2's L3 is a ledger with the right shape, not a networ
 post-transfer convergence of the score through the paper's Bayesian update - is not built at all: it
 describes a score moving over the thirty tasks after a migration, which needs a destination that
 receives thirty tasks from a real population. `docs/PAPER-GAPS.md` carries all three as named gaps.
+### 12.28 Ownership and value: the identity is fixed, the asset moves
+
+A passport is an identity and an asset at once, and the two do not move together. Ahmed's reading, and
+the one this build implements: **the identity is fixed and the asset moves**.
+
+**What does not move.** C1, the DID and the keys stay with the agent for its life (KRS-006, R-008).
+Nothing in a transfer rewrites a DID, and a transfer that names a different `did` from the passport's is
+refused with that sentence: a transfer moves ownership, not identity.
+
+**What moves.** `owner_did` in C1. It changes by a transfer record that two parties sign: the owner
+leaving authorises it and the owner arriving accepts it, over the same canonical claims. One signature
+is a claim about somebody else's property, so both are required and either one missing is a refusal.
+The claims are:
+
+| Member | What it says |
+| --- | --- |
+| `did` | the agent's DID, fixed for life |
+| `from`, `to` | the owner leaving and the owner arriving |
+| `iat` | when they agreed |
+| `price` | what the buyer paid, or null when it is not a sale |
+| `asset_value` | the value at the moment of transfer, with its basis, or null |
+| `previous_record_hash` | the record before this one, or null for the first |
+
+The record is hash-chained: `previous_record_hash` names the SHA3-256 of the previous record's
+canonical claims, so a reader holding the history can answer "who owned this passport when"
+(`ownerAt`) and can tell a rewritten history from the real one. A transfer whose chain does not meet,
+whose record hash does not match its claims, or whose two signatures are over different claims is
+refused.
+
+**A transfer moves no trust.** Strength, layer trust, claims, reputation and porting stay with the
+agent, because they are facts about what it did and not about who owns it. That is a test
+(`test/ownership.test.ts`), not a promise, and it is why the transfer touches no layer credential.
+
+**The value of the asset is computed, and the formula is published:**
+
+```
+value = (reputation / 100) * (1 + min(verified_tasks, 10000) / 10000) * tier_multiplier
+```
+
+with `tier_multiplier` 1.00 bronze, 1.25 silver, 1.50 gold, 2.00 platinum, written to six decimal
+places. The inputs are C4's MIZAN score and its lifetime verified task count, so nothing self-declared
+moves it; the task count is capped so a passport cannot inflate itself by counting more. A passport
+without an economic record has no value to state and the computation refuses rather than returning
+zero, because zero is a price. The conformance vector `asset-value` pins the arithmetic so a buyer can
+recompute the number a registry quotes.
+
+**What it does not do.** It does not hold the price, move money, or arbitrate a sale: the record states
+what was paid, and a rail settles it (§12.6). It does not decide who may own a passport, which is a
+policy question for whoever recognises the agent. And it does not make an owner's history private: a
+transfer is a public event, which is the cost of being able to answer who owned what when.
 
 ## 13. Selective disclosure: tier without identity
 

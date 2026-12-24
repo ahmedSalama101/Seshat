@@ -14,6 +14,26 @@
 
 export * from "./types.js";
 export {
+  ASSET_VALUE_TIER_MULTIPLIERS,
+  computeAssetValue,
+  issueOwnershipTransfer,
+  ownerAt,
+  OWNERSHIP_TRANSFER_TYP,
+  transferRecordHash,
+  verifyOwnershipTransfer,
+} from "./ownership.js";
+export type {
+  AssetValue,
+  AssetValueInputs,
+  IssueOwnershipTransferOptions,
+  OwnershipRecord,
+  OwnershipTransfer,
+  OwnershipTransferClaims,
+  OwnershipTransferVerdict,
+  TransferPrice,
+  VerifyOwnershipTransferOptions,
+} from "./ownership.js";
+export {
   authorizeRequest,
   canonicalRequest,
   reservationBindingC1,
