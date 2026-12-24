@@ -34,7 +34,7 @@ const NOW = new Date("2026-12-14T10:00:00.000Z");
 async function passportWith(
   identity: AgentIdentity,
   c5: ReturnType<typeof sampleC5> = sampleC5(SAMPLE_SCRIBE, NOW),
-  c2: ReturnType<typeof sampleC2> = sampleC2(SAMPLE_SCRIBE, NOW),
+  c2: ReturnType<typeof sampleC2> = sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
 ): Promise<PassportEnvelope> {
   return await assemblePassport({
     subjectDid: identity.did,
