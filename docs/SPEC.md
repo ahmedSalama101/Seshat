@@ -2081,6 +2081,22 @@ than taken here.
 on a passport. It does not implement `MIGRATING`'s protocol (R-059's four phases): the state can be read
 when a passport says it is migrating, and the migration itself is not built.
 
+**The machine is asked, not only read.** A state that is read and never enforced is a label. Two places
+ask the machine whether a move is one it defines, and both refuse with the move named:
+
+- **At write.** `renewPassport` asks `transitionProblems` before it builds the successor, so a renewal
+  that would move a revoked passport, or walk a stage backwards, throws with the transition in the
+  message rather than producing a version nobody can follow (`src/issue.ts`).
+- **At verify.** `verifyPassportChain` asks the same function about every consecutive pair in a history
+  it is handed, and a history containing a move the machine does not define is not valid, with the
+  version number and the transition in the problem (`src/chain.ts`, test/chain.test.ts). This is the
+  half that matters against a passport written by something other than this build: a verifier that only
+  reads the state cannot refuse a move.
+
+Staying where it is is not a move - an ordinary revision of a passport in place is the common case - and
+the two axes stay separate: the stage (BOOTSTRAP, ONBOARDING, ACTIVE) only moves forward, and the
+declaration (active, suspended, revoked) says whether the passport may be used at all.
+
 ### 12.22 `did:web` as a resolution source
 
 R-051 asks the resolver to support `did:web` beside this protocol's own method. A partner that already
