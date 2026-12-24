@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { countFromTap, drift, readmeTestCount, rewriteTestCount } from "../src/readme-count.js";
+import { countFromTap, drift, orphanedCompiledTests, readmeTestCount, rewriteTestCount } from "../src/readme-count.js";
 
 const README = "before\n**The test suite** is 1108 tests. The adversarial reviews' attacks are re-run.\nafter\n";
 
@@ -35,4 +35,11 @@ test("a README without the sentence is refused rather than silently left stale",
 test("drift says which two numbers disagree, and agrees when they do not", () => {
   assert.deepEqual(drift(README, 1108), []);
   assert.deepEqual(drift(README, 1109), ["README.md says the suite is 1108 tests and it is 1109"]);
+});
+
+test("a compiled test with no source beside it is named rather than run", () => {
+  const compiled = ["dist/test/alpha.test.js", "dist/test/stale.test.js"];
+  const sources = ["alpha.test.ts", "beta.test.ts"];
+  assert.deepEqual(orphanedCompiledTests(compiled, sources), ["dist/test/stale.test.js"]);
+  assert.deepEqual(orphanedCompiledTests(compiled, ["alpha.test.ts", "stale.test.ts"]), []);
 });

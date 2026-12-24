@@ -56,3 +56,15 @@ export function drift(markdown: string, actual: number): string[] {
   if (stated === actual) return [];
   return [`README.md says the suite is ${stated} tests and it is ${actual}`];
 }
+
+/**
+ * Compiled tests with no source beside them.
+ *
+ * A stale `dist/test/*.test.js` left by another branch runs, fails to import what its source would
+ * have, and reports a failure the working tree cannot explain: it has cost real time twice. The
+ * script refuses to run rather than count a file that is not part of this tree.
+ */
+export function orphanedCompiledTests(compiled: string[], sources: string[]): string[] {
+  const known = new Set(sources.map((name) => name.replace(/\.ts$/, ".js")));
+  return compiled.filter((name) => !known.has(name.replace(/^dist\/test\//, "")));
+}
