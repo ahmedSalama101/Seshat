@@ -1,0 +1,70 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Write the README's test count from the suite, or check that it already agrees.
+ *
+ *   node scripts/test-count.mjs              run the suite, then rewrite the README's number
+ *   node scripts/test-count.mjs --check      run the suite, then exit non-zero if they disagree
+ *
+ * Run from the repository root, after `npm run build`. The parsing and rewriting live in
+ * `src/readme-count.ts`, so the test that exercises them and this script cannot disagree about what
+ * the sentence is.
+ */
+
+import { spawnSync } from "node:child_process";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { drift, countFromTap, rewriteTestCount } from "../dist/src/readme-count.js";
+
+const path = "README.md";
+const check = process.argv.includes("--check");
+
+// The compiled suite, listed here rather than left to the runner's discovery: discovery from the
+// repository root also walks node_modules, and a file it cannot load would be counted as a failure.
+const files = readdirSync("dist/test")
+  .filter((name) => name.endsWith(".test.js"))
+  .sort()
+  .map((name) => `dist/test/${name}`);
+
+const run = spawnSync(
+  process.execPath,
+  ["--test", "--test-reporter=tap", "--test-timeout", "45000", ...files],
+  { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, shell: false, stdio: ["ignore", "pipe", "inherit"] },
+);
+if (run.error) {
+  process.stderr.write(`scripts/test-count.mjs: could not run the suite: ${run.error.message}\n`);
+  process.exit(1);
+}
+const tap = run.stdout ?? "";
+const actual = countFromTap(tap);
+if (actual === null) {
+  process.stderr.write("scripts/test-count.mjs: the suite produced no \"# tests N\" line, so there is no number to record\n");
+  process.exit(1);
+}
+const failed = /^not ok \d+/m.test(tap);
+if (failed) {
+  process.stderr.write(`scripts/test-count.mjs: the suite reported failures; not rewriting the count\n`);
+  process.exit(1);
+}
+
+const markdown = readFileSync(path, "utf8");
+if (check) {
+  const problems = drift(markdown, actual);
+  if (problems.length > 0) {
+    process.stderr.write(`${path}: the test count has drifted from the suite\n`);
+    for (const problem of problems) process.stderr.write(`  ${problem}\n`);
+    process.stderr.write(`Run "node scripts/test-count.mjs" to rewrite the number from the suite.\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`${path}: the test count matches the suite (${actual})\n`);
+  process.exit(0);
+}
+
+const rewritten = rewriteTestCount(markdown, actual);
+if (rewritten === markdown) {
+  process.stdout.write(`${path}: the test count already matches the suite (${actual})\n`);
+} else {
+  writeFileSync(path, rewritten);
+  process.stdout.write(`${path}: test count rewritten from the suite (${actual})\n`);
+}
