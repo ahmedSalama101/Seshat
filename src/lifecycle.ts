@@ -98,6 +98,26 @@ export function readLifecycle(passport: PassportEnvelope): LifecycleReading {
   return { state: "ACTIVE", because: "the passport carries an economic record and declares no suspension", may_move_to: LIFECYCLE_TRANSITIONS.ACTIVE };
 }
 
+/**
+ * The state the passport is in, ignoring the version marker.
+ *
+ * `readLifecycle` answers UPDATING for any passport that supersedes an earlier version, which is the
+ * right answer to "what is this file" and the wrong answer to "may this passport be where it says it
+ * is": every renewal carries `previous_version_hash`, so comparing two renewals on that reading would
+ * compare UPDATING with UPDATING and never see the states underneath. This reads the state the papers
+ * mean - BOOTSTRAP, ONBOARDING, ACTIVE, SUSPENDED or REVOKED - and leaves the version marker to the
+ * reading that reports it.
+ */
+export function stateOf(passport: PassportEnvelope): LifecycleState {
+  const declared = passport.passport_meta?.revocation_status;
+  if (declared === "revoked") return "REVOKED";
+  if (declared === "suspended") return "SUSPENDED";
+  const layers = layersOf(passport);
+  if (layers.length <= 1) return "BOOTSTRAP";
+  if (!layers.includes("C4_economic_reputation")) return "ONBOARDING";
+  return "ACTIVE";
+}
+
 export interface TransitionReading {
   allowed: boolean;
   from: LifecycleState;
