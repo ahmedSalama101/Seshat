@@ -18,6 +18,7 @@
 import { publicJwkFromMultibase } from "./didseshat.js";
 import { passportHashFrom } from "./issue.js";
 import { makeKeyBindingJwt, parseDisclosure, parseSdJwt, serializeSdJwt, verifyKeyBindingJwt } from "./sdjwt.js";
+import { refusePrivateDisclosures } from "./disclosure-policy.js";
 import { materializeSdLayer } from "./sdjwt-layer.js";
 import {
   SESHAT_SCHEMA_ID,
@@ -93,6 +94,9 @@ export async function presentPassport(options: PresentOptions): Promise<Presenta
   const layers: Partial<Record<LayerKey, string>> = {};
   const disclose = { ...options.disclose, C1_core_identity: options.disclose.C1_core_identity ?? [] };
   for (const [key, requested] of Object.entries(disclose) as [LayerKey, string[]][]) {
+    // The private set is refused here rather than dropped later: a holder that asks for a private
+    // claim and receives a presentation without it has been told the disclosure worked (R-043).
+    refusePrivateDisclosures(key, requested);
     const credential = options.passport.credentials[key];
     if (typeof credential !== "string") throw new Error(`the passport carries no ${key} to present`);
     const parsed = credential.includes("~") ? parseSdJwt(credential) : null;

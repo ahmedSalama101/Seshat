@@ -2481,6 +2481,29 @@ what was paid, and a rail settles it (§12.6). It does not decide who may own a 
 policy question for whoever recognises the agent. And it does not make an owner's history private: a
 transfer is a public event, which is the cost of being able to answer who owned what when.
 
+### 13.0 The three sets, named (R-043)
+
+A claim is in exactly one of three sets, per layer, and the set decides what may leave:
+
+| Set | What it is | What a presentation does |
+| --- | --- | --- |
+| **public** | the claim the layer is about: an agent's DID, its name, its declared capabilities | carries it in the clear; a presentation cannot withhold it |
+| **selective** | everything a relying party might reasonably need that names no third party | the holder chooses, per presentation (§19) |
+| **private** | client data and contract details | never disclosed; the presentation path **refuses** a request for one |
+
+`src/disclosure-policy.ts` is the table, and it is deliberately small: a policy that named every
+field would be a second schema to keep in step with the first. What it does name is the part it must
+never get wrong - which claims name a third party. C2's `legal_compliance` and
+`federated_learning_policy`, C4's `client_commitments` and `trust_network`, C5's
+`external_certifications` and C7's `cognitive_partnership` are private, each with its reason recorded
+beside it. A claim the tables do not name is **selective**, not private: the default leans towards the
+holder's choice, and only the named set is refused.
+
+**Refused, not dropped.** A holder that asks for a private claim and receives a presentation without it
+has been told the disclosure worked, which is the opposite of the rule. So the request fails, naming the
+layer, the claim and why it is private, and the refusal suggests what the holder can do instead: present
+the commitment (§13) or nothing.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the
