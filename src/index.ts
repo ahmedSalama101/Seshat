@@ -617,8 +617,12 @@ export type {
   VerifySnapshotOptions,
 } from "./oracle.js";
 export {
+  concatKdf,
   createMessage,
   newMessageId,
+  openAuthcrypt,
+  packAuthcrypt,
+  DIDCOMM_AUTHCRYPT_ALG,
   packAnoncrypt,
   packPlaintext,
   packSignedAnoncrypt,
@@ -629,7 +633,7 @@ export {
   DIDCOMM_PLAINTEXT_TYPE,
   DIDCOMM_SIGNED_TYPE,
 } from "./didcomm.js";
-export type { DidcommMessage, RecipientKey, SenderKey, UnpackedMessage } from "./didcomm.js";
+export type { AuthcryptSenderKey, DidcommMessage, RecipientKey, SenderKey, UnpackedMessage } from "./didcomm.js";
 export {
   anchorCredential,
   latestSnapshot,

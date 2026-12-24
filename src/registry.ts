@@ -40,7 +40,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { acquireRegistryServeLock, type RegistryServeLock, withRegistryDirectoryLock } from "./registry-lock.js";
-import { createMessage, packAnoncrypt, packPlaintext, packSignedAnoncrypt, unpack, validateMessage, type DidcommMessage, type RecipientKey } from "./didcomm.js";
+import { createMessage, packAnoncrypt, packAuthcrypt, packPlaintext, packSignedAnoncrypt, unpack, validateMessage, DIDCOMM_AUTHCRYPT_ALG, DIDCOMM_SIGNED_TYPE, type DidcommMessage, type RecipientKey } from "./didcomm.js";
 import { anchorCredential, latestSnapshot, snapshotRefusal, storedSnapshot, verifyStorableSnapshot, type StoredSnapshot, type VcAnchor } from "./l3.js";
 export { readServeLock, REGISTRY_SERVE_LOCK, STALE_LOCK_MS, withRegistryDirectoryLock } from "./registry-lock.js";
 import { join } from "node:path";
@@ -1399,10 +1399,18 @@ function verificationKeyFromCard(card: string): Record<string, unknown> | null {
 function agreementKeyFromDocument(document: DidDocument, did: string): RecipientKey | null {
   const keys = document.verificationMethod ?? [];
   for (const method of keys) {
-    const jwk = (method as { publicKeyJwk?: Record<string, unknown> }).publicKeyJwk;
-    if (jwk === undefined) continue;
-    if (jwk.crv !== "X25519") continue;
-    const kid = typeof method.id === "string" ? method.id : `${did}#${String(method.id)}`;
+    const entry = method as { id?: unknown; publicKeyJwk?: Record<string, unknown>; publicKeyMultibase?: unknown };
+    // A document may publish the key either way; both are DID Core, and this build writes multibase.
+    let jwk: Record<string, unknown> | null = entry.publicKeyJwk ?? null;
+    if (jwk === null && typeof entry.publicKeyMultibase === "string") {
+      try {
+        jwk = publicJwkFromMultibase(entry.publicKeyMultibase) as unknown as Record<string, unknown>;
+      } catch {
+        jwk = null;
+      }
+    }
+    if (jwk === null || jwk.crv !== "X25519") continue;
+    const kid = typeof entry.id === "string" ? entry.id : `${did}#${String(entry.id)}`;
     return { kid, publicKeyJwk: jwk };
   }
   return null;
@@ -2936,6 +2944,26 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           const registryIdentity = store.identity;
           const registryDid = store.registryDid;
           const plaintextOnly = !packed.trimStart().startsWith("{") || !packed.includes('"protected"');
+          // Which envelope arrived, read from its protected header rather than guessed from the bytes:
+          // the reply goes back in the same mode, and a mode this build does not speak is refused by
+          // `unpack` naming the algorithm rather than as a generic decryption failure.
+          const envelopeHeader = (() => {
+            if (plaintextOnly) return {} as Record<string, unknown>;
+            try {
+              const parsed = JSON.parse(packed) as { protected?: unknown };
+              if (typeof parsed.protected !== "string") return {} as Record<string, unknown>;
+              return JSON.parse(Buffer.from(parsed.protected, "base64url").toString("utf8")) as Record<string, unknown>;
+            } catch {
+              return {} as Record<string, unknown>;
+            }
+          })();
+          const mode: "plaintext" | "authcrypt" | "signed-anoncrypt" | "anoncrypt" = plaintextOnly
+            ? "plaintext"
+            : envelopeHeader.alg === DIDCOMM_AUTHCRYPT_ALG
+              ? "authcrypt"
+              : envelopeHeader.typ === DIDCOMM_SIGNED_TYPE
+                ? "signed-anoncrypt"
+                : "anoncrypt";
           let read: { message: DidcommMessage; authenticated: boolean; signerKid: string | null };
           if (plaintextOnly) {
             try {
@@ -2953,8 +2981,16 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
                 // worth what the key behind it is worth, and this is the only key the registry can vouch for.
                 resolveSenderKey: (kid) => {
                   const did = kid.split("#")[0] ?? "";
+                  const fragment = kid.split("#")[1] ?? "";
                   const record = store.get(did);
-                  return record === null ? null : verificationKeyFromCard(record.c1_credential);
+                  if (record === null) return null;
+                  // A key-agreement key id resolves to the DID document's X25519 key; anything else is
+                  // the key the card names, which is the one that signs.
+                  if (fragment.startsWith("agreement")) {
+                    const agreement = agreementKeyFromDocument(record.did_document, did);
+                    return agreement === null ? null : agreement.publicKeyJwk;
+                  }
+                  return verificationKeyFromCard(record.c1_credential);
                 },
               });
             } catch (error) {
@@ -3015,17 +3051,28 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           // reply, because a sender that proved itself can check the answer's author in turn.
           const senderRecord = store.get(replyTo);
           const recipientKey = senderRecord === null ? null : agreementKeyFromDocument(senderRecord.did_document, replyTo);
-          if (!plaintextOnly && recipientKey !== null) {
-            const signed = read.authenticated
-              ? await packSignedAnoncrypt(
-                  reply,
-                  { kid: `${registryDid}#${registryIdentity.keys.verification.keyId}`, privateKeyJwk: registryIdentity.keys.verification.privateKeyJwk as Record<string, unknown> },
-                  [recipientKey],
-                )
-              : await packAnoncrypt(reply, [recipientKey]);
-            return json(response, { status: 200, body: { message: signed } });
+          if (plaintextOnly || recipientKey === null) {
+            // Nothing to encrypt to: the sender is not registered here, so this registry holds no key
+            // of theirs, and it says so by answering in the open rather than by inventing one.
+            return json(response, { status: 200, body: { message: packPlaintext(reply), mode: "plaintext" } });
           }
-          return json(response, { status: 200, body: { message: packPlaintext(reply) } });
+          if (mode === "authcrypt") {
+            const packed = await packAuthcrypt(
+              reply,
+              { kid: `${registryDid}#${registryIdentity.keys.agreement.keyId}`, privateKeyJwk: registryIdentity.keys.agreement.privateKeyJwk as Record<string, unknown> },
+              [recipientKey],
+            );
+            return json(response, { status: 200, body: { message: packed, mode: "authcrypt" } });
+          }
+          if (read.authenticated) {
+            const packed = await packSignedAnoncrypt(
+              reply,
+              { kid: `${registryDid}#${registryIdentity.keys.verification.keyId}`, privateKeyJwk: registryIdentity.keys.verification.privateKeyJwk as Record<string, unknown> },
+              [recipientKey],
+            );
+            return json(response, { status: 200, body: { message: packed, mode: "signed-anoncrypt" } });
+          }
+          return json(response, { status: 200, body: { message: await packAnoncrypt(reply, [recipientKey]), mode: "anoncrypt" } });
         }
 
         // --- the L3's other two records (R-050) ---------------------------------------------
