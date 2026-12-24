@@ -2446,6 +2446,40 @@ the record it keeps. Phase 2's L3 is a ledger with the right shape, not a networ
 post-transfer convergence of the score through the paper's Bayesian update - is not built at all: it
 describes a score moving over the thirty tasks after a migration, which needs a destination that
 receives thirty tasks from a real population. `docs/PAPER-GAPS.md` carries all three as named gaps.
+### 12.53 The three things an L3 holds (R-050)
+
+R-050 says the L3 stores a DID registry, VC anchors and quarterly reputation snapshots. The first was
+already here: a record carrying the current passport hash, the edit history in the append-only log, the
+revocation status and the Merkle root over that log. §12.53 is the other two.
+
+**A VC anchor names one credential by its bytes.** The record carries the sha3-256 of the credential as
+presented, the issuer, the issue date, its revocation status and the instant this L3 came to hold it. The
+issuer and the date are read from the credential and not from the request, because an anchor whose issuer
+came from the caller would say whatever the caller wanted, and `verifyAnchor` recomputes the hash and
+compares the issuer, so an anchor re-pointed at another credential fails rather than being believed. The
+hash is over the bytes, not over the claims: a credential with the same claims issued again is a different
+credential, and an anchor that named both would name neither.
+
+**A reputation snapshot is stored as the oracle signed it.** The L3 keeps the signed object verbatim and
+the facts a reader needs to find it - the oracle, the cadence, the window, the network, the id. It does not
+store a summary and it does not recompute the numbers: a distribution is checkable only against the records
+behind it, and an L3 does not hold them, so what it can say is that the oracle signed this object, that the
+object is the one whose id it states, and that it closes the window it claims. That is
+`verifySnapshotAuthenticity`, the same function `verifySnapshot` uses before it reads a number, so there is
+one implementation of a signature check rather than two.
+
+**Which oracle's card is used is the operator's answer, not the sender's.** A registry is configured with
+the oracle cards it accepts, by DID, and a snapshot naming an oracle it holds no card for is refused with
+that reason rather than stored unchecked. A window keeps one snapshot: a second object for a window already
+stored is refused, and so is an older window once a later one is held, because an L3 that let either
+through would report a past distribution as the present one. The same snapshot stored twice is the same
+record, not an error.
+
+**Reads are public, writes are the operator's.** `GET /anchors/<hash>`, `GET /anchors`, `GET /snapshots`,
+`GET /snapshots?cadence=quarterly` and `GET /snapshots/<id>` answer anyone; `POST /anchors` and
+`POST /snapshots` carry the same authority every other registry write does. A replica serves the anchors and
+snapshots the primary signed, out of the checkpoint it holds, and refuses to write either.
+
 ### 12.30 Reading a partner's record (R-072, R-074)
 
 The paper asks that a passport be readable by GRATIS, ACCORD and MIZAN without bespoke adapters, and
