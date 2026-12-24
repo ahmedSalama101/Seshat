@@ -27,6 +27,7 @@ import {
   createPublicKey,
   diffieHellman,
 } from "node:crypto";
+import { x25519 } from "@noble/curves/ed25519.js";
 import {
   concatKdf,
   packAuthcrypt,
@@ -36,20 +37,17 @@ import {
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
 
-/** Fixed X25519 keys, so a vector can be frozen. */
+/**
+ * Fixed X25519 keys, so a vector can be frozen. The public coordinate is computed from the scalar
+ * rather than left for node to fill in: node 24 refuses a JWK whose `x` is empty, which is the kind of
+ * difference a test that runs on three versions has to be written around.
+ */
 function keyPair(privateHex: string): { privateKeyJwk: Record<string, unknown>; publicKeyJwk: Record<string, unknown> } {
   const privateBytes = Buffer.from(privateHex, "hex");
-  const privateKey = createPrivateKey({
-    key: { kty: "OKP", crv: "X25519", d: privateBytes.toString("base64url"), x: "" } as unknown as object,
-    format: "jwk",
-  });
-  // Node fills in the public coordinate when it exports the key it derived.
-  const publicKey = createPublicKey(privateKey);
-  const exportedPrivate = privateKey.export({ format: "jwk" }) as { d: string; x: string };
-  const exportedPublic = publicKey.export({ format: "jwk" }) as { x: string };
+  const x = Buffer.from(x25519.getPublicKey(privateBytes)).toString("base64url");
   return {
-    privateKeyJwk: { kty: "OKP", crv: "X25519", d: exportedPrivate.d, x: exportedPrivate.x },
-    publicKeyJwk: { kty: "OKP", crv: "X25519", x: exportedPublic.x },
+    privateKeyJwk: { kty: "OKP", crv: "X25519", d: privateBytes.toString("base64url"), x },
+    publicKeyJwk: { kty: "OKP", crv: "X25519", x },
   };
 }
 
