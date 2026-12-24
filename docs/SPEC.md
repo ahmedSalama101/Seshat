@@ -2965,6 +2965,28 @@ scheduler, decides when to call the refresh, and the layer's freshness is only a
 The protocol can say when a refresh is due and refuse a bad one; it cannot promise anyone ran it. That is why
 R-093 is recorded as PARTIAL rather than MET.
 
+### 12.47 Phase 4: the state an agent leaves behind (R-032)
+
+KRS-006 §6.4's transfer protocol ends with an optional phase: the agent asks the source registrar to suspend
+its passport there, and the note beside it says the agent chooses between "تعليق كامل" (full suspension) and
+"وضع غير نشط" (an inactive status). `src/source-status.ts` records that choice.
+
+**The word collision, and what this build does about it.** KRS-037 uses "suspension" for a sanction: the
+Institutional Alignment Layer suspends an agent as a penalty, and §12.43's ladder treats that state as one an
+authority imposed. Here the same word describes something the agent chose for itself. A record that said only
+`suspended` could not be told apart from a penalty, and an agent that moved platforms would read to every
+verifier as an agent under sanction. So this build records the choice as `suspended_voluntarily` with
+`reason: "migration"`, refuses a migration record that claims the sanction state, and records the other
+option as `inactive`. Both states mean the same two things: the agent may not act in the source platform
+afterwards, and the history stays there, which is what makes the choice worth making.
+
+**The choice is the agent's.** The record is signed by the migrating agent, not by either platform: the
+paper's note puts the decision in the agent's hands, and a platform that could record the choice could record
+the other one. The verifier checks that the signer is the subject, so a platform cannot answer for the agent.
+
+**What this cannot do.** It cannot make the source platform act on the record. It says what the agent chose
+and what the choice means; the registrar that honours it is a party, like every other registrar here.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a

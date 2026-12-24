@@ -1029,3 +1029,10 @@ export {
   refreshDueAt,
 } from "./live-refresh.js";
 export type { C7Update } from "./live-refresh.js";
+export {
+  chooseSourceState,
+  SOURCE_STATES,
+  SOURCE_STATUS_TYP,
+  verifySourceStatus,
+} from "./source-status.js";
+export type { SourceState, SourceStatusClaims, SourceStatusVerdict } from "./source-status.js";
