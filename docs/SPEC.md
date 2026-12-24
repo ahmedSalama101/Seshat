@@ -2600,6 +2600,31 @@ counting it as satisfied.
 **What this does not do.** It cannot make a third party look. The feed and the bound are what the
 protocol offers; whether a verifier consults them is the verifier's behaviour. R-037 stays partial on
 exactly that half, and says the protocol has a feed and a bound and cannot make anyone read them.
+### 12.35 The quarterly transparency surface (R-099)
+
+KRS-003 §6.2 makes the MTP report mandatory: every quarter an agent discloses nine blocks of itself,
+and the GRATIS score is computed from them. R-099 asks for two things on top - the passport's disclosure
+surface carries those fields, and non-disclosure suspends the agent automatically. `src/transparency.ts`
+is both halves, and this section is explicit about which parts are the paper's and which are this
+build's.
+
+**The fields are the paper's.** Nine blocks - `metadata`, `performance`, `safety`, `alignment`,
+`social_impact`, `environmental`, `economics`, `learning`, `gratis_score` - each with the leaves KRS-003
+prints. `checkMtpReport` names a missing block and a missing leaf separately, so a report that discloses
+eight of nine blocks does not read as one that disclosed nothing, and a report that drops
+`performance.quality_distribution` does not read as complete.
+
+**The obligation rule is this build's, and says so.** The paper fixes the period as quarterly and fixes
+no grace period. This protocol's rule: a report for the quarter that just ended is due at the start of
+the next one, and an agent with no report for it is overdue. A paper that does not say when a report is
+late cannot be quoted for a deadline, so the rule is stated here rather than implied by a default.
+
+**"Suspends automatically" is a verdict, not an effect.** A passport cannot suspend itself; a registry
+suspends. What the protocol can do without overclaiming is say, unambiguously, that the obligation is
+breached and a suspension is required - `transparencyObligation` returns exactly that, with the quarter
+that is due and the quarter the agent last covered, and a registry that reads it applies it. An agent
+ahead of the calendar is not suspended for it. An agent that has never disclosed is, because a passport
+that discloses nothing is the case the requirement exists for.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a

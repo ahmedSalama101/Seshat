@@ -99,8 +99,8 @@ Re-derived from the tree on the branch that closes R-053 and R-059 to R-062, not
 status column (which judged a described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 58 met, 18 partial, 4 diverging on purpose,
-20 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
+**Totals over the 105 requirements: 58 met, 19 partial, 4 diverging on purpose,
+19 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
 on every run: `node scripts/scoreboard.mjs --check` rewrites nothing and fails if the sentence and the
 rows disagree, and `test/scoreboard.test.ts` runs that comparison as part of the suite.
 
@@ -214,7 +214,7 @@ is correctly absent).
 | R-096 | MUST | MISSING | coverage is not measured. |
 | R-097 | MUST | PARTIAL | offline verification needs no service, so it survives an outage; no P0 commitment and no crisis mode, and deactivation is still terminal. |
 | R-098 | MUST | PARTIAL | registry backup and restore with digests, a directory lock, stale-lock handling and older-store upgrade (src/backup.ts, test/ops.test.ts); no L3, no IPFS, and C3 has no recovery-rate field. |
-| R-099 | MUST | MISSING | no MTP surface. |
+| R-099 | MUST | PARTIAL | the fields are the paper's: `checkMtpReport` requires the nine blocks of KRS-003 6.2 and the leaves it prints, naming a missing block and a missing leaf separately (`src/transparency.ts`, SPEC 12.35, test/transparency.test.ts). The obligation is this build's rule, stated as such: a report for the quarter that just ended is due at the start of the next, and `transparencyObligation` returns the quarter due, the quarter last covered, and whether a suspension is required - because the paper fixes the period and no grace period, and a passport cannot suspend itself. **What is missing is the effect**: no registry reads that verdict yet, and no agent's disclosure surface is populated by a running operator. The departure stands: who files the quarterly report is a promise by an operator, and this row says the check and the verdict exist and the filing does not |
 | R-100 | MUST | MISSING | no creator verification, no price-scaled depth, no endorsement network. |
 | R-101 | FUTURE | FUTURE | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
 | R-102 | FUTURE | FUTURE | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
