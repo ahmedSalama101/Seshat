@@ -35,6 +35,10 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: The README's test count is the suite's own count
+        if: matrix.node == 20
+        run: node scripts/test-count.mjs --check
+
       - name: Conformance vectors
         run: npm run conformance
 
