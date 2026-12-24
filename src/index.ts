@@ -980,3 +980,25 @@ export type {
   Violation,
   ViolationType,
 } from "./exclusion.js";
+export {
+  aggregate,
+  CONTRIBUTION_OUTCOMES,
+  CONTRIBUTION_TYPES,
+  DEFAULT_NOVELTY_THRESHOLD,
+  issueScienceRecord,
+  NOVELTY_THRESHOLD_SOURCE,
+  SCIENCE_RECORD_TYP,
+  SCIENCE_TIERS,
+  verifyScienceRecord,
+} from "./science.js";
+export type {
+  Contribution,
+  ContributionOutcome,
+  ContributionType,
+  NoveltyInput,
+  NoveltyProvenance,
+  ScienceAggregates,
+  ScienceRecordClaims,
+  ScienceRecordVerdict,
+  ScienceTier,
+} from "./science.js";
