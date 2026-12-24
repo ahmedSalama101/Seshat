@@ -2430,6 +2430,35 @@ the record it keeps. Phase 2's L3 is a ledger with the right shape, not a networ
 post-transfer convergence of the score through the paper's Bayesian update - is not built at all: it
 describes a score moving over the thirty tasks after a migration, which needs a destination that
 receives thirty tasks from a real population. `docs/PAPER-GAPS.md` carries all three as named gaps.
+### 12.30 Reading a partner's record (R-072, R-074)
+
+The paper asks that a passport be readable by GRATIS, ACCORD and MIZAN without bespoke adapters, and
+that a partner's record translate into five things: reliability, specialisations, trust tier,
+interaction count and last-verified time. §12.16 built the projection in the other direction - a
+passport rendered into a partner's ontology. This is the reader: a partner's own record, read into
+those five.
+
+| Partner | Schema this build reads | The field it takes for each of the five |
+| --- | --- | --- |
+| GRATIS | `gratis.agent.v1` | `reliability_score`, `domains`, `guild_tier`, `task_count`, `verified_at` |
+| ACCORD | `accord.party.v1` | `completion_rate`, `scopes`, `standing`, `agreements`, `last_agreement_at` |
+| MIZAN | `mizan.subject.v1` | `reliability`, `domains`, `tier`, `verified_tasks`, `last_updated` |
+
+Three rules make the reader trustworthy, and they are the same rules everywhere else here:
+
+- **A shape it has not seen is refused, not read optimistically.** A schema string this build does not
+  know is an error, because a shape change is exactly when a field means something else.
+- **A field it does not know is reported, not dropped.** Anything outside the table comes back in
+  `unread`, so a reader can see what it did not understand rather than trusting a view that looks
+  complete.
+- **Nothing stated is null, never zero.** A partner that says nothing about reliability yields `null`,
+  because zero is a claim about the agent rather than the absence of one.
+
+**What a reader does not do.** It does not authenticate the record: a signature check is the caller's,
+against a key the caller trusts, as everywhere else. And it does not make the partner honest - it makes
+the partner's claim legible, with the fields it could not read named. A verifier that weights a partner
+record is trusting that partner, not this reader.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a

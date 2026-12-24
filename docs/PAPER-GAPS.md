@@ -188,9 +188,9 @@ is correctly absent).
 | R-069 | SHOULD | MET | the same exchange, `vc+sd-jwt` with `EdDSA` named, so a third-party wallet can hold and present a layer credential (#277) |
 | R-070 | FUTURE | MISSING | method unregistered; spec and code published (CC BY 4.0 / Apache 2.0). |
 | R-071 | MUST | PARTIAL | registries federate with trust lists, anchors, vouches and one home per DID (src/federation.ts); that is registry federation, not third-party platform issuance. |
-| R-072 | MUST | PARTIAL | the card projects score and tier (#280); there is no interaction count, no last-verified time and no partner ontology |
+| R-072 | MUST | PARTIAL | the projection carries score and tier (#280), and the readers now yield the other three the requirement names - specialisations, interaction count and last-verified time - from a partner's own record (`src/partner-readers.ts`, SPEC §12.30). What is missing is the ontology itself: the five fields are read and named, and there is no published translation document a partner could implement against |
 | R-073 | MUST | PARTIAL | schema and API are published in the repo; no DAO or 75% rule. |
-| R-074 | MUST | MISSING | no GRATIS, ACCORD or MIZAN reader. |
+| R-074 | MUST | MET | three readers, one ontology: GRATIS, ACCORD and MIZAN records are read into reliability, specialisations, trust tier, interaction count and last-verified time, with the field each partner uses for each stated in a table (`src/partner-readers.ts`, SPEC §12.30, test/partner-readers.test.ts). A schema string this build has not seen is refused rather than read optimistically, a field the reader does not know comes back as `unread` rather than dropped, and a partner that states nothing yields null rather than zero. What it does not do is authenticate the record or make the partner honest: the signature check is the caller's, against a key it trusts |
 | R-075 | MUST | MET | carried and shape-enforced, figures not verified, and the verdict says so (#276, SPEC §12.16) |
 | R-076 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
 | R-077 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
