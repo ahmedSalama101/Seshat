@@ -93,6 +93,7 @@
       "passport-status",
       "registry-binding",
       "revocation",
+      "revocation-feed",
       "role-accreditation",
       "status-lists",
       "threshold-quorum",
