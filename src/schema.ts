@@ -581,6 +581,31 @@ function checkC3(c: Checker, value: unknown, path: string): void {
     c.unit(fvb.rollback_rate_lifetime, `${path}.fvb_stats.rollback_rate_lifetime`);
     c.unit(fvb.rollback_rate_90d, `${path}.fvb_stats.rollback_rate_90d`);
   }
+
+  // R-098: the recovery rate KRS-017 §9 asks C3 to record. Optional, because a layer written before
+  // the field existed is not a layer that failed to recover; validated when present, because a rate
+  // that disagrees with its own counts is a number nobody should carry.
+  if (layer.recovery_stats !== undefined && layer.recovery_stats !== null) {
+    const stats = c.obj(layer.recovery_stats, `${path}.recovery_stats`);
+    if (stats) {
+      c.count(stats.restores_attempted, `${path}.recovery_stats.restores_attempted`);
+      c.count(stats.restores_complete, `${path}.recovery_stats.restores_complete`);
+      c.unit(stats.rate, `${path}.recovery_stats.rate`);
+      c.nullableStr(stats.last_restore, `${path}.recovery_stats.last_restore`, { iso: true });
+      const attempted = typeof stats.restores_attempted === "number" ? stats.restores_attempted : null;
+      const complete = typeof stats.restores_complete === "number" ? stats.restores_complete : null;
+      const rate = typeof stats.rate === "number" ? stats.rate : null;
+      if (attempted !== null && complete !== null && complete > attempted) {
+        c.fail(`${path}.recovery_stats.restores_complete`, "more restores came back whole than were attempted");
+      }
+      if (attempted !== null && complete !== null && rate !== null && attempted > 0) {
+        const expected = complete / attempted;
+        if (Math.abs(rate - expected) > 1e-6) {
+          c.fail(`${path}.recovery_stats.rate`, `the rate is ${rate} and ${complete} of ${attempted} is ${expected}`);
+        }
+      }
+    }
+  }
 }
 
 function checkC4(c: Checker, value: unknown, path: string): void {
