@@ -99,11 +99,10 @@ Re-derived from the tree on the branch that closes R-053 and R-059 to R-062, not
 status column (which judged a described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 53 met, 20 partial, 4 diverging on purpose,
-23 missing, 5 future.** Counted from the rows below rather than typed from this sentence. Two more are
-met than in the tree this branched from (44 met, 18 partial, 4 diverging, 34 missing, 5 future):
-R-053 and R-061 are met, R-059 and R-062 are partial, and R-050's quarterly snapshots are now produced
-by the oracle even though the registry does not ingest them yet.
+**Totals over the 105 requirements: 54 met, 19 partial, 4 diverging on purpose,
+23 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
+on every run: `node scripts/scoreboard.mjs --check` rewrites nothing and fails if the sentence and the
+rows disagree, and `test/scoreboard.test.ts` runs that comparison as part of the suite.
 
 **The morning review's own numbers did not add up.** Its headline counted 24 partial and 54 missing, but
 its per-requirement statuses give 23 and 55: R-028, the lifecycle state machine, was marked MISSING in
@@ -187,7 +186,7 @@ is correctly absent).
 | R-068 | MUST | MET | a presentation definition, submission and `vp_token` inside an OpenID4VP exchange, with the credential verified by the same code that verifies a passport (#277, SPEC §12.17) |
 | R-069 | SHOULD | MET | the same exchange, `vc+sd-jwt` with `EdDSA` named, so a third-party wallet can hold and present a layer credential (#277) |
 | R-070 | FUTURE | MISSING | method unregistered; spec and code published (CC BY 4.0 / Apache 2.0). |
-| R-071 | MUST | PARTIAL | registries federate with trust lists, anchors, vouches and one home per DID (src/federation.ts); that is registry federation, not third-party platform issuance. |
+| R-071 | MUST | MET | the S2 condition is checked, and so are the other three the same theorem makes necessary and sufficient: S1's ontological gap (`1 - |C_A n C_B| / |C_A u C_B|` against the paper's 0.60), S2's W3C identity (a well-formed `did:` method and one of the two W3C credential encodings, `vc+ld+json` or `vc+jwt`), S3's differential privacy at epsilon <= 5.0, and S4's settlement mechanism (`src/interoperability.ts`, SPEC 12.31, test/interoperability.test.ts). A platform is graded by KRS-018 definition 14 - Provisional, Registered, Certified - and only an interoperating, accredited platform may issue the C2-C4 claims that make a passport Strong() (KRS-006 def. 3). The reputation half is KRS-036: the equivalence coefficient rho, its three federation tiers, and `R_init = min(R_fed, mean + beta*sd)` so a transferred score never arrives stronger than the federation computed it. What it does not do is resolve a partner's DID document, check a method's registry status, or verify a credential: those are the caller's fetches and signature checks |
 | R-072 | MUST | PARTIAL | the projection carries score and tier (#280), and the readers now yield the other three the requirement names - specialisations, interaction count and last-verified time - from the record each partner actually publishes (`src/partner-readers.ts`, SPEC §12.30). Two of the five come back `absent` for a partner whose design has no place for them (ACCORD and MIZAN carry no interaction count; MIZAN carries no tier), and one `opaque` (ACCORD's encrypted reputation record), so the requirement's five-way translation is only as complete as the partners' own records allow. What is missing is the ontology itself: the five fields are read and named, and there is no published translation document a partner could implement against |
 | R-073 | MUST | PARTIAL | schema and API are published in the repo; no DAO or 75% rule. |
 | R-074 | MUST | MET | three readers, one ontology, with every field path taken from the partner's own paper rather than derived: GRATIS's MTP report (`mtp_report.performance.completion_rate`, `.tasks_completed`, `social_impact.domains_served`, `gratis_score.tier`, `metadata.submission_date`), ACCORD's session (`economics.auction_result.quality`, `audit.governance_tier`, the last `audit.entries` timestamp) and MIZAN's type vector (`Rep`, the keys of `Exp`) (`src/partner-readers.ts`, SPEC §12.30, test/partner-readers.test.ts). Three things the papers changed: GRATIS publishes a quarterly transparency report rather than an agent profile; ACCORD's reputation record R is encrypted by definition, so a reading is `opaque` rather than missing and no plaintext reliability exists for an ACCORD party; and MIZAN publishes no record schema at all, so the reader says the paper does not say and reads theta's member names instead of a schema string this repository would have invented. A version this build has not seen is refused, a tier outside the partner's published set is refused, a recognised-but-unmapped field comes back in `not_mapped` and an unrecognised one in `unread`, and nothing stated is a zero. What it does not do is authenticate the record or make the partner honest: the signature check is the caller's, against a key it trusts |
@@ -251,7 +250,7 @@ do anything about it. This protocol is the wire format those parties would speak
 | R-063, proof of unique possession | a hardware attestation chain per agent, and a ZK circuit over the entropy source. Neither exists, and the second depends on R-045 |
 | R-065, verified collaboration edges | a network of verifiers that record who worked with whom, with a rule for what makes an edge verified |
 | R-066, Sybil detection at 1 - 10^-6 | the three mechanisms together, and an empirical study of detection on a real population |
-| R-071, every platform issuing W3C identities | the partner platforms, each running its own identity system |
+| R-071, every platform in a relationship issuing W3C identities | partner platforms that run the check. The protocol now refuses a partner that fails S2 (SPEC §12.31) and grades one that passes; a platform to declare against does not exist |
 | R-074, readable by GRATIS, ACCORD and MIZAN without adapters | those three implementations. A mapping this repository writes for them is an adapter, which is what the requirement forbids |
 | R-081, C6 recording scientific outcomes | an institution that issues outcomes and novelty rates for scientific contributions |
 | R-084, TED scores as signed attestations | the TED scheme and its issuers |
