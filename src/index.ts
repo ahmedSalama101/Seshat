@@ -1002,3 +1002,21 @@ export type {
   ScienceRecordVerdict,
   ScienceTier,
 } from "./science.js";
+export {
+  assertInstitutional,
+  COMPANY_TYPES,
+  INSTITUTIONAL_PASSPORT_TYP,
+  issueInstitutionalPassport,
+  UBC_STANDINGS,
+  verifyInstitutionalPassport,
+} from "./institutional.js";
+export type {
+  ChsHistory,
+  CompanyType,
+  CrystalCount,
+  GreenStatus,
+  InstitutionalPassportClaims,
+  InstitutionalVerdict,
+  Metamorphosis,
+  UbcStanding,
+} from "./institutional.js";

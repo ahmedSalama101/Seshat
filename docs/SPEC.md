@@ -2905,6 +2905,39 @@ written into it is caught by the recomputation, not by the signature.
 citation count behind the paper's ImpactFactor does not exist, and the ZK opacity of hypothesis text needs a
 proving system this repository does not have.
 
+### 12.45 An institutional passport for companies (R-090)
+
+Pyramid Network PRD v3.0 §4.10 prints a second passport block, for companies: a `did:kemet:pyramid:` DID, a
+type of Flash or Permanent, a crystal count with an average quality, a CHS history of trend, peak and
+current, affiliated guilds, a metamorphosis lineage, a green status of carbon tier and net CO₂, and a UBC
+standing of contributor or beneficiary. `src/institutional.ts` carries that block and checks the invariants
+the block itself implies.
+
+**What the diagram states, and therefore what is enforced.** Metamorphosis is marked `Flash_Lineage if
+Permanent`, so a flash company carrying a lineage is refused and a permanent company without one is
+refused: that is the only structural rule the PRD prints, and it is the one that decides what a company is.
+`CHS_History` names a peak and a current, so current above peak is refused. The two enums are two-valued,
+exactly as printed. `Crystal_Count` is a count and an average, so the total is a whole number and the
+average lies on the scale this build fixes at `[0, 1]`.
+
+**What the paper does not say, and this build does not invent.** The PRD does not say what `Avg_Quality` is
+measured on, what `Trend` is a trend of or in what units, what a `Carbon_Tier` may be, or what the bounds of
+a CHS are. Each of those is carried as the issuer states it, typed only as far as the diagram types it. The
+`[0, 1]` quality scale is named as this build's in the refusal message itself, because a validator that
+silently invented a scale for a number the paper leaves open would be the plausible table the papers have
+already caught once.
+
+**The same machinery, two kinds of holder.** An institutional passport is signed, verified and refused by
+the same pattern as the agent passport, and the verifier re-checks every invariant from the claims rather
+than trusting the issuer's own assertion: a passport that was valid when signed and carries a field the
+block contradicts is refused on re-check, with the field named.
+
+**What this cannot do.** It cannot make a company exist, and it cannot check the facts. A signed
+institutional passport says an institution asserts this crystal count, this CHS history and this green
+status; it does not check them against a crystal network, a history or an audit. That is the same division
+as everywhere else in this protocol: it carries claims and refuses contradictions, and the party behind the
+claims is the party.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
