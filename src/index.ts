@@ -1038,3 +1038,12 @@ export {
 export type { SourceState, SourceStatusClaims, SourceStatusVerdict } from "./source-status.js";
 export { bayesianUpdate, convergence } from "./score-convergence.js";
 export type { ConvergenceOptions, ConvergenceResult } from "./score-convergence.js";
+export {
+  COLLABORATION_EDGE_TYP,
+  countersignEdge,
+  EdgeLedger,
+  openEdge,
+  readEdge,
+  verifyEdge,
+} from "./collaboration.js";
+export type { EdgeClaims, EdgeVerdict, OpenEdgeOptions } from "./collaboration.js";

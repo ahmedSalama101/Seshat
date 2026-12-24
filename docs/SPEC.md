@@ -3018,6 +3018,33 @@ claim. A destination that weights the ported score more heavily than that needs 
 **What this cannot do.** It cannot observe a real post-transfer run. The qualities are the caller's, and
 whether a destination platform applies this updater at all is that platform's business.
 
+### 12.50 Verified collaboration edges, and the network binding they produce (R-065)
+
+KRS-006 §5.3's third enforcement mechanism is the network binding: every documented collaboration between two
+agents is a link, and a second identity cannot reproduce the same network without doing the same work, because
+the transactions it would need are signed by the counterparties. `src/collaboration.ts` records those edges
+and computes the statistic the mechanism rests on.
+
+**An edge is two attestations, not one claim.** The initiator signs the edge, the counterparty countersigns
+the same claims, and both signatures have to verify over the same bytes. A half-signed edge is refused at
+verification, and so is a pair of good signatures over different claims: the second case is what a build that
+only checked "both signatures verify" would miss, and it is the case that lets an initiator change the task
+after the fact and keep the countersignature.
+
+**A task identifier is spent once.** The second edge naming the same task between the same two agents is
+refused, so one job cannot be counted as a collaboration with everyone who was in the room. An agent cannot
+collaborate with itself: a self-edge is a network binding nobody attested to.
+
+**The statistic is computed, not asserted.** `EdgeLedger.neighbours` is the paper's `NetworkBinding(a)`, and
+`EdgeLedger.similarity` is the Jaccard overlap of two bindings in `[0, 1]`, which is the number KRS-006 §5.3
+compares against its 0.85 threshold. A duplicate identity that reproduces another agent's counterparties
+scores 1.0, and the test shows exactly that.
+
+**What this cannot do.** It cannot check that the collaboration happened. It records that two agents said it
+did, each in their own signature, which is what makes a fabricated edge cost a second party's key rather than
+one agent's assertion. Whether the work was real is the parties' business, as everywhere else in this
+protocol.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
