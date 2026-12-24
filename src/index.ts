@@ -14,6 +14,15 @@
 
 export * from "./types.js";
 export {
+  checkMtpReport,
+  MTP_BLOCKS,
+  MTP_REQUIRED_LEAVES,
+  previousQuarter,
+  quarterOf,
+  transparencyObligation,
+} from "./transparency.js";
+export type { MtpBlock, TransparencyCheck, TransparencyObligation } from "./transparency.js";
+export {
   propagationTiming,
   REVOCATION_PROPAGATION_SECONDS,
   RevocationFeed,
