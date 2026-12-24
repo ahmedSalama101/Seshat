@@ -189,6 +189,12 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
               [--require-revocation-checked]       refuse a passport whose revocation was not
                                                    checked, instead of reporting valid-unchecked
               [--allow-stale-live] [--verbose] [--json]
+              [--allow-self-issued <layer>[,<layer>]]
+                                                   accept a layer's credential from the agent
+                                                   itself, naming it: the papers give C2 to a guild,
+                                                   C3 to a guard, C4 to a registry and so on, and a
+                                                   credential the agent signs for one of those is its
+                                                   own account of itself, refused by default (R-034)
   seshat inspect <passport>                           print the claims, unverified
   seshat capability --passport <p> --capability <name> [--amount <a> --currency <C>]
                   [--count <n>] [--json]           may this passport do this, within its own limits
@@ -230,6 +236,7 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    make a presentation: the layers you choose, with
                                                    the claims you choose opened (SD-JWT+KB)
   seshat present --presentation <file> --aud <did> (--nonce n | --allow-no-challenge)
+                 [--allow-self-issued <layer>[,<layer>]]
   seshat chain verify <file...|dir> [--json]          a history of passport versions: ordered,
                                                    gap-free, one DID, with its Merkle root
   seshat statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once] [--json]
@@ -348,6 +355,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "now",
   "network-name",
   "role-attested",
+  "allow-self-issued",
   "allow-unchecked-revocation",
   "authorised-by",
   "accept-voucher",
@@ -508,6 +516,24 @@ const flagString = (a: Args, n: string): string | null => {
   return typeof v === "string" ? v : null;
 };
 const flagBool = (a: Args, n: string): boolean => a.flags.get(n) === true || a.flags.get(n) === "true";
+/**
+ * `--allow-self-issued C2_technical_qualifications,C3_security_record` (R-034).
+ *
+ * A layer name the flag cannot read is refused rather than ignored: a typo would otherwise read as an
+ * escape that was granted, or as nothing having been asked for.
+ */
+const selfIssuedLayers = (a: Args): LayerKey[] => {
+  const layers = (flagString(a, "allow-self-issued") ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  for (const layer of layers) {
+    if (!(LAYER_KEYS as readonly string[]).includes(layer)) {
+      throw new Error(`--allow-self-issued names ${layer}, which is not a layer; the layers are ${LAYER_KEYS.join(", ")}`);
+    }
+  }
+  return layers as LayerKey[];
+};
 const requireFlag = (a: Args, n: string): string => {
   const v = flagString(a, n);
   if (v === null) throw new Error(`missing required flag --${n}`);
@@ -1099,6 +1125,8 @@ async function cmdVerify(args: Args): Promise<number> {
   // only against one of these, because otherwise the presenter chose who may revoke it.
   const knownRegistry = flagString(args, "known-registry");
   const knownRegistries = knownRegistry ? [knownRegistry] : [];
+  // R-034: the layers this verifier will accept a credential for from the agent itself.
+  const allowSelfIssuedLayers = selfIssuedLayers(args);
   // The policy is read before the verification so that its freshness requirement is enforced where
   // it belongs, by the verifier, rather than noticed afterwards in a decision. A policy that asks
   // for a list no older than an hour should fail the check that reads the list.
@@ -1134,6 +1162,7 @@ async function cmdVerify(args: Args): Promise<number> {
         : {}),
     ...(maxAgeSeconds !== undefined ? { maxStatusListAgeSeconds: maxAgeSeconds } : {}),
     ...(flagBool(args, "allow-unchecked-revocation") ? { allowUncheckedRevocation: true } : {}),
+    ...(allowSelfIssuedLayers.length > 0 ? { allowSelfIssuedLayers: allowSelfIssuedLayers as LayerKey[] } : {}),
     ...(flagBool(args, "require-fresh-live") ? { requireFreshLive: true } : {}),
     ...(flagBool(args, "allow-stale-live") ? { requireFreshLive: false } : {}),
     ...(flagBool(args, "require-revocation-checked") ? { requireRevocationChecked: true } : {}),
@@ -2683,11 +2712,13 @@ async function cmdPresent(args: Args): Promise<number> {
   if (file) {
     if (!aud) throw new Error("present --presentation needs --aud: a presentation is made for a verifier, and checking it means naming yourself");
     const document = JSON.parse(readFileSync(resolve(file), "utf8")) as PresentationDocument;
+    const selfIssued = selfIssuedLayers(args);
     const result = await verifyPresentation(document, {
       aud,
       ...challengeOptions,
       allowUncheckedStatusList: true,
       allowUncheckedRevocation: flagBool(args, "allow-unchecked-revocation"),
+      ...(selfIssued.length > 0 ? { allowSelfIssuedLayers: selfIssued } : {}),
     });
     if (flagBool(args, "json")) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

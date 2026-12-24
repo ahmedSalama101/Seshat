@@ -535,7 +535,7 @@ The one it skips is signer-side, not verifier-side: reusing a nonce pair produce
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
-**The test suite** is 1172 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
+**The test suite** is 1176 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
 =======
 >>>>>>> 21e657f (docs: the README's test count is counted, not typed)
 =======
