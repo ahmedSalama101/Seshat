@@ -13,6 +13,8 @@
  */
 
 export * from "./types.js";
+export { COVERAGE_THRESHOLD, measureCoverage } from "./coverage.js";
+export type { CoverageReport, CoveredAgent } from "./coverage.js";
 export { checkLaunch, PRICE_DEPTH_LADDER, requiredDepth, VERIFICATION_DEPTHS } from "./launch-gate.js";
 export type { CreatorVerification, Endorsement, LaunchPlan, LaunchVerdict, VerificationDepth } from "./launch-gate.js";
 export { degradationPlan, P0_OFFLINE_GUARANTEES, P0_SERVICE_DEPENDENT } from "./degraded.js";
