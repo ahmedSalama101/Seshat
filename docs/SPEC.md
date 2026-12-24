@@ -3015,32 +3015,36 @@ agents; this build checks that three distinct DIDs were named and that the crede
 guild, and cannot check that the selection was random or that the reviewers are Elite. Those are facts about
 a guild that exists, not about a record.
 
-### 12.50 Verified collaboration edges, and the network binding they produce (R-065)
+### 12.51 The three mechanisms combined, and which of them exist here (R-066)
 
-KRS-006 §5.3's third enforcement mechanism is the network binding: every documented collaboration between two
-agents is a link, and a second identity cannot reproduce the same network without doing the same work, because
-the transactions it would need are signed by the counterparties. `src/collaboration.ts` records those edges
-and computes the statistic the mechanism rests on.
+KRS-006 §5.3's Theorem 1 says that with all three enforcement mechanisms active, no entity can hold more than
+one active identity without detection with probability at least `1 - ε` where `ε < 10^-6`. The paper prints
+the combination and its parameters:
 
-**An edge is two attestations, not one claim.** The initiator signs the edge, the counterparty countersigns
-the same claims, and both signatures have to verify over the same bytes. A half-signed edge is refused at
-verification, and so is a pair of good signatures over different claims: the second case is what a build that
-only checked "both signatures verify" would miss, and it is the case that lets an initiator change the task
-after the fact and keep the countersignature.
+    P(detect) = 1 - (1 - p1)(1 - p2)(1 - p3),  p1 = 0.95, p2 = 0.99, p3 = 0.998
+    P(detect) >= 1 - (0.05)(0.01)(0.002) = 1 - 10^-6
 
-**A task identifier is spent once.** The second edge naming the same task between the same two agents is
-refused, so one job cannot be counted as a collaboration with everyone who was in the room. An agent cannot
-collaborate with itself: a self-edge is a network binding nobody attested to.
+`src/sybil.ts` computes it, and then says the thing that matters more than the number: which of the three
+mechanisms this build actually has.
 
-**The statistic is computed, not asserted.** `EdgeLedger.neighbours` is the paper's `NetworkBinding(a)`, and
-`EdgeLedger.similarity` is the Jaccard overlap of two bindings in `[0, 1]`, which is the number KRS-006 §5.3
-compares against its 0.85 threshold. A duplicate identity that reproduces another agent's counterparties
-scores 1.0, and the test shows exactly that.
+**The arithmetic is exact and it is the paper's.** Three independent mechanisms combine as the product of
+their escape probabilities, and with the paper's own parameters the escape is `1e-6` to the digit. The test
+checks it against the multiplication rather than against a typed constant.
 
-**What this cannot do.** It cannot check that the collaboration happened. It records that two agents said it
-did, each in their own signature, which is what makes a fabricated edge cost a second party's key rather than
-one agent's assertion. Whether the work was real is the parties' business, as everywhere else in this
-protocol.
+**The parameters are not this build's measurements, and the row says so.** `p1` belongs to proof of unique
+possession: the binding exists (SPEC §12.29) and the proving system does not (R-045), so its 0.95 is the
+paper's assumption carried as one. `p2` belongs to the resource bound, which the passport enforces, but the
+rate at which it catches a real adversary is a fact about the adversary. `p3` is the network binding of
+§12.50, whose statistic is computed here; the 0.998 is still the paper's figure for how often that statistic
+catches a duplicate.
+
+**Which is why R-066 is PARTIAL rather than MET.** Two of the three mechanisms exist in this build; the one
+that does not is the one carrying most of the confidence, and dropping it from the combination leaves
+`2e-5` escaping, twenty times the target. A build that reported `1 - 10^-6` without that split would be
+reporting a detection probability for a system that is not this one.
+
+**What this cannot do.** It cannot defend the independence assumption either. The theorem assumes the three
+mechanisms fail independently; testing that needs an adversary, not an argument.
 
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
