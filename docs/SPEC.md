@@ -2458,32 +2458,43 @@ same code answers as REST.
 conversation rather than a message that happens to mention one. A message missing any of those is refused
 with the member named, before anything is packed.
 
-**Two envelopes, and one that is deliberately absent.** *Plaintext* is the format with no envelope.
-*Anoncrypt* is the standard's anonymous envelope: ECDH-ES key agreement per recipient, the content key
-wrapped with A256KW, the message encrypted with A256GCM, and the sender's identity nowhere in the envelope
-- a recipient learns who claims to have sent it from `from`, and nothing else. *Signed then anoncrypt* is
-how a sender is authenticated without ECDH-1PU: the message is a JWS signed by the sender's verification
-key, and the envelope hides it from everyone but the recipients. The DIDComm v2 specification names that as
-the way to authenticate a sender where 1PU is not available.
+**Envelope modes, all three, in one sentence:** plaintext, anoncrypt (ECDH-ES + A256KW + A256GCM, the
+sender anonymous), and **authcrypt with ECDH-1PU + A256KW + A256GCM** are supported; signed-then-anoncrypt
+is supported as well, as the way to authenticate a sender when the sender's key-agreement key is not the
+one the recipient resolves; and **no other envelope type is**: a peer that sends anything else is refused
+with the algorithm or type named, not with a generic decryption error.
 
-**ECDH-1PU authcrypt is not built.** A peer that sends 1PU cannot be read here, and a peer that expects it
-cannot read these. That is stated rather than papered over, because a message layer that claims a mode it
-does not speak is worse than one that says which modes it does. What a peer needs to interoperate today is
-anoncrypt or signed-then-anoncrypt, and the mode is visible in the envelope's `typ`.
+**ECDH-1PU is composed here, and the primitives are not.** X25519 comes from `@noble/curves`
+(`x25519.getSharedSecret`, `x25519.getPublicKey`) for both the static-ephemeral and the static-static
+steps, the Concat KDF is the NIST SP 800-56A function with SHA-256 and the specification's `OtherInfo`
+(the JWE `alg` as the algorithm id, the sender's key id as party-U and the recipient's as party-V), AES-256
+key wrap and AES-256-GCM come from node's OpenSSL binding. What this repository writes is the composition
+the specification defines and nothing else. No JOSE library implements 1PU, which is why the derivation
+is here rather than delegated.
+
+**How that derivation is tested, given the specification publishes no 1PU vectors.** Three ways, and the
+specification's silence is stated rather than glossed: a second implementation of the same steps, written
+in the test with node's crypto alone and sharing no code with `src/`, opens an envelope the module
+produced; a frozen vector - fixed keys, fixed ephemeral key, fixed content key and IV, and the exact
+envelope those produce, byte for byte - fails if the derivation changes; and every field an attacker could
+change has a negative: the recipient's key id, the sender's key id, the tag, the KDF's party info and the
+ciphertext each fail to open.
 
 **What the registry answers.** `https://didcomm.org/trust-ping/2.0/ping` with a `ping-response` on the
-request's thread, which is the standard's own way to check an endpoint; `https://didcomm.org/seshat/1.0/resolve`
-with the record for a DID or `found: false`; and `https://didcomm.org/seshat/1.0/verify`, which runs the
-same `verifyOnline` the REST route runs and returns the verdict. A type this registry does not answer is
-refused by name.
+request's thread, `https://didcomm.org/seshat/1.0/resolve` with the record for a DID or `found: false`, and
+`https://didcomm.org/seshat/1.0/verify`, which runs the same `verifyOnline` the REST route runs. A type
+this registry does not answer is refused by name.
 
-**A signature is checked against the key the registry itself holds.** When an envelope arrives signed, the
-sender's key is resolved from the sender's own registered record, never from the message: a signature is
-worth what the key behind it is worth, and a key that arrived with the signature is the sender's word about
-itself. A sender this registry does not know cannot have its signature checked, and the request is refused
-with that reason. The reply goes back the way the request came - plaintext to plaintext, an envelope to an
-envelope addressed to the sender's published key-agreement key, and signed when the sender proved itself
-first.
+**A signature or an agreement is checked against the key the registry itself holds.** A sender's key is
+resolved from that sender's own registered record - the card for a signing key, the DID document for a
+key-agreement key - and never from the message: a key that arrived with the envelope is the sender's word
+about itself. A sender this registry does not know cannot have its key checked, and the request is refused
+with that reason. The reply goes back in the mode the request arrived in: plaintext to plaintext, authcrypt
+to authcrypt, an envelope to an envelope addressed to the sender's published key-agreement key.
+
+**What is not here:** routing through a mediator, WebSocket transport, and the message types beyond the
+three above. A direct HTTP endpoint is a DIDComm endpoint; a deployment that needs mediation runs a
+mediator, and this build does not pretend to be one.
 
 ### 12.53 The three things an L3 holds (R-050)
 
