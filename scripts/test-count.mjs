@@ -15,7 +15,7 @@
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { drift, countFromTap, rewriteTestCount } from "../dist/src/readme-count.js";
+import { drift, countFromTap, orphanedCompiledTests, rewriteTestCount } from "../dist/src/readme-count.js";
 
 const path = "README.md";
 const check = process.argv.includes("--check");
@@ -26,6 +26,16 @@ const files = readdirSync("dist/test")
   .filter((name) => name.endsWith(".test.js"))
   .sort()
   .map((name) => `dist/test/${name}`);
+
+// A compiled test whose source is not in this tree is left over from another branch: it runs, fails to
+// import what its source would have, and reports a failure nothing here can explain. Refuse to run.
+const sources = readdirSync("test").filter((name) => name.endsWith(".test.ts"));
+const orphans = orphanedCompiledTests(files, sources);
+if (orphans.length > 0) {
+  process.stderr.write(`scripts/test-count.mjs: dist holds compiled tests with no source in this tree: ${orphans.join(", ")}\n`);
+  process.stderr.write('Remove dist and rebuild ("rm -rf dist && npm run build") before counting.\n');
+  process.exit(1);
+}
 
 const run = spawnSync(
   process.execPath,
