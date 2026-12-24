@@ -20,6 +20,7 @@ import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportH
 import { describeKeyRefusal, findKey, instantOf, keyRefusal } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
+import { readFeedForVerification, type FeedConsultation } from "./revocation-feed.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
 import { verifyOwnerLink, type OwnerSource } from "./verified-identity.js";
@@ -375,6 +376,15 @@ export interface VerifyOptions {
   statusLists?: StatusListFetcher | null;
   /** Downgrade a missing status list from a failure to a skipped check. Off by default. */
   allowUncheckedRevocation?: boolean;
+  /**
+   * The revocation feed this verifier is configured with (R-037).
+   *
+   * When this is present the feed is consulted on every verification and an unreadable, backwards or
+   * stale feed fails the check rather than skipping it: a skipped check reads as a clean passport, and
+   * a verifier that cannot be made to look is the same as no revocation at all. Absent means the
+   * verifier is not configured for the feed, which is a different statement from having read it.
+   */
+  revocationFeed?: FeedConsultation;
   /**
    * Read the envelope as a presentation: a subset of layers, each possibly with claims kept back.
    * `passport-hash` and `meta-consistency` are recorded as skipped rather than checked, because a
@@ -1720,6 +1730,15 @@ async function verifyPassportUnguarded(
     } else {
       skip("status-lists", "status lists declared but not checked");
     }
+  }
+
+  // --- the revocation feed, when this verifier is configured with one ------
+  if (options.revocationFeed === undefined) {
+    skip("revocation-feed", "this verifier is configured with no revocation feed; the record and the feed were not consulted");
+  } else {
+    const reading = readFeedForVerification(options.revocationFeed, subjectDid, now);
+    if (reading.status === "pass") pass("revocation-feed", reading.detail);
+    else fail("revocation-feed", reading.detail);
   }
 
   // --- C7 freshness (on by default) ---------------------------------------
