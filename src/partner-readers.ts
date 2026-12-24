@@ -505,3 +505,19 @@ export function readPartnerRecord(partner: Partner, input: unknown): PartnerView
       throw new PassportError(`this build reads ${PARTNERS.join(", ")}, not ${JSON.stringify(partner)}`);
   }
 }
+
+
+/**
+ * Every field path this build reads, and every one it recognises and does not use, per partner.
+ *
+ * Exported because the translation document is meant to be implemented against, and a partner that has
+ * to read this source to find the paths is not being given a document. `test/translation-doc.test.ts`
+ * holds the document to these lists, so a path added here without a line there is a failing test rather
+ * than a quiet divergence.
+ */
+export const PARTNER_PATHS: Record<string, { mapped: readonly string[]; unmapped: readonly string[] }> = {
+  gratis: { mapped: GRATIS_MAPPED, unmapped: GRATIS_UNMAPPED },
+  "accord-session": { mapped: ACCORD_SESSION_MAPPED, unmapped: ACCORD_SESSION_UNMAPPED },
+  "accord-agent": { mapped: ACCORD_AGENT_MAPPED, unmapped: ACCORD_AGENT_UNMAPPED },
+  mizan: { mapped: MIZAN_MAPPED, unmapped: MIZAN_UNMAPPED },
+};
