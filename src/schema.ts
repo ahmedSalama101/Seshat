@@ -459,6 +459,36 @@ function checkC2(c: Checker, value: unknown, path: string): void {
     c.nullableStr(cred.expiry, `${itemPath}.expiry`, { iso: true });
   });
 
+  // R-078: the specialisation an agent declares for itself, each domain naming the credential that
+  // backs it. A declaration with no credential behind it is refused here, because the requirement's
+  // point is that specialisation is claimed and evidenced rather than inferred from behaviour.
+  const declared = layer.declared_specialisation === undefined ? null : c.obj(layer.declared_specialisation, `${path}.declared_specialisation`);
+  if (declared) {
+    const credentialIds = new Set<string>();
+    const credentials = layer.credentials;
+    if (Array.isArray(credentials)) {
+      for (const entry of credentials) {
+        if (entry && typeof entry === "object" && typeof (entry as { vc_id?: unknown }).vc_id === "string") {
+          credentialIds.add((entry as { vc_id: string }).vc_id);
+        }
+      }
+    }
+    c.str(declared.lifecycle_phase, `${path}.declared_specialisation.lifecycle_phase`);
+    c.each(declared.domains, `${path}.declared_specialisation.domains`, (item, itemPath) => {
+      const entry = c.obj(item, itemPath);
+      if (!entry) return;
+      c.str(entry.domain, `${itemPath}.domain`);
+      if (entry.subdomain !== undefined) c.str(entry.subdomain, `${itemPath}.subdomain`);
+      c.str(entry.credential_vc_id, `${itemPath}.credential_vc_id`);
+      if (typeof entry.credential_vc_id === "string" && !credentialIds.has(entry.credential_vc_id)) {
+        c.fail(
+          `${itemPath}.credential_vc_id`,
+          `names ${JSON.stringify(entry.credential_vc_id)}, which is not a credential in this C2: a declared domain has to name the credential that backs it`,
+        );
+      }
+    });
+  }
+
   const caps = c.obj(layer.declared_capabilities, `${path}.declared_capabilities`);
   if (caps) {
     c.stringArray(caps.supported_languages, `${path}.declared_capabilities.supported_languages`);

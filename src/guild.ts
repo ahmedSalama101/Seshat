@@ -22,6 +22,7 @@
 
 import { PassportError } from "./issue.js";
 import { decodeLayerCredential } from "./issue.js";
+import { declareSpecialisation } from "./specialisation.js";
 import type {
   C1CoreIdentity,
   C2TechnicalQualifications,
@@ -76,6 +77,11 @@ export interface CharterRequest {
   assessment: GuildAssessment;
   /** The agent's own declarations, carried into C2 as the agent stated them. */
   declarations: C2Declarations;
+  /**
+   * The lifecycle phase the charter declares the agent in (R-078). Required rather than defaulted: a
+   * phase the guild guessed is a phase nobody stated.
+   */
+  lifecycle_phase: string;
   /** The moment the charter is granted, which the assessment's age is measured against. */
   now: Date;
 }
@@ -203,12 +209,21 @@ export function charter(guild: ReferenceGuild, request: CharterRequest): Charter
     expiry,
   };
 
-  const c2: C2TechnicalQualifications = {
-    credentials: [credential],
-    declared_capabilities: declarations.declared_capabilities,
-    declared_limitations: declarations.declared_limitations,
-    base_model_disclosure: declarations.base_model_disclosure,
-  };
+  // The specialisation the charter attests, declared explicitly and naming the credential behind it
+  // (R-078). The paper puts specialisation in C7's routing hints, which a router reads off behaviour
+  // and which cannot refuse anything; this block can, and SPEC §12.33 records the disagreement.
+  const c2: C2TechnicalQualifications = declareSpecialisation(
+    {
+      credentials: [credential],
+      declared_capabilities: declarations.declared_capabilities,
+      declared_limitations: declarations.declared_limitations,
+      base_model_disclosure: declarations.base_model_disclosure,
+    },
+    {
+      domains: [{ domain: request.domain, ...(request.subdomain ? { subdomain: request.subdomain } : {}), credential_vc_id: credential.vc_id }],
+      lifecycle_phase: request.lifecycle_phase,
+    },
+  );
 
   return {
     c2,

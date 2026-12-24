@@ -99,7 +99,7 @@ Re-derived from the tree on the branch that closes R-053 and R-059 to R-062, not
 status column (which judged a described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 56 met, 19 partial, 4 diverging on purpose,
+**Totals over the 105 requirements: 57 met, 18 partial, 4 diverging on purpose,
 21 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
 on every run: `node scripts/scoreboard.mjs --check` rewrites nothing and fails if the sentence and the
 rows disagree, and `test/scoreboard.test.ts` runs that comparison as part of the suite.
@@ -193,7 +193,7 @@ is correctly absent).
 | R-075 | MUST | MET | carried and shape-enforced, figures not verified, and the verdict says so (#276, SPEC §12.16) |
 | R-076 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
 | R-077 | MUST | MET | carried and shape-enforced, figures not verified (#276, SPEC §12.16) |
-| R-078 | MUST | PARTIAL | the lifecycle phase is readable (#281); specialisation lives in C7 routing hints, not declared in C2 |
+| R-078 | MUST | MET | **a conflict, not a divergence: the requirement and the paper disagree and the requirement wins.** The requirement says C2 must declare the agent's specialisation explicitly and its lifecycle phase, and that silent automatic specialisation is not acceptable. KRS-006's C2 block carries neither; the paper's only specialisation is `routing_hints.current_specializations` inside C7, commented as routing information for ACCORD, which is a pattern read off behaviour and cannot refuse anything. C2 now carries an optional `declared_specialisation` - each domain naming the credential that backs it, plus the lifecycle phase, stated rather than defaulted (`src/specialisation.ts`, `src/schema.ts`, SPEC 12.33, test/specialisation.test.ts). A declared domain with no credential behind it is refused by name; a credential that has expired, or that the caller knows was revoked, moves the domain to `unsupported` and fails the declaration rather than falling back to declared. C7's routing hints are untouched |
 | R-079 | MUST | MET | carried and shape-enforced, figures not verified (#275, SPEC §12.15) |
 | R-080 | MUST | MET | verified with the paper's three rules, and the previous certificate archived (#275, SPEC §12.15) |
 | R-081 | MUST | MISSING | absent from `src/` and `docs/SPEC.md` at the morning review; nothing today touches it |
