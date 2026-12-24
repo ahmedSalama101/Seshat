@@ -92,6 +92,7 @@ function request(subject: AgentIdentity, passport: PassportEnvelope, overrides: 
       assessed_at: "2026-11-01T00:00:00.000Z",
     },
     declarations: DECLARATIONS,
+    lifecycle_phase: "ACTIVE",
     now: NOW,
     ...overrides,
   };

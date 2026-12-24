@@ -13,6 +13,12 @@
  */
 
 export * from "./types.js";
+export { checkSpecialisation, declareSpecialisation } from "./specialisation.js";
+export type {
+  SpecialisationCheckOptions,
+  SpecialisationVerdict,
+  UnsupportedDomain,
+} from "./specialisation.js";
 export { charter, referenceGuild } from "./guild.js";
 export type {
   C2Declarations,
