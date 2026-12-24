@@ -31,6 +31,7 @@ import {
   SAMPLE_SCRIBE,
   sampleC1,
   sampleC2,
+  sampleC4,
   statusEntry,
   verifyPassportChain,
   versionHash,
@@ -125,6 +126,72 @@ test("a chain refuses a version whose metadata namespace is not the one this bui
   assert.ok(
     verdict.problems.some((problem) => /schema_did/.test(problem)),
     `the refusal names the metadata member: ${verdict.problems.join("; ")}`,
+  );
+});
+
+test("a chain refuses a version that follows a revoked one, and names the move", async () => {
+  // The write path refuses an illegal renewal (issue.ts asks the same question), but a passport can be
+  // written by something other than this build. A verifier that only reads the state cannot refuse a
+  // move; this one asks the machine about every step in the history it was handed (R-028).
+  const { versions } = await chainOfThree();
+  const second = versions[1] as PassportEnvelope;
+  const revoked: PassportEnvelope = {
+    ...second,
+    passport_meta: { ...second.passport_meta, revocation_status: "revoked" },
+  };
+  const verdict = verifyPassportChain([versions[0] as PassportEnvelope, revoked, versions[2] as PassportEnvelope]);
+  assert.equal(verdict.valid, false, "a version that follows a revoked one is not this history");
+  assert.ok(
+    verdict.problems.some((problem) => /version 3 is not a move the lifecycle defines/.test(problem) && /REVOKED has no moves/.test(problem)),
+    `the refusal names the transition: ${verdict.problems.join("; ")}`,
+  );
+});
+
+test("a chain refuses a version that moves the passport backwards a stage", async () => {
+  const identity = generateAgentIdentity();
+  const first = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+      {
+        layer: "C2_technical_qualifications",
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
+        issuerDid: identity.did,
+        issuerRole: "guild",
+        issuerKey: identity.keys.verification,
+      },
+      { layer: "C4_economic_reputation", payload: sampleC4(), issuerDid: identity.did, issuerRole: "registry", issuerKey: identity.keys.verification },
+    ],
+  });
+  const second = await renewPassport({
+    previous: first,
+    c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Second" }, new Date(NOW.getTime() + HOUR)),
+    identity,
+    now: new Date(NOW.getTime() + HOUR),
+  });
+  // A successor that carries only C1 is a move back from ACTIVE to BOOTSTRAP, whatever its hashes say.
+  const renewed = await renewPassport({
+    previous: second,
+    c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Back" }, new Date(NOW.getTime() + 2 * HOUR)),
+    identity,
+    now: new Date(NOW.getTime() + 2 * HOUR),
+  });
+  const backwards: PassportEnvelope = {
+    ...renewed,
+    credentials: { C1_core_identity: renewed.credentials.C1_core_identity } as PassportEnvelope["credentials"],
+  };
+  const verdict = verifyPassportChain([first, second, backwards]);
+  assert.equal(verdict.valid, false);
+  assert.ok(
+    verdict.problems.some((problem) => /not a move the lifecycle defines/.test(problem) && /only moves forward/.test(problem)),
+    `the refusal names the stage: ${verdict.problems.join("; ")}`,
   );
 });
 
