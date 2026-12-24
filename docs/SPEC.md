@@ -2430,6 +2430,32 @@ the record it keeps. Phase 2's L3 is a ledger with the right shape, not a networ
 post-transfer convergence of the score through the paper's Bayesian update - is not built at all: it
 describes a score moving over the thirty tasks after a migration, which needs a destination that
 receives thirty tasks from a real population. `docs/PAPER-GAPS.md` carries all three as named gaps.
+### 12.29 A device bound to the DID, and what that does not prove (R-063)
+
+R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
+prior one, and a hardware binding. **The binding is built. The proof is not**, and the difference is
+worth stating plainly rather than blurring: a passkey proves a specific authenticator is bound to the
+DID and can answer a challenge; it cannot prove a negative about the history of the world, which is
+what "this entropy was never used before" is. `docs/PAPER-GAPS.md` carries the half that is missing.
+
+A binding is a credential signed by the DID's own verification key, naming the authenticator's
+credential id, its public key as a JWK, its AAGUID and its transports - what a WebAuthn registration
+returns, minus the attestation object, which is deliberately not required: a self-attestation from an
+unknown authenticator proves nothing a verifier can use, and demanding one would push implementers
+towards pretending.
+
+**The device answers, not the agent's key.** A verifier issues a challenge of at least 16 characters
+and the assertion is signed with the authenticator's key, which lives in the device. That is what makes
+the check worth having: an agent that copied its own keys to a server cannot answer it, and the refusal
+says so ("does not verify against the bound device's key"). The assertion names the DID, the credential
+id and the challenge, so an assertion for another challenge, another DID or another credential is
+refused.
+
+**What it does not do.** It does not make a passport invalid on its own - a binding is a check with a
+status, and a verifier that requires one says so in its policy - and it does not prove uniqueness of
+possession, only that a device is bound. Two DIDs can each have a device; that is two devices, not a
+proof that the same person did not register both.
+
 ### 12.28 Ownership and value: the identity is fixed, the asset moves
 
 A passport is an identity and an asset at once, and the two do not move together. Ahmed's reading, and
