@@ -14,6 +14,28 @@
 
 export * from "./types.js";
 export {
+  assertSubDelegation,
+  DELEGATED_ACTION_TYP,
+  DELEGATION_GRANT_TYP,
+  DELEGATION_LAYERS,
+  issueDelegatedAction,
+  issueDelegationGrant,
+  LocalActionLog,
+  readDelegationGrant,
+  verifyDelegatedAction,
+  verifyDelegationGrant,
+} from "./delegation.js";
+export type {
+  ActionLogEntry,
+  DelegatedActionClaims,
+  DelegatedActionVerdict,
+  DelegationGrantClaims,
+  DelegationLayer,
+  DelegationRevocation,
+  GrantVerdict,
+  Permission,
+} from "./delegation.js";
+export {
   expertiseAt,
   issueTedAttestation,
   TED_ATTESTATION_TYP,
