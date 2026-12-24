@@ -2209,6 +2209,173 @@ verifier that never looks, which are R-037's other two clauses and need a networ
 module. It does not stop the DID being used: a status list is what a verifier consults for that, and
 this record is what it reads afterwards to learn who acted and why.
 
+### 12.27 The reference reputation oracle: the distribution, and who can check it
+
+R-053 asks for an oracle that recomputes the platform distribution Θ_P every 24 hours, R-050 has L3
+hold quarterly snapshots signed by it, and R-058 has calibration consume the distribution it publishes.
+§12.18 built the reader of those parameters and left the writer to the paper, which meant the porting
+path could be run only against parameters somebody typed. This section is the writer: a reference
+oracle that computes Θ_P from records it can verify, signs what it publishes, and states the exact
+records behind every number.
+
+**Two identities, because two parties publish two things.** The **network** signs its parameters
+(`seshat-network-parameters+jws`, §12.18); the **oracle** signs snapshots and calibration credentials.
+A reader that held one key for both could not tell a distribution the platform published from one a
+third party computed about it, and §12.18's rule - naming a network is trusting its parameters - would
+have nothing to name.
+
+**Θ_P is R-058's object**, and every member is computed rather than chosen:
+
+| Member | What it is | How it is computed |
+| --- | --- | --- |
+| `mu` | the arithmetic mean of the population's scores | exact integer arithmetic on the two-decimal scores, rounded half-up |
+| `sigma` | the population standard deviation (divide by `n`, not `n-1`) | `sqrt((n·Σx² − (Σx)²)/n²)`, integer square root, rounded half-up |
+| `n` | the size of the population | the number of subjects in the snapshot |
+| `quantiles` | `10`, `25`, `50`, `75`, `90` | linear interpolation between the order statistics at position `(n−1)·q/100`, rounded half-up |
+| `family` | `empirical` | the only family a reader can compute from five published points |
+
+The quantile rule is written down because the object is worthless if two readers compute it
+differently: the porting reader of §12.18 interpolates between the same five points, so the parameters
+this section publishes are the ones that reader can invert. No float touches a published digit, so two
+oracles over the same records produce the same strings.
+
+**The snapshot** is a compact JWS with `typ` `seshat-reputation-snapshot+jws`:
+
+| Member | What it says |
+| --- | --- |
+| `iss` | the oracle that computed and signed it |
+| `network` | `{did, name}`: a distribution belongs to a named population |
+| `id` | SHA3-256 over the claims without `id`, so a snapshot cannot be re-pointed at other numbers |
+| `cadence` | `daily` or `quarterly` |
+| `period` | the window the computation closes; a daily one is exactly 86 400 seconds wide, a quarterly one is one calendar quarter |
+| `as_of` | the end of the period: the instant the scores are read at, so decay is reproducible |
+| `previous` | the snapshot this one follows, or `null` |
+| `distribution` | Θ_P, above |
+| `population` | `{n, subjects}`, each subject `{did, score, counted, weight, inputs}`, where `inputs` are the ids of every record about it the oracle held |
+| `evidence` | `inputs_digest`, `inputs_count`, `logs_digest`, `logs_count`: the record set the numbers rest on |
+| `formulas` | `seshat-reputation-v1` and `seshat-platform-distribution-v1` |
+
+**A subject's score is §12.9's score**, read at `as_of`, from the records about that subject - and
+computed from the whole record set rather than that subject's slice of it, because §12.9's circularity
+rule needs the edges in both directions: a score computed from one side of a pair would count a loop
+the rule exists to refuse. The
+population is every subject the oracle holds a record about: an agent with a verified action log and no
+attestations is on the platform and scores `0.00`, which is a fact about the platform rather than an
+error, and it is listed with `counted: 0` rather than dropped.
+
+**The cadence is read from the clock, not from the last run.** Every day ends a period; a day whose end
+is also the end of a calendar quarter ends a quarter, and that day produces the quarterly snapshot
+instead of a daily one - the same state at the same instant, under the longer period it also closes.
+Two objects stating the same numbers under two names is a way to disagree with yourself later. One
+snapshot per boundary makes the cycle idempotent: a second run for the same day publishes nothing and
+says so, and a run after a missed day publishes the day that just closed.
+
+**The quarterly snapshot is where the parameters come from.** At a quarter boundary the oracle
+publishes the snapshot and the network publishes `seshat-network-parameters+jws` carrying the same
+numbers. `verifyParametersAgainstSnapshot` is the join: the network's signature says the platform
+stands behind these parameters, and the comparison says they are the distribution the oracle computed
+from the records rather than a second set the network preferred.
+
+**What a reader checks, in order.** The signature against a card it holds, at the key the oracle held
+at `as_of`. The id against the claims. The period: the width its cadence calls for, and an end that is
+a day boundary. Freshness, if the reader sets an age limit - the limit is the reader's policy and the
+oracle promises nothing. The records: the digest in the snapshot has to be the record set in hand,
+because a distribution can only be checked against the records it was computed from. Then every
+subject's score recomputed at `as_of`, and the distribution recomputed from the recomputed scores. A
+reader holding a *different* record set is told so plainly; it is not shown a number it cannot check.
+
+**Nothing is published when nothing counted.** No records at all, or records that produce no counted
+weight anywhere (a population of self-asserted claims, say), produces no snapshot and a stated reason.
+A distribution of zeros would state that every agent on the platform scores nothing, which an oracle
+that has seen nothing worth counting does not know.
+
+**What it does not do.**
+
+* It does not make the population honest. The operator chooses which records the feed carries and which
+  issuers get a card, and a distribution over a chosen population is a distribution over that
+  population. The cards an oracle holds are its trust decisions, and they are visible in its store.
+* It does not prove a market. A distribution over a seeded platform is a mechanism that runs, not
+  evidence that two platforms exist, that agents would move between them, or that an operator would
+  publish honestly. `docs/PAPER-GAPS.md` says so where the scoreboard is read.
+* It does not fetch anything. Ingestion is a feed an operator controls; the HTTP surface is read-only
+  on purpose, because a second unaudited way in is how a record the oracle cannot verify becomes a
+  number somebody quotes.
+* It is one process over a directory. Concurrency, retention, access policy and a database are a
+  deployment's business, and a reference implementation that pretended to have them would be lying
+  about what was tested.
+* It is linear in the population and in the records, and quadratic in their product: every subject's
+  score is recomputed over the whole set on every verification, which is what makes the answer
+  checkable and what a platform with millions of records would need an index to afford. That is a
+  cost this reference implementation states rather than hides.
+
+### 12.28 Migrating an agent between platforms: four signed phases, and a gate
+
+R-059 states a sequence: a registry-signed Export VC, a migration intent recorded on L3, an
+oracle-signed Calibration VC, and registration of the new passport in the destination platform. R-061
+makes the migration conditional on holding a valid passport, and R-062 makes it preserve three things:
+the historical performance record, MIZAN's beliefs about the agent, and the score. A sequence of four
+steps that each end in "trust the party that sent it" would be one step with extra paperwork, so each
+phase here produces a signed object, and the gate that admits the agent checks all four itself.
+
+**Phase 1 - the export.** `seshat-export-credential+jws`, signed by the **source registry**:
+
+```
+{ iss: <source registry>, sub: <agent>, iat,
+  source_network: {did, name},
+  passport: {hash, version},          // passport_meta.passport_hash, the protocol's identity for it
+  history:  {head, length},           // the action log the destination will import
+  reputation: {snapshot, as_of} | null }
+```
+
+The export names the passport by the fingerprint a verifier re-derives from the layer hashes, not by a
+hash of the file: a file hash moves with every signature and means a different thing to every reader.
+
+**Phase 2 - the intent, on L3.** The agent signs `seshat-migration-intent+jws`
+(`{iss, sub, iat, from, to, export_hash, nonce}`); a ledger appends the intent's hash to its chain and
+answers with `seshat-migration-record+jws` (`{iss, sub, iat, intent_hash, seq, head, at}`). The record
+is the proof that the intent was written, and the shape is what L3 has to provide: append, a sequence
+number, a head, and a signature. This repository runs a registry whose log is the L3 a deployment has,
+so the reference ledger is a file-backed hash chain with the same properties; pointing it at a real L3
+is a deployment, and the spec does not pretend otherwise.
+
+**Phase 3 - the calibration.** `seshat-calibration-credential+jws`, signed by the **destination's
+oracle**:
+
+```
+{ iss: <oracle>, sub: <agent>, iat,
+  from: {network, parameters: <digest>, score, rank, snapshot},
+  to:   {network, parameters: <digest>},
+  gamma, ported: {formula, score} }
+```
+
+The score is read from the source snapshot's population rather than taken from the caller, because a
+ported score computed from a score somebody stated has two unverified steps instead of one, and an
+agent the snapshot does not contain has no rank to carry. The two parameter digests name the exact
+distributions used; a verifier holding different parameters refuses the credential rather than
+recomputing something else.
+
+**Phase 4 - the gate, and R-061.** `admitMigration` runs the phases in order and stops at the first
+that does not hold. Before it admits anything it verifies the passport with the cards the destination
+holds: **R-061 is a check here, not a policy statement**, and a passport that does not verify ends the
+migration at the door. It then compares the export's passport hash with the passport in hand, imports
+the history only after its chain verifies, and signs `seshat-migration-admission+jws` naming the export,
+the intent, the calibration, the passport and the imported history. The admission is the destination's
+act, which is why the destination's key signs it.
+
+**R-062's three preservations, and the one this repository cannot make.** The historical record is
+imported after verification (`importHistory`, which refuses a chain that does not verify and names the
+witnesses it checked), and the score is calibrated by phase 3. MIZAN's beliefs about the agent have no
+store in this repository, so the verdict reports the conversion as `skipped` with that reason rather
+than filling the slot with nothing. A field holding a plausible empty value would be worse than an
+absent one: it would read as "converted, and there was nothing to convert".
+
+**What still needs two real platforms.** Phase 4 is the destination's registration, and a registration
+is only a registration if a destination registry performs it: this build provides the gate it runs and
+the record it keeps. Phase 2's L3 is a ledger with the right shape, not a network. And R-060 - the
+post-transfer convergence of the score through the paper's Bayesian update - is not built at all: it
+describes a score moving over the thirty tasks after a migration, which needs a destination that
+receives thirty tasks from a real population. `docs/PAPER-GAPS.md` carries all three as named gaps.
+
 ## 13. Selective disclosure: tier without identity
 
 An agent that has done work for a large client should be able to say so. Publishing the

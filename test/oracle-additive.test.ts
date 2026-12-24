@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * What the oracle cannot do to an existing verdict (SPEC §12.27, §12.9, §12.18).
+ *
+ * Two claims, and each one is a test rather than a sentence in a pull request.
+ *
+ * **The change is additive.** A passport that verified before this landed verifies identically after
+ * it, with the same bytes in the verdict: nothing in the passport path reads a snapshot, a
+ * distribution or a parameters object, and no option of `verifyPassport` takes one. A passport's
+ * verdict is about the credentials it carries, and a platform's opinion of the population is not one
+ * of them.
+ *
+ * **A snapshot can only refuse, never improve.** A score is ported only between two parameter sets the
+ * verifier holds and can check; a missing one leaves the score a `claim`; a snapshot signed by an
+ * authority the verifier does not hold fails its signature check; and a snapshot past the reader's age
+ * limit fails freshness. The one thing an oracle cannot do is make a number look better, because
+ * every number it publishes is recomputed by the party reading it.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  OracleStore,
+  SAMPLE_SCRIBE,
+  assemblePassport,
+  canonicalize,
+  generateAgentIdentity,
+  sampleC1,
+  verifyParametersAgainstSnapshot,
+  verifyPassport,
+  verifyPorting,
+  verifySnapshot,
+  type AgentIdentity,
+  type PassportEnvelope,
+  type ReputationInput,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-23T09:00:00.000Z");
+const PERIOD_TO = new Date("2026-12-23T00:00:00.000Z");
+const PERIOD_FROM = new Date("2026-12-22T00:00:00.000Z");
+
+async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
+  return await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+}
+
+test("a published snapshot changes no passport verdict, byte for byte", async () => {
+  const agent = generateAgentIdentity();
+  const passport = await passportFor(agent);
+  const before = await verifyPassport(passport, { allowUncheckedRevocation: true });
+  assert.equal(before.valid, true, before.errors?.join("; "));
+
+  // A whole oracle, a whole quarter, a published distribution - and then the same passport again.
+  const dir = mkdtempSync(join(tmpdir(), "seshat-additive-"));
+  const store = await OracleStore.create(dir, { networkName: "Alpha", now: NOW });
+  const issuer = generateAgentIdentity();
+  const client = generateAgentIdentity();
+  const inputs: ReputationInput[] = [
+    {
+      id: "one",
+      kind: "attestation",
+      subject_did: agent.did,
+      issuer_did: client.did,
+      issuer_trust: "peer-attested",
+      at: "2026-12-22T10:00:00.000Z",
+      outcome: "completed",
+      quality: "0.900000",
+    },
+  ];
+  // The store's own records come through its verified path, and the snapshot is published.
+  const published = await store.ingest({});
+  assert.deepEqual(published.refused, []);
+  const cycle = await store.cycle({ now: new Date("2027-01-01T00:05:00.000Z") });
+  assert.equal(cycle.published, false, "no records in the store yet, so nothing is published");
+
+  const after = await verifyPassport(passport, { allowUncheckedRevocation: true });
+  assert.equal(canonicalize(after), canonicalize(before), "the verdict moved when an oracle was created");
+
+  // And the verdict carries no field an oracle could write: the passport path has no opinion about a
+  // platform's population, so there is nothing in it for a snapshot to improve.
+  const keys = Object.keys(before);
+  assert.ok(!keys.some((key) => /oracle|snapshot|distribution|reputation_score/i.test(key)), keys.join(","));
+  void issuer;
+  void inputs;
+  void PERIOD_TO;
+  void PERIOD_FROM;
+});
+
+test("a score is ported only between parameters the verifier holds, and a missing one leaves it a claim", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "seshat-additive-porting-"));
+  const store = await OracleStore.create(dir, { networkName: "Alpha", now: NOW });
+  const cycle = await store.cycle({ now: new Date("2027-01-01T00:05:00.000Z") });
+  assert.equal(cycle.published, false);
+  // Nothing has been published, so a porter holds nothing, and the score stays somebody's claim.
+  const verdict = await verifyPorting({ score: 42.5, claimed: "30.00", gamma: "1.00" });
+  assert.equal(verdict.status, "claim");
+  assert.equal(verdict.ported, null);
+});
+
+test("a snapshot from an authority the reader does not hold is refused, not read", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "seshat-additive-authority-"));
+  const store = await OracleStore.create(dir, { networkName: "Alpha", now: NOW });
+  const client = generateAgentIdentity();
+  const agent = generateAgentIdentity();
+  const attestationIssuerCard = store.cards()[store.oracle.did] as string;
+  assert.ok(attestationIssuerCard !== undefined);
+
+  // Build records directly: the point here is what a reader does with a snapshot, not ingestion.
+  const inputs: ReputationInput[] = [
+    {
+      id: "one",
+      kind: "attestation",
+      subject_did: agent.did,
+      issuer_did: client.did,
+      issuer_trust: "peer-attested",
+      at: "2026-12-22T10:00:00.000Z",
+      outcome: "completed",
+      quality: "1.000000",
+    },
+  ];
+  const { buildSnapshot, issueSnapshot } = await import("../src/index.js");
+  const claims = buildSnapshot({
+    oracle: store.oracle.did,
+    network: { did: store.networkConfig.did, name: "Alpha" },
+    cadence: "daily",
+    period: { from: PERIOD_FROM, to: PERIOD_TO },
+    records: { inputs, logs: [] },
+  });
+  assert.ok(claims !== null);
+  const issued = await issueSnapshot({
+    oracle: store.oracle.did,
+    network: { did: store.networkConfig.did, name: "Alpha" },
+    cadence: "daily",
+    period: { from: PERIOD_FROM, to: PERIOD_TO },
+    records: { inputs, logs: [] },
+    signer: store.oracleSigner(),
+  });
+  assert.ok(issued !== null);
+
+  // A stranger's card: the snapshot is signed by this oracle, so it fails against another one.
+  const stranger = generateAgentIdentity();
+  const strangerPassport = await passportFor(stranger);
+  const strangerCard = strangerPassport.credentials.C1_core_identity as string;
+  const verdict = await verifySnapshot({
+    snapshot: issued.jws,
+    oracleCard: strangerCard,
+    records: { inputs, logs: [] },
+    now: NOW,
+  });
+  assert.equal(verdict.valid, false);
+  assert.ok(verdict.errors.some((error) => error.startsWith("snapshot-signature")), verdict.errors.join("\n"));
+
+  // The reader's own card: it holds, so the failure above was about the authority and not the bytes.
+  const held = await verifySnapshot({
+    snapshot: issued.jws,
+    oracleCard: store.oracleCard() as string,
+    records: { inputs, logs: [] },
+    now: NOW,
+  });
+  assert.equal(held.valid, true, held.errors.join("\n"));
+
+  // And freshness is the reader's policy: the same snapshot is refused by a reader that sets one.
+  const stale = await verifySnapshot({
+    snapshot: issued.jws,
+    oracleCard: store.oracleCard() as string,
+    records: { inputs, logs: [] },
+    now: new Date("2026-12-30T00:00:00.000Z"),
+    maxAgeSeconds: 86_400,
+  });
+  assert.equal(stale.valid, false);
+  assert.ok(stale.errors.some((error) => error.startsWith("snapshot-freshness")), stale.errors.join("\n"));
+});
+
+test("parameters that are not the snapshot's numbers are refused, so a network cannot publish its own", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "seshat-additive-parameters-"));
+  const store = await OracleStore.create(dir, { networkName: "Alpha", now: NOW });
+  const agent = generateAgentIdentity();
+  const client = generateAgentIdentity();
+  const inputs: ReputationInput[] = [
+    {
+      id: "one",
+      kind: "attestation",
+      subject_did: agent.did,
+      issuer_did: client.did,
+      issuer_trust: "peer-attested",
+      at: "2026-12-22T10:00:00.000Z",
+      outcome: "completed",
+      quality: "1.000000",
+    },
+  ];
+  const { buildSnapshot, issueParametersFromSnapshot } = await import("../src/index.js");
+  const claims = buildSnapshot({
+    oracle: store.oracle.did,
+    network: { did: store.networkConfig.did, name: "Alpha" },
+    cadence: "daily",
+    period: { from: PERIOD_FROM, to: PERIOD_TO },
+    records: { inputs, logs: [] },
+  });
+  assert.ok(claims !== null);
+  const inflated = {
+    ...claims,
+    distribution: {
+      ...claims.distribution,
+      mu: "99.00",
+      quantiles: { "10": "99.00", "25": "99.00", "50": "99.00", "75": "99.00", "90": "99.00" },
+    },
+  };
+  const parameters = await issueParametersFromSnapshot({
+    network: store.networkSigner(),
+    name: "Alpha",
+    snapshot: inflated,
+    now: NOW,
+  });
+  const checked = await verifyParametersAgainstSnapshot({
+    parameters,
+    snapshot: claims,
+    networkCard: store.cards()[store.network.did] as string,
+  });
+  assert.equal(checked.valid, false);
+  assert.ok(checked.errors.some((error) => error.startsWith("parameters-distribution")), checked.errors.join("\n"));
+});

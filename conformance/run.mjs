@@ -183,6 +183,16 @@ const checks = {
     }
     return problems;
   },
+  "oracle-distribution": (vector) => {
+    const problems = [];
+    for (const [index, item] of vector.cases.entries()) {
+      const actual = impl.platformDistribution(item.scores);
+      if (JSON.stringify(actual) !== JSON.stringify(item.expected)) {
+        problems.push(`case ${index}: the distribution is ${JSON.stringify(actual)}, expected ${JSON.stringify(item.expected)}`);
+      }
+    }
+    return problems;
+  },
   "reputation-record": async (vector) => {
     const problems = [];
     const verdict = await impl.verifyReputationRecord({
