@@ -2489,6 +2489,13 @@ What a reader does not do: it does not authenticate the record, and it does not 
 honest. A signature check is the caller's, against a key the caller trusts, as everywhere else. A
 verifier that weights a partner record is trusting that partner, not this reader.
 
+**The document a partner implements against.** `docs/TRANSLATION.md` is that document: the five things
+both directions are about, the three states a reading can be in (`stated`, `absent`, `opaque`), the paths
+each partner's record is read at, every field recognised and not mapped, and the version each reader
+pins. `PARTNER_PATHS` in `src/partner-readers.ts` is the same list as data, and a test compares the two,
+so a path added to the code without a line in the document fails the suite rather than leaving a partner
+with a specification that is quietly incomplete.
+
 ### 12.31 Interoperability with a third-party platform (R-071)
 
 R-071 is the S2 condition of KRS-018's interoperability theorem: every platform in an interoperability
