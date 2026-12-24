@@ -1076,3 +1076,5 @@ export {
 export type { DetectionResult } from "./sybil.js";
 
 export { readFeedForVerification, type FeedConsultation, type FeedReading } from "./revocation-feed.js";
+
+export { PARTNER_PATHS } from "./partner-readers.js";
