@@ -2625,6 +2625,33 @@ breached and a suspension is required - `transparencyObligation` returns exactly
 that is due and the quarter the agent last covered, and a registry that reads it applies it. An agent
 ahead of the calendar is not suspended for it. An agent that has never disclosed is, because a passport
 that discloses nothing is the case the requirement exists for.
+### 12.36 What a succession may move, and what it may not (R-095)
+
+KEMET-MEM (KRS-005) puts an agent's memory in four levels - L0 live context, L1 procedural and episodic,
+L2 semantic, L3 on-chain - and both middle levels are encrypted at rest because they carry what the
+agent learned. R-095 says a succession transfers L1 and L2 only with the explicit permission of both
+professionals involved, gives the guild a 48-hour objection window, and keeps the agent in service
+throughout. ASP (KRS-027) supplies the succession phases; `src/succession.ts` is the gate they run
+through, and it refuses in three ways.
+
+**Both professionals, explicitly.** A plan moving L1 or L2 carries two consents, from two distinct
+professionals, each scoped to a succession memory transfer. One consent is not both; the same
+professional signing twice is one person agreeing with themselves; and a consent scoped to something
+else is not a consent to this. Each refusal names which of the three it found.
+
+**The guild's forty-eight hours.** The window opens when the guild is notified and closes 48 hours
+later. A plan that has not outlived it does not proceed, however complete its consents, and the refusal
+carries the seconds remaining and the instant it closes - the number a successor needs to know how long
+to wait. The window closes at its own instant, not one second after it.
+
+**The agent stays in service.** A plan that pauses the predecessor to move its memory is refused,
+because the requirement keeps the agent serving while it is succeeded. The plan states this rather than
+leaving it to be inferred, and a plan that says it is taking the agent out of service is the case the
+rule exists to catch.
+
+**What is not gated.** A plan moving only L3 - the on-chain record - needs neither consent: it is not the
+memory this rule protects. It still waits out the guild's window, because the window belongs to the
+succession rather than to the memory.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a

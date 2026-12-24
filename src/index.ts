@@ -13,6 +13,8 @@
  */
 
 export * from "./types.js";
+export { checkSuccession, SUCCESSION_MEMORY_LAYERS, SUCCESSION_OBJECTION_SECONDS } from "./succession.js";
+export type { ProfessionalConsent, SuccessionMemoryLayer, SuccessionPlan, SuccessionVerdict } from "./succession.js";
 export {
   checkMtpReport,
   MTP_BLOCKS,
