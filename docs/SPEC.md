@@ -2446,6 +2446,45 @@ the record it keeps. Phase 2's L3 is a ledger with the right shape, not a networ
 post-transfer convergence of the score through the paper's Bayesian update - is not built at all: it
 describes a score moving over the thirty tasks after a migration, which needs a destination that
 receives thirty tasks from a real population. `docs/PAPER-GAPS.md` carries all three as named gaps.
+### 12.54 DIDComm v2 between agents (R-054)
+
+R-054 names three interfaces: REST for applications, a verification API for fast checks, and DIDComm v2
+for agents. The first two were here. The third is `src/didcomm.ts` and one route, `POST /didcomm`, and it
+is a message layer rather than a second set of routes: the message type decides what is answered, and the
+same code answers as REST.
+
+**The message format is the standard's.** `id` is a `urn:uuid`, `type` is a URI, `from` and `to` are DIDs,
+`created_time` is seconds, `body` is an object, and `thid`/`pthid` carry the thread so a reply is part of a
+conversation rather than a message that happens to mention one. A message missing any of those is refused
+with the member named, before anything is packed.
+
+**Two envelopes, and one that is deliberately absent.** *Plaintext* is the format with no envelope.
+*Anoncrypt* is the standard's anonymous envelope: ECDH-ES key agreement per recipient, the content key
+wrapped with A256KW, the message encrypted with A256GCM, and the sender's identity nowhere in the envelope
+- a recipient learns who claims to have sent it from `from`, and nothing else. *Signed then anoncrypt* is
+how a sender is authenticated without ECDH-1PU: the message is a JWS signed by the sender's verification
+key, and the envelope hides it from everyone but the recipients. The DIDComm v2 specification names that as
+the way to authenticate a sender where 1PU is not available.
+
+**ECDH-1PU authcrypt is not built.** A peer that sends 1PU cannot be read here, and a peer that expects it
+cannot read these. That is stated rather than papered over, because a message layer that claims a mode it
+does not speak is worse than one that says which modes it does. What a peer needs to interoperate today is
+anoncrypt or signed-then-anoncrypt, and the mode is visible in the envelope's `typ`.
+
+**What the registry answers.** `https://didcomm.org/trust-ping/2.0/ping` with a `ping-response` on the
+request's thread, which is the standard's own way to check an endpoint; `https://didcomm.org/seshat/1.0/resolve`
+with the record for a DID or `found: false`; and `https://didcomm.org/seshat/1.0/verify`, which runs the
+same `verifyOnline` the REST route runs and returns the verdict. A type this registry does not answer is
+refused by name.
+
+**A signature is checked against the key the registry itself holds.** When an envelope arrives signed, the
+sender's key is resolved from the sender's own registered record, never from the message: a signature is
+worth what the key behind it is worth, and a key that arrived with the signature is the sender's word about
+itself. A sender this registry does not know cannot have its signature checked, and the request is refused
+with that reason. The reply goes back the way the request came - plaintext to plaintext, an envelope to an
+envelope addressed to the sender's published key-agreement key, and signed when the sender proved itself
+first.
+
 ### 12.53 The three things an L3 holds (R-050)
 
 R-050 says the L3 stores a DID registry, VC anchors and quarterly reputation snapshots. The first was

@@ -40,6 +40,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { acquireRegistryServeLock, type RegistryServeLock, withRegistryDirectoryLock } from "./registry-lock.js";
+import { createMessage, packAnoncrypt, packPlaintext, packSignedAnoncrypt, unpack, validateMessage, type DidcommMessage, type RecipientKey } from "./didcomm.js";
 import { anchorCredential, latestSnapshot, snapshotRefusal, storedSnapshot, verifyStorableSnapshot, type StoredSnapshot, type VcAnchor } from "./l3.js";
 export { readServeLock, REGISTRY_SERVE_LOCK, STALE_LOCK_MS, withRegistryDirectoryLock } from "./registry-lock.js";
 import { join } from "node:path";
@@ -1379,6 +1380,33 @@ function enrichWithKnownCards(
  * framework was chosen.
  */
 const ADMIN_PATHS = new Set(["/revoke", "/deactivate", "/status/release", "/vouch/anchor"]);
+
+/** The verification key a card carries, as a JWK, for checking a sender's signature. */
+function verificationKeyFromCard(card: string): Record<string, unknown> | null {
+  try {
+    const body = JSON.parse(Buffer.from(card.split(".")[1] as string, "base64url").toString("utf8")) as {
+      layer?: { cryptographic_keys?: { verification_key?: { public_key_multibase?: unknown } } };
+    };
+    const multibase = body.layer?.cryptographic_keys?.verification_key?.public_key_multibase;
+    if (typeof multibase !== "string") return null;
+    return publicJwkFromMultibase(multibase) as unknown as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/** The key-agreement key a DID document publishes, which is where a DIDComm reply is addressed. */
+function agreementKeyFromDocument(document: DidDocument, did: string): RecipientKey | null {
+  const keys = document.verificationMethod ?? [];
+  for (const method of keys) {
+    const jwk = (method as { publicKeyJwk?: Record<string, unknown> }).publicKeyJwk;
+    if (jwk === undefined) continue;
+    if (jwk.crv !== "X25519") continue;
+    const kid = typeof method.id === "string" ? method.id : `${did}#${String(method.id)}`;
+    return { kid, publicKeyJwk: jwk };
+  }
+  return null;
+}
 
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
   mkdirSync(options.dir, { recursive: true });
@@ -2892,6 +2920,112 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             });
           });
           return json(response, { status: 201, body: { vouched: true, voucher: store.registryDid, subject: subject.did } });
+        }
+
+        // --- DIDComm v2 (R-054) --------------------------------------------------------------
+        // An agent that speaks DIDComm rather than REST: one route, the message type choosing what is
+        // answered. The reply is packed the way the request was, so an agent that sent a signed
+        // envelope gets a signed one back and an agent that sent plaintext is not handed a claim it
+        // cannot read.
+        if (method === "POST" && path === "/didcomm") {
+          const body = (await readBody(request)) as { message?: unknown } | null;
+          const packed =
+            typeof body?.message === "string" ? body.message : body?.message === undefined ? null : JSON.stringify(body.message);
+          if (packed === null) return json(response, { status: 400, body: { error: "message is required: a packed DIDComm message" } });
+
+          const registryIdentity = store.identity;
+          const registryDid = store.registryDid;
+          const plaintextOnly = !packed.trimStart().startsWith("{") || !packed.includes('"protected"');
+          let read: { message: DidcommMessage; authenticated: boolean; signerKid: string | null };
+          if (plaintextOnly) {
+            try {
+              read = { message: JSON.parse(packed) as DidcommMessage, authenticated: false, signerKid: null };
+            } catch {
+              return json(response, { status: 422, body: { error: "the message is neither a packed envelope nor a DIDComm message" } });
+            }
+            const issues = validateMessage(read.message);
+            if (issues.length > 0) return json(response, { status: 422, body: { error: "the message is not a DIDComm message", issues } });
+          } else {
+            try {
+              read = await unpack(packed, {
+                recipientKeyJwk: registryIdentity.keys.agreement.privateKeyJwk as Record<string, unknown>,
+                // The sender's key is resolved from this registry's own record of it: a signature is
+                // worth what the key behind it is worth, and this is the only key the registry can vouch for.
+                resolveSenderKey: (kid) => {
+                  const did = kid.split("#")[0] ?? "";
+                  const record = store.get(did);
+                  return record === null ? null : verificationKeyFromCard(record.c1_credential);
+                },
+              });
+            } catch (error) {
+              return json(response, { status: 422, body: { error: error instanceof Error ? error.message : "the message cannot be read" } });
+            }
+          }
+
+          const incoming = read.message;
+          const replyTo = incoming.from;
+          let reply: DidcommMessage;
+          switch (incoming.type) {
+            case "https://didcomm.org/trust-ping/2.0/ping": {
+              reply = createMessage({
+                type: "https://didcomm.org/trust-ping/2.0/ping-response",
+                from: registryDid,
+                to: [replyTo],
+                body: { ping: incoming.body },
+                thid: incoming.thid ?? incoming.id,
+              });
+              break;
+            }
+            case "https://didcomm.org/seshat/1.0/resolve": {
+              const wanted = typeof incoming.body.did === "string" ? incoming.body.did : null;
+              const record = wanted === null ? null : store.get(wanted);
+              reply = createMessage({
+                type: "https://didcomm.org/seshat/1.0/resolve-response",
+                from: registryDid,
+                to: [replyTo],
+                body: record === null ? { did: wanted, found: false } : { did: wanted, found: true, record },
+                thid: incoming.thid ?? incoming.id,
+              });
+              break;
+            }
+            case "https://didcomm.org/seshat/1.0/verify": {
+              const passport = incoming.body.passport as PassportEnvelope | undefined;
+              if (passport === undefined) {
+                return json(response, { status: 422, body: { error: "a verify message carries a passport" } });
+              }
+              const shape = validateEnvelopeShell(passport);
+              if (!shape.ok) {
+                return json(response, { status: 422, body: { error: "the passport is not shaped like a passport", issues: shape.issues.slice(0, 10) } });
+              }
+              const verdict = await verifyOnline(store, fetcher, passport, clock(), registryCard);
+              reply = createMessage({
+                type: "https://didcomm.org/seshat/1.0/verify-response",
+                from: registryDid,
+                to: [replyTo],
+                body: { verdict },
+                thid: incoming.thid ?? incoming.id,
+              });
+              break;
+            }
+            default:
+              return json(response, { status: 422, body: { error: `this registry does not answer ${incoming.type}` } });
+          }
+
+          // The reply goes back the way the request came. A signed request is answered with a signed
+          // reply, because a sender that proved itself can check the answer's author in turn.
+          const senderRecord = store.get(replyTo);
+          const recipientKey = senderRecord === null ? null : agreementKeyFromDocument(senderRecord.did_document, replyTo);
+          if (!plaintextOnly && recipientKey !== null) {
+            const signed = read.authenticated
+              ? await packSignedAnoncrypt(
+                  reply,
+                  { kid: `${registryDid}#${registryIdentity.keys.verification.keyId}`, privateKeyJwk: registryIdentity.keys.verification.privateKeyJwk as Record<string, unknown> },
+                  [recipientKey],
+                )
+              : await packAnoncrypt(reply, [recipientKey]);
+            return json(response, { status: 200, body: { message: signed } });
+          }
+          return json(response, { status: 200, body: { message: packPlaintext(reply) } });
         }
 
         // --- the L3's other two records (R-050) ---------------------------------------------

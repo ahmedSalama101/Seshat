@@ -211,6 +211,12 @@ export async function unpack(
     recipientKeyJwk: Record<string, unknown>;
     /** The signer's public key, by kid. A signature from a kid with no key here fails. */
     senderKeys?: Record<string, Record<string, unknown>>;
+    /**
+     * Where to find a signer's key when it is not in `senderKeys`. A recipient that keeps its own
+     * record of who holds which key - a registry, a directory - answers from there rather than being
+     * handed a map it cannot build before it has read the message.
+     */
+    resolveSenderKey?: (kid: string) => Record<string, unknown> | null | Promise<Record<string, unknown> | null>;
   },
 ): Promise<UnpackedMessage> {
   let jwe: Record<string, unknown>;
@@ -232,8 +238,9 @@ export async function unpack(
   const header = JSON.parse(Buffer.from(signed.signatures[0]?.protected ?? "", "base64url").toString("utf8")) as { kid?: unknown };
   const kid = typeof header.kid === "string" ? header.kid : null;
   if (kid === null) throw new Error("didcomm: a signed message names no key");
-  const senderKey = options.senderKeys?.[kid];
-  if (senderKey === undefined) throw new Error(`didcomm: no key for ${kid}, so the sender cannot be checked`);
+  const senderKey =
+    options.senderKeys?.[kid] ?? (options.resolveSenderKey === undefined ? undefined : await options.resolveSenderKey(kid));
+  if (senderKey === undefined || senderKey === null) throw new Error(`didcomm: no key for ${kid}, so the sender cannot be checked`);
   await generalVerify(signed as unknown as Parameters<typeof generalVerify>[0], senderKey);
   const message = unpackPlaintext(Buffer.from(signed.payload, "base64url").toString("utf8"));
   return { message, authenticated: true, signerKid: kid };
