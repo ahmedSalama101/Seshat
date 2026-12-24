@@ -141,19 +141,60 @@ export async function startRegistryForTest(options: RegistryServerOptions): Prom
 
 // These fixtures invoke Node directly. Make their timeout terminate a stuck child rather than
 // waiting for an unresponsive SIGTERM handler. Preserve stdout and stderr overloads for callers.
-export const spawnForTest = ((file: string, args: readonly string[], options?: SpawnOptions) =>
-  spawn(file, args, { ...options, timeout: options?.timeout ?? CLI_TIMEOUT_MS, killSignal: "SIGKILL" })) as typeof spawn;
+//
+// A child that is killed for running past the timeout is a hang, and a hang reported as `null` is the
+// thing that made four files fail on three node versions with nothing to point at: the assertion saw
+// a null status and said only that null !== 0. Both spawn paths now fail with the command named
+// instead, so the next one names what hung rather than leaving a re-run to guess.
 
-export const spawnSyncForTest = ((file: string, args: readonly string[], options?: SpawnSyncOptions) =>
-  spawnSync(file, args, { ...options, timeout: options?.timeout ?? CLI_TIMEOUT_MS, killSignal: "SIGKILL" })) as typeof spawnSync;
+/** What a spawn was asked to run, shortened so a failure message stays readable. */
+function commandLabel(file: string, args: readonly string[]): string {
+  const shown = args
+    .map((arg) => (/^[A-Za-z0-9_./:=@-]+$/.test(arg) ? arg : JSON.stringify(arg)))
+    .join(" ");
+  const line = `${file} ${shown}`.trim();
+  return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+}
+
+/** The command behind each child, so a timeout can say what hung. */
+const childCommands = new WeakMap<ChildProcess, string>();
+
+function killedForTimeout(result: { error?: Error | null; signal?: NodeJS.Signals | null; status?: number | null }): boolean {
+  if ((result.error as NodeJS.ErrnoException | null | undefined)?.code === "ETIMEDOUT") return true;
+  return result.signal === "SIGKILL" && result.status === null;
+}
+
+export const spawnForTest = ((file: string, args: readonly string[], options?: SpawnOptions) => {
+  const child = spawn(file, args, { ...options, timeout: options?.timeout ?? CLI_TIMEOUT_MS, killSignal: "SIGKILL" });
+  childCommands.set(child, commandLabel(file, args));
+  return child;
+}) as typeof spawn;
+
+export const spawnSyncForTest = ((file: string, args: readonly string[], options?: SpawnSyncOptions) => {
+  const result = spawnSync(file, args, { ...options, timeout: options?.timeout ?? CLI_TIMEOUT_MS, killSignal: "SIGKILL" });
+  if (killedForTimeout(result)) {
+    throw new Error(
+      `a spawned child did not exit within ${options?.timeout ?? CLI_TIMEOUT_MS}ms and was killed: ${commandLabel(file, args)}. A child that outlives its timeout is a hang in the child, not a failed assertion - read its stderr above before re-running`,
+    );
+  }
+  return result;
+}) as typeof spawnSync;
 
 /** Unlike an exit-only callback, handle spawn errors and children that exited before the waiter. */
 export function waitForChildForTest(child: ChildProcess, event: "close" | "exit" = "exit"): Promise<number | null> {
   if (event === "exit" && (child.exitCode !== null || child.signalCode !== null)) return Promise.resolve(child.exitCode);
   const controller = new AbortController();
   const exit = once(child, event, { signal: controller.signal }).then(([code]) => code as number | null);
-  return withinTestDeadline(`test child ${event}`, exit, {
+  const settled = withinTestDeadline(`test child ${event}`, exit, {
     timeoutMs: CLI_TIMEOUT_MS,
     abort: () => { controller.abort(); child.kill("SIGKILL"); },
+  });
+  return settled.then((code) => {
+    if (code === null && child.signalCode === "SIGKILL") {
+      throw new Error(
+        `a spawned child did not exit within ${CLI_TIMEOUT_MS}ms and was killed: ${childCommands.get(child) ?? "an unnamed command"}. A child that outlives its timeout is a hang in the child, not a failed assertion`,
+      );
+    }
+    return code;
   });
 }

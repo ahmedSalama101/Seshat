@@ -90,7 +90,28 @@ test("a published snapshot changes no passport verdict, byte for byte", async ()
   assert.equal(cycle.published, false, "no records in the store yet, so nothing is published");
 
   const after = await verifyPassport(passport, { allowUncheckedRevocation: true });
-  assert.equal(canonicalize(after), canonicalize(before), "the verdict moved when an oracle was created");
+
+  // `verdict_window` is when the check ran, not what it found: `checked_at`, and the `not_before`,
+  // `valid_until` and `expires_at` derived from it. Two calls a second apart differ there by
+  // construction, so comparing the whole verdict fails whenever the two calls straddle a second and
+  // says nothing about the passport. The object is dropped whole rather than field by field, so a
+  // member added to it later is covered too - and the test asserts it was there to drop, because a
+  // normalisation that quietly removed a missing window would hide exactly what this test is for:
+  // that no oracle-shaped field enters the verdict and the set of fields does not change.
+  const withoutWindow = (verdict: Record<string, unknown>, label: string): string => {
+    const window = verdict.verdict_window as Record<string, unknown> | undefined;
+    assert.ok(window !== undefined, `${label} carries a verdict_window`);
+    for (const member of ["checked_at", "not_before", "valid_until"]) {
+      assert.equal(typeof window?.[member], "string", `${label} verdict_window.${member} is a timestamp`);
+    }
+    const { verdict_window: _window, ...rest } = verdict;
+    return canonicalize(rest);
+  };
+  assert.equal(
+    withoutWindow(after as unknown as Record<string, unknown>, "the verdict after"),
+    withoutWindow(before as unknown as Record<string, unknown>, "the verdict before"),
+    "the verdict moved when an oracle was created",
+  );
 
   // And the verdict carries no field an oracle could write: the passport path has no opinion about a
   // platform's population, so there is nothing in it for a snapshot to improve.
