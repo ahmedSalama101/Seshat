@@ -2003,8 +2003,11 @@ async function cmdRegistryServe(args: Args): Promise<number> {
   // The bind address and the published URL are two different things: with --public-url the registry
   // serves one address and publishes another, and a banner that prints only the published URL reads
   // as the address it is listening on (SECURITY-REVIEW-2 N4).
-  const boundPort = portFlag === null ? 8080 : Number(portFlag);
-  const boundHost = hostFlag ?? "127.0.0.1";
+  // The port and host the listener actually bound, not the flag that was asked for: with `--port 0`
+  // the operating system chooses, and a banner that echoed the flag would print a port nothing is
+  // listening on.
+  const boundPort = registry.bound.port;
+  const boundHost = registry.bound.host;
   process.stdout.write(`registry listening on ${tls ? "https" : "http"}://${boundHost}:${boundPort}${tls ? " (HTTPS)" : ""}\n`);
   if (registry.adminUrl) process.stdout.write(`admin loopback   ${registry.adminUrl}\n`);
   if (replicaOf !== null) {
