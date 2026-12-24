@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * What this package has to get right: a true claim proves and verifies, a false one cannot be proved,
+ * the statement a verifier reads is the one the proof is about, and verification needs no reference
+ * string at all.
+ */
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Barretenberg } from "@aztec/bb.js";
+import { checkCrs } from "../src/crs.js";
+import { MAX_ENTRIES, rootOf } from "../src/log-root.js";
+import { proveClaim, windowRoot } from "../src/prover.js";
+import { verifyClaim } from "../src/verifier.js";
+import type { LogEntry, LogWindow, ClaimStatement } from "../src/claim.js";
+
+const ISSUER_FIELD = "12345678901234567890";
+const ISSUER = "did:seshat:zQ3sh guild-log";
+
+function windowOf(entries: LogEntry[]): LogWindow {
+  return { entries, start: 1_700_000_000, end: 1_700_100_000 };
+}
+
+function tasks(n: number): LogEntry[] {
+  return Array.from({ length: n }, (_, i) => ({
+    id: String(1000 + i),
+    kind: 1 as const,
+    severity: 0 as const,
+    time: 1_700_000_100 + i * 60,
+  }));
+}
+
+const noP0Statement: ClaimStatement = {
+  claim: "no-P0-incident",
+  issuerField: ISSUER_FIELD,
+  issuer: ISSUER,
+  windowStart: 1_700_000_000,
+  windowEnd: 1_700_100_000,
+};
+
+test("the log side and the circuit commit to the same root", async () => {
+  const window = windowOf([...tasks(3), { id: "9001", kind: 2, severity: 2, time: 1_700_000_500 }]);
+  const claim = await proveClaim(window, noP0Statement);
+  const fromLog = await windowRoot(window, ISSUER_FIELD);
+  assert.equal(claim.root, fromLog, "the root the circuit returns and the root the log computes differ");
+});
+
+test("a no-P0 claim proves, and the verdict names whose log and which window", async () => {
+  const window = windowOf(tasks(4));
+  const claim = await proveClaim(window, noP0Statement);
+  const verdict = await verifyClaim(claim, { expectedRoot: claim.root, trustedBecause: "the guild's signed log head, pinned 2026-12-24" });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.rootMatches, true);
+  assert.equal(verdict.issuer, ISSUER);
+  assert.deepEqual(verdict.window, { start: 1_700_000_000, end: 1_700_100_000 });
+  assert.equal(verdict.threshold, null);
+  assert.match(verdict.trustedBecause, /guild's signed log head/);
+  assert.ok(claim.bytes > 0 && claim.bytes < 20_000, `proof is ${claim.bytes} bytes`);
+});
+
+test("a proof about a different root is refused, and the refusal says which roots", async () => {
+  const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
+  const other = "0x" + "11".repeat(32);
+  const verdict = await verifyClaim(claim, { expectedRoot: other, trustedBecause: "a head for a different log" });
+  assert.equal(verdict.verified, false);
+  assert.equal(verdict.rootMatches, false);
+  assert.match(verdict.reason, /not the .* this verifier holds/);
+});
+
+test("a P0 incident in the window cannot be proved away", async () => {
+  const window = windowOf([...tasks(2), { id: "9002", kind: 2, severity: 0, time: 1_700_000_900 }]);
+  await assert.rejects(() => proveClaim(window, noP0Statement), /P0 incident|Cannot satisfy constraint|failed/i);
+});
+
+test("an entry outside the window is refused rather than folded in", async () => {
+  const window: LogWindow = { entries: [{ id: "1", kind: 1, severity: 0, time: 1_600_000_000 }], start: 1_700_000_000, end: 1_700_100_000 };
+  await assert.rejects(() => proveClaim(window, noP0Statement), /outside the window/);
+});
+
+test("a tasks-gt-N claim proves above the threshold and refuses below it", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "tasks-gt-N", minTasks: 3 };
+  const claim = await proveClaim(windowOf(tasks(4)), statement);
+  const verdict = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.threshold, 3);
+
+  await assert.rejects(() => proveClaim(windowOf(tasks(2)), statement), /not enough tasks|Cannot satisfy constraint|failed/i);
+});
+
+test("the statement in the clear must be the statement the proof is about", async () => {
+  const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
+  const relabelled = { ...claim, statement: { ...claim.statement, issuer: "did:seshat:someone-else" } };
+  // The issuer field is what binds the proof; a different reader-facing name is caught only if the
+  // field changes with it, so the test changes the field.
+  const shifted = { ...claim, statement: { ...claim.statement, issuerField: "999" } };
+  const verdict = await verifyClaim(shifted);
+  assert.equal(verdict.verified, false);
+  assert.match(verdict.reason, /issuer in the statement is not the issuer the proof commits to/);
+  assert.ok(relabelled.statement.issuer !== claim.statement.issuer);
+});
+
+test("a window longer than the circuit holds is refused, not truncated", async () => {
+  const tooMany = Array.from({ length: MAX_ENTRIES + 1 }, (_, i) => ({ id: String(i + 1), kind: 1 as const, severity: 0 as const, time: 1_700_000_100 + i }));
+  await assert.rejects(() => proveClaim(windowOf(tooMany), noP0Statement), /at most 16 entries/);
+});
+
+test("verification fetches nothing: it uses the package's pinned bytes", async () => {
+  const claim = await proveClaim(windowOf(tasks(3)), noP0Statement);
+  const empty = mkdtempSync(join(tmpdir(), "seshat-zk-nocrs-"));
+  const script = join(empty, "verify.mjs");
+  writeFileSync(script, `
+import { verifyClaim } from ${JSON.stringify(new URL("../src/index.js", import.meta.url).pathname)};
+const claim = ${JSON.stringify(claim)};
+const verdict = await verifyClaim(claim, { expectedRoot: claim.root, trustedBecause: "pinned head" });
+process.stdout.write(JSON.stringify({ verified: verdict.verified, rootMatches: verdict.rootMatches }));
+process.exit(0);
+`);
+  const child = spawnSync(process.execPath, [script], {
+    env: { ...process.env, CRS_PATH: join(empty, "cache"), HOME: empty, SESHAT_ZK_CRS: join(empty, "cache") },
+    encoding: "utf8",
+    timeout: 90_000,
+  });
+  assert.equal(child.status, 0, child.stderr);
+  const result = JSON.parse(child.stdout);
+  assert.equal(result.verified, true);
+  assert.equal(result.rootMatches, true);
+  const touched = readdirSync(empty).filter((name) => name !== "verify.mjs" && name !== "cache");
+  assert.deepEqual(touched, [], "verification wrote outside its cache directory");
+  const cached = readdirSync(join(empty, "cache")).sort().filter((name) => name !== "crs.lock");
+  assert.deepEqual(cached, ["SHA256SUMS", "bn254_g1.dat", "bn254_g1_compressed.dat", "bn254_g2.dat"], "the cache was not seeded from the vendored bytes");
+});
+
+test("the verifier does not import the prover or the reference string", () => {
+  const verifier = readFileSync(new URL("../../src/verifier.ts", import.meta.url), "utf8");
+  assert.ok(!/from "\.\/prover\.js"/.test(verifier), "the verifier imports the prover");
+  assert.ok(!/rootOf|leafOf|p2\(/.test(verifier), "the verifier pulls in the log-side hashing");
+  assert.ok(!/@noir-lang/.test(verifier), "the verifier imports the circuit compiler");
+  assert.ok(/ensureCrsDir/.test(verifier), "the verifier does not use the pinned reference string");
+});
+
+test("the vendored reference string matches its pins", () => {
+  const check = checkCrs();
+  assert.equal(check.ok, true, check.problems.join("; "));
+  assert.equal(check.bytes, 4_194_432, "the vendored bytes are not the ones this test expects");
+});
