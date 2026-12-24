@@ -410,6 +410,12 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
         require(isinstance(carried, list) and not carried, "work-record", "completion verification not implemented")
         result.checks["work-record"] = "skipped"
         result.checks["status-lists"] = "skipped"
+        # The revocation feed (R-037). This implementation does not carry one: the check is recorded as
+        # skipped, which is what the reference emits for a verifier configured with no feed, and the
+        # conformance vector records that default path. A verifier here that is handed a feed is a
+        # feature this implementation does not have, and saying "skipped" is the honest answer rather
+        # than passing a check it never ran.
+        result.checks["revocation-feed"] = "skipped"
         status_count, status_checked = 0, 0
         for body in bodies.values():
             if "credentialStatus" not in body:
