@@ -2731,6 +2731,36 @@ doubled count, and a layer that is not a passport layer is refused rather than i
 
 **What this cannot do.** It cannot measure the network without the network. R-096's row says the
 measurement exists and the population does not, which is the honest state of it.
+### 12.40 A flash company that records a real Shapley distribution (R-085)
+
+R-085 says a passport must carry a `flash_companies_history`: company id, role, final Shapley value,
+dissolution type, reputation delta and timestamp. The field is in C5 (`FlashCompanyEntry`). What makes
+the field worth carrying is that the number in it is computed rather than claimed, and that is what
+`src/flash-company.ts` does.
+
+**The game.** KRS-039 makes a flash company a cooperative game: members, a characteristic function `v`
+saying what every subset could earn on its own, and a distribution of what the whole coalition earns.
+The Shapley value is the unique distribution satisfying efficiency, symmetry, the null-player property
+and additivity, and those are the properties the tests hold - a distribution that misses one of them is a
+number somebody picked. Efficiency is checked by adding the shares and comparing with `v(N)`; symmetry by
+two interchangeable members getting the same share; the null-player property by a member who adds nothing
+to any coalition getting nothing.
+
+**Dynamic Shapley, evaluated rather than smoothed.** The paper's own contribution is that `v` changes
+while the company runs, so it defines `phi_i^dyn(t) = phi_i(v_0) + integral of phi-dot`. This build
+computes it over the intervals the caller recorded: each interval carries its own characteristic
+function, and the final distribution is the sum of the interval distributions. That is the integral
+evaluated over measured intervals, not a curve drawn between them.
+
+**What is refused.** A coalition over twelve members, because an exact value is `2^n` subsets and a
+sampled value would be a different number wearing the same name. A member listed twice, because one
+agent gets one share. A company with no intervals, because a company that ran for no time awarded
+nothing. And a history entry for an agent who was not in the company, because that is a claim with
+nothing behind it.
+
+**What this is not.** A reference company proves the arithmetic and the record, not that a market of
+flash companies exists. The characteristic function is the caller's, because what a coalition can earn
+is a fact about the world that this repository cannot measure.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
