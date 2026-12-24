@@ -23,6 +23,7 @@ import {
   sampleC1,
   sampleC2,
   sampleC3,
+  sampleC4,
   sampleC5,
   verifyPassport,
   type AgentIdentity,
@@ -35,6 +36,8 @@ async function passportWith(
   identity: AgentIdentity,
   c5: ReturnType<typeof sampleC5> = sampleC5(SAMPLE_SCRIBE, NOW),
   c2: ReturnType<typeof sampleC2> = sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
+  c4?: ReturnType<typeof sampleC4>,
+  c3?: ReturnType<typeof sampleC3>,
 ): Promise<PassportEnvelope> {
   return await assemblePassport({
     subjectDid: identity.did,
@@ -61,6 +64,20 @@ async function passportWith(
         issuerRole: "authorised-entity",
         issuerKey: identity.keys.verification,
       },
+      ...(c4 === undefined ? [] : [{
+        layer: "C4_economic_reputation" as const,
+        payload: c4,
+        issuerDid: identity.did,
+        issuerRole: "registry" as const,
+        issuerKey: identity.keys.verification,
+      }]),
+      ...(c3 === undefined ? [] : [{
+        layer: "C3_security_record" as const,
+        payload: c3,
+        issuerDid: identity.did,
+        issuerRole: "guard" as const,
+        issuerKey: identity.keys.verification,
+      }]),
     ],
   });
 }
@@ -304,9 +321,15 @@ test("a layer credential signed before the identity existed is refused, by name 
   // payload's own dates say nothing about it: only the credential's `iat` does.
   // SAMPLE_SCRIBE dates this identity to 2026-03-10, so anything before that predates it.
   const earlier = new Date("2026-01-01T00:00:00.000Z");
+  // The payload carries no dated entries, so the only contradiction left is the one this test is about.
+  // Any assessment date here would be a second, separate refusal: dated before the identity it belongs
+  // to, or dated after the instant its own credential was signed. Both are refusals now, and neither is
+  // what this test is measuring.
+  const payload = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
+  payload.credentials = [];
   const backdated = await issueLayerCredential({
     layer: "C2_technical_qualifications",
-    payload: sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
+    payload,
     subjectDid: identity.did,
     issuerDid: identity.did,
     issuerRole: "guild",
@@ -322,4 +345,37 @@ test("a layer credential signed before the identity existed is refused, by name 
   assert.equal(problems.length, 1, problems.join("; "));
   assert.match(problems[0] as string, /^C2_technical_qualifications was issued at /);
   assert.match(problems[0] as string, /before this identity was created/);
+});
+
+test("a layer that records an event after it was signed is refused (R-023)", async () => {
+  // The reading: a fact and the credential that records it are the same claim about when something
+  // happened, so a fact dated after the signature is a credential attesting to the future.
+  const identity = generateAgentIdentity();
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
+  c2.credentials[0]!.assessment_date = new Date(NOW.getTime() + 30 * 24 * 3600 * 1000).toISOString();
+  const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), c2);
+  const problems = crossLayerProblems(passport).join("; ");
+  assert.match(problems, /C2\.credentials\[0\]\.assessment_date is .*, which is after C2_technical_qualifications was issued at /);
+  assert.match(problems, /a credential cannot record an event that had not happened when it was signed/);
+});
+
+test("a success rate that disagrees with its own counts is refused (R-023)", async () => {
+  const identity = generateAgentIdentity();
+  const c4 = sampleC4();
+  c4.lifetime_stats.tasks_completed = 412;
+  c4.lifetime_stats.tasks_failed = 9;
+  c4.lifetime_stats.success_rate = 0.5;
+  const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), undefined, c4);
+  const problems = crossLayerProblems(passport).join("; ");
+  assert.match(problems, /C4\.lifetime_stats\.success_rate is 0\.5 and 412 completed of 421 is 0\.9786/);
+});
+
+test("a GRATIS score that disagrees with the latest entry of its own history is refused (R-023)", async () => {
+  const identity = generateAgentIdentity();
+  const c3 = sampleC3();
+  c3.gratis_score_history = [{ period: "Q4-2026", score: 0.91, tier: "Trusted" }];
+  c3.gratis_score_current = 0.6;
+  const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), undefined, undefined, c3);
+  const problems = crossLayerProblems(passport).join("; ");
+  assert.match(problems, /C3\.gratis_score_current is 0\.6 and the last entry of its own history \(Q4-2026\) is 0\.91/);
 });
