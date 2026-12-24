@@ -2106,8 +2106,23 @@ the existing resolver beside the file and HTTPS sources rather than beside it in
 A passport's subject and its layer issuers are `did:seshat` (§3), and widening that is a decision about
 identity rather than about resolution: a `did:web` is only as trustworthy as the domain that serves it,
 and this protocol's offline story rests on identifiers that are self-certifying. So a partner's
-`did:web` is resolvable, and a passport issued under one is not yet a thing. `did:ion` is not
-implemented either: it resolves through a ledger, and this repository does not run one.
+
+
+**The resolver remembers, within bounds (R-052).** A resolver keeps the last 10,000 documents it
+accepted, each usable for 15 minutes - the paper's numbers, and the defaults here. Three rules make
+that a cache rather than a source of wrong answers:
+
+- **Only answers are cached.** A miss is not a fact worth remembering (a DID missing from a file today
+  may be there in a minute), and an error is a statement about a source rather than about the DID. Both
+  are asked for again.
+- **The bound is on entries, not on time alone.** When the 10,001st DID arrives, the entry that goes is
+  the one least recently *used*, so a busy DID is not evicted by a stream of one-off lookups.
+- **A caller can say no.** `cache: false` sends every resolution to the source, and `clearCache()` is
+  there for a caller with reason to doubt what it was told. A cache is a promise about time, and the
+  party making that promise is the resolver's operator, not the method.
+
+The replay rule above still applies on a cache hit: what is cached is the newest document this resolver
+accepted, so a stale entry cannot be older than what the resolver already refused.
 
 ### 12.23 The version that was active at a past time
 
