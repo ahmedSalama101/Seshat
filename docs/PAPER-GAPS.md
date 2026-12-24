@@ -99,7 +99,7 @@ Re-derived from the tree on the branch that closes R-053 and R-059 to R-062, not
 status column (which judged a described v0.1 with no code read on 14 December) and not from a PR title. Every row below was checked
 against `src/`, `docs/SPEC.md` and the tests.
 
-**Totals over the 105 requirements: 74 met, 20 partial, 4 diverging on purpose,
+**Totals over the 105 requirements: 75 met, 19 partial, 4 diverging on purpose,
 2 missing, 5 future.** Counted from the rows below rather than typed from this sentence, and checked
 on every run: `node scripts/scoreboard.mjs --check` rewrites nothing and fails if the sentence and the
 rows disagree, and `test/scoreboard.test.ts` runs that comparison as part of the suite.
@@ -117,7 +117,7 @@ is correctly absent).
 | ID | Modality | Status | Evidence |
 | --- | --- | --- | --- |
 | R-001 | MUST | MET | seven fixed layer keys; only C1 is required, the rest are optional by design (disclosure passports). |
-| R-002 | MUST | PARTIAL | roles named per layer and checked; no authority model behind them (see item 4). |
+| R-002 | MUST | MET | the issuer table is enforced at verification, not merely labelled. A credential the agent signs for any layer the papers give to another party - C2 through C7 - is refused, and the `issuer-role` check names the layer, the role and the rule (R-034, `src/verify.ts`, SPEC §17, `test/self-issued-layers.test.ts`); C1 is the agent's own layer and is untouched. Who may stand behind a role is the verifier's own authority rather than a global list (§12.13): an authority the verifier names attests the role, and a policy that requires an accreditation fails closed and says which of the two it judged on. Issuance still lets a passport be assembled with a self-issued layer - the refusal is the verifier's, which is where the requirement belongs: a passport is a claim, and the verdict is what decides whether the claim holds |
 | R-003 | MUST | DIVERGING | did:seshat:<sha3-256(entropy)>, same derivation, different namespace (src/didseshat.ts:155-160). Rename decided and recorded in VERSIONING.md; he chose the project namespace, not Kemet. |
 | R-004 | MUST | MET | verification, assertion, agreement, distinct material enforced by schema; recovery is a fourth, optional role. |
 | R-005 | MUST | MET | the location is the registry's claim, written after the registry speaks: a registration answer carries `document_url`, and `seshat registry register --out <new passport>` writes the new version that carries it, with `seshat renew --document-url` for the by-hand path (`src/cli.ts`). The field is refused unless it is an absolute http(s) URL or null (`src/schema.ts`). "the document the registry published is carried into a new version that links to the last one (R-005)" and "a location that is not a fetchable URL is refused rather than carried" prove both halves, and the new version still verifies. IPFS is not used, which is the departure row in SPEC §10, not a gap |
