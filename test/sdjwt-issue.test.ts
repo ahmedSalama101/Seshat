@@ -44,7 +44,7 @@ async function selectivePassport(): Promise<PassportEnvelope> {
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
         issuerDid: identity.did,
         issuerRole: "guild",
         issuerKey: identity.keys.verification,
@@ -157,7 +157,7 @@ test("making a claim disclosable that the layer does not carry is refused at iss
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
           issuerDid: identity.did,
           issuerRole: "guild",
           issuerKey: identity.keys.verification,
@@ -172,7 +172,7 @@ test("making a claim disclosable that the layer does not carry is refused at iss
 for (const outcome of ["success", "failure"] as const) {
   test(`selective issuance leaves the caller's input unchanged after ${outcome}`, async () => {
     const identity = generateAgentIdentity();
-    const layer = sampleC2(SAMPLE_SCRIBE, NOW);
+    const layer = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
     const initial = structuredClone(layer);
     const options = { subjectDid: identity.did, issuerDid: identity.did, issuerRole: "guild" as const,
       layer: "C2_technical_qualifications" as const, payload: layer, issuerKey: identity.keys.verification, now: NOW };
@@ -248,7 +248,7 @@ test("a plain passport is 1.0 in both places", async () => {
  */
 test("only a top-level member of a layer can be made disclosable", async () => {
   const identity = generateAgentIdentity();
-  const payload = sampleC2(SAMPLE_SCRIBE, NOW);
+  const payload = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
 
   // A nested path is not a claim this mechanism can move: the member `declared_limitations` holds an
   // object, and naming a path into it is refused rather than quietly disclosing the whole object.
@@ -269,7 +269,7 @@ test("only a top-level member of a layer can be made disclosable", async () => {
   // An array member is one disclosure holding the whole array.
   const issued = await issueLayerCredential({
     layer: "C2_technical_qualifications",
-    payload: sampleC2(SAMPLE_SCRIBE, NOW),
+    payload: sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
     subjectDid: identity.did,
     issuerDid: identity.did,
     issuerRole: "agent",
@@ -285,6 +285,6 @@ test("only a top-level member of a layer can be made disclosable", async () => {
   const rebuilt = materializeSdLayer(issued);
   assert.deepEqual(
     (rebuilt.payload.layer as unknown as Record<string, unknown>).declared_limitations,
-    (sampleC2(SAMPLE_SCRIBE, NOW) as unknown as Record<string, unknown>).declared_limitations,
+    (sampleC2(SAMPLE_SCRIBE, NOW, identity.did) as unknown as Record<string, unknown>).declared_limitations,
   );
 });

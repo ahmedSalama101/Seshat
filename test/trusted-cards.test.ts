@@ -106,7 +106,7 @@ async function fixture(): Promise<Fixture> {
     },
     {
       layer: "C2_technical_qualifications",
-      payload: sampleC2(SAMPLE_SCRIBE, NOW),
+      payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
       issuerDid: guild.did,
       issuerRole: MANDATED_ROLES.C2_technical_qualifications[0],
       issuerKey: guild.keys.verification,

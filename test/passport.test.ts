@@ -587,7 +587,7 @@ test("without a revocation list the verdict is valid-unchecked, not valid", asyn
 test("an invalid layer payload is refused at issue time with a field path", async () => {
   const subject = generateAgentIdentity();
   const c1 = sampleC1(subject, SAMPLE_SCRIBE, NOW);
-  const badC2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  const badC2 = sampleC2(SAMPLE_SCRIBE, NOW, subject.did);
   badC2.credentials[0]!.proficiency_score = 1.5;
 
   await assert.rejects(

@@ -64,7 +64,7 @@ async function selfIssuedPassport(identity: AgentIdentity, name: "Scribe"): Prom
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(profile, NOW),
+        payload: sampleC2(profile, NOW, identity.did),
         issuerDid: identity.did,
         issuerRole: "guild",
         issuerKey: identity.keys.verification,

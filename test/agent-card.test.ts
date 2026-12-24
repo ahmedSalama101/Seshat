@@ -41,7 +41,7 @@ async function fullPassport(): Promise<{ identity: AgentIdentity; passport: Pass
     issuerCards: {},
     layers: [
       { layer: "C1_core_identity", payload: sampleC1(identity, SAMPLE_SCRIBE, NOW), issuerDid: identity.did, issuerRole: "agent", issuerKey: identity.keys.verification },
-      { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.did, issuerRole: "guild", issuerKey: guild.keys.verification },
+      { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did), issuerDid: guild.did, issuerRole: "guild", issuerKey: guild.keys.verification },
       { layer: "C4_economic_reputation", payload: sampleC4(), issuerDid: registry.did, issuerRole: "registry", issuerKey: registry.keys.verification },
       { layer: "C7_live_operational", payload: sampleC7(SAMPLE_SCRIBE, NOW), issuerDid: monitor.did, issuerRole: "network-monitor", issuerKey: monitor.keys.verification },
     ],

@@ -98,7 +98,7 @@ function selfIssuedLayers(identity: AgentIdentity, profile: typeof SAMPLE_SCRIBE
     { layer: "C1_core_identity", payload: c1, issuerDid: identity.did, issuerRole: "agent", issuerKey: identity.keys.verification },
   ];
   const payloads: [LayerKey, unknown][] = [
-    ["C2_technical_qualifications", sampleC2(profile, now)],
+    ["C2_technical_qualifications", sampleC2(profile, now, identity.did)],
     ["C3_security_record", sampleC3(now)],
     ["C4_economic_reputation", sampleC4()],
     ["C5_affiliations", sampleC5(profile, now)],
