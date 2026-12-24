@@ -66,9 +66,9 @@ async function passport(layers: "c1" | "c1c2" | "full"): Promise<PassportEnvelop
       ],
     });
   if (layers === "c1") return await build([]);
-  if (layers === "c1c2") return await build([{ layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuer: guild, role: "guild" }]);
+  if (layers === "c1c2") return await build([{ layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did), issuer: guild, role: "guild" }]);
   return await build([
-    { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuer: guild, role: "guild" },
+    { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did), issuer: guild, role: "guild" },
     { layer: "C4_economic_reputation", payload: sampleC4(), issuer: registry, role: "registry" },
   ]);
 }

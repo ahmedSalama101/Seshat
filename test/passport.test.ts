@@ -92,7 +92,9 @@ async function build(options: BuildOptions = {}): Promise<{ passport: PassportEn
   ];
 
   const specs: { layer: LayerKey; payload: unknown; issuer?: AgentIdentity; name?: string }[] = [
-    { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, now), ...(options.c2Issuer ? { issuer: options.c2Issuer, name: "Guild" } : {}) },
+    // C2's payload names the party that issued the benchmark inside it, and that has to be whoever
+    // signs C2 here: the guild when one is given, the subject when the layer is self-issued.
+    { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, now, (options.c2Issuer ?? subject).did), ...(options.c2Issuer ? { issuer: options.c2Issuer, name: "Guild" } : {}) },
     { layer: "C3_security_record", payload: sampleC3(now), ...(options.c3Issuer ? { issuer: options.c3Issuer, name: "GUARD" } : {}) },
     { layer: "C4_economic_reputation", payload: sampleC4(), ...(options.c4Issuer ? { issuer: options.c4Issuer, name: "MIZAN" } : {}) },
     { layer: "C5_affiliations", payload: sampleC5(SAMPLE_SCRIBE, now) },
@@ -404,7 +406,7 @@ test("one missing attested layer keeps the passport weak", async () => {
   assert.ok(result.strengthReasons.some((r) => /C4_economic_reputation is self-asserted/.test(r)));
 });
 
-test("a third-party attested layer outranks a self-asserted one, from the same payload", async () => {
+test("the same C2 claims under two signers read at different trust", async () => {
   const subject = generateAgentIdentity();
   const guild = generateAgentIdentity();
   const selfIssued = await build({ subject });
@@ -435,11 +437,36 @@ test("a third-party attested layer outranks a self-asserted one, from the same p
   assert.equal(a?.valid, true, "both are valid credentials");
   assert.equal(b?.valid, true);
   assert.notEqual(a?.issuer, b?.issuer);
+
+  // This test used to read "a third-party attested layer outranks a self-asserted one, from the same
+  // payload", and compared the two payloads for equality. That framing is gone rather than weakened:
+  // the C2 issuer rule (R-023) now requires a C2 credential to name the party that signed C2, so two
+  // different signers cannot produce the same payload, and the old assertion could only have been
+  // kept by excusing the field the rule is about. The property was never about the bytes: it is that
+  // the same claims under two signers are worth different amounts to a verifier.
+  const claims = (credential: string): Record<string, unknown> => {
+    const { credentials, ...rest } = decodeLayerCredential(credential).layer as unknown as {
+      credentials?: { issuer_did?: string }[];
+    } & Record<string, unknown>;
+    return {
+      ...rest,
+      credentials: (credentials ?? []).map(({ issuer_did: _signer, ...entry }) => entry),
+    };
+  };
+  const selfPayload = decodeLayerCredential(selfIssued.passport.credentials.C2_technical_qualifications as string).layer as unknown as {
+    credentials: { issuer_did: string }[];
+  };
+  const attestedPayload = decodeLayerCredential(attested.passport.credentials.C2_technical_qualifications as string).layer as unknown as {
+    credentials: { issuer_did: string }[];
+  };
   assert.deepEqual(
-    decodeLayerCredential(selfIssued.passport.credentials.C2_technical_qualifications as string).layer,
-    decodeLayerCredential(attested.passport.credentials.C2_technical_qualifications as string).layer,
-    "identical payload, different worth",
+    claims(selfIssued.passport.credentials.C2_technical_qualifications as string),
+    claims(attested.passport.credentials.C2_technical_qualifications as string),
+    "the same claims under two signers",
   );
+  // And the field that does differ is the one the rule added: each payload names its own signer.
+  assert.equal(selfPayload.credentials[0]?.issuer_did, subject.did);
+  assert.equal(attestedPayload.credentials[0]?.issuer_did, guild.did);
 });
 
 test("trust levels follow the issuer relationship, not the role string", async () => {
@@ -587,7 +614,7 @@ test("without a revocation list the verdict is valid-unchecked, not valid", asyn
 test("an invalid layer payload is refused at issue time with a field path", async () => {
   const subject = generateAgentIdentity();
   const c1 = sampleC1(subject, SAMPLE_SCRIBE, NOW);
-  const badC2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  const badC2 = sampleC2(SAMPLE_SCRIBE, NOW, subject.did);
   badC2.credentials[0]!.proficiency_score = 1.5;
 
   await assert.rejects(

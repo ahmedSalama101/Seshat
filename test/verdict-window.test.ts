@@ -47,7 +47,7 @@ async function passport(): Promise<PassportEnvelope> {
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
         issuerDid: identity.did,
         issuerRole: "guild",
         issuerKey: identity.keys.verification,

@@ -175,7 +175,7 @@ test("a forged issuer card is refused, not trusted", async () => {
       },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, victimGuild),
         issuerDid: victimGuild,
         issuerRole: "guild",
         issuerKey: attacker.keys.verification,
@@ -229,7 +229,7 @@ test("a registry uses its own card for a registered issuer and reports the confl
       [
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
           issuerDid: guild.did,
           issuerRole: "guild",
           issuerKey: attacker.keys.verification,

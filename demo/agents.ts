@@ -98,7 +98,7 @@ function selfIssuedLayers(identity: AgentIdentity, profile: typeof SAMPLE_SCRIBE
     { layer: "C1_core_identity", payload: c1, issuerDid: identity.did, issuerRole: "agent", issuerKey: identity.keys.verification },
   ];
   const payloads: [LayerKey, unknown][] = [
-    ["C2_technical_qualifications", sampleC2(profile, now)],
+    ["C2_technical_qualifications", sampleC2(profile, now, identity.did)],
     ["C3_security_record", sampleC3(now)],
     ["C4_economic_reputation", sampleC4()],
     ["C5_affiliations", sampleC5(profile, now)],
@@ -201,7 +201,7 @@ export async function runDemo(): Promise<number> {
         issuer_role: "guild",
         issuer_keys: guildKeys,
         issuer_name: "Guild of Surveying Agents",
-        payload: sampleC2(SAMPLE_CARTOGRAPHER, now),
+        payload: sampleC2(SAMPLE_CARTOGRAPHER, now, guild.did),
       },
       C3_security_record: {
         issuer_role: "guard",

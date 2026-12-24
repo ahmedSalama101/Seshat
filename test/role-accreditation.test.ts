@@ -163,7 +163,7 @@ test("a passport whose guild layer is a bare claim still verifies, and says the 
       { layer: "C1_core_identity", payload: sampleC1(agent, SAMPLE_SCRIBE, NOW), issuerDid: agent.did, issuerRole: "agent", issuerKey: agent.keys.verification },
       {
         layer: "C2_technical_qualifications",
-        payload: sampleC2({ ...SAMPLE_SCRIBE, guildDid: guild.did }, NOW),
+        payload: sampleC2({ ...SAMPLE_SCRIBE, guildDid: guild.did }, NOW, guild.did),
         issuerDid: guild.did,
         issuerRole: "guild",
         issuerKey: guild.keys.verification,

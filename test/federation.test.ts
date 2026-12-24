@@ -766,7 +766,7 @@ test("the home registry's cards let third-party layers be role-attested, and the
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.identity.did),
           issuerDid: guild.identity.did,
           issuerRole: "guild",
           issuerKey: guild.identity.keys.verification,
@@ -861,7 +861,7 @@ test("the online verdict and the federated verdict agree about strength", async 
           issuerKey: subject.keys.verification,
           credentialStatus: statusEntry(b.listId, index),
         },
-        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.identity.did), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
         { layer: "C3_security_record", payload: sampleC3(NOW), issuerDid: guard.identity.did, issuerRole: "guard", issuerKey: guard.identity.keys.verification },
         { layer: "C4_economic_reputation", payload: sampleC4(), issuerDid: mizan.identity.did, issuerRole: "registry", issuerKey: mizan.identity.keys.verification },
       ],
@@ -956,7 +956,7 @@ test("a lying /vouches front cannot make a passport strong", async () => {
       homeRegistry: b.registryDid,
       layers: [
         { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(b.listId, index) },
-        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.identity.did), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
         { layer: "C3_security_record", payload: sampleC3(NOW), issuerDid: guard.identity.did, issuerRole: "guard", issuerKey: guard.identity.keys.verification },
         { layer: "C4_economic_reputation", payload: sampleC4(), issuerDid: mizan.identity.did, issuerRole: "registry", issuerKey: mizan.identity.keys.verification },
       ],
@@ -1032,7 +1032,7 @@ test("a passport with forty junk issuers cannot turn the verifier into an amplif
       const junk = generateAgentIdentity();
       credentials[`C2_junk_${index}`] = await (await import("../src/index.js")).issueLayerCredential({
         layer: "C2_technical_qualifications",
-        payload: sampleC2(SAMPLE_SCRIBE, NOW),
+        payload: sampleC2(SAMPLE_SCRIBE, NOW, junk.did),
         subjectDid: subject.did,
         issuerDid: junk.did,
         issuerRole: "guild",
@@ -1224,7 +1224,7 @@ test("a registry on the chain cannot mint a card and a vouch for the anchor's DI
       homeRegistry: b.registryDid,
       layers: [
         { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number) },
-        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: issuer.identity.did, issuerRole: "guild", issuerKey: issuer.identity.keys.verification },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, issuer.identity.did), issuerDid: issuer.identity.did, issuerRole: "guild", issuerKey: issuer.identity.keys.verification },
       ],
       issuerCards: { [issuer.identity.did]: issuer.passport.credentials.C1_core_identity as string },
     });
@@ -1274,7 +1274,7 @@ test("a vouch counts only from a party whose card the verifier holds, and not fr
       homeRegistry: b.registryDid,
       layers: [
         { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number) },
-        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.identity.did), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
       ],
       issuerCards: { [guild.identity.did]: guild.passport.credentials.C1_core_identity as string },
     });
@@ -1424,7 +1424,7 @@ test("the party the verifier chose can vouch, and the verdict says where each ca
       homeRegistry: b.registryDid,
       layers: [
         { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(b.listId, reserved.body.status_list_index as number) },
-        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.identity.did), issuerDid: guild.identity.did, issuerRole: "guild", issuerKey: guild.identity.keys.verification },
       ],
       issuerCards: { [guild.identity.did]: guild.passport.credentials.C1_core_identity as string },
     });
@@ -1494,7 +1494,7 @@ test("a registry cannot answer for a card of a DID it holds no record for", asyn
       homeRegistry: lyingHome.registryDid,
       layers: [
         { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification, credentialStatus: statusEntry(lyingHome.listId, reserved.body.status_list_index as number) },
-        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: middle.registryDid, issuerRole: "guild", issuerKey: forger.keys.verification },
+        { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, middle.registryDid), issuerDid: middle.registryDid, issuerRole: "guild", issuerKey: forger.keys.verification },
       ],
     });
     // Not registered: this test is about where a card comes from, and the registration checks would
@@ -1525,7 +1525,7 @@ test("an honest passport with one unverifiable layer is not accused of tampering
     now: NOW,
     layers: [
       { layer: "C1_core_identity", payload: sampleC1(subject, SAMPLE_SCRIBE, NOW), issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification },
-      { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW), issuerDid: guild.did, issuerRole: "guild", issuerKey: guild.keys.verification },
+      { layer: "C2_technical_qualifications", payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did), issuerDid: guild.did, issuerRole: "guild", issuerKey: guild.keys.verification },
       { layer: "C3_security_record", payload: sampleC3(NOW), issuerDid: guard.did, issuerRole: "guard", issuerKey: guard.keys.verification },
     ],
     // No card for the guild: the verifier cannot resolve its key, so C2 cannot be checked.
@@ -1619,7 +1619,7 @@ test("the reported request counters are the requests the registries served", asy
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.identity.did),
           issuerDid: guild.identity.did,
           issuerRole: "guild",
           issuerKey: guild.identity.keys.verification,
@@ -1682,7 +1682,7 @@ test("a card the passport shipped is labelled as the passport's, not left withou
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
           issuerDid: guild.did,
           issuerRole: "guild",
           issuerKey: guild.keys.verification,
@@ -1845,7 +1845,7 @@ test("a card the verifier already holds is not replaced by a registry below it",
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.identity.did),
           issuerDid: guild.identity.did,
           issuerRole: "guild",
           issuerKey: guild.identity.keys.verification,
@@ -1921,7 +1921,7 @@ test("the federated report a person reads says where each card came from", async
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, AT),
+          payload: sampleC2(SAMPLE_SCRIBE, AT, guild.identity.did),
           issuerDid: guild.identity.did,
           issuerRole: "guild",
           issuerKey: guild.identity.keys.verification,

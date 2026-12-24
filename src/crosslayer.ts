@@ -155,6 +155,19 @@ export function crossLayerProblems(passport: PassportEnvelope): string[] {
         `${layer} was issued at ${new Date(issuedAt).toISOString()}, before this identity was created (${c1.created_at}): a credential cannot be signed about an agent that did not exist`,
       );
     }
+    // Who C2 says issued the benchmark credential inside it, against who signed C2 (R-023). The
+    // signature is the fact; a name inside a payload the signer wrote is a claim about somebody else.
+    if (layer === "C2_technical_qualifications" && typeof materialized.payload.iss === "string") {
+      const signer = materialized.payload.iss;
+      recordsIn(recordOf(payload)?.credentials).forEach((entry, index) => {
+        if (entry === null) return;
+        const named = entry.issuer_did;
+        if (typeof named !== "string" || named === signer) return;
+        problems.push(
+          `C2.credentials[${index}].issuer_did names ${named}, but C2 was issued by ${signer}: a credential carried inside C2 has to name the party that signed C2, or C2 is the agent's claim about that party rather than that party's credential`,
+        );
+      });
+    }
     for (const reference of didReferences(layer, payload)) {
       if (!isDid(reference.value)) {
         problems.push(

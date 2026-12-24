@@ -379,7 +379,7 @@ test("a passport refused at its home for an unknown issuer is refused through a 
         },
         {
           layer: "C2_technical_qualifications",
-          payload: sampleC2(SAMPLE_SCRIBE, NOW),
+          payload: sampleC2(SAMPLE_SCRIBE, NOW, guild.did),
           issuerDid: guild.did,
           issuerRole: "guild",
           issuerKey: guild.keys.verification,

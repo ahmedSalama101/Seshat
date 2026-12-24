@@ -34,7 +34,7 @@ const NOW = new Date("2026-12-14T10:00:00.000Z");
 async function passportWith(
   identity: AgentIdentity,
   c5: ReturnType<typeof sampleC5> = sampleC5(SAMPLE_SCRIBE, NOW),
-  c2: ReturnType<typeof sampleC2> = sampleC2(SAMPLE_SCRIBE, NOW),
+  c2: ReturnType<typeof sampleC2> = sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
 ): Promise<PassportEnvelope> {
   return await assemblePassport({
     subjectDid: identity.did,
@@ -112,18 +112,21 @@ test("the verdict fails cross-layer for it, and the passport is not valid", asyn
 
 test("C2's issuer is held to the same rule", async () => {
   const identity = generateAgentIdentity();
-  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
-  c2.credentials[0]!.issuer_did = "the guild";
+  // A bare DID that is not the DID that signed C2: the field is well formed, and the claim inside it
+  // is about a party who did not sign this layer (R-023).
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
+  c2.credentials[0]!.issuer_did = generateAgentIdentity().did;
   const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), c2);
 
   const problems = crossLayerProblems(passport);
   assert.equal(problems.length, 1);
   assert.match(problems[0]!, /C2\.credentials\[0\]\.issuer_did/);
+  assert.match(problems[0]!, /but C2 was issued by/);
 });
 
 test("a qualification dated before the identity was created is refused, by path", async () => {
   const identity = generateAgentIdentity();
-  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
   c2.credentials[0]!.assessment_date = "2025-01-01T00:00:00.000Z";
   const passport = await passportWith(identity, sampleC5(SAMPLE_SCRIBE, NOW), c2);
 
@@ -195,7 +198,7 @@ test("a passport that carries only C1 has nothing to contradict", async () => {
 
 test("a pre-dating field inside a selective layer fails by path, not silently", async () => {
   const identity = generateAgentIdentity();
-  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
   c2.credentials[0]!.assessment_date = "2025-01-01T00:00:00.000Z";
   // The claim is made disclosable and the passport carries every disclosure, so the value arrives in
   // a disclosure rather than in the issuer's JWT. Reading the JWT alone found nothing to compare and
@@ -276,7 +279,7 @@ test("credential references accept bare foreign DIDs, not malformed DIDs or DID 
 
 test("a malformed nested layer member keeps its schema verdict without aborting cross-layer verification", async () => {
   const identity = generateAgentIdentity();
-  const c2 = sampleC2(SAMPLE_SCRIBE, NOW);
+  const c2 = sampleC2(SAMPLE_SCRIBE, NOW, identity.did);
   c2.credentials.push(null as never);
   const passport = await passportWith(identity);
   passport.credentials.C2_technical_qualifications = await issueLayerCredential({
@@ -303,7 +306,7 @@ test("a layer credential signed before the identity existed is refused, by name 
   const earlier = new Date("2026-01-01T00:00:00.000Z");
   const backdated = await issueLayerCredential({
     layer: "C2_technical_qualifications",
-    payload: sampleC2(SAMPLE_SCRIBE, NOW),
+    payload: sampleC2(SAMPLE_SCRIBE, NOW, identity.did),
     subjectDid: identity.did,
     issuerDid: identity.did,
     issuerRole: "guild",
