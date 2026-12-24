@@ -2873,6 +2873,38 @@ certificate to invalidate. What it can do is refuse an event that is not an excl
 authority the verifier does not name, and make the resulting state one that re-issuance cannot quietly
 leave.
 
+### 12.44 A science record whose rates are computed from its own contributions (R-081)
+
+KRS-008 §9.4 prints the C6 block: per contribution a type (literature-review, hypothesis, experiment,
+analysis), a domain, a hypothesis, an outcome of confirmed, refuted or inconclusive, a reproducibility
+score, the discovery value at submission, an L3 record and a date; and four aggregates - hypotheses
+verified, hypotheses contributed, the mean reproducibility and the novel hypothesis rate. `src/science.ts`
+issues that record and makes the aggregates follow from the contributions rather than from whoever
+assembled it.
+
+**What the institution measured and what it was given.** The one number here that cannot be computed is
+per-contribution novelty: GRATIS defines `Novelty(h) = 1 - max SemanticSim(h, H)` over a corpus, and this
+repository has no corpus. So every contribution carries its novelty with its provenance, `measured` or
+`supplied`, the record counts both, and a verifier refuses a contribution that does not say which. A reader
+can see how much of a published novelty rate rests on numbers the institution was handed, which is the
+difference between a rate and a claim.
+
+**Where the paper is silent, the record says so.** KRS-008 does not say which contributions the
+reproducibility average covers, what novelty counts as novel for the rate, or what separates the four tiers
+it names. This build averages every contribution, publishes the novelty threshold it applied in a field
+beside the rate, and carries a sentence saying the threshold is this build's default because the paper
+states none. The tier is the issuer's declaration, validated against the four the paper names and not
+derived from a formula the paper does not give.
+
+**The verifier recomputes.** `verifyScienceRecord` checks the signature and type, validates every
+contribution, recomputes all four aggregates plus the provenance split from the contributions the record
+publishes, and fails with the field that disagrees. A record signed by the right key with a better rate
+written into it is caught by the recomputation, not by the signature.
+
+**What this cannot do.** It cannot be the verification market: no VRA agent re-runs an experiment here, the
+citation count behind the paper's ImpactFactor does not exist, and the ZK opacity of hypothesis text needs a
+proving system this repository does not have.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
