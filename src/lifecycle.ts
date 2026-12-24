@@ -98,6 +98,68 @@ export function readLifecycle(passport: PassportEnvelope): LifecycleReading {
   return { state: "ACTIVE", because: "the passport carries an economic record and declares no suspension", may_move_to: LIFECYCLE_TRANSITIONS.ACTIVE };
 }
 
+/** The stage a passport has reached, as a number that only moves forward. */
+export const LIFECYCLE_STAGES = ["BOOTSTRAP", "ONBOARDING", "ACTIVE"] as const;
+
+/**
+ * The stage a passport has reached, ignoring the declaration.
+ *
+ * The papers draw one line where there are two axes, and this is the first of them: how far an agent
+ * has got. A stage only moves forward - an agent does not go back to having no economic record - and
+ * dropping a layer to move back is a new identity rather than a renewal.
+ */
+export function stageOf(passport: PassportEnvelope): (typeof LIFECYCLE_STAGES)[number] {
+  const layers = layersOf(passport);
+  if (layers.length <= 1) return "BOOTSTRAP";
+  return layers.includes("C4_economic_reputation") ? "ACTIVE" : "ONBOARDING";
+}
+
+/**
+ * The ways one version may not follow another, empty when the move is one the machine defines.
+ *
+ * Two axes, and the second is the declaration: a revoked passport has no moves at all, and a
+ * suspension is lifted by the authority that imposed it rather than by a renewal (R-031). The stage
+ * only moves forward. Staying where it is, is not a move: an ordinary revision of a passport in place
+ * is the common case, and treating it as a transition would refuse every revision.
+ */
+export function transitionProblems(previous: PassportEnvelope, next: PassportEnvelope): string[] {
+  const problems: string[] = [];
+  const declared = previous.passport_meta?.revocation_status ?? "active";
+  if (declared === "revoked") {
+    problems.push(
+      "this passport declares itself revoked, and REVOKED has no moves: a revoked passport is the end of the machine, so no version may follow it",
+    );
+  }
+  const before = LIFECYCLE_STAGES.indexOf(stageOf(previous));
+  const after = LIFECYCLE_STAGES.indexOf(stageOf(next));
+  if (after < before) {
+    problems.push(
+      `this version moves the passport back from ${LIFECYCLE_STAGES[before]} to ${LIFECYCLE_STAGES[after]}: a stage only moves forward, and dropping a layer is a new identity rather than a renewal`,
+    );
+  }
+  return problems;
+}
+
+/**
+ * The state the passport is in, ignoring the version marker.
+ *
+ * `readLifecycle` answers UPDATING for any passport that supersedes an earlier version, which is the
+ * right answer to "what is this file" and the wrong answer to "may this passport be where it says it
+ * is": every renewal carries `previous_version_hash`, so comparing two renewals on that reading would
+ * compare UPDATING with UPDATING and never see the states underneath. This reads the state the papers
+ * mean - BOOTSTRAP, ONBOARDING, ACTIVE, SUSPENDED or REVOKED - and leaves the version marker to the
+ * reading that reports it.
+ */
+export function stateOf(passport: PassportEnvelope): LifecycleState {
+  const declared = passport.passport_meta?.revocation_status;
+  if (declared === "revoked") return "REVOKED";
+  if (declared === "suspended") return "SUSPENDED";
+  const layers = layersOf(passport);
+  if (layers.length <= 1) return "BOOTSTRAP";
+  if (!layers.includes("C4_economic_reputation")) return "ONBOARDING";
+  return "ACTIVE";
+}
+
 export interface TransitionReading {
   allowed: boolean;
   from: LifecycleState;
