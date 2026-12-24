@@ -14,6 +14,23 @@
 
 export * from "./types.js";
 export {
+  answerDeviceChallenge,
+  DEVICE_ASSERTION_TYP,
+  DEVICE_BINDING_TYP,
+  issueDeviceBinding,
+  verifyDeviceAssertion,
+  verifyDeviceBinding,
+} from "./device-binding.js";
+export type {
+  AuthenticatorCredential,
+  DeviceAssertionClaims,
+  DeviceBindingClaims,
+  DeviceBindingVerdict,
+  IssueDeviceBindingOptions,
+  VerifyDeviceAssertionOptions,
+  VerifyDeviceBindingOptions,
+} from "./device-binding.js";
+export {
   claimsInSet,
   DISCLOSURE_SETS,
   disclosureSetFor,
