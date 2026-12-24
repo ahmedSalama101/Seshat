@@ -3082,6 +3082,22 @@ claims is the party.
 
 ### 12.46 Refreshing C7 every five minutes (R-093)
 
+**The clock is `startLiveRefresh`.** `src/live-scheduler.ts` is the loop that was missing: it asks its
+targets for their live layer on every tick, refreshes the ones whose window has closed, hands the new layer
+back to the caller to sign and store, and reports the ones that were inside their window. It is a component
+an operator runs, in the same sense that the reference oracle's cycle is, and it decides nothing about who
+may issue C7: the caller's `refresh` callback signs, because the key that signs C7 belongs to the party the
+papers give that layer to.
+
+**What the loop refuses.** A clock that steps backwards halts it, because a refresh stamped by a clock that
+went back would either be a rollback (`refreshed` refuses that) or, worse, a timestamp a verifier comparing
+against its own clock still reads as fresh. A tick for an instant the clock does not read is refused, so a
+timestamp cannot be written by hand. One target whose refresh throws is reported by name and the others are
+refreshed anyway: one monitor's bad reading is not a reason for every other layer to go stale. And the loop
+remembers the layer it last produced for a target, so a caller that forgets to write the new layer back into
+its own state does not get the same claim signed twice in one window.
+
+
 KRS-000 FR-009.3 says the live operational layer refreshes automatically every five minutes. The verifier
 already refused a stale one (§12's `live-freshness` check, `LIVE_FRESHNESS_SECONDS`); nothing produced the
 next layer. `src/live-refresh.ts` is that end of it: when a refresh is due, what the refreshed layer is, and
