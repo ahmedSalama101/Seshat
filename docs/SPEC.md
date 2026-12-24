@@ -2570,6 +2570,36 @@ nothing yields `declared: false` and `holds: false` - silence is not evidence ei
 **What is not changed.** C7's routing hints stay exactly as the paper defines them. A router still reads
 them, and what they say is still a hint; the difference is that a specialisation a verifier is asked to
 rely on now has a credential behind it and a refusal when it does not.
+### 12.34 How fast a revocation travels (R-037, R-038)
+
+KRS-006 §8.3 defines a revocation as a `RevocationRecord` broadcast on the network and added to a
+revocation registry that every verification consults. It gives no number for "how fast". R-038 does:
+**fifteen minutes**. `src/revocation-feed.ts` makes that number a check rather than a hope, in the two
+halves the requirement needs.
+
+**The bound is a property of one record.** A record carries the instant it was made (`iat`) and the
+instant it takes effect (`effective_at`), so `effective_at - iat <= 900` is checkable on every record
+without asking anyone anything. A revocation scheduled to bite next week is caught here, and the refusal
+names the instant that broke the bound and the number of seconds: a record made at 09:00 that takes
+effect seven days later is 604800 seconds late, which is 603900 beyond the bound. A record that takes
+effect before it was made is refused too, and says so in the same shape.
+
+**The feed is a chain a verifier can pin.** Entries are append-only and each hashes the one before it,
+so the head commits to the whole history. A verifier that kept a head from yesterday hands back what it
+holds today and learns whether its copy still leads to that head: `verifyHead` recomputes the chain and
+reports a short copy, a missing entry, or an edited one by serial. `isAtLeastAsFresh` compares two
+heads, which is what "the feed I hold is not older than the one I held yesterday" needs - a feed you
+cannot prove is not stale is a feed you cannot trust. And `unpropagated` names every record whose
+effective instant has passed that the feed has not carried, with how long it has been late.
+
+**What is measured, and what is not.** The bound runs from the record's own `iat`, because that is the
+earliest instant the protocol can see. The gap between a council's decision and the record it produces
+is not visible here, and nothing in this repository can observe it; R-038's row says so rather than
+counting it as satisfied.
+
+**What this does not do.** It cannot make a third party look. The feed and the bound are what the
+protocol offers; whether a verifier consults them is the verifier's behaviour. R-037 stays partial on
+exactly that half, and says the protocol has a feed and a bound and cannot make anyone read them.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
