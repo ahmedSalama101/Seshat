@@ -551,6 +551,38 @@ writeFileSync(
   )}\n`,
 );
 
+// 12a-bis. The value of the asset (SPEC §12.27, R-087).
+//
+// A registry computes the value of a passport as an asset, and the party buying it has to be able to
+// recompute the number or the price is whatever the registry says. The formula is published and this
+// vector pins it: value = (reputation / 100) * (1 + min(verified_tasks, 10000) / 10000) * tier.
+const assetValueCases = [
+  { inputs: { reputation: 82, verifiedTasks: 412, tier: "gold", currency: "USDC" }, expected: "1.280676" },
+  { inputs: { reputation: 100, verifiedTasks: 0, tier: "bronze", currency: "EUR" }, expected: "1.000000" },
+  { inputs: { reputation: 50, verifiedTasks: 10000, tier: "platinum", currency: "USDC" }, expected: "2.000000" },
+  { inputs: { reputation: 0, verifiedTasks: 5, tier: "silver", currency: "USDC" }, expected: "0.000000" },
+];
+const refusedAssetValues = [
+  { inputs: { reputation: 101, verifiedTasks: 0, tier: "gold", currency: "USDC" }, why: "a reputation above 100" },
+  { inputs: { reputation: -1, verifiedTasks: 0, tier: "gold", currency: "USDC" }, why: "a negative reputation" },
+  { inputs: { reputation: 50, verifiedTasks: -1, tier: "gold", currency: "USDC" }, why: "a negative task count" },
+  { inputs: { reputation: 50, verifiedTasks: 1.5, tier: "gold", currency: "USDC" }, why: "a fractional task count" },
+  { inputs: { reputation: 50, verifiedTasks: 0, tier: "diamond", currency: "USDC" }, why: "a tier the protocol does not name" },
+];
+writeFileSync(
+  join(dir, "asset-value.json"),
+  `${JSON.stringify(
+    {
+      kind: "asset-value",
+      note: "the value of a passport as an asset, from facts the passport already carries: value = (reputation / 100) * (1 + min(verified_tasks, 10000) / 10000) * tier, where the tier multiplier is 1.00 bronze, 1.25 silver, 1.50 gold and 2.00 platinum, and the figure is written to six decimal places. The task count is capped so a passport cannot inflate itself by counting more. A value is a claim the registry computes and the buyer recomputes; nothing here reads a self-declared field",
+      cases: assetValueCases,
+      refused: refusedAssetValues,
+    },
+    null,
+    2,
+  )}\n`,
+);
+
 // 12b. The unit name (SPEC §12.1, §12.6).
 //
 // Money here is a decimal amount and a name. The name used to be a three-letter fiat code and
