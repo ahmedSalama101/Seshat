@@ -14,6 +14,25 @@
 
 export * from "./types.js";
 export {
+  canIssueIndependentClaims,
+  checkInteroperability,
+  equivalenceCoefficient,
+  federationTier,
+  initialReputation,
+  MAX_DP_EPSILON,
+  MAX_ONTOLOGY_GAP,
+  ontologyGap,
+  tierCarries,
+  W3C_CREDENTIAL_FORMATS,
+} from "./interoperability.js";
+export type {
+  ConditionRead,
+  InteroperabilityVerdict,
+  NetworkStanding,
+  PlatformDeclaration,
+  PlatformIdentity,
+} from "./interoperability.js";
+export {
   PARTNERS,
   readAccord,
   readGratis,

@@ -2473,6 +2473,44 @@ What a reader does not do: it does not authenticate the record, and it does not 
 honest. A signature check is the caller's, against a key the caller trusts, as everywhere else. A
 verifier that weights a partner record is trusting that partner, not this reader.
 
+### 12.31 Interoperability with a third-party platform (R-071)
+
+R-071 is the S2 condition of KRS-018's interoperability theorem: every platform in an interoperability
+relationship must issue W3C-verifiable DID and VC identities. It matters here beyond its own wording,
+because `Strong()` in KRS-006 is a passport whose C2 to C4 claims come from a party independent of the
+agent, and no passport reaches `Strong()` unless another platform is able to issue those claims. This
+section is what a partner platform has to satisfy before its claims count (`src/interoperability.ts`).
+
+**The four conditions.** The theorem states all four as necessary and sufficient, so this build checks
+all four: a partner that fails the others is not a partner either.
+
+| Condition | What the paper asks | How it is read here |
+| --- | --- | --- |
+| S1 ontological | `Gap(O_A, O_B) <= 0.60` | `1 - |C_A ∩ C_B| / |C_A ∪ C_B|` over the concepts the two platforms declare. Exact ids: the paper's intersection is semantic, so a caller with a concept map passes concepts already normalised into one vocabulary. Two empty ontologies are a gap of 1, not 0 |
+| S2 identity | every platform issues W3C DID and VC identities | at least one well-formed `did:` method, and at least one of the two encodings the W3C VC Data Model defines, `vc+ld+json` or `vc+jwt` |
+| S3 minimum security | `(epsilon, delta)`-DP with `epsilon <= 5.0` | the platform declares differential privacy, with a budget at or under 5.0 |
+| S4 economic | a settlement mechanism both parties accept | the platform names one |
+
+**Accreditation** follows definition 14, and it is the platform's grade, not the relationship's:
+Provisional for S2 and S4 alone, Registered for all four and six months of activity, Certified for
+Registered plus an independent audit and eighteen months. The check takes the moment it is judged at as
+an argument rather than reading the clock, so the same declarations give the same grade every time. An
+audit the platform ran on itself is not the independent audit Certified asks for.
+
+**What crosses the boundary.** KRS-036 answers the part the theorem leaves open. Its equivalence
+coefficient `rho = (min(V_i,V_j)/max(V_i,V_j)) * (min(R_i,R_j)/max(R_i,R_j)) * DomainSim` grades the
+federation: full at `rho >= 0.8` (reputation, capabilities and history cross), partial from 0.5 to 0.8
+(history does not), observer below 0.5 (identity only), and none at 0. A network with no operations or
+no reputation yields 0, because the coefficient is a ratio of means and a mean of nothing is not a
+partner at full strength. A transferred reputation is `R_init = min(R_fed, mean + beta * sd)`, which is
+the paper's trust-monotonicity theorem in code: a score never arrives stronger than the federation
+computed it, and never stronger than the receiving network's own distribution allows.
+
+**What it does not do.** It does not resolve a partner's DID document, check a method's registry status,
+or verify a credential. Those are fetches and signature checks, and they belong to the caller with keys
+it trusts. What it does is refuse a declaration that cannot meet a condition, name the condition, and
+never round a gap or a coefficient in the partner's favour.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
