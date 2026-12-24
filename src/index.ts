@@ -14,6 +14,14 @@
 
 export * from "./types.js";
 export {
+  PARTNERS,
+  readAccord,
+  readGratis,
+  readMizan,
+  readPartnerRecord,
+} from "./partner-readers.js";
+export type { Partner, PartnerView } from "./partner-readers.js";
+export {
   answerDeviceChallenge,
   DEVICE_ASSERTION_TYP,
   DEVICE_BINDING_TYP,
