@@ -2987,6 +2987,37 @@ the other one. The verifier checks that the signer is the subject, so a platform
 **What this cannot do.** It cannot make the source platform act on the record. It says what the agent chose
 and what the choice means; the registrar that honours it is a party, like every other registrar here.
 
+### 12.48 Post-transfer score convergence, and the rate the formula actually has (R-060)
+
+KRS-006 §6.3 gives the updater and then a bound:
+
+    s(T+1) = (n_prior · s(T) + q(T+1)) / (n_prior + 1)
+    |s(T) - s*| <= δ0 · e^(-κT)
+
+with a practical note that the gap is below 5% by T* = 30 tasks. `src/score-convergence.ts` implements the
+updater exactly and measures both claims rather than restating them.
+
+**The formula is an exponential moving average, and the theorem's rate follows from it.** With `n_prior`
+fixed, the ported score's weight is multiplied by `n_prior/(n_prior+1)` at every task, so the gap is
+`δ0 · (n_prior/(n_prior+1))^T` and the rate is `κ = ln(1 + 1/n_prior)`. The exponential bound therefore holds
+at every task, and the test checks it against the run rather than against a constant.
+
+**The proof's sentence describes a different rule.** The paper explains the theorem by saying that "with
+accumulating T tasks the effect of n_prior fades and the new data dominates", which is an average over every
+task - denominator `n_prior + T`, gap decaying as `δ0 · n_prior/(n_prior + T)`, harmonic rather than
+exponential. That rule is not the printed formula: at 300 tasks the formula has forgotten the prior to
+floating-point zero while the described rule is still `δ0/301` away. The module reports both
+(`kappa`, `running_average_gap`) so the two cannot be confused, and the row says the theorem matches the
+formula rather than the sentence.
+
+**The practical claim holds, with a limit the paper does not state.** Below 5% by the thirtieth task is true
+for a ported weight up to about nine: at `n_prior = 10` it just fits (gap 0.034 against a 0.038 threshold on
+the run the tests use), and at `n_prior = 40` it does not, and the result says so instead of rounding to the
+claim. A destination that weights the ported score more heavily than that needs more than thirty tasks.
+
+**What this cannot do.** It cannot observe a real post-transfer run. The qualities are the caller's, and
+whether a destination platform applies this updater at all is that platform's business.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
