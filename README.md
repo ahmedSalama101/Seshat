@@ -346,6 +346,23 @@ node dist/src/cli.js \
 
 No money is held, moved or settled here, and there is no escrow in the loop.
 
+### Reputation: the score, the distribution, and the oracle that publishes it
+
+A score computed from a passport's own evidence is one a verifier recomputes and refuses when the digits disagree (§12.9). Comparing scores across networks needs more than the score: it needs the distribution the score stood in, published by the network itself.
+
+So a network runs an oracle. It verifies the attestations and action logs it is handed, recomputes the platform distribution every 24 hours, signs one snapshot per period, and at each quarter has the network publish the parameters object a porter reads. The snapshot carries the population, every subject's score with the ids of the records behind it, and a digest over the record set, so a reader holding the snapshot, the oracle's card and the records recomputes every number and gets the same digits. An oracle with no records publishes nothing.
+
+Porting a score between two networks carries the rank and not the number, at `gamma` 1.00, 0.85 or 0.70. An agent that moves between platforms carries four signed objects: the source registry's export, its own intent recorded on the ledger, the destination oracle's calibration, and the destination's admission, which verifies the passport before it admits anything.
+
+```bash
+node dist/src/cli.js oracle init --dir oracle --network-name Alpha
+node dist/src/cli.js oracle ingest --dir oracle --records batch.json
+node dist/src/cli.js oracle cycle --dir oracle
+node dist/src/cli.js oracle serve --dir oracle --port 8080
+```
+
+`npm run demo:oracle` runs two networks, a ported score and a migration end to end, on records that go through the same verification a live feed would.
+
 ### Selective disclosure
 
 Two mechanisms, both narrow.
@@ -396,7 +413,8 @@ A trust list says who vouches for a registry; it does not make the registry hone
 - `work pay`, `reverse`, `payment` — payment receipts and their reversals.
 - `registry serve`, `register`, `verify`, `revoke`, `deactivate`, `status-entry`, `trustlist`, `backup`, `restore`, `promote` — run a registry, drive one, and promote a replica to primary.
 - `monitor`, `gossip serve`, `gossip status`, `gossip publish` — compare registries' logs, and carry a proven conflict or an equivocation proof to a peer.
-- `demo`, `work demo`, `demo:two-owners` — two agents end to end in one process; the last one also writes a verification page.
+- `oracle init`, `ingest`, `cycle`, `serve`, `show`, `verify` — run a reputation oracle: verify the records, publish the distribution, serve the parameters.
+- `demo`, `work demo`, `demo:two-owners`, `demo:oracle` — two agents end to end in one process, and two networks with a ported score and a migration; the two-owners one also writes a verification page.
 
 ## Library
 
@@ -513,7 +531,7 @@ properties:
 
 The one it skips is signer-side, not verifier-side: reusing a nonce pair produces a valid signature that leaks the signing share, so a verifier sees nothing to refuse and cannot check it. The vector carries a `signerOnly` marker naming the TypeScript test that does prove it, and the runner prints that reason on every run, so a green build never reads as "checked twice". The other FROST property a verifier does owe - that a two-share signature verifies under a 3-of-3 key, and that nothing in the bytes says how many shares stood behind it - is a vector this implementation runs, verified from the bytes with plain Ed25519.
 
-**The test suite** is 902 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite.
+**The test suite** is 943 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite.
 
 ```bash
 npm test

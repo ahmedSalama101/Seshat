@@ -17,6 +17,7 @@
  *   seshat statuslist create|revoke|show            revocation status lists
  *   seshat tier issue|verify                        selective disclosure of a client tier
  *   seshat registry serve|register|revoke|verify    the running registry
+ *   seshat oracle init|ingest|cycle|serve|show     the reference reputation oracle (SPEC 12.27)
   seshat registry backup --dir <dir> --out <f>     back up a registry directory (keys, records, log)
   seshat registry restore --from <f> --dir <dir> [--force]
  */
@@ -126,7 +127,12 @@ import {
   type WorkAgreement,
   type PaymentReceipt,
   type WorkTerms,
+  type ActionEntry,
+  OracleStore,
+  describeDistribution,
+  startOracleServer,
 } from "./index.js";
+import { hashOf } from "./canonical.js";
 
 /**
  * The version the command line reports, read from package.json so it cannot drift from the release
@@ -304,6 +310,16 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
   seshat registry deactivate --url <u> --dir <dir> --did <did> [--reason <text>]
                                                    take a DID out of circulation, for good
   seshat registry verify --url <u> --passport <p>     verify a passport against the registry
+  seshat oracle init --dir <dir> --network-name <name>  create an oracle and the network it speaks for
+              [--role-attested <did,did>]          issuers whose word it weighs as role-attested
+  seshat oracle ingest --dir <dir> --records <file>    verify signed attestations, vouches and logs,
+                                                   and keep the facts they prove
+  seshat oracle cycle --dir <dir> [--now <iso>]        publish the snapshot the boundary calls for,
+                                                   and the parameters when it closes a quarter
+  seshat oracle show --dir <dir>                       print the latest snapshot and parameters
+  seshat oracle verify --dir <dir> --snapshot <id>     re-check a snapshot from its records
+  seshat oracle serve --dir <dir> --port <n> [--host <addr>]
+                                                   serve /parameters, /snapshots and /distribution
 
 Draft format:
   { "agent_name": "Scribe", "agent_version": "1.2.0", "creator_did": "did:seshat:...",
@@ -326,6 +342,12 @@ Exit codes for verify: 0 valid, 2 valid but revocation not checked, 1 invalid or
  * listed, so this table cannot drift.
  */
 export const KNOWN_FLAGS: readonly string[] = [
+  "records",
+  "cards",
+  "snapshot",
+  "now",
+  "network-name",
+  "role-attested",
   "allow-unchecked-revocation",
   "authorised-by",
   "accept-voucher",
@@ -2926,6 +2948,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdTier(args);
     case "registry":
       return await cmdRegistry(args);
+    case "oracle":
+      return await cmdOracle(args);
     case "help":
     case "--help":
     case "-h":
@@ -2951,3 +2975,130 @@ main(process.argv.slice(2))
     }
     process.exitCode = 1;
   });
+
+/**
+ * `seshat oracle` — the reference reputation oracle (SPEC §12.27).
+ *
+ * Five verbs, and none of them can publish a number the records do not give: `init` writes the two
+ * identities, `ingest` verifies signed objects and keeps the facts they prove, `cycle` publishes the
+ * snapshot the boundary calls for, `show` reads back what was published, `verify` re-checks a stored
+ * snapshot the way a stranger would, and `serve` publishes the parameters object a porter reads.
+ */
+async function cmdOracle(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  const dir = flagString(rest, "dir") ?? ".seshat-oracle";
+  const json = flagBool(rest, "json");
+
+  switch (sub) {
+    case "init": {
+      const networkName = requireFlag(rest, "network-name");
+      const roleAttested = (flagString(rest, "role-attested") ?? "")
+        .split(",")
+        .map((did) => did.trim())
+        .filter((did) => did !== "");
+      const store = await OracleStore.create(dir, { networkName, roleAttested });
+      const config = store.networkConfig;
+      if (json) {
+        process.stdout.write(`${JSON.stringify({ dir, oracle: store.oracle.did, network: config }, null, 2)}\n`);
+      } else {
+        process.stdout.write(`STORE    ${dir}\n`);
+        process.stdout.write(`ORACLE   ${store.oracle.did}\n`);
+        process.stdout.write(`NETWORK  ${config.name} (${config.did})\n`);
+      }
+      return 0;
+    }
+    case "ingest": {
+      const store = OracleStore.open(dir);
+      const file = requireFlag(rest, "records");
+      const batch = JSON.parse(readFileSync(resolve(file), "utf8")) as {
+        cards?: string[];
+        attestations?: string[];
+        vouches?: string[];
+        logs?: { subject: string; entries: ActionEntry[] }[];
+      };
+      for (const card of batch.cards ?? []) {
+        const added = await store.addCard(card);
+        if (!added.added && !json) process.stderr.write(`refused a card: ${added.errors.join("; ")}\n`);
+      }
+      const report = await store.ingest({ attestations: batch.attestations, vouches: batch.vouches, logs: batch.logs });
+      if (json) {
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+      } else {
+        process.stdout.write(`ACCEPTED ${report.accepted.attestations} attestations, ${report.accepted.vouches} vouches, ${report.accepted.logs} logs\n`);
+        for (const refusal of report.refused) process.stdout.write(`REFUSED  ${refusal.kind} ${refusal.id}: ${refusal.reason}\n`);
+      }
+      return report.refused.length === 0 ? 0 : 1;
+    }
+    case "cycle": {
+      const store = OracleStore.open(dir);
+      const nowFlag = flagString(rest, "now");
+      const now = nowFlag === null ? new Date() : new Date(nowFlag);
+      if (Number.isNaN(now.getTime())) throw new Error("--now must be an ISO timestamp");
+      const result = await store.cycle({ now });
+      if (json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        process.stdout.write(`CYCLE    ${result.cadence} period ${result.period.from} to ${result.period.to}\n`);
+        process.stdout.write(`PUBLISHED ${result.published ? "yes" : "no"}: ${result.reason}\n`);
+        if (result.snapshot_id !== null) process.stdout.write(`SNAPSHOT ${result.snapshot_id}\n`);
+        if (result.distribution !== null) process.stdout.write(`DIST     ${result.distribution}\n`);
+        if (result.parameters_id !== null) process.stdout.write(`PARAMS   ${result.parameters_id}\n`);
+      }
+      return 0;
+    }
+    case "show": {
+      const store = OracleStore.open(dir);
+      const latest = store.latestSnapshot();
+      if (latest === null) {
+        process.stderr.write("this oracle has published no snapshot yet\n");
+        return 1;
+      }
+      const parameters = store.latestParameters();
+      if (json) {
+        process.stdout.write(
+          `${JSON.stringify({ snapshot: latest.claims, parameters: parameters === null ? null : { id: hashOf(parameters.claim), claim: parameters.claim } }, null, 2)}\n`,
+        );
+      } else {
+        process.stdout.write(`SNAPSHOT ${latest.claims.id}\n`);
+        process.stdout.write(`CADENCE  ${latest.claims.cadence}, ${latest.claims.period.from} to ${latest.claims.period.to}\n`);
+        process.stdout.write(`NETWORK  ${latest.claims.network.name} (${latest.claims.network.did})\n`);
+        process.stdout.write(`DIST     ${describeDistribution(latest.claims.distribution)}\n`);
+        process.stdout.write(`POPULATION ${latest.claims.population.n} subjects, ${latest.claims.evidence.inputs_count} records, ${latest.claims.evidence.logs_count} logs\n`);
+        process.stdout.write(`PARAMS   ${parameters === null ? "none published yet" : `${hashOf(parameters.claim)} published ${parameters.claim.published_at}`}\n`);
+      }
+      return 0;
+    }
+    case "verify": {
+      const store = OracleStore.open(dir);
+      const id = requireFlag(rest, "snapshot");
+      const nowFlag = flagString(rest, "now");
+      const verdict = await store.verifyStoredSnapshot(id, { now: nowFlag === null ? undefined : new Date(nowFlag) });
+      if (json) {
+        process.stdout.write(`${JSON.stringify(verdict, null, 2)}\n`);
+      } else {
+        process.stdout.write(`SNAPSHOT ${verdict.valid ? "ok" : "refused"}\n`);
+        for (const check of verdict.checks) process.stdout.write(`${check.status.toUpperCase().padEnd(8)} ${check.id}: ${check.detail}\n`);
+      }
+      return verdict.valid ? 0 : 1;
+    }
+    case "serve": {
+      const store = OracleStore.open(dir);
+      const port = Number(requireFlag(rest, "port"));
+      if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error("--port must be an integer between 0 and 65535");
+      const running = await startOracleServer({ store, port, host: flagString(rest, "host") ?? "127.0.0.1" });
+      process.stdout.write(`oracle listening on ${running.url}\n`);
+      await new Promise<void>((resolve) => {
+        const stop = (): void => {
+          void running.close().then(() => resolve());
+        };
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+      });
+      return 0;
+    }
+    default:
+      process.stderr.write(`unknown oracle command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
+      return 1;
+  }
+}

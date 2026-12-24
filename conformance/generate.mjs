@@ -906,6 +906,30 @@ if (!force) {
   );
 }
 
+// --- the platform distribution (SPEC §12.27) --------------------------------
+// Θ_P is the object another implementation is most likely to compute differently: a quantile rule, a
+// rounding, a population deviation. The vector states the rule and the numbers, so a second
+// implementation is checked against it rather than against this one's source.
+{
+  const scores = ["0.00", "12.34", "12.34", "40.00", "63.21", "77.00", "88.88", "100.00", "5.50", "29.75"];
+  writeFileSync(
+    join(dir, "oracle-distribution.json"),
+    `${JSON.stringify(
+      {
+        kind: "oracle-distribution",
+        note: "Θ_P computed from scores by the stated rule: sort, read position (n-1)*q/100, interpolate between the two order statistics, round half-up to two decimals. σ is the population deviation (divide by n). An empty set has no distribution, and an oracle that published one would be stating something it does not know.",
+        cases: [
+          { scores, expected: impl.platformDistribution(scores) },
+          { scores: ["42.50"], expected: impl.platformDistribution(["42.50"]) },
+          { scores: [], expected: null },
+        ],
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
 // --- porting a score between networks (SPEC §12.18) -------------------------
 // One vector, two networks: the same rank lands on a different number, which is the whole point of
 // calibrating rather than copying, and a second vector where the stated number is the copied one and
