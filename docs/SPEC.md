@@ -2446,6 +2446,19 @@ the record it keeps. Phase 2's L3 is a ledger with the right shape, not a networ
 post-transfer convergence of the score through the paper's Bayesian update - is not built at all: it
 describes a score moving over the thirty tasks after a migration, which needs a destination that
 receives thirty tasks from a real population. `docs/PAPER-GAPS.md` carries all three as named gaps.
+**A backup carries all three.** The registry's backup is the store file with a digest per file, so the
+anchors and the snapshots travel with the records they belong to; `test/l3-backup.test.ts` anchors a
+credential and stores a snapshot, backs the registry up, restores it into an empty directory and reads
+both back. What a content-addressed copy on another store (IPFS, Filecoin) adds is a second place to fetch
+the same bytes from, and the anchor is already the thing that makes such a copy checkable: the hash names
+the bytes, so a copy from anywhere either matches or does not.
+
+**C3 records the recovery rate** (R-098, KRS-017 §9). The paper asks for it and does not name the field, so
+`recovery_stats` is this build's reading: how many restores were attempted, how many came back with every
+layer the backup held, the rate between them, and when the last one was. It is optional - a layer written
+before the field existed is not a layer that failed to recover - and validated when present: more restores
+complete than attempted, or a rate that is not the ratio it states, is refused at issue time.
+
 ### 12.54 DIDComm v2 between agents (R-054)
 
 R-054 names three interfaces: REST for applications, a verification API for fast checks, and DIDComm v2

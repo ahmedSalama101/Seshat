@@ -350,6 +350,21 @@ export interface C3SecurityRecord {
     rollback_rate_lifetime: number;
     rollback_rate_90d: number;
   };
+  /**
+   * How often an agent restored from an L3 came back whole (R-098, KRS-017 §9).
+   *
+   * The paper asks for the recovery rate to be recorded in C3 and does not name the field, so this
+   * shape is this build's reading of it: how many restores were attempted, how many came back with
+   * every layer the backup held, and the rate between them. Optional, because a layer written before
+   * this existed is not a layer that failed to recover, and requiring it would refuse every passport
+   * issued by an earlier build for a fact about the network rather than about the agent.
+   */
+  recovery_stats?: {
+    restores_attempted: number;
+    restores_complete: number;
+    rate: number;
+    last_restore: IsoDateTime | null;
+  };
   /** Reserved for ZK proofs. v0.3 neither produces nor verifies this. */
   zk_security_proof?: string;
 }
