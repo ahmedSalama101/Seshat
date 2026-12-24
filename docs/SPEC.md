@@ -2761,6 +2761,42 @@ nothing behind it.
 **What this is not.** A reference company proves the arithmetic and the record, not that a market of
 flash companies exists. The characteristic function is the caller's, because what a coalition can earn
 is a fact about the world that this repository cannot measure.
+### 12.41 A published TED scheme, and an attestation a stranger can recompute (R-084)
+
+R-084 cites KRS-024 §6.4: "TED scores are stored as signed attestations, enabling any recruiter to verify
+status without accessing proprietary records." The clause is worth building only if the second half is
+true, so `src/ted.ts` publishes the scheme the paper prints and an attestation carries the inputs its
+score came from. A verifier holding nothing but the attestation and the scheme recomputes the number and
+refuses one that does not follow from its own evidence.
+
+**The scheme is the paper's table, not a calibration of ours.** `TED_SCHEME_V1` carries the eight domains
+of KRS-024 §4 with their decay rates: ai-ml 0.083, full-stack-development 0.060, digital-marketing 0.050,
+ux-ui-design 0.040, research-analysis 0.030, software-architecture 0.028, legal-compliance 0.025,
+strategic-management 0.020, each in months^-1. A domain the scheme does not publish is refused rather than
+given a default rate, because a rate nobody published is a number with a scheme's authority and no source.
+
+**The formula is §3.1.** `expertiseAt` evaluates
+`E = E0 * exp(-lambda_d * inactiveMonths) * (1 + R * ln(1 + activeMonths / tau))` with `E0` in `(0, 1]`,
+`R` in `[0, 1]` and `tau > 0`. The tests hold the paper's own boundary behaviour: no inactivity means no
+decay, a longer absence is a lower score, and the score vanishes as the absence grows.
+
+**Bounded recovery is enforced, not just described.** §5.2 says recovery above `E0` requires a formal TED
+Refresh. This build clamps the score at `E0` unless the attestation declares a refresh, so renewed
+engagement can arrest decay and cannot manufacture seniority. That is the corollary taken literally: an
+attestation whose activity alone lifts the score is the inflation the bound exists to prevent.
+
+**What the verifier checks.** The JWS signature and type (`seshat-ted-attestation+jws`); that the scheme id
+and version the attestation names are the ones the verifier holds, since a rate table that changed
+silently would move every score it touches; that the stated score equals the recomputed one; and,
+optionally, that the attestation is younger than the verifier accepts. Each check is a named row in the
+verdict, and the verdict is valid only when all of them pass. An attestation that is not one is refused by
+name rather than thrown.
+
+**What a reference issuer proves.** That the path exists: a scheme anyone can read, attestations that carry
+their own inputs, and a verifier that recomputes instead of trusting a signature. It does not prove that a
+scheme has been adopted or that any rate has been calibrated against observed careers. The rates are
+KRS-024 §4's, and this repository has measured no decay.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a

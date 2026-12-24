@@ -13,6 +13,14 @@
  */
 
 export * from "./types.js";
+export {
+  expertiseAt,
+  issueTedAttestation,
+  TED_ATTESTATION_TYP,
+  TED_SCHEME_V1,
+  verifyTedAttestation,
+} from "./ted.js";
+export type { ExpertiseInputs, TedAttestationClaims, TedScheme, TedVerdict } from "./ted.js";
 export { dynamicShapley, flashCompanyEntry, MAX_EXACT_MEMBERS, shapleyDistribution } from "./flash-company.js";
 export type { CharacteristicFunction, CompanyInterval, DissolutionOptions, FlashCompanyRecord, ShapleyOptions } from "./flash-company.js";
 export { COVERAGE_THRESHOLD, measureCoverage } from "./coverage.js";
