@@ -52,9 +52,18 @@ if (actual === null) {
   process.stderr.write("scripts/test-count.mjs: the suite produced no \"# tests N\" line, so there is no number to record\n");
   process.exit(1);
 }
-const failed = /^not ok \d+/m.test(tap);
-if (failed) {
-  process.stderr.write(`scripts/test-count.mjs: the suite reported failures; not rewriting the count\n`);
+// A red run has to say which test failed. The TAP lines are right here; printing only "the suite
+// reported failures" is the same problem as a phantom dist failure - it costs a re-run to find out
+// what the runner already knew.
+const failures = [...tap.matchAll(/^not ok \d+ - (.+)$/gm)].map((match) => match[1]);
+if (failures.length > 0) {
+  process.stderr.write(`scripts/test-count.mjs: ${failures.length} test(s) failed, so the count is not rewritten:\n`);
+  for (const name of failures) {
+    const at = tap.indexOf(`not ok`);
+    process.stderr.write(`  ${name}\n`);
+  }
+  const details = tap.split("\n").filter((line) => /^\s+(error|code|expected|actual|duration_ms):/.test(line));
+  for (const line of details.slice(0, 40)) process.stderr.write(`${line}\n`);
   process.exit(1);
 }
 
