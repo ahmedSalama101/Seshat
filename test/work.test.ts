@@ -11,7 +11,7 @@
  */
 
 import assert from "node:assert/strict";
-import { cardsOf, guildParty, type IssuingParty } from "./fixtures/identities.js";
+import { cardsOf, guildParty, SELF_ISSUED_LAYERS, type IssuingParty } from "./fixtures/identities.js";
 import test from "node:test";
 import { CompactSign, importJWK } from "jose";
 import {
@@ -412,13 +412,13 @@ test("a verified attestation lands in the passport and the work record says so",
   });
   const at = new Date(NOW.getTime() + 3 * DAY);
 
-  const before = await verifyPassport(p.workerPassport, { now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
+  const before = await verifyPassport(p.workerPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(before.valid, true);
   assert.equal(before.work.present, 0);
   assert.equal(before.strength, "weak");
 
   const updated = attachAttestation(p.workerPassport, attestation, { cards: cardsFromPassports(p.clientPassport) });
-  const after = await verifyPassport(updated, { now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
+  const after = await verifyPassport(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(after.valid, true, after.errors.join("\n"));
   assert.equal(after.work.present, 1);
   assert.equal(after.work.valid, 1);
@@ -443,7 +443,7 @@ test("a self-issued attestation does not lift the work record", async () => {
     p.worker.did,
   );
   const updated = attachAttestation(p.workerPassport, forged);
-  const after = await verifyPassport(updated, { now: NOW, trustedCards: p.cards, trustedCardSource: "own-list" });
+  const after = await verifyPassport(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(after.valid, false);
   assert.equal(after.work.valid, 0);
   assert.equal(after.work.bestTrust, null);
@@ -499,7 +499,7 @@ test("renewing a passport keeps its attestations", async () => {
     now: new Date(NOW.getTime() + 30 * DAY),
   });
   assert.equal(renewed.attestations?.length, 1);
-  const verdict = await verifyPassport(renewed, { now: new Date(NOW.getTime() + 30 * DAY), trustedCards: p.cards, trustedCardSource: "own-list" });
+  const verdict = await verifyPassport(renewed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: new Date(NOW.getTime() + 30 * DAY), trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(verdict.valid, true, verdict.errors.join("\n"));
   assert.equal(verdict.work.valid, 1);
 });

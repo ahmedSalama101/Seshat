@@ -27,11 +27,17 @@ import {
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
+import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
 const VERIFIER = "did:seshat:verifier";
 const NONCE = "challenge-for-the-openid4vc-tests";
-const OPTIONS = { now: NOW, allowUncheckedStatusList: true, allowUncheckedRevocation: true } as const;
+const OPTIONS = {
+  now: NOW,
+  allowUncheckedStatusList: true,
+  allowUncheckedRevocation: true,
+  allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
+} as const;
 
 async function selectivePassport(): Promise<{ identity: AgentIdentity; passport: PassportEnvelope }> {
   const identity = generateAgentIdentity();

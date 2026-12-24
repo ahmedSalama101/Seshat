@@ -98,11 +98,11 @@ test("issue then verify from the terminal, with all three exit codes", async () 
     assert.match(badVoucher.stderr, /--accept-voucher takes <voucherDid>=<registryDid>@<url>/);
 
     // The passport declares a list, and a verifier with no way to reach it must fail closed.
-    const unreachable = seshat(["verify", passportPath]);
+    const unreachable = seshat(["verify", passportPath, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(unreachable.status, 1, "a declared list that cannot be reached is not a clean passport");
     assert.match(unreachable.stdout, /INVALID/);
 
-    const unchecked = seshat(["verify", passportPath, "--allow-unchecked-revocation"]);
+    const unchecked = seshat(["verify", passportPath, "--allow-unchecked-revocation", "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(unchecked.status, 2, "explicitly not checking exits 2");
 
     // Tamper with a claim inside C2 and leave the signature alone.
@@ -123,13 +123,13 @@ test("issue then verify from the terminal, with all three exit codes", async () 
       }),
     );
 
-    const rejected = seshat(["verify", tamperedPath, "--revocations", listPath]);
+    const rejected = seshat(["verify", tamperedPath, "--revocations", listPath, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(rejected.status, 1, "a tampered passport exits 1");
     assert.match(rejected.stdout, /VERDICT {2}INVALID/);
     assert.match(rejected.stdout, /LAYER FAILURES/);
     assert.match(rejected.stdout, /C2_technical_qualifications[\s\S]*signature: signature does not verify/);
 
-    const json = seshat(["verify", tamperedPath, "--revocations", listPath, "--json"]);
+    const json = seshat(["verify", tamperedPath, "--revocations", listPath, "--json", "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(json.status, 1);
     const parsed = JSON.parse(json.stdout) as { status: string; strength: string };
     assert.equal(parsed.status, "invalid");
@@ -228,7 +228,7 @@ test("issue refuses to guess about revocation, and --no-status says so out loud"
     assert.equal(decodeLayerCredential(passport.credentials.C1_core_identity as string).credentialStatus, undefined);
 
     // Offline it is valid, and the exit code says revocation was not checked.
-    const verified = seshat(["verify", passportPath]);
+    const verified = seshat(["verify", passportPath, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(verified.status, 2, verified.stdout);
     assert.match(verified.stdout, /status-lists\s+no layer credential declares a status list/);
   } finally {
@@ -272,7 +272,7 @@ test("issue names the home registry the status file came from", async () => {
     // The claim is inside what C1 signs, so editing the metadata breaks verification.
     const tampered = { ...passport, passport_meta: { ...passport.passport_meta, issuing_registry: generateAgentIdentity().did } };
     writeFileSync(passportPath, JSON.stringify(tampered, null, 2));
-    const verified = seshat(["verify", passportPath, "--status-lists", list.listDir]);
+    const verified = seshat(["verify", passportPath, "--status-lists", list.listDir, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(verified.status, 1, verified.stdout);
     assert.match(verified.stdout, /registry-binding/);
   } finally {
@@ -303,7 +303,7 @@ test("a thin verification prints what it rested on, in counts an operator can re
     const passportPath = join(dir, "thin.json");
     writeFileSync(passportPath, JSON.stringify(passport, null, 2));
 
-    const run = seshat(["verify", passportPath, "--allow-unchecked-revocation"]);
+    const run = seshat(["verify", passportPath, "--allow-unchecked-revocation", "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(run.status, 2, run.stdout + run.stderr);
     assert.match(run.stdout, /VERDICT {2}VALID \(revocation unchecked\) — weak identity/);
     assert.match(run.stdout, /^ANCHOR {6}none$/m);
@@ -330,12 +330,12 @@ test("verify --max-status-list-age refuses a value it cannot read, instead of ig
       0,
     );
 
-    const bad = seshat(["verify", passportPath, "--max-status-list-age", "soon"]);
+    const bad = seshat(["verify", passportPath, "--max-status-list-age", "soon", "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /must be a number of seconds or a duration such as 30m or 2h/);
 
     // A duration a person would actually type is accepted.
-    const good = seshat(["verify", passportPath, "--max-status-list-age", "10m", "--allow-unchecked-revocation"]);
+    const good = seshat(["verify", passportPath, "--max-status-list-age", "10m", "--allow-unchecked-revocation", "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(good.status, 2, good.stdout + good.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -412,15 +412,15 @@ test("the command line can accept a FROST group key, and says so when it has non
     writeFileSync(passportPath, JSON.stringify(vector.passport));
     const [key, threshold] = Object.entries(vector.quorum_groups)[0] as [string, { k: number; n: number }];
 
-    const accepted = seshat(["verify", passportPath, "--quorum-group", `${key}=${threshold.k}-of-${threshold.n}`]);
+    const accepted = seshat(["verify", passportPath, "--quorum-group", `${key}=${threshold.k}-of-${threshold.n}`, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.match(accepted.stdout, /QUORUM\s+frost/, accepted.stdout);
     assert.match(accepted.stdout, /PASS\s+threshold-quorum/, accepted.stdout);
 
-    const unconfigured = seshat(["verify", passportPath]);
+    const unconfigured = seshat(["verify", passportPath, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.match(unconfigured.stdout, /not a group key this verifier accepts/, unconfigured.stdout);
 
     // A malformed configuration is refused by name rather than silently ignored.
-    const bad = seshat(["verify", passportPath, "--quorum-group", `${key}=3-of-2`]);
+    const bad = seshat(["verify", passportPath, "--quorum-group", `${key}=3-of-2`, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.notEqual(bad.status, 0);
     assert.match(`${bad.stdout}${bad.stderr}`, /is not a threshold/);
   } finally {
