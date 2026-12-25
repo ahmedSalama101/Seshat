@@ -22,6 +22,7 @@
  * `--steps` replay it exactly.
  */
 
+import type { PupProofVerifier } from "../pup-proof.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -93,6 +94,10 @@ export interface FuzzOptions {
   now?: Date;
   /** Called after every step, for a caller that wants to watch. */
   onStep?: (step: FuzzStep) => void;
+  /** The verifier the registry checks a proof of unique possession with (R-063). */
+  pupProofVerifier?: PupProofVerifier;
+  /** Set with `pupProofVerifier` by a test harness: a stand-in verifier is refused in production. */
+  allowFixturePupVerifier?: boolean;
 }
 
 export interface FuzzResult {
@@ -312,7 +317,17 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
   const owns = options.dir === undefined;
   // Reassignable, because the restore op stops the registry, restores over its directory and starts
   // a new one: every op has to read the server that is live now, not the one live when the run began.
-  let registry = await startRegistryServer({ dir, port: 0, now: () => now });
+  // The fuzz run registers agents, so the registry needs the proof verifier and a rate limit wide enough that the
+  // run is measuring the protocol rather than the limiter: a fuzz sequence is not a stranger knocking.
+  const serverOptions = {
+    dir,
+    port: 0,
+    now: () => now,
+    ...(options.pupProofVerifier === undefined ? {} : { pupProofVerifier: options.pupProofVerifier }),
+    ...(options.allowFixturePupVerifier === undefined ? {} : { allowFixturePupVerifier: options.allowFixturePupVerifier }),
+    rateLimit: { max: 1_000_000, windowMs: 1_000 },
+  };
+  let registry = await startRegistryServer(serverOptions);
   let client = new RegistryClient(registry.url);
   const random = generator(options.seed);
   const steps: FuzzStep[] = [];
@@ -410,7 +425,7 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
           // The backup could not be taken under the writer's lock, which is the answer the runbook
           // gives: the step says so and the run carries on from the directory as it stands.
           step.detail = `no backup: ${refused}`;
-          registry = await startRegistryServer({ dir, port: 0, now: () => now });
+          registry = await startRegistryServer(serverOptions);
           client = new RegistryClient(registry.url);
           steps.push(step);
           options.onStep?.(step);
@@ -423,13 +438,13 @@ export async function runStatefulFuzz(options: FuzzOptions): Promise<FuzzResult>
           // A restore that throws is a step, not the end of the run: an op that cannot complete has
           // to be reported the way a refusal is, or a real defect reads as a broken fuzzer.
           step.detail = `${settled}; restore threw: ${error instanceof Error ? error.message : "?"}`;
-          registry = await startRegistryServer({ dir, port: 0, now: () => now });
+          registry = await startRegistryServer(serverOptions);
           client = new RegistryClient(registry.url);
           steps.push(step);
           options.onStep?.(step);
           continue;
         }
-        registry = await startRegistryServer({ dir, port: 0, now: () => now });
+        registry = await startRegistryServer(serverOptions);
         client = new RegistryClient(registry.url);
         const afterRestart = registry.store.all();
         const backed = JSON.parse(
