@@ -9,6 +9,16 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: two registries on the wire, and what the federation actually proves
+
+R-059's four phases had only been exercised against two in-process objects, which proves the sequence and not the
+federation. `test/federation-transfer.test.ts` boots two registries on their own directories and ports with no
+shared store, registers the agent at the source, shows the destination answering 404 before the transfer, and has
+the destination verify the source's export against the source's card fetched from the source's own `/card` route -
+refusing a card that is not the source's. A replica started against a primary publishes the primary's card byte
+for byte and holds no registry key file, so it cannot sign as the primary. Phases two to four remain an
+in-process operation, and the row says so. SPEC §12.64.
+
 ### Added: the conformance suite a DID method has to pass
 
 R-067's remaining half is registration, which belongs to a standards body. `runDidMethodConformance` is the half
