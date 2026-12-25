@@ -35,6 +35,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { CompactSign, compactVerify } from "jose";
+import { convertBeliefs, type BeliefBundle } from "./beliefs.js";
 import { canonicalize, hashOf } from "./canonical.js";
 import { isDidSeshat, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { findKey } from "./identity.js";
@@ -709,6 +710,12 @@ export interface MigrationPackage {
   sourceSnapshot?: SnapshotClaims | null;
   /** The agent's action log from the source platform, for R-062's first preservation. */
   history?: { entries: readonly ActionEntry[] } | null;
+  /**
+   * The source network's beliefs about the agent network, for R-062's second preservation. Verify the
+   * bundle with `verifyBeliefBundle` before handing it over; the gate converts what it can place and names
+   * what it cannot.
+   */
+  beliefs?: BeliefBundle | null;
   /** Cards the destination holds, for the passport check and the history's witnesses. */
   cards: Record<string, string>;
 }
@@ -734,7 +741,14 @@ export interface MigrationVerdict {
     intent_hash: string;
     calibration: CalibrationClaims | null;
     history: ImportedHistory | null;
-    beliefs: { converted: false; reason: string };
+    beliefs: {
+      /** True when at least one belief could be placed. A conversion of nothing is not a conversion. */
+      converted: boolean;
+      count: number;
+      subjects: string[];
+      dropped: { observer: string; subject: string; reason: string }[];
+      reason: string;
+    };
     admitted_at: string;
   } | null;
 }
@@ -911,11 +925,50 @@ export async function admitMigration(options: AdmitMigrationOptions): Promise<{ 
     });
   }
 
+  // R-062's second preservation: the source network's beliefs, converted, counted, and what was dropped.
+  // The observers a destination can name: itself, the source network whose export it just verified, and any
+  // agent whose card it holds. A belief held by anybody else is a belief nobody here can act on.
+  const observers = [options.destinationNetwork.did, exported.claim.source_network.did, ...Object.keys(options.cards)];
+  const subjects = [...new Set([options.subject, ...Object.keys(options.cards)])];
+  let beliefs: MigrationVerdict["record"] extends null ? never : NonNullable<MigrationVerdict["record"]>["beliefs"];
+  if (options.beliefs !== undefined && options.beliefs !== null) {
+    const conversion = convertBeliefs(options.beliefs, { observers, subjects });
+    checks.push({
+      id: "beliefs",
+      status: conversion.converted.length > 0 ? "pass" : "fail",
+      detail: conversion.converted.length > 0
+        ? `${conversion.converted.length} beliefs about ${conversion.subjects.length} subjects converted${conversion.dropped.length === 0 ? "" : `, ${conversion.dropped.length} dropped`}`
+        : `no belief in the bundle could be placed at this destination: ${conversion.dropped.length} dropped`,
+    });
+    beliefs = {
+      converted: conversion.converted.length > 0,
+      count: conversion.converted.length,
+      subjects: conversion.subjects,
+      dropped: conversion.dropped,
+      reason: conversion.converted.length > 0
+        ? `${conversion.converted.length} of ${options.beliefs.beliefs.length} beliefs from ${options.beliefs.network} placed`
+        : `nothing converted: ${conversion.dropped.length} beliefs dropped, each with its reason`,
+    };
+  } else {
+    checks.push({
+      id: "beliefs",
+      status: "skipped",
+      detail: "no belief bundle was handed over: R-062's second preservation is unmet, not checked",
+    });
+    beliefs = {
+      converted: false,
+      count: 0,
+      subjects: [],
+      dropped: [],
+      reason: "no belief bundle was handed over, so there is nothing to convert and nothing to claim",
+    };
+  }
+
   phases.push({
     phase: 4,
     name: "registration",
     status: "pass",
-    detail: `${options.destinationNetwork.name} registers ${options.subject}: passport verified (R-061), history ${history === null ? "not imported" : `imported at ${history.head}`}, score calibrated to ${calibration.claim?.ported.score}`,
+    detail: `${options.destinationNetwork.name} registers ${options.subject}: passport verified (R-061), history ${history === null ? "not imported" : `imported at ${history.head}`}, beliefs ${beliefs.converted ? `${beliefs.count} converted` : "not converted"}, score calibrated to ${calibration.claim?.ported.score}`,
   });
 
   const admission = await new CompactSign(
@@ -946,7 +999,7 @@ export async function admitMigration(options: AdmitMigrationOptions): Promise<{ 
     intent_hash: hashOf(options.intent),
     calibration: calibration.claim,
     history,
-    beliefs: { converted: false, reason: "MIZAN's belief store does not exist in this repository, so there is nothing to convert and nothing to claim" },
+    beliefs,
     admitted_at: options.now.toISOString(),
   };
   return { admitted: true, admission, verdict };
