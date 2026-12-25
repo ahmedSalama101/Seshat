@@ -9,6 +9,26 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: the register a unique-possession claim is checked against
+
+KRS-006 §5.3 asks for a proof that a new DID's entropy was never used for a registered one. A proof about
+history needs a record to be about, and this repository had none: "never used before" against the prover's own
+word is not a claim.
+
+`src/pup.ts` is the registrar's half. A commitment is `sha3-256` of the entropy under a pinned tag, so the
+registry never sees the source; the nullifier is a second hash of the same entropy under its own tag, and it is
+what the registry records, so it can refuse a duplicate while the public set says nothing about which DIDs share
+a source; the register refuses one it already holds, records when each nullifier was added, and and the set is sorted and Merkle-rooted, so absence is shown by the two adjacent leaves that bracket the
+position, each with an RFC 9162 inclusion proof against the root the verifier names. `verifyAbsence` checks the
+root, the size, both inclusions and the adjacency, and refuses a pair that is not adjacent because a gap is
+where a matching commitment could hide.
+
+The statement is "not in this register", never "never used anywhere": an agent registered elsewhere, or before
+this register existed, is absent from this root and the proof is true about a set that does not contain it.
+§12.60 says so. The ZK half - proving that without revealing which commitment it is - is the circuit, and it
+proves this statement against this root. R-063 stays partial until it exists.
+
+
 ### Added: a signed suspension register, and a verifier that can say "suspended"
 
 A status list carries one bit per DID, and this registry sets it for a revocation, a deactivation and a
