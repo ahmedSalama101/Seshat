@@ -422,6 +422,7 @@ test("a registration refuses a proof signed for another registry, and takes the 
       passport,
       didDocument: document,
       possession: await signedFor(home.registryDid),
+      identity: victim,
     });
     assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
   } finally {

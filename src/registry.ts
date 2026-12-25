@@ -5137,12 +5137,9 @@ export class RegistryClient {
     const pup =
       input.pup ??
       (input.identity === undefined ? undefined : await this.pupProof(input.identity, input.kind ?? "agent", at));
-    if (pup === undefined && input.pup === undefined && input.identity === undefined) {
-      throw new PassportError(
-        "register needs a PUP proof (R-063): pass identity so one can be built, or pass pup with a statement, a proof and a device binding",
-        ["GET /pup/root and GET /pup/proof?commitment=<hex> are what a proof is built from"],
-      );
-    }
+    // No local refusal when no proof could be built: the gate is the registry's, and it is fail-closed there. A
+    // client that answered instead would hide the registry's own answer, and would stop a caller that is testing a
+    // refusal for another reason (a forged possession, a card from another registry) from reaching the registry.
     const result = await this.call("POST", "/register", {
       passport: input.passport,
       did_document: document,

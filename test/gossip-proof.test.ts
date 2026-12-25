@@ -60,7 +60,7 @@ async function registerHere(home: RunningRegistry, identity: AgentIdentity): Pro
     ],
   });
   const document = await didDocumentForRegistration(passport, identity, NOW);
-  const registered = await client.register({ passport, didDocument: document });
+  const registered = await client.register({ passport, didDocument: document, identity });
   assert.equal(registered.status, 201, JSON.stringify(registered.body));
   return passport;
 }
