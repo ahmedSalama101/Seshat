@@ -3270,10 +3270,29 @@ does not name the authority that suspends for a missing report. Where it is sile
 the record is the authority, and this is this build's reading: `POST /suspend` and `/suspend/lift` take the
 operator's token or a signed request from the DID, and the sweep acts as the registry.
 
-**What this does not do yet.** The status list carries one bit per DID, so a verifier that sees it set cannot
-tell a sanction from a revocation. The register at `GET /suspensions` carries what it needs; teaching the
-verifier to read it and name a suspension is the next step, and until it lands this section describes the
-registry's half.
+**The bit cannot say which of three reasons set it, and the register can.** §12.59 is the other half.
+
+### 12.59 What the bit meant: a signed register, and a verifier that can say "suspended" (R-099)
+
+A status list carries one bit per DID and a registry sets it for a revocation, a deactivation and a sanction
+alike. A verifier holding only the bit learns that the passport is not valid and nothing about why, which is
+the worst of both: the agent cannot explain what happened to it and the verifier cannot tell a permanent
+revocation from a suspension that will be lifted.
+
+**The register is signed by the registry.** `GET /suspensions` serves `seshat-suspension-register+jws`: the
+DIDs under a sanction, with the reason, the authority and the instant, signed by the registry that holds the
+records. `verifySuspensionRegister` checks the signature and requires the registry to be one the verifier
+names, because a register is a statement about somebody's sanction and a verifier that would act on one from
+anybody can be told anything about anyone. A replica serves the register out of its checkpoint rather than
+re-signing it, and a checkpoint that predates it answers that it has none rather than a stale one.
+
+**Two honest answers, and no third.** A verifier given the register and the registry's key names the
+suspension and what it rests on: `suspended under a sanction, not revoked: <reason> by <authority> since
+<instant>`, and the status-lists check that refuses the passport says the same thing so a reader sees why.
+A verifier holding only the bit refuses and says it cannot tell whether that was a revocation, a
+deactivation or a suspension. A verifier given a register without the key to check it refuses to guess and
+returns a verdict saying so. The one thing neither does is invent a meaning for the bit, which is what the
+next implementer would otherwise do differently.
 
 ### 12.44 A science record whose rates are computed from its own contributions (R-081)
 

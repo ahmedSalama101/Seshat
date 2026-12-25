@@ -25,6 +25,7 @@
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import type { RevocationAuthority } from "./revocation-record.js";
+import { issueSuspensionRegister } from "./suspension-register.js";
 import { checkMtpReport, transparencyObligation } from "./transparency.js";
 import { recoveryUse, type RecoveryUse } from "./recovery.js";
 import { authorizeRequest, consumePersistedNonce, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
@@ -1743,6 +1744,32 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     });
   };
 
+  const suspensionRegisterCredential = async (): Promise<string> => {
+    if (replicaStore !== null) {
+      const installed = replicaStore.installedCheckpoint();
+      if (installed === null) throw new PassportError("this replica has no checkpoint yet, so it has no register to serve");
+      const register = installed.payload.state.suspension_register;
+      if (register === undefined) {
+        throw new PassportError("this replica's checkpoint predates the suspension register, so it cannot serve one");
+      }
+      return register;
+    }
+    return await issueSuspensionRegister({
+      registryDid: store.registryDid,
+      suspensions: store
+        .all()
+        .filter((record) => record.sanction?.suspended === true)
+        .map((record) => ({
+          did: record.did,
+          since: record.sanction?.since ?? null,
+          reason: record.sanction?.reason ?? null,
+          authority: record.sanction?.authority ?? null,
+        })),
+      signer: { did: store.identity.did, key: store.identity.keys.verification },
+      now: clock(),
+    });
+  };
+
   // The trust list is re-signed when it ages past the refresh window, and every signature
   // takes the next serial, so a verifier that remembers the last one it saw can tell a
   // rollback from a republication.
@@ -2013,6 +2040,9 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         registry_card: registryCardFor(),
         status_list_serial: list.serial,
         status_list: list.credential,
+        // The register travels with the checkpoint, so a replica answers the same question the primary
+        // does rather than telling a verifier it cannot say why (R-099, §12.59).
+        suspension_register: await suspensionRegisterCredential(),
       },
       treeHead: head,
       now,
@@ -3359,17 +3389,12 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         if (method === "GET" && path === "/suspensions") {
           // The sanction register: which DIDs are suspended under a sanction, why, by whom and since when.
           // The status list cannot say this - one bit per DID, three reasons to set it - so a verifier that
-          // means to name a suspension rather than a revocation reads this beside the bit.
-          const suspended = store
-            .all()
-            .filter((record) => record.sanction?.suspended === true)
-            .map((record) => ({
-              did: record.did,
-              since: record.sanction?.since ?? null,
-              reason: record.sanction?.reason ?? null,
-              authority: record.sanction?.authority ?? null,
-            }));
-          return json(response, { status: 200, body: { count: suspended.length, suspensions: suspended } });
+          // means to name a suspension rather than a revocation reads this beside the bit. It is signed by
+          // this registry, because a verifier reading it must not be trusting an unsigned claim about
+          // somebody's sanction.
+          const credential = await suspensionRegisterCredential();
+          response.writeHead(200, { "content-type": "application/jwt; charset=utf-8", "cache-control": "no-store" });
+          return response.end(credential);
         }
         if (method === "POST" && (path === "/suspend" || path === "/suspend/lift")) {
           const body = (await readBody(request)) as { did?: string; reason?: string; basis?: string } | null;

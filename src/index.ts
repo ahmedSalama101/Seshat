@@ -1013,6 +1013,13 @@ export {
   verifySuspension,
 } from "./suspension.js";
 export type { IssueSuspensionOptions, SuspensionClaims, SuspensionVerdict } from "./suspension.js";
+export {
+  issueSuspensionRegister,
+  suspensionOf,
+  SUSPENSION_REGISTER_TYP,
+  verifySuspensionRegister,
+} from "./suspension-register.js";
+export type { SuspensionRegisterClaims, SuspensionRegisterEntry, SuspensionRegisterVerdict } from "./suspension-register.js";
 export { MonitorService, startMonitor } from "./monitor.js";
 export { SANCTION_LIFT_BASES } from "./registry.js";
 export type { SanctionLiftBasis, SanctionState } from "./registry.js";

@@ -97,6 +97,7 @@
       "revocation-feed",
       "role-accreditation",
       "status-lists",
+      "suspension-register",
       "threshold-quorum",
       "trust-certificate",
       "update-proof",
