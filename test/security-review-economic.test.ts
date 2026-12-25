@@ -167,6 +167,7 @@ async function registerAt(
     passport,
     didDocument: document,
     kind,
+    identity,
     // Review 2's rule, which landed on main after this file was written: the proof names the
     // document it authorises, not only the passport.
     possession: await registrationPossession({
