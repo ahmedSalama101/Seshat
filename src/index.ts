@@ -1014,6 +1014,30 @@ export {
 } from "./suspension.js";
 export type { IssueSuspensionOptions, SuspensionClaims, SuspensionVerdict } from "./suspension.js";
 export {
+  BELIEF_BUNDLE_TYP,
+  BeliefStore,
+  CONTRADICTION_SIGMAS,
+  convertBeliefs,
+  decayBelief,
+  DOMAIN_DECAY,
+  exportBeliefs,
+  innovationSigmas,
+  priorFrom,
+  signBeliefBundle,
+  TYPE_DIMENSIONS,
+  updateBelief,
+  verifyBeliefBundle,
+} from "./beliefs.js";
+export type {
+  Belief,
+  BeliefBundle,
+  BeliefBundleVerdict,
+  BeliefConversion,
+  BeliefDomain,
+  BeliefLookup,
+  BeliefObservation,
+} from "./beliefs.js";
+export {
   adjudicate,
   CIRCUIT_THRESHOLD,
   circuitOpen,
