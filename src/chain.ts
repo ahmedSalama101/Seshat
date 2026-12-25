@@ -86,6 +86,86 @@ function hashPair(left: string, right: string): string {
  * A lone leaf is promoted unchanged at each level, which is the usual rule and keeps a chain of one
  * version honest: its root is its own hash rather than a hash of itself.
  */
+/**
+ * The root a version's registration produces, as the paper writes it (R-035, SPEC §18.1).
+ *
+ * KRS-006 §8.2: `NewRoot = H(OldRoot ‖ H(I_new) ‖ t_update ‖ Nonce)`. This is that, with a domain tag so the
+ * value cannot be confused with another hash of the same bytes: the old root (empty for the first version), the
+ * hash of the new passport information, the update instant and a nonce the caller supplies and records.
+ *
+ * The paper's construction is a running chain, so each version's root is a function of the one before it and a
+ * rewritten middle version changes every root after it. `chainMerkleRoot` and `chainAuditPath` are the inclusion
+ * half: the root over the ordered hashes and the path that proves one version sits in it.
+ */
+export function versionRoot(options: { previousRoot: string | null; versionHash: string; at: string; nonce: string }): string {
+  if (!/^[0-9a-f]{64}$/.test(options.versionHash)) {
+    throw new Error(`a version hash is 32 bytes in hex, got ${JSON.stringify(options.versionHash)}`);
+  }
+  if (options.previousRoot !== null && !/^[0-9a-f]{64}$/.test(options.previousRoot)) {
+    throw new Error(`a previous root is 32 bytes in hex or null, got ${JSON.stringify(options.previousRoot)}`);
+  }
+  if (typeof options.nonce !== "string" || options.nonce.length < 16) {
+    throw new Error("a nonce is at least 16 characters: a short one is guessable, and this one is the only thing that stops two identical updates sharing a root");
+  }
+  const at = Date.parse(options.at);
+  if (Number.isNaN(at)) throw new Error(`the update instant ${JSON.stringify(options.at)} is not a date`);
+  return hashOf({ domain: "seshat:version-root:v1", old: options.previousRoot ?? "", new: options.versionHash, t: at, nonce: options.nonce });
+}
+
+/** One version's place in the running root: what went in and what came out. */
+export interface VersionRootStep {
+  versionHash: string;
+  at: string;
+  nonce: string;
+  previousRoot: string | null;
+  root: string;
+}
+
+/** The root after every version, and the steps that produced it. The genesis root is the chain's starting value. */
+export function buildVersionRoots(
+  versions: { hash: string; at: string; nonce: string }[],
+  genesis: string | null = null,
+): { root: string | null; steps: VersionRootStep[] } {
+  const steps: VersionRootStep[] = [];
+  let previous: string | null = genesis;
+  for (const version of versions) {
+    const root = versionRoot({ previousRoot: previous, versionHash: version.hash, at: version.at, nonce: version.nonce });
+    steps.push({ versionHash: version.hash, at: version.at, nonce: version.nonce, previousRoot: previous, root });
+    previous = root;
+  }
+  return { root: previous, steps };
+}
+
+/**
+ * Check a set of steps: each root recomputed from the step before it, starting at the genesis the verifier names.
+ *
+ * A rewritten version changes its own root and every root after it, so the first step that disagrees is the
+ * version that was rewritten - and the verdict says which index rather than that the chain is broken somewhere.
+ */
+export function verifyVersionRoots(steps: VersionRootStep[], genesis: string | null = null): { valid: boolean; broken_at: number | null; detail: string } {
+  let previous: string | null = genesis;
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index] as VersionRootStep;
+    if (step.previousRoot !== previous) {
+      return {
+        valid: false,
+        broken_at: index,
+        detail: `version ${index} starts from ${JSON.stringify(step.previousRoot)}, and the version before it ended at ${JSON.stringify(previous)}`,
+      };
+    }
+    const expected = versionRoot({ previousRoot: step.previousRoot, versionHash: step.versionHash, at: step.at, nonce: step.nonce });
+    if (expected !== step.root) {
+      return {
+        valid: false,
+        broken_at: index,
+        detail: `version ${index} carries root ${step.root}, and its own inputs produce ${expected}: the version was rewritten`,
+      };
+    }
+    previous = step.root;
+  }
+  return { valid: true, broken_at: null, detail: `${steps.length} version(s) chain from ${JSON.stringify(genesis)}` };
+}
+
 export function chainMerkleRoot(hashes: string[]): string | null {
   if (hashes.length === 0) return null;
   let level = [...hashes];
