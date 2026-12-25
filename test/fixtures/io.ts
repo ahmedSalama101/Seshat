@@ -27,7 +27,7 @@ export const fixturePupVerifier: PupProofVerifier = async ({ proof, publicInputs
   if (publicInputs.length !== PUP_PROOF_PUBLIC_INPUTS.length) return false;
   return Buffer.from(proof).toString("utf8") === FIXTURE_PUP_PROOF;
 };
-setPupProver(fixturePupProver);
+setPupProver(fixturePupProver, { fixture: true });
 
 /**
  * The ceiling a request in this suite is measured against, stated by the suite rather than inherited.
@@ -156,7 +156,7 @@ export function closeServerForTest(server: TestServer): Promise<void> {
 }
 
 export async function startRegistryForTest(options: RegistryServerOptions): Promise<RunningRegistry> {
-  const starting = startRegistryServer({ pupProofVerifier: fixturePupVerifier, ...options });
+  const starting = startRegistryServer({ pupProofVerifier: fixturePupVerifier, allowFixturePupVerifier: true, ...options });
   let registry: RunningRegistry;
   try {
     registry = await withinTestDeadline("test registry start", starting);

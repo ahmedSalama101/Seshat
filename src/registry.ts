@@ -1113,6 +1113,14 @@ export interface RegistryServerOptions {
    * fail-closed direction. `zk/src/registry-verifier.ts` is the implementation that ships with this repository.
    */
   pupProofVerifier?: PupProofVerifier;
+  /** The bound on concurrent and per-DID registrations. Defaults to four at a time and ten a minute per DID. */
+  proofGate?: { maxInFlight?: number; perKeyMax?: number; perKeyWindowMs?: number; nowMs?: () => number };
+  /**
+   * Set only by the test fixtures, and only alongside `pupProofVerifier`. A stand-in verifier accepts proofs it did
+   * not check, so a production process that has one is a process admitting agents on nothing: this refuses to start
+   * when `NODE_ENV` is `production` and the flag is set.
+   */
+  allowFixturePupVerifier?: boolean;
   /**
    * The freshness policy this registry applies to status lists when it verifies a passport
    * online, in seconds. Unset means the registry, like any verifier, accepts a list until the
@@ -1373,6 +1381,73 @@ export function clientKey(
  * 59.9 s and 120 more at 60.1 s — which is exactly the burst the limit exists to stop. Keeping
  * the timestamps answers the same question exactly, at one array per active client.
  */
+/**
+ * The bound on how many registrations a registry will verify at once, and how often one DID may ask (R-063).
+ *
+ * A proof of unique possession costs about a second of verification on the server, and `/register` is
+ * unauthenticated: without a bound, anyone can spend that second as fast as they can open connections. The gate
+ * admits `maxInFlight` verifications and refuses the rest immediately with 503 and a retry hint - a bounded queue
+ * that answers is better than an unbounded one that stalls, and a refusal costs nothing but the refusal. The second
+ * limit is per DID: an agent that asks ten times in a minute is either broken or probing, and both are answered the
+ * same way.
+ */
+export class ProofGate {
+  private inFlight = 0;
+  private readonly perKey = new Map<string, number[]>();
+  private readonly maxInFlight: number;
+  private readonly perKeyMax: number;
+  private readonly perKeyWindowMs: number;
+  private readonly nowMs: () => number;
+  /** Refusals by reason, so an operator can see what is being turned away and why. */
+  readonly refusals = { busy: 0, per_key: 0 };
+
+  constructor(options: { maxInFlight?: number; perKeyMax?: number; perKeyWindowMs?: number; nowMs?: () => number } = {}) {
+    this.maxInFlight = options.maxInFlight ?? 4;
+    this.perKeyMax = options.perKeyMax ?? 10;
+    this.perKeyWindowMs = options.perKeyWindowMs ?? 60_000;
+    this.nowMs = options.nowMs ?? Date.now;
+  }
+
+  /** Null when the work may start, otherwise the status and body to answer with. */
+  admit(key: string): { status: number; body: Record<string, unknown> } | null {
+    const now = this.nowMs();
+    const cutoff = now - this.perKeyWindowMs;
+    const stamps = (this.perKey.get(key) ?? []).filter((at) => at > cutoff);
+    if (stamps.length >= this.perKeyMax) {
+      this.perKey.set(key, stamps);
+      this.refusals.per_key += 1;
+      return {
+        status: 429,
+        body: {
+          error: `${key} has asked for ${stamps.length} registrations in ${Math.round(this.perKeyWindowMs / 1000)} seconds, and the limit is ${this.perKeyMax}`,
+          retry_after_seconds: Math.max(1, Math.ceil((stamps[0]! + this.perKeyWindowMs - now) / 1000)),
+          reason: "per_key",
+        },
+      };
+    }
+    if (this.inFlight >= this.maxInFlight) {
+      this.refusals.busy += 1;
+      return {
+        status: 503,
+        body: {
+          error: `this registry verifies ${this.maxInFlight} registrations at a time and all of them are in flight: a proof of unique possession costs a second of verification, so the rest are refused rather than queued`,
+          retry_after_seconds: 1,
+          reason: "busy",
+        },
+      };
+    }
+    stamps.push(now);
+    this.perKey.set(key, stamps);
+    this.inFlight += 1;
+    return null;
+  }
+
+  /** Called when the work the gate admitted is done, whatever its outcome. */
+  release(): void {
+    if (this.inFlight > 0) this.inFlight -= 1;
+  }
+}
+
 class RateLimiter {
   private readonly hits = new Map<string, number[]>();
   private readonly trustedProxies: TrustedProxy[];
@@ -2252,7 +2327,15 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     throw new PassportError("statusListCapacity must be a positive multiple of 8");
   }
 
+  if (options.allowFixturePupVerifier === true && process.env.NODE_ENV === "production") {
+    throw new Error(
+      "a registry started with allowFixturePupVerifier in production would admit agents on a proof nothing checked: the stand-in verifier is for tests, and a production registry takes the zk package's verifier",
+    );
+  }
   const limiter = options.rateLimit === false ? null : new RateLimiter(options.rateLimit ?? DEFAULT_RATE_LIMIT);
+  // The two routes that verify a proof are the ones a stranger can make expensive, so they are the ones with a
+  // bound on how many run at once and how often one DID may ask (R-063, aggressive review of cfe9e7a).
+  const proofGate = new ProofGate(options.proofGate ?? {});
   /**
    * The key this registry signs with. A replica holds none: it serves the primary's signed bytes, so
    * a path that reaches for a signing identity on one is a bug and says so instead of inventing one.
@@ -3504,7 +3587,35 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
 
         if (method === "POST" && path === "/register") {
           const body = (await readBody(request)) as RegistrationRequest | null;
-          return json(response, await registerPassport(registrationContext, body));
+          // The DID the body claims is the key the per-DID limit counts against, and a body with no readable DID is
+          // counted against the connection instead: an unauthenticated route cannot be limited by an identity the
+          // caller has not proved, but it can be limited by the one it names.
+          const claimed = (body?.passport?.credentials?.C1_core_identity ?? "") as string;
+          let key = String(request.socket.remoteAddress ?? "unknown");
+          try {
+            const decoded = decodeLayerCredential(claimed).layer as { did?: unknown };
+            if (typeof decoded.did === "string") key = decoded.did;
+          } catch {
+            // A body that does not decode is refused by the registration path itself; the limit still counts it.
+          }
+          const refusal = proofGate.admit(key);
+          if (refusal !== null) {
+            registrationContext.log?.({
+              ts: new Date().toISOString(),
+              level: "warn",
+              msg: "pup-throttled",
+              route: "/register",
+              subject: key,
+              reason: (refusal.body as { reason?: string }).reason,
+              refusals: proofGate.refusals,
+            });
+            return json(response, refusal);
+          }
+          try {
+            return json(response, await registerPassport(registrationContext, body));
+          } finally {
+            proofGate.release();
+          }
         }
 
         // R-059, phase two over the wire: the agent's intent, recorded by the network it is leaving.
@@ -3819,14 +3930,36 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           // without that field, so it is lifted out here the way `RegistryClient.register` lifts it.
           const carriedDocument = body.did_document as DidDocument & { seshat_possession?: string };
           const { seshat_possession: carriedProof, ...document } = carriedDocument;
-          const registered = await registerPassport(registrationContext, {
-            passport,
-            did_document: document as DidDocument,
-            kind: body.kind === "issuer" ? "issuer" : "agent",
-            issuer_role: (body.issuer_role ?? null) as IssuerRole,
-            possession: body.possession ?? carriedProof,
-            pup: body.pup,
-          });
+          // The admission verifies a proof of unique possession, which is the second of CPU a stranger must not be
+          // able to spend as fast as it can ask: the operator's token bounds who may ask, not how often, and the
+          // bound is the same one a registration gets (aggressive review of cfe9e7a).
+          const admitRefusal = proofGate.admit(subject);
+          if (admitRefusal !== null) {
+            registrationContext.log?.({
+              ts: new Date().toISOString(),
+              level: "warn",
+              msg: "pup-throttled",
+              route: "/migrate/admit",
+              subject,
+              reason: (admitRefusal.body as { reason?: string }).reason,
+              refusals: proofGate.refusals,
+            });
+            return json(response, admitRefusal);
+          }
+          const registered = await (async () => {
+            try {
+              return await registerPassport(registrationContext, {
+                passport,
+                did_document: document as DidDocument,
+                kind: body.kind === "issuer" ? "issuer" : "agent",
+                issuer_role: (body.issuer_role ?? null) as IssuerRole,
+                possession: body.possession ?? carriedProof,
+                pup: body.pup,
+              });
+            } finally {
+              proofGate.release();
+            }
+          })();
           if (registered.status !== 201) {
             return json(response, {
               status: registered.status,
@@ -5178,7 +5311,15 @@ export type PupProver = (input: PupProverInput) => Promise<{ proof: string }>;
  */
 let defaultPupProver: PupProver | null = null;
 
-export function setPupProver(prover: PupProver | null): void {
+export function setPupProver(prover: PupProver | null, options: { fixture?: boolean } = {}): void {
+  // A stand-in prover makes a proof-shaped string that no verifier checks. Installing one in a production process
+  // would mean every registration it builds is refused by a real registry, or worse, accepted by one that is not
+  // checking: it is a test seam, and it says so.
+  if (options.fixture === true && process.env.NODE_ENV === "production") {
+    throw new PassportError(
+      "a stand-in prover is for tests: a production client installs the zk package's `provePupAbsence`, which makes a proof a registry can check",
+    );
+  }
   defaultPupProver = prover;
 }
 
