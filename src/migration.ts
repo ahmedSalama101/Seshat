@@ -95,6 +95,23 @@ function keyIdIn(jws: string): string | null {
 }
 
 /**
+ * The DIDs whose cards an imported history needs: the witnesses named by its entries' signatures.
+ *
+ * A destination that takes this list from the caller is taking the caller's word for who witnessed the record,
+ * so the list is derived from the entries themselves and the cards are fetched for exactly these DIDs.
+ */
+export function witnessDidsOf(entries: readonly ActionEntry[]): string[] {
+  const dids = new Set<string>();
+  for (const entry of entries) {
+    const kid = keyIdIn(entry.witness_sig);
+    if (kid === null) continue;
+    const hash = kid.indexOf("#");
+    if (hash > 0) dids.add(kid.slice(0, hash));
+  }
+  return [...dids].sort();
+}
+
+/**
  * Check one compact JWS against one card: the signature, and that the signer is who the object says.
  *
  * Returns the payload when it holds. Every phase of the migration is checked with this, so a bug here

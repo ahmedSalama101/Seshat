@@ -88,6 +88,8 @@ export interface Migration {
   agent: AgentIdentity;
   agentCard: string;
   passport: PassportEnvelope;
+  /** The identity that witnessed the agent's action log, registered at the source by the wire test. */
+  witness: AgentIdentity;
   sourceRegistry: AgentIdentity;
   registryCard: string;
   destinationRegistry: AgentIdentity;
@@ -218,6 +220,9 @@ export async function migration(): Promise<Migration> {
 
   return {
     agent,
+    // The identity that witnessed the agent's action log. The wire test registers it at the source so the
+    // destination can fetch its card from the registry that holds it, rather than being handed one.
+    witness,
     agentCard: (cards[agent.did] as string),
     passport,
     sourceRegistry,
