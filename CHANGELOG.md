@@ -9,6 +9,15 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: what the possession proof actually catches, measured
+
+`p1 = 0.95` in the paper's combination belonged to proof of unique possession, and the mechanism did not exist
+here, so the figure was carried. It exists now, and `runPupAdversary` measures it: over 20,000 attempts at seed
+7, a reused entropy source is refused every time, a reused device key every time, a fresh source with a fresh
+device never, and a half-and-half mix gives 0.75265. The catch rate is a property of what the adversary reuses,
+not of the mechanism: at that mix the combination's `epsilon` is 4.9e-4 rather than 1e-6, so the row carries the
+measured number and stays partial. SPEC §12.62.
+
 ### Changed: the PUP register commits with Poseidon2, because the proof has to recompute it
 
 R-063's register committed each entropy source with `sha3-256`. The circuit that proves a commitment absent has
