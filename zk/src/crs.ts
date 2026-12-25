@@ -121,3 +121,32 @@ export function ensureCrsDir(cacheDir?: string): string {
   if (!check.ok) throw new Error(`the reference string cache is not usable: ${check.problems.join("; ")}`);
   return target;
 }
+
+/**
+ * `SHA256SUMS` with the named files' pins set, and every other line left alone.
+ *
+ * A maintainer's refresh tool rewrites this file, and a rewrite that emits only the files it fetched drops the
+ * pins it did not touch: the grumpkin pin went missing exactly that way. The pins a refresh does not fetch are
+ * still pins, so the file is merged rather than replaced - the existing lines keep their order, the named files
+ * are replaced in place, and one that was not there is appended.
+ */
+export function mergePins(existing: string, pins: Record<string, string>, names: readonly string[]): string {
+  const lines: string[] = [];
+  const written = new Set<string>();
+  for (const line of existing.split("\n")) {
+    const match = /^([0-9a-f]{64})\s+\*?(\S+)$/.exec(line.trim());
+    if (match === null) continue;
+    const name = match[2] as string;
+    if (pins[name] === undefined) {
+      lines.push(`${match[1]}  ${name}`);
+      continue;
+    }
+    lines.push(`${pins[name]}  ${name}`);
+    written.add(name);
+  }
+  for (const name of names) {
+    if (written.has(name) || pins[name] === undefined) continue;
+    lines.push(`${pins[name]}  ${name}`);
+  }
+  return lines.join("\n") + "\n";
+}
