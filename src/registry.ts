@@ -1654,6 +1654,8 @@ export interface MigrationAdmitRequest {
   history?: unknown;
   beliefs?: unknown;
   cards?: unknown;
+  /** The proof of unique possession this admission carries: a migration is a first registration at the destination. */
+  pup?: unknown;
 }
 
 /** The body `/register` reads, and the shape `/migrate/admit` hands this function. */
@@ -3668,6 +3670,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             kind: body.kind === "issuer" ? "issuer" : "agent",
             issuer_role: (body.issuer_role ?? null) as IssuerRole,
             possession: body.possession ?? carriedProof,
+            pup: body.pup,
           });
           if (registered.status !== 201) {
             return json(response, {
@@ -5296,10 +5299,30 @@ export class RegistryClient {
    * Admin token: admitting an agent makes this registry the home that speaks for it.
    */
   async admitMigration(
-    input: Omit<MigrationAdmitRequest, "source_url"> & { sourceUrl: string; token: string },
+    input: Omit<MigrationAdmitRequest, "source_url" | "pup"> & {
+      sourceUrl: string;
+      token: string;
+      /** The agent's identity, so the admission can carry its proof of unique possession (R-063). */
+      identity?: AgentIdentity;
+      pup?: { statement: PupStatement; proof: AbsenceProof; binding: string };
+      now?: Date;
+    },
   ): Promise<{ status: number; body: Record<string, unknown> }> {
-    const { sourceUrl, token, ...rest } = input;
-    return (await this.call("POST", "/migrate/admit", { ...rest, source_url: sourceUrl }, token)) as {
+    const { sourceUrl, token, identity, now, ...rest } = input;
+    // A migration is a first registration at the destination, so it carries the same proof a registration does:
+    // the destination has never seen this agent's source, and admitting it without one would make migration the
+    // way round the gate.
+    const passport = rest.passport as PassportEnvelope;
+    const at = now ?? new Date(passport.passport_meta.last_updated);
+    const pup = input.pup ?? (identity === undefined ? undefined : await this.pupProof(identity, "agent", at));
+    if (identity === undefined && input.pup === undefined) {
+      throw new PassportError(
+        "admitMigration needs a PUP proof (R-063): pass identity so one can be built, or pass pup with a statement, a proof and a device binding",
+      );
+    }
+    // A registry that already holds the agent has no absence proof to give: the admission goes out without one and
+    // the registry answers as it always did (409 for an agent it holds).
+    return (await this.call("POST", "/migrate/admit", { ...rest, source_url: sourceUrl, ...(pup === undefined ? {} : { pup }) }, token)) as {
       status: number;
       body: Record<string, unknown>;
     };

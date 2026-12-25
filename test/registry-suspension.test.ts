@@ -75,7 +75,7 @@ async function registered(registry: RunningRegistry): Promise<Registered> {
     ],
   });
   const document = await didDocumentForRegistration(passport, identity, NOW);
-  const response = await new RegistryClient(registry.url).register({ passport, didDocument: document });
+  const response = await new RegistryClient(registry.url).register({ passport, didDocument: document, identity });
   assert.equal(response.status, 201, JSON.stringify(response.body));
   return { did: identity.did, passport, document, identity };
 }
