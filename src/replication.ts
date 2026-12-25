@@ -60,6 +60,12 @@ export interface ReplicationState {
   status_list_serial: number;
   /** The exact signed status-list bytes, so a replica serves them and never re-signs. */
   status_list: string;
+  /**
+   * The exact signed suspension register, so a replica serves it and never re-signs (R-099, §12.59).
+   * Optional because a checkpoint written before the register existed has none, and a replica serving a
+   * stale one would be asserting sanctions the primary may have lifted.
+   */
+  suspension_register?: string;
   log: LogEntry[];
   /**
    * The credentials this registry anchors and the snapshots it holds (R-050). A replica serves what
