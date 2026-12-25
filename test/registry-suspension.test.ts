@@ -19,6 +19,10 @@ import test from "node:test";
 import {
   assemblePassport,
   didDocumentForRegistration,
+  HttpStatusListFetcher,
+  issueDelegationGrant,
+  verifyDelegationGrant,
+  verifyPassport,
   generateAgentIdentity,
   previousQuarter,
   RegistryClient,
@@ -47,6 +51,7 @@ interface Registered {
   did: string;
   passport: PassportEnvelope;
   document: DidDocument;
+  identity: ReturnType<typeof generateAgentIdentity>;
 }
 
 async function registered(registry: RunningRegistry): Promise<Registered> {
@@ -72,7 +77,7 @@ async function registered(registry: RunningRegistry): Promise<Registered> {
   const document = await didDocumentForRegistration(passport, identity, NOW);
   const response = await new RegistryClient(registry.url).register({ passport, didDocument: document });
   assert.equal(response.status, 201, JSON.stringify(response.body));
-  return { did: identity.did, passport, document };
+  return { did: identity.did, passport, document, identity };
 }
 
 async function adminToken(dir: string): Promise<string> {
@@ -200,5 +205,56 @@ test("the sweep lifts only the sanction it imposed, not one an authority imposed
     assert.deepEqual(sweep.lifted, [], "a form arriving does not clear somebody else's sanction");
     const register = await registerOf(registry.url);
     assert.equal(register.suspensions.length, 1);
+  });
+});
+
+test("a suspension stops what the agent may do now, and touches nothing it did", async () => {
+  await withRegistry(async (registry, dir) => {
+    const entry = await registered(registry);
+    const token = await adminToken(dir);
+    const card = (await (await fetch(`${registry.url}/card`)).json()) as { did: string; c1_credential: string };
+    const withCard: PassportEnvelope = { ...entry.passport, issuers: { [card.did]: card.c1_credential } };
+    const online = () => verifyPassport(withCard, { statusLists: new HttpStatusListFetcher(), now: NOW });
+
+    // What the agent did before the sanction: a grant signed with its own key, naming a delegate and a scope.
+    const delegate = generateAgentIdentity();
+    const grant = await issueDelegationGrant({
+      delegate: delegate.did,
+      layer: "L2",
+      scope: [{ resource: "ledger", action: "read" }],
+      signer: {
+        did: entry.did,
+        keyId: `${entry.did}#${entry.identity.keys.verification.keyId}`,
+        privateKeyJwk: entry.identity.keys.verification.privateKeyJwk as Record<string, unknown>,
+      },
+      now: NOW,
+      expiresAt: new Date(NOW.getTime() + 30 * 86_400_000),
+    });
+
+    const before = await online();
+    assert.equal(before.valid, true, before.errors.join("\n"));
+
+    const suspended = await post(registry.url, "/suspend", { did: entry.did, reason: "no filing" }, token);
+    assert.equal(suspended.status, 200, JSON.stringify(await suspended.clone().json()));
+
+    // What it did still holds: the grant is checked against the principal's key and nothing else, so a sanction
+    // imposed afterwards does not reach back and unwrite it.
+    const grantVerdict = await verifyDelegationGrant(grant, {
+      principalKeyJwk: entry.identity.keys.verification.publicKeyJwk as Record<string, unknown>,
+      now: NOW,
+    });
+    assert.equal(grantVerdict.valid, true, grantVerdict.checks.map((check) => `${check.id}: ${check.detail}`).join("; "));
+
+    // What it may do now does not: the passport's own status bit is set while the sanction holds, so a verifier
+    // that consults the list treats the agent as not valid - which is what stops it acting.
+    const during = await online();
+    assert.equal(during.valid, false, "a suspended agent's passport still verified against the published list");
+    assert.match(during.errors.join("; "), /status-list|revoked/i);
+
+    // And the lift puts it back, which is the whole difference between a sanction and a revocation.
+    const lifted = await post(registry.url, "/suspend/lift", { did: entry.did, basis: "filing" }, token);
+    assert.equal(lifted.status, 200, JSON.stringify(await lifted.clone().json()));
+    const after = await online();
+    assert.equal(after.valid, true, after.errors.join("\n"));
   });
 });
