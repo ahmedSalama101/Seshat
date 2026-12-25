@@ -342,10 +342,16 @@ function lengthPrefixed(value: Buffer): Buffer {
 /**
  * The Concat KDF, one SHA-256 round per 32 bytes of key.
  *
- * `algorithmId` is the JWE `alg`, `partyUInfo` and `partyVInfo` are the base64url key identifiers the
- * envelope states, and `keyBits` is what the key management algorithm needs: 256 for a key-wrapping
- * KEK. The counter starts at one and each round hashes `counter || Z || OtherInfo`, exactly as the
- * NIST function does with SHA-256.
+ * `algorithmId` is the JWE `alg`, `partyUInfo` and `partyVInfo` are the base64url values the envelope
+ * carries in `apu` and `apv`, and `keyBits` is what the key management algorithm needs: 256 for a
+ * key-wrapping KEK. The counter starts at one and each round hashes `counter || Z || OtherInfo`, exactly
+ * as the NIST function does with SHA-256.
+ *
+ * The two party values are decoded before they are length-prefixed. NIST SP 800-56A's OtherInfo carries
+ * PartyUInfo and PartyVInfo as octet strings, and the base64url in the header is the JOSE encoding of
+ * those octets - so the string the header shows is not the string the KDF consumes. Encoding the base64url
+ * text instead changes the KEK for every envelope, consistently on both ends of this build and never
+ * against a peer that follows the spec (adversarial review F3).
  */
 export function concatKdf(options: {
   sharedSecret: Uint8Array;
@@ -356,8 +362,8 @@ export function concatKdf(options: {
 }): Buffer {
   const otherInfo = Buffer.concat([
     lengthPrefixed(Buffer.from(options.algorithmId, "utf8")),
-    lengthPrefixed(Buffer.from(options.partyUInfo, "utf8")),
-    lengthPrefixed(Buffer.from(options.partyVInfo, "utf8")),
+    lengthPrefixed(Buffer.from(options.partyUInfo, "base64url")),
+    lengthPrefixed(Buffer.from(options.partyVInfo, "base64url")),
     uint32(options.keyBits),
   ]);
   const chunks: Buffer[] = [];
