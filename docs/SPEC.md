@@ -5025,6 +5025,15 @@ nothing re-signed behind the last version.
 
 `seshat chain verify <file|dir>...` answers it.
 
+**The paper's root, beside the Merkle root.** KRS-006 §8.2 writes `NewRoot = H(OldRoot ‖ H(I_new) ‖ t_update ‖
+Nonce)`. `versionRoot` computes exactly that, with the domain tag `seshat:version-root:v1` so the value cannot be
+confused with another hash of the same bytes, the old root empty for the first version, and a nonce the caller
+supplies and records. `buildVersionRoots` produces the running root and the steps that made it, and
+`verifyVersionRoots` recomputes each step from the one before it starting at the genesis the verifier names. A
+rewritten version changes its own root and every root after it, and the verdict names the index rather than
+saying the chain is broken somewhere. The Merkle root over the ordered `passport_hash` values is the inclusion
+half: the path that proves one version sits in the set.
+
 ```
 $ seshat chain verify did-history/
 CHAIN  VALID  3 versions, root 6f1c0a52…
