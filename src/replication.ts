@@ -762,6 +762,27 @@ export class ReplicaStore implements RegistryBackend {
     return [...(this.view()?.records.values() ?? [])].sort((left, right) => left.status_list_index - right.status_list_index);
   }
 
+  /**
+   * A replica does not hold the PUP register, and it does not register anybody: it serves the primary's records.
+   * Refusing by name is the honest answer - a replica that answered "no commitments" would be telling a
+   * registering agent that the primary's register is empty.
+   */
+  pupCommitments(): { commitment: string; added_at: string }[] {
+    throw new PassportError(
+      "this replica holds no PUP register: the register is the primary's record, and a replica that answered for it would be claiming the primary has admitted nobody",
+    );
+  }
+
+  pupNullifiers(): { value: string; kind: "entropy" | "device"; added_at: string }[] {
+    throw new PassportError("this replica holds no PUP register: the register is the primary's record");
+  }
+
+  recordPup(_input: { commitment: string; nullifier: string; device_nullifier: string; now?: Date }): void {
+    throw new PassportError(
+      "a replica does not admit anybody, so it does not record a commitment: registration is the primary's act",
+    );
+  }
+
   reservedIndex(did: string): number | null {
     return this.get(did)?.status_list_index ?? this.reservations().find((entry) => entry.did === did)?.index ?? null;
   }

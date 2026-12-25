@@ -103,6 +103,15 @@ CREATE TABLE IF NOT EXISTS snapshots (
   snapshot_id TEXT PRIMARY KEY,
   record      TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pup_commitments (
+  commitment TEXT PRIMARY KEY,
+  added_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pup_nullifiers (
+  value    TEXT PRIMARY KEY,
+  kind     TEXT NOT NULL,
+  added_at TEXT NOT NULL
+);
 `;
 
 /**
@@ -308,6 +317,47 @@ export class SqliteRegistryStore implements RegistryBackend {
 
   private withHome(record: RegistryRecord): RegistryRecord {
     return record.home_registry ? record : { ...record, home_registry: this.registryDid };
+  }
+
+  pupCommitments(): { commitment: string; added_at: string }[] {
+    return this.db.prepare("SELECT commitment, added_at FROM pup_commitments ORDER BY added_at, commitment").all() as unknown as {
+      commitment: string;
+      added_at: string;
+    }[];
+  }
+
+  pupNullifiers(): { value: string; kind: "entropy" | "device"; added_at: string }[] {
+    return this.db.prepare("SELECT value, kind, added_at FROM pup_nullifiers ORDER BY added_at, value").all() as unknown as {
+      value: string;
+      kind: "entropy" | "device";
+      added_at: string;
+    }[];
+  }
+
+  recordPup(input: { commitment: string; nullifier: string; device_nullifier: string; now?: Date }): void {
+    this.atomic(() => {
+      const at = (input.now ?? new Date()).toISOString();
+      const held = this.db.prepare("SELECT commitment FROM pup_commitments WHERE commitment = ?").get(input.commitment);
+      if (held !== undefined) {
+        throw new PassportError(
+          `${input.commitment} is already in this registry's PUP register: a second DID on the same source is the duplicate the register exists to catch`,
+        );
+      }
+      for (const [value, kind] of [
+        [input.nullifier, "entropy"],
+        [input.device_nullifier, "device"],
+      ] as const) {
+        const existing = this.db.prepare("SELECT value FROM pup_nullifiers WHERE value = ?").get(value);
+        if (existing !== undefined) {
+          throw new PassportError(
+            `${value} is already in this registry's PUP register as a ${kind} nullifier: a second DID on the same source is the duplicate the register exists to catch`,
+          );
+        }
+      }
+      this.db.prepare("INSERT INTO pup_commitments (commitment, added_at) VALUES (?, ?)").run(input.commitment, at);
+      this.db.prepare("INSERT INTO pup_nullifiers (value, kind, added_at) VALUES (?, ?, ?)").run(input.nullifier, "entropy", at);
+      this.db.prepare("INSERT INTO pup_nullifiers (value, kind, added_at) VALUES (?, ?, ?)").run(input.device_nullifier, "device", at);
+    });
   }
 
   bumpStatusListSerial(): number {

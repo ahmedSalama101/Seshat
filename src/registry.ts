@@ -235,6 +235,12 @@ export interface SanctionState {
 export const SANCTION_LIFT_BASES = ["filing", "authority-decision"] as const;
 export type SanctionLiftBasis = (typeof SANCTION_LIFT_BASES)[number];
 
+/** The registry's own PUP register: the commitments it has admitted, and the nullifiers they carried. */
+export interface PupState {
+  commitments: { commitment: string; added_at: string }[];
+  nullifiers: { value: string; kind: "entropy" | "device"; added_at: string }[];
+}
+
 export interface RegistryState {
   registry_did: string;
   next_index: number;
@@ -243,6 +249,12 @@ export interface RegistryState {
   reservations: Record<string, number>;
   /** DID -> when that reservation was made, so a stale one can be released. */
   reservation_times?: Record<string, string>;
+  /**
+   * The PUP register this registry admits against (R-063). It is the registry's own record, not a copy of
+   * anybody else's: every registration that proved a commitment absent adds that commitment here, so the next
+   * agent with the same entropy has something to be absent from.
+   */
+  pup?: PupState;
   /**
    * Monotonic counter behind the trust list's `serial`. It is persisted so a restart cannot
    * reset it: a verifier that remembers the last serial it saw would otherwise read a fresh
@@ -281,6 +293,15 @@ export interface RegistryBackend {
   readonly adminToken: string;
   get(did: string): RegistryRecord | null;
   all(): RegistryRecord[];
+  /** The commitments this registry has admitted, in the order they were added. */
+  pupCommitments(): { commitment: string; added_at: string }[];
+  /** The nullifiers those commitments carried, entropy and device alike. */
+  pupNullifiers(): { value: string; kind: "entropy" | "device"; added_at: string }[];
+  /**
+   * Record an admitted commitment and the nullifiers it carried. A commitment or nullifier already held is
+   * refused: that is a second DID on the same entropy, which is the duplicate this register exists to catch.
+   */
+  recordPup(input: { commitment: string; nullifier: string; device_nullifier: string; now?: Date }): void;
   register(input: {
     did: string;
     kind: RegistryKind;
@@ -433,6 +454,42 @@ export class RegistryStore implements RegistryBackend {
 
   all(): RegistryRecord[] {
     return Object.values(this.state.records).map((record) => this.withHome(record));
+  }
+
+  pupCommitments(): { commitment: string; added_at: string }[] {
+    return [...(this.state.pup?.commitments ?? [])];
+  }
+
+  pupNullifiers(): { value: string; kind: "entropy" | "device"; added_at: string }[] {
+    return [...(this.state.pup?.nullifiers ?? [])];
+  }
+
+  recordPup(input: { commitment: string; nullifier: string; device_nullifier: string; now?: Date }): void {
+    this.withLock(() => {
+      const at = (input.now ?? new Date()).toISOString();
+      const pup = this.state.pup ?? { commitments: [], nullifiers: [] };
+      for (const [value, kind] of [
+        [input.commitment, "commitment"],
+        [input.nullifier, "entropy"],
+        [input.device_nullifier, "device"],
+      ] as const) {
+        const held =
+          kind === "commitment"
+            ? pup.commitments.some((entry) => entry.commitment === value)
+            : pup.nullifiers.some((entry) => entry.value === value);
+        if (held) {
+          throw new PassportError(
+            `${value} is already in this registry's PUP register as a ${kind}: a second DID on the same source is the duplicate the register exists to catch`,
+          );
+        }
+      }
+      pup.commitments.push({ commitment: input.commitment, added_at: at });
+      pup.nullifiers.push({ value: input.nullifier, kind: "entropy", added_at: at });
+      pup.nullifiers.push({ value: input.device_nullifier, kind: "device", added_at: at });
+      this.state.pup = pup;
+      this.state.updated_at = at;
+      this.persist();
+    });
   }
 
   /** A record written before federation is homed at the registry that holds it. */
