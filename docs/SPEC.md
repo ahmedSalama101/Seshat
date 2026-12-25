@@ -3397,6 +3397,20 @@ about a set that does not contain it. This is the paper's own limitation rather 
 only as complete as the record it is checked against, and §12.60 says so here rather than letting a verifier
 infer more.
 
+**A proof cannot be replayed as another claim.** The statement checks in §12.50 compare the statement in the clear
+with the public inputs, and both are the caller's to write: a caller can move the window in one and the window in
+the other, and the checks agree with each other. What refuses that is the proof, and the test says so rather than
+trusting it: the same proof bytes with a rewritten window and rewritten public inputs are refused with "the proof
+does not verify against the circuit's key", and the untouched proof still verifies. The same test is made for a
+threshold: a `tasks-gt-N` proof made at three tasks, re-presented at nine with the public input and the statement
+moved together, is refused by the proof. A verifier that answered yes to either would let a proof about a quiet
+window, or a low threshold, speak for any window or threshold a caller named.
+
+**And the reference string is pinned, not trusted.** A copy of the vendored bytes with one byte of the 128-byte
+G2 file flipped is refused by the pins, naming the file and both hashes, while the untouched files are not
+blamed for it. That is the check `zk/scripts/fetch-crs.mjs --verify-only` runs in CI, and it is also a test, so a
+change to the pinning code fails a test rather than only a workflow.
+
 ### 12.66 What goes on a chain, and what cannot (R-088)
 
 KRS-028 §4.2 asks that delegated actions be logged on chain via the passport. The whole log cannot go on a chain:
