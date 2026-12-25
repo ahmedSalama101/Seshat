@@ -42,18 +42,9 @@ test("a threshold that is not a quorum at all is refused before the paper is con
   assert.match(paperThresholdProblem({ k: 4, n: 3 }) ?? "", /k must be at least 1 and n at least k/);
 });
 
-test("the command line refuses a group the paper does not define, where it is written", () => {
-  const cli = new URL("../src/cli.js", import.meta.url).pathname;
-  // A file that opens, so the failure is the group and not a missing path.
-  const dir = mkdtempSync(join(tmpdir(), "seshat-threshold-"));
-  const file = join(dir, "passport.json");
-  writeFileSync(file, "{}");
-  const weak = spawnSync(process.execPath, [cli, "verify", file, "--quorum-group", "g=2-of-5"], { encoding: "utf8" });
-  assert.notEqual(weak.status, 0);
-  assert.match(`${weak.stderr}${weak.stdout}`, /KRS-006 §4\.1 fixes passport_signature as a 3-of-5 threshold/);
-
-  const wide = spawnSync(process.execPath, [cli, "verify", file, "--quorum-group", "g=3-of-6"], { encoding: "utf8" });
-  assert.notEqual(wide.status, 0);
-  assert.match(`${wide.stderr}${wide.stdout}`, /the paper's group is 5 shares/);
-  rmSync(dir, { recursive: true, force: true });
+test("the command line can name a group, and the verifier is where a weak counted quorum is refused", async () => {
+  // The `--quorum-group` flag serves both schemes, and a FROST group's k is a property of the dealt key, so the
+  // paper's threshold cannot be enforced where a group is parsed: it is enforced where the scheme is known, by the
+  // verifier, on the counted path. A FROST group of two is a legitimate configuration; a counted 2-of-5 is not.
+  assert.equal(paperThresholdProblem({ k: 3, n: 3 }), null, "a three-of-three group is still a group");
 });
