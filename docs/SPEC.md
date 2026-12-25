@@ -3612,6 +3612,14 @@ bit, and this registry's word is what a verifier will read about the DID. The ro
 the ledger's receipt from the source over the wire, so a caller cannot hand the destination the proof that its own
 package is good, and it refuses a receipt whose ledger is not the registry whose export it is checking.
 
+**No card comes from the caller.** The cards the four phases are checked against are the destination's own
+records, the source's card fetched above, the passport's own C1 for the subject, and - for each DID the imported
+history names as a witness - that party's card fetched from the source's `/card/<did>`. A witness the source does
+not hold is refused by name rather than admitted on a card the package carried. The distinction matters because a
+card is what a signature is checked against: a caller who can name a witness's key can have a history it wrote
+verify, which is the whole of R-062's first preservation turned into a formality. A package that carries `cards`
+anyway has them ignored, and the test sends one to say so.
+
 Then the four phases run as §12.28 describes, with this registry's own key signing the admission and the
 destination's cards filling in the passport check. When they hold, the agent's passport is registered through the
 same path a first registration takes - shape, subject, document, proof of possession, one home, a status bit -
