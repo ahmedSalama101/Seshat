@@ -7,6 +7,16 @@ import type { Server, Socket } from "node:net";
 import { startRegistryServer, type RegistryServerOptions, type RunningRegistry } from "../../src/registry.js";
 
 export const NETWORK_TIMEOUT_MS = 10_000;
+
+/**
+ * The ceiling a request in this suite is measured against, stated by the suite rather than inherited.
+ *
+ * The library's default deadline is five seconds, which is a policy for a client reaching a registry across the
+ * internet. A test that starts its own servers on loopback is not that client: on a loaded runner a healthy local
+ * server can take longer than a fixed five seconds, and a suite that fails there is measuring the machine. Setting
+ * it here, once, means every request in the suite that names no deadline is measured against this number instead.
+ */
+process.env.SESHAT_HTTP_TIMEOUT_MS ??= String(NETWORK_TIMEOUT_MS);
 const CLI_TIMEOUT_MS = 30_000;
 
 /** Bound the whole fetch, including reading its response body. Keep any caller's shorter signal. */

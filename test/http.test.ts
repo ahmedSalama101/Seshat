@@ -12,7 +12,7 @@
 import { listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { httpRequest } from "../src/index.js";
+import { defaultTimeoutMs, httpRequest } from "../src/index.js";
 
 test("a redirect is counted as the second request it is", async () => {
   const http = await import("node:http");
@@ -109,4 +109,23 @@ test("credentialed same-origin redirects and unauthenticated cross-origin redire
   })).body, "authenticated");
   assert.equal((await httpRequest(`${base}/external`)).body, "public");
   assert.deepEqual(received, ["/public"]);
+});
+
+test("the deadline a request names no value for comes from the environment, and five seconds when it says nothing", () => {
+  const saved = process.env.SESHAT_HTTP_TIMEOUT_MS;
+  try {
+    delete process.env.SESHAT_HTTP_TIMEOUT_MS;
+    assert.equal(defaultTimeoutMs(), 5_000, "the library default is a policy for a client reaching a registry");
+    process.env.SESHAT_HTTP_TIMEOUT_MS = "30000";
+    assert.equal(defaultTimeoutMs(), 30_000, "the environment stated a ceiling and the client did not use it");
+    // A value that is not a number of milliseconds is not a ceiling: falling back beats reading it as zero, which
+    // would fail every request before it was sent.
+    process.env.SESHAT_HTTP_TIMEOUT_MS = "not-a-number";
+    assert.equal(defaultTimeoutMs(), 5_000);
+    process.env.SESHAT_HTTP_TIMEOUT_MS = "0";
+    assert.equal(defaultTimeoutMs(), 5_000);
+  } finally {
+    if (saved === undefined) delete process.env.SESHAT_HTTP_TIMEOUT_MS;
+    else process.env.SESHAT_HTTP_TIMEOUT_MS = saved;
+  }
 });
