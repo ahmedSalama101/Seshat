@@ -95,6 +95,15 @@ export const PUP_DEVICE_NULLIFIER_TAG_FIELD = 0x7365736861742f7075702f6465766963
  */
 export const PUP_LEAF_VERSION = 3;
 
+/**
+ * The tag a registration's salt is derived under.
+ *
+ * A salt exists so two agents with the same entropy cannot be linked by their commitments, and it has to be the
+ * same salt every time one agent commits or the register would hold the same source twice under two leaves. It is
+ * derived from the DID under this tag rather than drawn at random, and it is not a secret: the entropy is.
+ */
+export const PUP_SALT_TAG = "seshat/pup/salt/v1";
+
 /** Slots in the register's tree. A register with more commitments proves against a narrower one, never a truncated tree. */
 export const PUP_TREE_DEPTH = 8;
 

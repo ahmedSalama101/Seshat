@@ -26,7 +26,19 @@
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import type { RevocationAuthority } from "./revocation-record.js";
 import { issueSuspensionRegister } from "./suspension-register.js";
-import { PupRegister } from "./pup.js";
+import {
+  deviceNullifier,
+  entropyCommitment,
+  entropyNullifier,
+  PUP_SALT_TAG,
+  PupRegister,
+  verifyAbsence,
+  verifyPupStatement,
+  type AbsenceProof,
+  type PupStatement,
+} from "./pup.js";
+import { sha3_256Hex } from "./canonical.js";
+import { deviceKeyHash, issueDeviceBinding, verifyDeviceBinding, type AuthenticatorCredential } from "./device-binding.js";
 import { checkMtpReport, transparencyObligation } from "./transparency.js";
 import { recoveryUse, type RecoveryUse } from "./recovery.js";
 import { authorizeRequest, consumePersistedNonce, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
@@ -1651,6 +1663,12 @@ export interface RegistrationRequest {
   kind?: RegistryKind;
   issuer_role?: IssuerRole;
   possession?: unknown;
+  /**
+   * The proof that this agent's entropy source is absent from this registry's PUP register (R-063), with the
+   * device binding the claim is joined to. Registration is refused without it: the paper's "creating a passport
+   * requires a PUP" is applied here rather than only built.
+   */
+  pup?: unknown;
 }
 
 /**
@@ -1660,6 +1678,93 @@ export interface RegistrationRequest {
  * Returns the status and body the route sends. The checks are not restated here - they are the ones the
  * registration route has always applied, moved so that two callers share one implementation.
  */
+/** The registry's PUP register, rebuilt from its own records. */
+export function pupRegisterFrom(store: RegistryBackend): PupRegister {
+  const register = new PupRegister();
+  for (const entry of store.pupCommitments()) register.add(entry.commitment, new Date(entry.added_at));
+  for (const entry of store.pupNullifiers()) register.addNullifier(entry.value, new Date(entry.added_at));
+  return register;
+}
+
+export interface RegistrationPupVerdict {
+  ok: boolean;
+  status: number;
+  error: string;
+  details?: string[];
+  commitment: string;
+  nullifier: string;
+  device_nullifier: string;
+}
+
+/**
+ * Check the PUP proof a registration carries (R-063).
+ *
+ * Three checks, each of which refuses on its own: the device binding is signed by the DID's own verification key
+ * and states the hash of the key it carries; the absence proof is about the register this registry holds, at the
+ * root and size it holds; and the statement joins the two - the device key the proof commits to is the one the
+ * binding carries. The commitment, the entropy nullifier and the device nullifier come back for the caller to
+ * record once the registration is written.
+ */
+export async function verifyRegistrationPup(options: {
+  store: RegistryBackend;
+  subject: string;
+  c1: C1CoreIdentity;
+  pup: unknown;
+}): Promise<RegistrationPupVerdict> {
+  const refuse = (status: number, error: string, details?: string[]): RegistrationPupVerdict => ({
+    ok: false,
+    status,
+    error,
+    ...(details === undefined ? {} : { details }),
+    commitment: "",
+    nullifier: "",
+    device_nullifier: "",
+  });
+  const carried = options.pup as { statement?: unknown; proof?: unknown; binding?: unknown } | null | undefined;
+  if (carried === null || typeof carried !== "object") {
+    return refuse(422, "registration needs a PUP proof: this registry admits no passport whose source has not been proved absent from its register", [
+      "send `pup: { statement, proof, binding }`; GET /pup/root and GET /pup/proof?commitment=<hex> are what a client builds it from",
+    ]);
+  }
+  for (const field of ["statement", "proof", "binding"] as const) {
+    if (carried[field] === undefined || carried[field] === null) {
+      return refuse(422, `the PUP proof carries no ${field}: a proof without its ${field} is not a proof this registry can check`);
+    }
+  }
+  const verificationKey = options.c1.cryptographic_keys?.verification_key;
+  if (verificationKey === undefined) {
+    return refuse(422, "the passport's C1 carries no verification key, so the device binding cannot be checked against the DID it claims");
+  }
+  const binding = await verifyDeviceBinding(carried.binding as string, {
+    resolveKey: () => (verificationKey as { public_key_jwk?: Record<string, unknown> }).public_key_jwk ?? null,
+  } as never);
+  if (!binding.valid || binding.claims === null) {
+    return refuse(422, `the device binding does not verify: ${binding.errors.slice(0, 3).join("; ")}`);
+  }
+  if (binding.claims.did !== options.subject) {
+    return refuse(422, `the device binding is about ${binding.claims.did}, and this registration is for ${options.subject}`);
+  }
+  const register = pupRegisterFrom(options.store);
+  const statement = carried.statement as PupStatement;
+  const proof = carried.proof as AbsenceProof;
+  const absence = verifyAbsence(proof, { root: register.root(), size: register.size() });
+  if (!absence.valid) {
+    return refuse(422, `the absence proof does not hold against this registry's register: ${absence.detail}`);
+  }
+  const joined = verifyPupStatement(statement, { root: register.root(), size: register.size(), binding: binding.claims });
+  if (!joined.valid) {
+    return refuse(422, `the proof and the binding are not one statement: ${joined.detail}`);
+  }
+  return {
+    ok: true,
+    status: 201,
+    error: "",
+    commitment: proof.commitment,
+    nullifier: statement.nullifier,
+    device_nullifier: deviceNullifier(statement.deviceKeyHash),
+  };
+}
+
 export async function registerPassport(
   context: RegistrationContext,
   body: RegistrationRequest | null,
@@ -1886,6 +1991,16 @@ export async function registerPassport(
     });
   }
 
+  // --- R-063: no passport without a proof of unique possession -------------------------------------------------
+  // The paper makes a PUP a condition of creating a passport, and until now this registry built the mechanism and
+  // never asked for it: POST /register accepted an agent that had proved nothing. The gate is fail-closed - a
+  // missing proof, one that does not verify, one about another register, or one joined to another device is a
+  // refusal that names which.
+  const pup = await verifyRegistrationPup({ store: context.store, subject, c1: c1Payload, pup: body.pup });
+  if (!pup.ok) {
+    return respond({ status: pup.status, body: { error: pup.error, ...(pup.details === undefined ? {} : { details: pup.details }) } });
+  }
+
   let record: RegistryRecord;
   try {
     record = context.store.register({
@@ -1906,6 +2021,25 @@ export async function registerPassport(
       return respond({ status: 409, body: { error: error.message } });
     }
     throw error;
+  }
+  // The commitment is recorded only after the record is written: a registration that failed must not consume the
+  // agent's source, or a failed attempt would lock the agent out of the registry it never joined.
+  try {
+    context.store.recordPup({
+      commitment: pup.commitment,
+      nullifier: pup.nullifier,
+      device_nullifier: pup.device_nullifier,
+      now: context.clock(),
+    });
+  } catch (error) {
+    return respond({
+      status: 409,
+      body: {
+        error: error instanceof Error ? error.message : String(error),
+        registered: false,
+        note: `${record.did} was written and its commitment was refused, which is a registry state this build does not expect: the record and the register are written in that order so a duplicate cannot win a race, and a refusal here means the same source registered between the check and the write`,
+      },
+    });
   }
   return respond({
     status: 201,
@@ -4930,6 +5064,12 @@ export class RegistryClient {
     issuerRole?: IssuerRole;
     identity?: AgentIdentity;
     possession?: string;
+    /**
+     * The proof of unique possession to send. Omitted, one is built from `identity`: the entropy the DID commits
+     * to, a salt derived from the DID, and the DID's assertion key as the authenticator. R-063 makes the proof a
+     * condition of registering, so a caller with no identity has to supply one.
+     */
+    pup?: { statement: PupStatement; proof: AbsenceProof; binding: string };
   }): Promise<{ status: number; body: Record<string, unknown> }> {
     const carried = (input.didDocument as { seshat_possession?: unknown }).seshat_possession;
     const { seshat_possession: _carriedProof, ...document } = input.didDocument as DidDocument & {
@@ -4964,14 +5104,70 @@ export class RegistryClient {
         "register needs a proof of possession: pass identity (the DID's keys) so one can be signed, use didDocumentForRegistration, or pass possession",
       );
     }
+    const pup = input.pup ?? (input.identity === undefined ? undefined : await this.pupProof(input.identity, input.kind ?? "agent"));
+    if (pup === undefined) {
+      throw new PassportError(
+        "register needs a PUP proof (R-063): pass identity so one can be built, or pass pup with a statement, a proof and a device binding",
+        ["GET /pup/root and GET /pup/proof?commitment=<hex> are what a proof is built from"],
+      );
+    }
     const result = await this.call("POST", "/register", {
       passport: input.passport,
       did_document: document,
       kind: input.kind ?? "agent",
       possession,
+      pup,
       ...(input.issuerRole ? { issuer_role: input.issuerRole } : {}),
     });
     return { status: result.status, body: result.body as Record<string, unknown> };
+  }
+
+  /**
+   * Build the proof of unique possession a registration carries (R-063).
+   *
+   * The entropy is the identity's own: the DID is its hash, so an agent that holds the key file holds the
+   * preimage. The salt is derived from the DID under a pinned tag, so two registrations by one agent commit to the
+   * same leaf rather than to two - a random salt would make the same source look like two sources to the register.
+   * The authenticator is the DID's assertion key, which is a device the DID controls; a caller with a real
+   * authenticator passes `pup` itself.
+   */
+  private async pupProof(identity: AgentIdentity, _kind: RegistryKind): Promise<{ statement: PupStatement; proof: AbsenceProof; binding: string }> {
+    const entropy = Buffer.from(identity.entropy, "base64url");
+    const salt = Buffer.from(sha3_256Hex(`${PUP_SALT_TAG}:${identity.did}`), "hex");
+    const authenticator: AuthenticatorCredential = {
+      credential_id: Buffer.from(`${PUP_SALT_TAG}:device:${identity.did}`).toString("base64url"),
+      public_key_jwk: identity.keys.assertion.publicKeyJwk as Record<string, unknown>,
+      aaguid: null,
+      transports: ["internal"],
+    };
+    const deviceKey = deviceKeyHash(authenticator.public_key_jwk);
+    const commitment = entropyCommitment(entropy, salt, deviceKey);
+    const rootAnswer = await this.call("GET", "/pup/root", undefined);
+    if (rootAnswer.status !== 200) {
+      throw new PassportError(
+        `this registry did not answer its PUP root (${rootAnswer.status}): a registration cannot carry a proof about a register it could not read`,
+      );
+    }
+    const root = rootAnswer.body as { root: string; size: number };
+    const proofAnswer = await this.call("GET", `/pup/proof?commitment=${commitment}`, undefined);
+    if (proofAnswer.status !== 200) {
+      throw new PassportError(
+        `this registry answered ${proofAnswer.status} for the absence proof of ${commitment}: ${
+          (proofAnswer.body as { error?: string }).error ?? "no reason given"
+        }`,
+      );
+    }
+    const binding = await issueDeviceBinding({
+      did: identity.did,
+      authenticator,
+      signer: { did: identity.did, keyId: identity.keys.verification.keyId, privateKeyJwk: identity.keys.verification.privateKeyJwk as Record<string, unknown> },
+      now: new Date(),
+    });
+    return {
+      statement: { root: root.root, size: root.size, nullifier: entropyNullifier(entropy), deviceKeyHash: deviceKey },
+      proof: proofAnswer.body as AbsenceProof,
+      binding,
+    };
   }
 
   async verify(
