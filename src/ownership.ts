@@ -5,8 +5,7 @@
  * Ownership of the asset, and the asset's value (R-087).
  *
  * The passport is two things at once, and the papers were read as if it were one: an identity, which
- * is the agent's for life, and an asset, which can be sold. Ahmed's reading, recorded in
- * `docs/PAPER-GAPS.md`, is that **the identity is fixed and the asset moves**. So:
+ * is the agent's for life, and an asset, which can be sold. Ahmed's reading, recorded in §12.28, is that **the identity is fixed and the asset moves**. So:
  *
  *   - C1, the DID and the keys do not change when ownership does. Nothing here rewrites a DID, and a
  *     transfer that names a different `did` from the passport's is refused rather than carried.

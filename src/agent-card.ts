@@ -26,8 +26,8 @@
  *
  * **What this does not do.** The papers' Agent Card is a 47-field document (KRS-004 §5). The materials
  * this repository was built from name the requirement and not the list, so the registry here covers the
- * fields the passport can supply and says so; the gap is recorded in `docs/PAPER-GAPS.md` rather than
- * papered over with invented fields. Adding a field is a wire change: it needs an entry here, the
+ * fields the passport can supply and says so; the gap is stated rather than papered over with invented
+ * fields. Adding a field is a wire change: it needs an entry here, the
  * passport member it projects, and the spec text that says what it means.
  */
 
