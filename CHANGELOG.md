@@ -9,6 +9,23 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a signed suspension register, and a verifier that can say "suspended"
+
+A status list carries one bit per DID, and this registry sets it for a revocation, a deactivation and a
+sanction alike. A verifier holding only the bit learned that the passport was not valid and nothing about why,
+which is the worst of both: the agent could not explain what happened to it, and the verifier could not tell a
+permanent revocation from a suspension that will be lifted.
+
+`GET /suspensions` now serves `seshat-suspension-register+jws` - the DIDs under a sanction with the reason,
+the authority and the instant, signed by the registry that holds the records - and `verifySuspensionRegister`
+checks the signature and requires the registry to be one the verifier names. A replica serves the register out
+of its checkpoint rather than re-signing it.
+
+A verifier given the register names the suspension and what it rests on, and the status-lists check that
+refuses the passport says the same thing. A verifier holding only the bit refuses and says it cannot tell
+whether that was a revocation, a deactivation or a suspension. Neither invents a meaning for the bit.
+
+
 ### Added: a suspension the registry imposes, with the lift it records
 
 R-099 asks a passport's transparency surface to suspend an agent that stops disclosing. The registry had two
