@@ -106,11 +106,15 @@ test("a register verifies against a registry the verifier names, and is refused 
   });
   const key = publicOf(registry.keys.verification.privateKeyJwk as JWK) as Record<string, unknown>;
 
-  const accepted = await verifySuspensionRegister(register, { registryCardKeyJwk: key, trustedRegistries: [registry.did] });
+  const accepted = await verifySuspensionRegister(register, { registryCardKeyJwk: key, trustedRegistries: [registry.did], now: NOW });
   assert.equal(accepted.valid, true);
   assert.equal(accepted.claims?.suspensions.length, 1);
 
-  const refused = await verifySuspensionRegister(register, { registryCardKeyJwk: key, trustedRegistries: ["did:seshat:somebody-else"] });
+  const refused = await verifySuspensionRegister(register, {
+    registryCardKeyJwk: key,
+    trustedRegistries: ["did:seshat:somebody-else"],
+    now: NOW,
+  });
   assert.equal(refused.valid, false);
   assert.equal(refused.checks.find((check) => check.id === "registry")?.status, "fail");
 });
@@ -215,5 +219,80 @@ test("a verifier given a register without the key to check it refuses to guess",
     // The guard turns the configuration error into a verdict rather than a crash, which is the rule for
     // every check: a caller gets a refusal it can read, not an exception.
     assert.equal(verdict.checks[0]?.id, "envelope-format");
+  });
+});
+
+test("a register is a statement about now: one older than the window is refused, and so is one dated ahead", async () => {
+  const registry = generateAgentIdentity();
+  const key = publicOf(registry.keys.verification.privateKeyJwk as JWK) as Record<string, unknown>;
+  const register = await issueSuspensionRegister({
+    registryDid: registry.did,
+    suspensions: [{ did: "did:seshat:abc", since: NOW.toISOString(), reason: "mtp-non-disclosure: 2026-Q3", authority: registry.did }],
+    signer: { did: registry.did, key: registry.keys.verification },
+    now: NOW,
+  });
+
+  // Within the day the register still speaks for the registry.
+  const sameDay = await verifySuspensionRegister(register, {
+    registryCardKeyJwk: key,
+    trustedRegistries: [registry.did],
+    now: new Date(NOW.getTime() + 60 * 60 * 1000),
+  });
+  assert.equal(sameDay.valid, true, sameDay.checks.map((check) => check.detail).join("; "));
+
+  // Two days later the signature is still good and the statement is not: the registry mints a register on every
+  // read, so an old one names suspensions the registry has since lifted.
+  const stale = await verifySuspensionRegister(register, {
+    registryCardKeyJwk: key,
+    trustedRegistries: [registry.did],
+    now: new Date(NOW.getTime() + 48 * 60 * 60 * 1000),
+  });
+  assert.equal(stale.valid, false);
+  const freshness = stale.checks.find((check) => check.id === "freshness");
+  assert.equal(freshness?.status, "fail");
+  assert.match(freshness?.detail ?? "", /a suspension lifted since would still read as live/);
+
+  // A register dated ahead of the verifier's clock is refused too: the signature proves who wrote it, not that
+  // the instant it names has happened.
+  const ahead = await verifySuspensionRegister(register, {
+    registryCardKeyJwk: key,
+    trustedRegistries: [registry.did],
+    now: new Date(NOW.getTime() - 60 * 60 * 1000),
+  });
+  assert.equal(ahead.valid, false);
+  assert.equal(ahead.checks.find((check) => check.id === "freshness")?.status, "fail");
+});
+
+test("a register naming a suspension fails when the status list bit against it is clear", async () => {
+  await withRegistry(async (registry, dir) => {
+    const entry = await registered(registry);
+    const token = readFileSync(join(dir, "admin.token"), "utf8").trim();
+    await fetch(`${registry.url}/suspend`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ did: entry.did, reason: "mtp-non-disclosure: 2026-Q3" }),
+    });
+    const card = await registryKey(registry.url);
+    // The register a verifier could have cached while the suspension was live.
+    const heldRegister = await (await fetch(`${registry.url}/suspensions`)).text();
+    const lift = await fetch(`${registry.url}/suspend/lift`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ did: entry.did, basis: "authority-decision" }),
+    });
+    assert.equal(lift.status, 200, await lift.text());
+    const withCard: PassportEnvelope = { ...entry.passport, issuers: { [card.did]: card.card } };
+
+    const verdict = await verifyPassport(withCard, {
+      statusLists: new HttpStatusListFetcher(),
+      suspensionRegister: heldRegister,
+      suspensionRegisterKeyJwk: card.key as Record<string, unknown>,
+      suspensionRegistries: [registry.registryDid],
+      now: NOW,
+    });
+    const check = verdict.checks.find((entry) => entry.id === "suspension-register");
+    assert.equal(check?.status, "fail", check?.detail);
+    assert.match(check?.detail ?? "", /the status list bit against it is clear/);
+    assert.match(check?.detail ?? "", /would still read as live/);
   });
 });
