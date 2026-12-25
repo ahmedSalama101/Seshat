@@ -3290,8 +3290,14 @@ Both are the operator's, and the sweep is idempotent.
 
 **Who may suspend and who may lift.** The MTP section of the paper says what must be disclosed and when; it
 does not name the authority that suspends for a missing report. Where it is silent, the registry that holds
-the record is the authority, and this is this build's reading: `POST /suspend` and `/suspend/lift` take the
-operator's token or a signed request from the DID, and the sweep acts as the registry.
+the record is the authority, and this is this build's reading: the operator or a configured guard, never the
+DID the request is about. That rule is in the authority table rather than in each handler, because a route the
+table does not name is a route `authorizeRequest` refuses for everybody - which is what these four routes did
+until they were added to it, leaving the admin token as the only way to sanction anyone and refusing the
+operator's own signed request. `POST /mtp` is the subject's own report or the operator's, `POST /mtp/sweep` is
+the operator's alone because it acts on every record at once, and a subject can neither suspend itself nor lift
+its own suspension. Each route has a signed-request test: the party the rule allows is accepted and a
+registered agent the rule does not allow is refused with the rule's own reason.
 
 **The bit cannot say which of three reasons set it, and the register can.** §12.59 is the other half.
 
