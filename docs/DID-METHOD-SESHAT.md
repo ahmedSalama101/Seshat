@@ -384,6 +384,11 @@ that.
 | One home registry per identifier (§6.5) | implemented: signed in the document and in C1, enforced at registration and at verification |
 | W3C DID Extensions registry entry | submitted: [w3c/did-extensions#788](https://github.com/w3c/did-extensions/pull/788), not yet merged |
 
-No DID Core conformance is claimed. The document uses DID Core 1.0 member names, but a
-conforming consumer needs a resolution path it can reach, and this method has none until the
-registry exists.
+Conformance is tested rather than claimed. The document uses DID Core 1.0 member names, and
+`runDidMethodConformance` (SPEC §12.63) holds this method to the ten checks a generic resolver can apply from
+outside - identifier syntax, resolution shape and media type, document id and context, absolute verification
+method and service ids, determinism, `notFound` against `invalidDid`, and deactivation when a method offers it.
+This method passes nine and skips the deactivation check, because it has no deactivation.
+
+What is still missing is not conformance but a resolution path a conforming consumer can reach: the method has
+none until the registry entry is merged, which is the world's decision rather than this repository's.
