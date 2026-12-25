@@ -3520,10 +3520,14 @@ after the signature is a different change with a different hash, and the attesta
 **An attestation is the approver's own statement.** `attestSchemaChange` signs, with the approver's key, the
 change's hash, the population's DID and the population's size. Nothing about it is the proposer's to write.
 
-**The verifier supplies the electorate.** `countAttestations` takes the population the verifier recognises, its
-size, a key resolver and optionally a threshold, and counts. It refuses an attestation that does not verify, is
-for another change, names another population, or was signed for another population size - the last because a
-change must not be approved by an electorate chosen after the vote. One member is one vote: a second attestation
+**The verifier supplies the electorate, as a list.** `countAttestations` takes the population the verifier
+recognises - its DID, its name and its members' DIDs, not a number - a key resolver and optionally a threshold,
+and counts. The size is the list's length. It refuses an attestation that does not verify, is for another
+change, names another population, was signed for another population size, or is signed by a DID the list does
+not name, and every refusal carries its reason. The membership check is the one that matters most: a count that
+takes a size and not a list counts anybody with a key, so one stranger with a resolvable key is one vote towards
+a supermajority of a body they do not belong to. The size check stays because a change must not be approved by
+an electorate chosen after the vote. One member is one vote: a second attestation
 from an approver already counted is refused and named, so a proposer cannot reach a supermajority by signing the
 same approval twice. `needed` is `ceil(size * threshold)`, and the verdict carries the count, the size, the
 number needed, the approvers by DID and every refusal with its reason.
@@ -3533,8 +3537,8 @@ it), and whether it carries the share (the count). A change that is properly sig
 change that was proposed and not approved, which is a different thing from a forged one, and the verdict says
 which.
 
-**What this does not do.** It does not know who the members are, whether the size it was told is the size that
-exists, or whether the body that voted is the body the charter means. It also does not require anything at the
+**What this does not do.** It does not know whether the list it was handed is the right one - that is the DAO's
+record - or whether the body that voted is the body the charter means. It also does not require anything at the
 point a schema is published: the repository's schemas are published by the maintainer of this tree, and a rule
 that a change must carry a supermajority is enforced by whoever publishes, which is not a function in this
 package. The row says both.
