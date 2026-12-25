@@ -15,8 +15,8 @@ KRS-006 §4.1 writes `passport_signature: "{threshold-sig-3-of-5}"`, and the bui
 configuration, which let a passport signed by two parties call itself a threshold. `PAPER_THRESHOLD` now fixes
 3-of-5 in the code: a declared counted quorum weaker than three signers is refused with the paper's sentence in
 the verdict, a group of more than five shares is refused as a different body, and configuration may only narrow
-it - four or five of the five. The command line refuses a `--quorum-group` the paper does not define where it is
-written. The FROST scheme keeps the relying party's configured group, because its threshold is a property of the
+it - four or five of the five. The enforcement sits where the scheme is known, in the verifier's counted path, because a `--quorum-group` names a
+FROST group as readily as a counted one. The FROST scheme keeps the relying party's configured group, because its threshold is a property of the
 dealt key and the scheme is this build's addition rather than the paper's. SPEC §20.1, R-010.
 
 ### Added: a commitment to the action log's head, so a rewritten log is detectable
