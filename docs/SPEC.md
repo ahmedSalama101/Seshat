@@ -3508,12 +3508,55 @@ serves - because what it serves is the primary's signature rather than one of it
 registry key file at all: a registry that has nothing to sign with cannot sign as anybody, which is a stronger
 statement than a policy that says it should not.
 
-**What the wire still does not prove.** Phases two to four - the intent, the calibration and the destination's
-admission - are still an in-process operation rather than an HTTP route, so the transfer is driven across two
-instances up to and including the source's export and the destination's verification of it, and the admission
-itself is exercised in §12.28's test. A federation surface for admission is the remaining work, and the row says
-so rather than reading this test as a completed transfer. A real platform on the other end and a real L3 stay the
+**What the wire still does not prove.** This test drives the transfer up to and including the source's export
+and the destination's verification of it. The intent, the calibration and the admission are the subject of §12.68,
+which puts the rest of the transfer on the same wire. A real platform on the other end and a real L3 stay the
 operator's, which no test here can supply.
+
+### 12.68 The intent and the admission between two registries (R-059)
+
+§12.64 put the export on the wire and left the other three phases as function calls. A destination that can only
+be handed objects by the process that built them has not federated with anything, so the transfer now runs as
+routes between two registries that share no store (`test/migration-wire.test.ts`).
+
+**The intent is recorded by the network the agent is leaving.** `POST /migrate/intent` takes the intent the agent
+signed and the export it names, and checks four things before it writes anything: the export verifies against this
+registry's own card, the export was signed by this registry, the intent's agent is one this registry holds, and
+the network the intent says the agent is leaving is the network the export came from. The intent's signature is
+checked against the card the registry already holds for the agent, not against a card in the request.
+
+What comes back is the ledger's receipt: the sequence number, the head and the signature, from
+`FileMigrationLedger` at `<dir>/migration-ledger`. The same intent recorded twice is one entry and one receipt,
+because an append-only chain that grew a second entry for a retried request would say two migrations were asked
+for. `GET /migrate/record/<intent hash>` serves that receipt, so a destination takes it from the source rather
+than from whoever asked for the transfer.
+
+**The admission is the destination's act, and it is the operator's.** `POST /migrate/admit` requires the admin
+token, because admitting an agent makes this registry the home that speaks for it: its status list carries the
+bit, and this registry's word is what a verifier will read about the DID. The route fetches the source's card and
+the ledger's receipt from the source over the wire, so a caller cannot hand the destination the proof that its own
+package is good, and it refuses a receipt whose ledger is not the registry whose export it is checking.
+
+Then the four phases run as §12.28 describes, with this registry's own key signing the admission and the
+destination's cards filling in the passport check. When they hold, the agent's passport is registered through the
+same path a first registration takes - shape, subject, document, proof of possession, one home, a status bit -
+because a migrated record is a record this registry has to be able to speak for, and a second path with weaker
+checks would be a second kind of record. The passport the destination registers is the one the source exported,
+re-homed: `home_registry` and the status entry are the destination's, and `passport_hash` is unchanged, which is
+what lets the export name a passport the destination can present. A registration that refuses after the phases
+held is answered as a refusal, with nothing admitted: this registry signs an admission only for a record it then
+holds.
+
+**What the destination keeps.** The record, and the admission anchored by its hash, so the registry holds the
+object a reader would ask for rather than a summary of one. A verifier that has the admission can check it against
+the destination's card, and it names the export, the intent, the calibration and the passport hash the record
+carries.
+
+**What is still not on the wire.** The calibration is the destination's own oracle's statement, issued where the
+oracle runs and verified by the destination against the oracle's card; the reference oracle's HTTP surface is
+read-only by design, and a write route that accepted calibration requests would be a second ingestion path. So
+phase three is a statement the destination already holds rather than an object fetched from a third party. A real
+L3 and a real second platform remain the operator's, as §12.64 says.
 
 ### 12.63 The suite a DID method has to pass (R-067)
 
