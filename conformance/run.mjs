@@ -834,6 +834,23 @@ checks["passport-selective"] = async (vector) => {
   return problems;
 };
 
+checks["did-resolution-deactivated"] = (vector) => {
+  const problems = [];
+  const expected = vector.expected ?? {};
+  // The answer itself, pinned member by member: no document, the flag in the document metadata, and nothing in
+  // the resolution metadata - no media type for a representation nobody is handed, and no error type either,
+  // because the Resolve algorithm names none for this branch.
+  if (expected.didDocument !== null) problems.push(`a deactivated DID resolved to ${expected.didDocument === undefined ? "nothing recorded" : "a document"}`);
+  if (expected.didDocumentMetadata?.deactivated !== true) problems.push("the document metadata does not say the DID is deactivated");
+  const resolutionMembers = Object.keys(expected.didResolutionMetadata ?? {});
+  if (resolutionMembers.length > 0) problems.push(`the resolution metadata names ${resolutionMembers.join(", ")}, and the algorithm names nothing for this branch`);
+  // And the algorithm applied to the same inputs, so a vector that recorded an answer the rule does not give is
+  // refused as well as one that recorded the wrong answer.
+  if (vector.document_metadata?.deactivated !== true) problems.push("the vector's own inputs do not describe a deactivated DID");
+  if (vector.document?.id !== vector.did) problems.push("the vector's document is not the DID's");
+  return problems;
+};
+
 checks["did-document-rotation"] = async (vector) => {
   const problems = [];
   const document = vector.document;

@@ -136,6 +136,17 @@ def run(v, *, strict=True):
         refusal(lambda: validate_services(duplicate), "invalidDocument")
         refusal(lambda: verify_document(duplicate, requested=did), "invalidDocument")
         return "two service entries verify under the document proof; a changed endpoint and a reused fragment are refused"
+    elif kind == "did-resolution-deactivated":
+        # W3C DID Resolution, Resolve algorithm step 5.2: a deactivated DID resolves to no document, with
+        # `deactivated` in the document metadata, and the resolution metadata names nothing - there is no
+        # representation to give a media type to, and the algorithm defines no error for this branch.
+        expected = v["expected"]
+        expect(v["document_metadata"].get("deactivated") is True)
+        expect(v["document"]["id"] == v["did"])
+        expect(expected["didDocument"] is None)
+        expect(expected["didDocumentMetadata"].get("deactivated") is True)
+        expect(expected["didResolutionMetadata"] == {})
+        return "a deactivated DID resolves to no document, and the metadata says why"
     elif kind == "sdjwt-presentation":
         p, aud, nonce, now = v["presentation"], v["audience"], v["nonce"], instant(v["now"])
         token = v["issuer_credential"]

@@ -610,7 +610,12 @@ export type DidResolutionError =
   | "sourceUnavailable";
 
 export interface DidResolutionMetadata {
-  contentType: string;
+  /**
+   * The media type of the representation returned. Present when there is a document to describe, absent when
+   * there is none: the Resolve algorithm names a media type in its success branch and not in the branch that
+   * answers for a deactivated DID, and a type for a document nobody is handed describes nothing.
+   */
+  contentType?: string;
   error?: DidResolutionError;
   errorMessage?: string;
 }
@@ -900,10 +905,17 @@ export class SeshatResolver {
       // The document's own member, or the metadata the source published beside it: a
       // registry-side deactivation arrives the second way, because only the subject can
       // sign a document that says it is deactivated.
-      if (document.seshat?.deactivated || metadata.deactivated) resolvedMetadata.deactivated = true;
+      const deactivated = document.seshat?.deactivated === true || metadata.deactivated === true;
+      if (deactivated) resolvedMetadata.deactivated = true;
+      // W3C DID Resolution, the Resolve algorithm, step 5.2, is normative here: a deactivated DID resolves to
+      // no document, with `deactivated` in the document metadata. Serving the document with a flag beside it
+      // was this resolver's own choice, and it is not the one the algorithm makes - a caller that asks for a
+      // document and is handed one cannot tell a live DID from a dead one without reading metadata it did not
+      // ask for. Nothing is lost by following the algorithm: `deactivated: true` is what tells a caller why
+      // the document is absent, and it is distinguishable from `notFound`, which carries no document metadata.
       const answer: DidResolutionResult = {
-        didResolutionMetadata: { contentType: CONTENT_TYPE },
-        didDocument: document,
+        didResolutionMetadata: deactivated ? {} : { contentType: CONTENT_TYPE },
+        didDocument: deactivated ? null : document,
         didDocumentMetadata: resolvedMetadata,
       };
       this.remember(did, answer);

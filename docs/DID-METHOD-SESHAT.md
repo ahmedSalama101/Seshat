@@ -305,9 +305,18 @@ so its proof still verifies. A resolver that supports the DID resolution HTTP(S)
 for that shape and MUST report `deactivated` when the metadata says so, or when the document
 member does.
 
-A deactivated identifier MUST still resolve — so a caller learns the agent was deactivated
-rather than that it never existed — and MUST NOT be re-registered or re-created: deactivation
-is final, and a registry that accepts the identifier again has undone it.
+A deactivated identifier MUST still resolve, and it resolves the way W3C DID Resolution's Resolve
+algorithm says a deactivated DID resolves: `didDocument` is `null`, `didDocumentMetadata` carries
+`deactivated: true`, and the resolution metadata names nothing — there is no representation to give a
+media type to, and the algorithm defines no error for this branch. A caller therefore learns the
+identifier was deactivated rather than that it never existed, because `notFound` returns no document
+metadata at all. This method used to return the document with the flag beside it; the algorithm is
+normative and the answer changed to follow it.
+
+A deactivated identifier MUST NOT be re-registered or re-created: deactivation is final, and a
+registry that accepts the identifier again has undone it. A resolver that caches answers keeps
+answering with the last one it accepted until the cache entry expires, which is what a caller clears
+the cache for when it has reason to doubt what it was told.
 
 ### 6.5 One home per identifier
 
