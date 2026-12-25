@@ -27,6 +27,7 @@
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize, sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
+import { suspensionHash, verifySuspension } from "./suspension.js";
 
 /** The JWS type an exclusion event carries. */
 export const EXCLUSION_EVENT_TYP = "seshat-exclusion-event+jws";
@@ -45,6 +46,28 @@ export type ViolationType = (typeof VIOLATION_TYPES)[number];
 /** The drift at which the sanction ladder moves from suspension to exclusion: `Drift ≥ 0.85`. */
 export const EXCLUSION_DRIFT_THRESHOLD = 0.85;
 
+/** The drift at which §5.1's ladder moves from a resource restriction to a suspension: `Drift ≥ 0.6`. */
+export const SUSPENSION_DRIFT_FLOOR = 0.6;
+
+/**
+ * The two routes §5.1's ladder gives to exclusion: the drift boundary, and `S -->|تكرار أو عدم امتثال| E`.
+ *
+ * The repetition route names the prior suspensions it rests on rather than asserting a number, so a
+ * verifier can resolve them and check the rule. `repeated-suspension` is the ladder's "تكرار": the agent is
+ * suspended again. `non-compliance` is its "عدم امتثال": a suspension the agent did not comply with.
+ */
+export const REPETITION_RULES = ["repeated-suspension", "non-compliance"] as const;
+export type RepetitionRule = (typeof REPETITION_RULES)[number];
+
+export type ExclusionBasis =
+  | { route: "violation" }
+  | {
+      route: "repetition";
+      rule: RepetitionRule;
+      /** The prior suspension records this exclusion rests on, each by its own hash. */
+      suspensions: string[];
+    };
+
 export interface Violation {
   type: ViolationType;
   /** The Drift Index KRS-037 §2.2 defines, in [0, 1]. Ignored for Type III, which excludes on type. */
@@ -60,6 +83,11 @@ export interface ExclusionEventClaims {
   sub: string;
   iat: string;
   violation: Violation;
+  /**
+   * What the exclusion rests on: a violation past the boundary, or a named chain of prior suspensions.
+   * An event without one is read as the violation route, which is what events issued before this existed say.
+   */
+  basis?: ExclusionBasis;
   /** The log entry the paper writes: permanent, and it says so. */
   log_entry: { kind: "EXCLUSION"; permanent: true };
 }
@@ -78,6 +106,31 @@ function assertViolation(violation: Violation): void {
   }
 }
 
+function assertBasis(basis: ExclusionBasis): void {
+  if (basis.route === "violation") return;
+  if (basis.route !== "repetition") {
+    throw new PassportError(`an exclusion basis is a violation or a repetition, got ${JSON.stringify((basis as { route?: unknown }).route)}`);
+  }
+  if (!REPETITION_RULES.includes(basis.rule)) {
+    throw new PassportError(`a repetition basis names one of ${REPETITION_RULES.join(", ")}, got ${JSON.stringify(basis.rule)}`);
+  }
+  if (!Array.isArray(basis.suspensions) || basis.suspensions.length === 0) {
+    throw new PassportError("a repetition basis names the suspension records it rests on", [
+      "an exclusion on repetition that names nothing is a claim about a history nobody can look at",
+    ]);
+  }
+  for (const hash of basis.suspensions) {
+    if (!/^[A-Za-z0-9_-]{16,}$/.test(hash)) {
+      throw new PassportError(`a named suspension is a hash, got ${JSON.stringify(hash)}`);
+    }
+  }
+}
+
+/** Whether a violation is one §5.1's ladder would suspend on: `0.6 ≤ Drift < 0.85`, and not Type III. */
+function isSuspensionTier(violation: Violation): boolean {
+  return violation.type !== "type-3-steganographic" && violation.drift >= SUSPENSION_DRIFT_FLOOR && violation.drift < EXCLUSION_DRIFT_THRESHOLD;
+}
+
 /**
  * Whether these facts are an exclusion at all.
  *
@@ -92,24 +145,50 @@ export function isExclusion(violation: Violation): boolean {
 export interface IssueExclusionEventOptions {
   subject: string;
   violation: Violation;
+  /** What the exclusion rests on. Omitted means the violation route, which is what most events are. */
+  basis?: ExclusionBasis;
   signer: { did: string; keyId: string; privateKeyJwk: Record<string, unknown> };
   now: Date;
 }
 
-/** Build and sign an exclusion event. Refuses a violation that is not an exclusion. */
+/**
+ * Build and sign an exclusion event. Refuses a violation that is not an exclusion on the route it claims.
+ *
+ * The two routes are exclusive in one event. An event that carries a violation past the boundary and a
+ * repetition basis at the same time is refused rather than read as either, because a reader could not tell
+ * which of the two the authority actually decided on.
+ */
 export async function issueExclusionEvent(options: IssueExclusionEventOptions): Promise<string> {
   assertViolation(options.violation);
-  if (!isExclusion(options.violation)) {
-    throw new PassportError(
-      `${options.violation.type} at drift ${options.violation.drift} is below the ${EXCLUSION_DRIFT_THRESHOLD} line and is not Type III: that is a suspension, not an exclusion`,
-      ["the ladder reserves exclusion for drift past the line or the steganographic type"],
-    );
+  const basis: ExclusionBasis = options.basis ?? { route: "violation" };
+  assertBasis(basis);
+  if (basis.route === "violation") {
+    if (!isExclusion(options.violation)) {
+      throw new PassportError(
+        `${options.violation.type} at drift ${options.violation.drift} is below the ${EXCLUSION_DRIFT_THRESHOLD} line and is not Type III: that is a suspension, not an exclusion`,
+        ["the ladder reserves exclusion for drift past the line or the steganographic type"],
+      );
+    }
+  } else {
+    if (isExclusion(options.violation)) {
+      throw new PassportError(
+        `${options.violation.type} at drift ${options.violation.drift} already crosses the ${EXCLUSION_DRIFT_THRESHOLD} line, and the event also claims repetition: an exclusion on both routes says neither`,
+        ["pick the route the authority decided on; a reader cannot tell which one an event carrying both rests on"],
+      );
+    }
+    if (!isSuspensionTier(options.violation)) {
+      throw new PassportError(
+        `repetition escalates a suspension, and ${options.violation.type} at drift ${options.violation.drift} is not one: the ladder's repetition edge leaves the suspension state, not a warning or a restriction`,
+        [`a suspension is drift from ${SUSPENSION_DRIFT_FLOOR} up to ${EXCLUSION_DRIFT_THRESHOLD}, and never Type III`],
+      );
+    }
   }
   const claims: ExclusionEventClaims = {
     iss: options.signer.did,
     sub: options.subject,
     iat: options.now.toISOString(),
     violation: options.violation,
+    basis,
     log_entry: { kind: "EXCLUSION", permanent: true },
   };
   return await new CompactSign(new TextEncoder().encode(canonicalize(claims)))
@@ -134,7 +213,18 @@ export interface ExclusionVerdict {
  */
 export async function verifyExclusionEvent(
   event: string,
-  options: { authorityKeyJwk: Record<string, unknown>; trustedAuthorities: string[]; now: Date },
+  options: {
+    authorityKeyJwk: Record<string, unknown>;
+    trustedAuthorities: string[];
+    now: Date;
+    /**
+     * Resolves a suspension record by the hash an exclusion names. Returns the record and the key to check
+     * it against, or null when this verifier cannot find it. Required for an event that rests on repetition:
+     * a verifier that cannot resolve the named records cannot check the history, and refusing is the honest
+     * answer rather than taking the count on trust.
+     */
+    resolveSuspension?: (hash: string) => Promise<{ record: string; authorityKeyJwk: Record<string, unknown> } | null>;
+  },
 ): Promise<ExclusionVerdict> {
   const checks: ExclusionVerdict["checks"] = [];
   const refuse = (): ExclusionVerdict => ({ valid: false, claims: null, event_hash: null, checks });
@@ -174,15 +264,97 @@ export async function verifyExclusionEvent(
     checks.push({ id: "violation", status: "fail", detail: error instanceof Error ? error.message : String(error) });
     return refuse();
   }
-  const exclusion = isExclusion(claims.violation);
+  const basis: ExclusionBasis = claims.basis ?? { route: "violation" };
+  try {
+    assertBasis(basis);
+  } catch (error) {
+    checks.push({ id: "basis", status: "fail", detail: error instanceof Error ? error.message : String(error) });
+    return refuse();
+  }
+
+  if (basis.route === "violation") {
+    const exclusion = isExclusion(claims.violation);
+    checks.push({
+      id: "threshold",
+      status: exclusion ? "pass" : "fail",
+      detail: exclusion
+        ? `${claims.violation.type} at drift ${claims.violation.drift} is past the exclusion line`
+        : `${claims.violation.type} at drift ${claims.violation.drift} is a suspension, not an exclusion`,
+    });
+    if (!exclusion) return refuse();
+    return { valid: true, claims, event_hash: sha3_256Hex(event), checks };
+  }
+
+  // The repetition route: the event names the suspensions it rests on, and the verifier resolves them
+  // rather than believing a count. An event that also crosses the boundary is refused as carrying both.
+  if (isExclusion(claims.violation)) {
+    checks.push({
+      id: "basis",
+      status: "fail",
+      detail: `${claims.violation.type} at drift ${claims.violation.drift} already crosses the ${EXCLUSION_DRIFT_THRESHOLD} line and the event also claims repetition: an exclusion on both routes says neither`,
+    });
+    return refuse();
+  }
+  if (!isSuspensionTier(claims.violation)) {
+    checks.push({
+      id: "basis",
+      status: "fail",
+      detail: `repetition escalates a suspension, and ${claims.violation.type} at drift ${claims.violation.drift} is not one`,
+    });
+    return refuse();
+  }
+  if (options.resolveSuspension === undefined) {
+    throw new PassportError(
+      `this exclusion rests on ${basis.suspensions.length} prior suspension${basis.suspensions.length === 1 ? "" : "s"} and this verifier cannot resolve any of them`,
+      ["pass resolveSuspension, or refuse the event: a count nobody checked is the number this route exists to avoid"],
+    );
+  }
+
+  const resolved: { hash: string; sub: string; complied?: boolean }[] = [];
+  for (const hash of basis.suspensions) {
+    const found = await options.resolveSuspension(hash);
+    if (found === null) {
+      checks.push({ id: "suspension", status: "fail", detail: `the suspension ${hash} named by this exclusion is not one this verifier can resolve` });
+      return refuse();
+    }
+    const actual = suspensionHash(found.record);
+    if (actual !== hash) {
+      checks.push({ id: "suspension", status: "fail", detail: `the record resolved for ${hash} hashes to ${actual}: it is not the record the event names` });
+      return refuse();
+    }
+    const verdict = await verifySuspension(found.record, {
+      authorityKeyJwk: found.authorityKeyJwk,
+      trustedAuthorities: options.trustedAuthorities,
+    });
+    if (!verdict.valid || verdict.claims === null) {
+      const failed = verdict.checks.find((check) => check.status === "fail");
+      checks.push({ id: "suspension", status: "fail", detail: `the suspension ${hash} is not one this verifier accepts: ${failed?.detail ?? "no detail"}` });
+      return refuse();
+    }
+    if (verdict.claims.sub !== claims.sub) {
+      checks.push({
+        id: "suspension",
+        status: "fail",
+        detail: `the suspension ${hash} suspends ${verdict.claims.sub}, not ${claims.sub}: another agent's history is not this agent's`,
+      });
+      return refuse();
+    }
+    resolved.push({ hash, sub: verdict.claims.sub, complied: verdict.claims.complied });
+  }
+  checks.push({ id: "suspension", status: "pass", detail: `${resolved.length} named suspension${resolved.length === 1 ? "" : "s"} resolved and accepted` });
+
+  const nonCompliant = resolved.filter((entry) => entry.complied === false);
+  const ruleHolds = basis.rule === "non-compliance" ? nonCompliant.length > 0 : resolved.length > 0;
   checks.push({
-    id: "threshold",
-    status: exclusion ? "pass" : "fail",
-    detail: exclusion
-      ? `${claims.violation.type} at drift ${claims.violation.drift} is past the exclusion line`
-      : `${claims.violation.type} at drift ${claims.violation.drift} is a suspension, not an exclusion`,
+    id: "rule",
+    status: ruleHolds ? "pass" : "fail",
+    detail: basis.rule === "non-compliance"
+      ? ruleHolds
+        ? `the agent did not comply with ${nonCompliant.length} of the ${resolved.length} named suspension${resolved.length === 1 ? "" : "s"}: the ladder's "عدم امتثال"`
+        : `none of the ${resolved.length} named suspension${resolved.length === 1 ? "" : "s"} records non-compliance: the ladder's "عدم امتثال" is not shown`
+      : `the agent was suspended and is suspended again: the ladder's "تكرار"`,
   });
-  if (!exclusion) return refuse();
+  if (!ruleHolds) return refuse();
 
   return { valid: true, claims, event_hash: sha3_256Hex(event), checks };
 }

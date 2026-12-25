@@ -996,6 +996,8 @@ export {
   applyExclusion,
   EXCLUSION_DRIFT_THRESHOLD,
   EXCLUSION_EVENT_TYP,
+  REPETITION_RULES,
+  SUSPENSION_DRIFT_FLOOR,
   isExclusion,
   issueExclusionEvent,
   issueRehabilitation,
@@ -1004,9 +1006,39 @@ export {
   verifyExclusionEvent,
   VIOLATION_TYPES,
 } from "./exclusion.js";
+export {
+  issueSuspension,
+  SUSPENSION_TYP,
+  suspensionHash,
+  verifySuspension,
+} from "./suspension.js";
+export type { IssueSuspensionOptions, SuspensionClaims, SuspensionVerdict } from "./suspension.js";
+export {
+  adjudicate,
+  CIRCUIT_THRESHOLD,
+  circuitOpen,
+  driftIndex,
+  emitExclusion,
+  EXCLUSION_OBLIGATIONS,
+  LADDER_BOUNDARIES,
+  SANCTION_TIERS,
+  sanctionTierFor,
+} from "./ial.js";
 export type {
+  Adjudication,
+  AdjudicationInput,
+  DriftReading,
+  EmitExclusionOptions,
+  ExclusionEmission,
+  OperatorObligation,
+  SanctionEntry,
+  SanctionTier,
+} from "./ial.js";
+export type {
+  ExclusionBasis,
   ExclusionEventClaims,
   ExclusionRecord,
+  RepetitionRule,
   ExclusionVerdict,
   ReissueVerdict,
   RehabilitationClaims,
