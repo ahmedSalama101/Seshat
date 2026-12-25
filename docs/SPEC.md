@@ -3414,6 +3414,12 @@ tamperings are caught and named separately: a rewritten entry (it does not hash 
 shortened log (entries were removed after the anchor), and an extended log (an entry was added after the anchor -
 a later anchor is how more is covered, never a truncated check that happens to pass).
 
+**What a verifier can conclude, and what it cannot.** It can conclude that the log it was shown is the log that was
+anchored, and that nobody extended or truncated it since. It cannot conclude that the agent never acted without
+anchoring: an unanchored action leaves no trace on the chain at all, and an agent that acts and publishes nothing
+is indistinguishable from one that did not act. That is the whole difference between tamper-evident and complete,
+and it is the sentence an implementer would otherwise assume in the wrong direction.
+
 **What this does not do, and why the row stays partial.** It does not put a third party between the parties. An
 operator that publishes an anchor and then rewrites the log is caught by anyone who kept the anchor, but nothing
 here makes the operator publish, and nothing stops them publishing two anchors to two ledgers. Consensus and
