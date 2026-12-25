@@ -3294,6 +3294,48 @@ deactivation or a suspension. A verifier given a register without the key to che
 returns a verdict saying so. The one thing neither does is invent a meaning for the bit, which is what the
 next implementer would otherwise do differently.
 
+### 12.60 The register a unique-possession claim is checked against (R-063)
+
+KRS-006 §5.3 defines PUP as a ZK-SNARK whose statement is "no prior DID from the same source", checked by a
+registrar against what it has registered. This section is the registrar's half: the record the statement is
+about, without which the proof is a claim about the prover's own word.
+
+**Two hashes, domain-separated, with the tags pinned.** The commitment is
+`sha3-256("seshat/pup/commitment/v1", 0x00, entropy, 0x00, salt)` and the nullifier is
+`sha3-256("seshat/pup/nullifier/v1", 0x00, entropy)`. The tags are part of the wire: changing either one
+changes every commitment and every nullifier ever derived, and a second implementation that derives different
+bytes finds out against the frozen vector in `test/pup.test.ts`.
+
+**The commitment is never the entropy, and the nullifier is not a second name for it.** A second DID on the
+same entropy commits differently because of the salt, so the public set says nothing about which DIDs share a
+source; the nullifier is the same whatever the salt, so the registry can refuse a second DID from a source it
+has already seen. The registry never sees the source in either case.
+
+**The registry can tell that a DID used a given entropy source; it cannot tell anyone which source.** That is
+the trade, stated rather than implied: refusing a duplicate is a comparison against something the registry
+holds, and what it holds is the nullifier. The circuit binds the nullifier to the same entropy the commitment
+was built from, so a prover cannot present a nullifier unrelated to what it proved absent.
+
+**The register records when.** Each nullifier carries the instant it was added, because a timestamp cannot be
+added later without ambiguity: an agent registered before this register existed is distinguishable from one
+that never registered at all, and a proof can say which kind of absence it is showing.
+
+**Sorted, so absence has neighbours.** `PupRegister` keeps the commitments sorted and publishes a Merkle root.
+Absence is shown by the two adjacent leaves that bracket the position - each with an RFC 9162 inclusion proof
+against the published root - and `verifyAbsence` checks the root the verifier names, the size, both inclusions
+and the adjacency. A pair that is not adjacent is refused, because a gap is where a matching commitment could
+hide.
+
+**The ZK half proves this statement against this root.** A circuit that showed a commitment absent from a tree
+nobody named would prove nothing; the public input is the register's root and its size, and the private input
+is the commitment and its neighbour path. What that proof is worth is exactly what the register is worth.
+
+**What the claim is, and what it is not.** "Not in this register" - never "never used anywhere". An agent
+registered at a second registry, or before this one existed, is absent from this root and the proof is true
+about a set that does not contain it. This is the paper's own limitation rather than this build's: the proof is
+only as complete as the record it is checked against, and §12.60 says so here rather than letting a verifier
+infer more.
+
 ### 12.44 A science record whose rates are computed from its own contributions (R-081)
 
 KRS-008 §9.4 prints the C6 block: per contribution a type (literature-review, hypothesis, experiment,
