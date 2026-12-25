@@ -111,6 +111,47 @@ cases.push({ label: "honest", toml: honest, expect: "solves" });
 }
 
 
+// The shape the defect actually allowed, end to end: a leaf that is in the register, with its own preimage,
+// presented as absent with a lower-indexed leaf as its only neighbour. Every input here is real - the entropy is
+// the one the register was built from, the path is the register's own - so nothing but a constraint can refuse it.
+{
+  const { PUP_TREE_DEPTH, deviceKeyHash, entropyCommitment, entropyNullifier, fieldOfBytes, hexToField, PupRegister } =
+    await import("../../dist/src/index.js");
+  const deviceKey = deviceKeyHash({ kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" });
+  const register = new PupRegister();
+  const entries = [];
+  for (const seed of ["seshat-witness-a", "seshat-witness-b", "seshat-witness-c", "seshat-witness-d", "seshat-witness-e"]) {
+    const entropy = new TextEncoder().encode(seed);
+    const commitment = entropyCommitment(entropy, new Uint8Array(), deviceKey);
+    register.add(commitment);
+    entries.push({ entropy, commitment });
+  }
+  const asField = (hex) => BigInt(hex.startsWith("0x") ? hex : `0x${hex}`);
+  entries.sort((a, b) => (asField(a.commitment) < asField(b.commitment) ? -1 : 1));
+  const target = entries[entries.length - 1];
+  if (!register.has(target.commitment)) throw new Error("the leaf chosen for the forgery is not in the register");
+  // The smallest leaf, at index 0, is below it: the neighbour the old circuit accepted.
+  const left = register.neighbourAt(0);
+  const field = (hex) => hexToField(hex).toString();
+  const forged = [
+    `entropy = "${fieldOfBytes(target.entropy).toString()}"`,
+    `salt = "0"`,
+    `left = "${field(left.commitment)}"`,
+    `left_index = "${left.index}"`,
+    `left_path = [${Array.from({ length: PUP_TREE_DEPTH }, (_, i) => `"${field(left.path[i])}"`).join(", ")}]`,
+    `left_present = true`,
+    `right = "0"`,
+    `right_index = "0"`,
+    `right_path = [${Array.from({ length: PUP_TREE_DEPTH }, () => '"0"').join(", ")}]`,
+    `right_present = false`,
+    `root = "${hexToField(register.root()).toString()}"`,
+    `size = "${register.size()}"`,
+    `nullifier = "${hexToField(entropyNullifier(target.entropy)).toString()}"`,
+    `device_key_hash = "${hexToField(deviceKey).toString()}"`,
+  ].join("\n");
+  cases.push({ label: "in-the-register", toml: `${forged}\n`, expect: "refused", names: /sorts after the last leaf/ });
+}
+
 let failures = 0;
 for (const testCase of cases) {
   const result = execute(testCase.label, testCase.toml);
