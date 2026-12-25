@@ -2543,6 +2543,35 @@ record, not an error.
 `POST /snapshots` carry the same authority every other registry write does. A replica serves the anchors and
 snapshots the primary signed, out of the checkpoint it holds, and refuses to write either.
 
+### 12.55 `did:ion`, and a resolver that answers more than one method (R-051)
+
+R-051 asks the resolver to support `did:kemet` beside `did:web` and `did:ion`. `did:kemet` is the naming
+decision recorded under R-003: this build's method is `did:seshat`, and a second name for the same thing
+would be two identifiers for one subject. The other two are resolution, and they are built.
+
+**`did:web`** (§12.22) maps the identifier to a URL on the name's own host. **`did:ion`** (`src/didion.ts`)
+asks an ION node: `GET <resolver>/identifiers/<did>`, answered with the resolution result - the document and
+its metadata. Both get the same three rules, because they are what keeps a name from pointing somewhere
+else: HTTPS only; the URL built from the identifier, with the method-specific part percent-decoded and
+re-encoded per path segment so a DID cannot address another path or host; and a document whose `id` is not
+the DID that was asked for refused, because a document for another DID answers a question nobody asked.
+
+**The ION node is the caller's.** There is no node this protocol speaks for: ION is a network of nodes, and
+which one a verifier trusts is the verifier's decision, the same way a registry is. A `DidIonSource` with no
+node, or with one that is not HTTPS, is refused at construction rather than at the first resolution.
+
+**The resolver routes by method, explicitly.** `SeshatResolver` takes `otherMethods: { ion: source }` and
+answers a `did:ion` from the source configured for it. A method with no source gets `methodNotSupported` -
+a different answer from `notFound`, and the one a caller can act on - and the message names the methods the
+resolver does answer. A document for another DID is `invalidDocument`, and a source that throws is
+`sourceUnavailable` rather than a missing DID, because an outage is not an absence.
+
+**What this does not do.** It does not resolve a `did:ion` without a node. Short-form ION DIDs are resolved
+by looking up the anchor and the operations behind it, and long-form DIDs carry their own initial state,
+which this module does not yet read. It also does not make a `did:web` or a `did:ion` a Seshat passport:
+a passport's subject and layer issuers are `did:seshat` (§3), and widening that is a decision about
+identity rather than about resolution.
+
 ### 12.30 Reading a partner's record (R-072, R-074)
 
 The paper asks that a passport be readable by GRATIS, ACCORD and MIZAN without bespoke adapters, and
