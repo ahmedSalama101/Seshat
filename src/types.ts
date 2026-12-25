@@ -20,6 +20,8 @@
  */
 
 /** Version of the passport envelope and layer credential shapes. */
+import type { BaseModelDisclosure } from "./base-model.js";
+
 export const SESHAT_VERSION = "1.0";
 /**
  * The version a passport is written as when one of its layers is an SD-JWT.
@@ -296,6 +298,14 @@ export interface C2TechnicalQualifications {
   base_model_disclosure: {
     base_model: string;
     fine_tuning_domains: string[];
+    /**
+     * R-015: the base model is disclosed, or withheld with a reason a reader can check.
+     *
+     * Optional so every passport written before it still validates; a verifier reads `base_model` strictly
+     * when it is absent, so `"confidential-justified"` sitting in the model field is a refusal with no
+     * reason rather than a disclosure.
+     */
+    disclosure?: BaseModelDisclosure;
   };
   /**
    * The agent's specialisation, declared rather than inferred (R-078).

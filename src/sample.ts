@@ -177,8 +177,9 @@ export function sampleC2(
       training_cutoff: "2025-06-30T00:00:00Z",
     },
     base_model_disclosure: {
-      base_model: "disclosed",
+      base_model: "seshat-reference-8b",
       fine_tuning_domains: [profile.domain],
+      disclosure: { kind: "disclosed", model: "seshat-reference-8b" },
     },
   };
 }

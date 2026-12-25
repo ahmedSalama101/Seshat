@@ -138,6 +138,59 @@
           "items": {
             "$ref": "#/$defs/nonEmptyString"
           }
+        },
+        "disclosure": {
+          "type": "object",
+          "description": "R-015: the base model is disclosed, or withheld with a justification a reader can check (SPEC 12.56).",
+          "properties": {
+            "kind": {
+              "enum": [
+                "disclosed",
+                "confidential-justified"
+              ]
+            },
+            "model": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "justification": {
+              "type": "object",
+              "properties": {
+                "basis": {
+                  "enum": [
+                    "trade-secret",
+                    "safety",
+                    "contractual",
+                    "legal"
+                  ]
+                },
+                "summary": {
+                  "type": "string",
+                  "minLength": 40
+                },
+                "asserted_by": {
+                  "$ref": "#/$defs/bareDid"
+                },
+                "evidence_hash": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{16,}$",
+                  "description": "A hash a reader could ask for."
+                },
+                "review_by": {
+                  "$ref": "#/$defs/timestamp"
+                }
+              },
+              "required": [
+                "basis",
+                "summary",
+                "asserted_by",
+                "evidence_hash",
+                "review_by"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ]
         }
       },
       "required": [

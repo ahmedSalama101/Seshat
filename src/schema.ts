@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
+import { baseModelDisclosureProblems } from "./base-model.js";
 import { CURRENCY_RULE, isCurrency } from "./currency.js";
 import { EXTENSION_REGISTER } from "./extension-register.js";
 import { isDid, isDidSeshat, roleOfFragment } from "./didseshat.js";
@@ -541,6 +542,13 @@ function checkC2(c: Checker, value: unknown, path: string): void {
   if (base) {
     c.str(base.base_model, `${path}.base_model_disclosure.base_model`);
     c.stringArray(base.fine_tuning_domains, `${path}.base_model_disclosure.fine_tuning_domains`);
+    // R-015: a refusal has to be a record, not a phrase. The same reading the verifier makes, so a
+    // passport cannot be issued with a justification the verifier would refuse.
+    if (base.disclosure !== undefined) {
+      for (const problem of baseModelDisclosureProblems(base, null, new Date())) {
+        c.fail(`${path}.base_model_disclosure`, problem);
+      }
+    }
   }
 }
 
