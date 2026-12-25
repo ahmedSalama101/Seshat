@@ -9,6 +9,27 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a suspension the registry imposes, with the lift it records
+
+R-099 asks a passport's transparency surface to suspend an agent that stops disclosing. The registry had two
+states, revoked and deactivated, and both were one-way: the only way to express a suspension was to set the
+revoked bit, which would have punished an agent permanently for being late with a form.
+
+Records now carry a third state, `sanction`, which is not the state R-032 added - a passport declaring itself
+suspended on its way out is the agent's own choice, and a sanction is imposed on an agent that did not choose
+it. The status list bit is set while the sanction holds, so the agent stops acting; nothing touches its
+layers, its history or its identifier. `POST /suspend` imposes one, `POST /suspend/lift` records who lifted it,
+when and on what basis, `GET /suspensions` is the register, and the log carries `sanction-suspension` and
+`sanction-lift` as their own entry types.
+
+`POST /mtp` records a filed quarter and validates an attached report against the paper's nine blocks;
+`POST /mtp/sweep` suspends the DIDs whose obligation says a suspension is required and lifts only the sanction
+it imposed itself.
+
+**Migrating.** A record written before the field existed has no `sanction` and is read as never sanctioned;
+the columns are added by the same `ALTER TABLE` migration the other added fields use.
+
+
 ### Added: the monitor as a process, so C7 is refreshed by something that runs
 
 R-093 asks C7 to refresh automatically every five minutes. The rule, the clock and the loop were built and

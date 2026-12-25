@@ -804,6 +804,22 @@ export class ReplicaStore implements RegistryBackend {
     throw new PassportError(READ_ONLY);
   }
 
+  suspend(): RegistryRecord {
+    throw new PassportError(READ_ONLY);
+  }
+
+  liftSuspension(): RegistryRecord {
+    throw new PassportError(READ_ONLY);
+  }
+
+  setMtpPeriod(): RegistryRecord {
+    throw new PassportError(READ_ONLY);
+  }
+
+  mtpPeriod(did: string): string | null {
+    return this.get(did)?.mtp_period ?? null;
+  }
+
   reserve(): number {
     throw new PassportError(READ_ONLY);
   }

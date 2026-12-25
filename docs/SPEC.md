@@ -3237,6 +3237,44 @@ credential never reached anybody is not counted as refreshed.
 to issue C7 for a given subject, is an operator's. This section is the process and the rule; running it is
 the promise.
 
+### 12.58 A suspension the registry imposes, and the lift it records (R-099)
+
+R-099 makes non-disclosure suspend an agent automatically, and the registry had two states - revoked and
+deactivated - and both were one-way. A suspension that cannot be lifted is a revocation wearing another name,
+and a late form is not a capital offence.
+
+**Three states, named apart.** `sanction` on a registry record is a suspension the registry imposed. It is
+not the state R-032 added: a passport declaring itself `suspended` on its way out is the agent's own choice
+and lives in `passport_meta.revocation_status`, while a sanction is imposed on an agent that did not choose
+it. A record carries `revoked`, `deactivated` and `sanction`, and a reader can tell all three apart in the
+listing, in the register at `GET /suspensions`, and in the log, which records `sanction-suspension` and
+`sanction-lift` as their own entry types.
+
+**A suspension stops what the agent may do now, not what it did.** The status list bit is set while the
+sanction holds, so a verifier consulting it treats the passport as not valid; nothing about the sanction
+touches the layers, the history or the identifier, and every credential the agent signed before it remains
+verifiable.
+
+**The lift is recorded.** `POST /suspend/lift` writes who lifted it, when, and on what basis - a filing or an
+authority's decision - and a second lift is refused because there is nothing to lift. A state that flips back
+with no record is worse than one that stays stuck.
+
+**The MTP sweep.** `POST /mtp` records a filed quarter and validates the report against the paper's nine
+blocks when one is attached; `POST /mtp/sweep` computes `transparencyObligation` for every record and suspends
+the DIDs whose obligation says a suspension is required, with the reason naming the quarter. It lifts only the
+sanction it imposed - a suspension an authority imposed for another reason is not cleared by a form arriving.
+Both are the operator's, and the sweep is idempotent.
+
+**Who may suspend and who may lift.** The MTP section of the paper says what must be disclosed and when; it
+does not name the authority that suspends for a missing report. Where it is silent, the registry that holds
+the record is the authority, and this is this build's reading: `POST /suspend` and `/suspend/lift` take the
+operator's token or a signed request from the DID, and the sweep acts as the registry.
+
+**What this does not do yet.** The status list carries one bit per DID, so a verifier that sees it set cannot
+tell a sanction from a revocation. The register at `GET /suspensions` carries what it needs; teaching the
+verifier to read it and name a suspension is the next step, and until it lands this section describes the
+registry's half.
+
 ### 12.44 A science record whose rates are computed from its own contributions (R-081)
 
 KRS-008 §9.4 prints the C6 block: per contribution a type (literature-review, hypothesis, experiment,
