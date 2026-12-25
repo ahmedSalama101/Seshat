@@ -1632,6 +1632,8 @@ export interface RegistrationContext {
   fetcher: StatusListFetcher;
   trustedRegistries: RegistryEndpoint[];
   recordContest: (did: string, reason: string) => void;
+  /** Where a record of a registration decision goes, when the service was given a logger. */
+  log?: (record: Record<string, unknown>) => void;
 }
 
 /** The body `POST /migrate/admit` reads: the four phases' objects, and the registration they authorise. */
@@ -1696,6 +1698,8 @@ export interface RegistrationPupVerdict {
   commitment: string;
   nullifier: string;
   device_nullifier: string;
+  /** True when the accepted proof was the empty-register case, which is worth a log line of its own. */
+  empty_register?: boolean;
 }
 
 /**
@@ -1776,6 +1780,7 @@ export async function verifyRegistrationPup(options: {
     commitment: proof.commitment,
     nullifier: statement.nullifier,
     device_nullifier: deviceNullifier(statement.deviceKeyHash),
+    ...(register.size() === 0 ? { empty_register: true } : {}),
   };
 }
 
@@ -2020,6 +2025,22 @@ export async function registerPassport(
       : { ok: true, status: 201, error: "", commitment: "", nullifier: "", device_nullifier: "" };
   if (!pup.ok) {
     return respond({ status: pup.status, body: { error: pup.error, ...(pup.details === undefined ? {} : { details: pup.details }) } });
+  }
+
+  // The empty-register case is the one acceptance that rests on this registry having admitted nobody, so every use of
+  // it is logged with the root it was accepted against and the commitment it admitted. An audit can then say which
+  // registrations were the first ones, and what the register looked like when they landed.
+  if (previous === null && pup.empty_register === true) {
+    context.log?.({
+      ts: context.clock().toISOString(),
+      level: "info",
+      msg: "pup-empty-register",
+      registry_did: context.store.registryDid,
+      subject,
+      root: pupRegisterFrom(context.store).root(),
+      commitment: pup.commitment,
+      nullifier: pup.nullifier,
+    });
   }
 
   let record: RegistryRecord;
@@ -2736,6 +2757,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           fetcher,
           trustedRegistries,
           recordContest,
+          ...(options.logger === undefined ? {} : { log: options.logger }),
         };
         const url = new URL(request.url ?? "/", publicBaseUrl || "http://localhost");
         const path = url.pathname;
