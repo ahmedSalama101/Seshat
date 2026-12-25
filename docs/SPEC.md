@@ -3395,6 +3395,63 @@ about a set that does not contain it. This is the paper's own limitation rather 
 only as complete as the record it is checked against, and §12.60 says so here rather than letting a verifier
 infer more.
 
+### 12.63 The suite a DID method has to pass (R-067)
+
+R-067's last half is registration, and a method name belongs to a standards body: this repository cannot grant
+one. What it can do is have the suite ready, because registering a method means showing it satisfies the
+requirements a method has to satisfy, and a suite written after the registration is a suite written to fit
+whatever the implementation turned out to do.
+
+`runDidMethodConformance` takes an adapter - a method name, one DID it holds, one it does not, one string that is
+not a DID, a resolve function and optionally a deactivate - and runs ten checks, each naming the requirement it
+comes from: the identifier matches the generic DID syntax and names the method under test; a resolution result
+carries a document, resolution metadata and document metadata; a successful resolution names its media type; a
+DID the method holds resolves to a document whose `id` is that DID and whose `@context` includes the DID Core
+context; verification method ids and controllers are absolute and inside the DID's namespace; service ids are
+absolute; resolving the same DID twice gives the same document; a DID the method does not hold is `notFound`
+with no document; a malformed DID is `invalidDid` rather than `notFound`; and a deactivated DID resolves to no
+document with `deactivated: true` in its metadata.
+
+Every check runs even after one fails, because a method that gets one thing wrong usually gets two wrong and a
+report that stops at the first has to be run twice. A skipped check is counted separately from a pass: this
+build's method does not offer deactivation, so that check is skipped and the report says so rather than counting
+it as a pass.
+
+**What the suite does not test.** How the method stores or updates its documents. A suite that reached into that
+would be testing one implementation rather than the interface. A method that passes is a method a generic DID
+resolver can call; it is not a claim that the method is good.
+
+This build's `did:seshat` method passes: nine checks pass and the deactivation check is skipped, which is the
+whole of what a resolver can be held to from outside (`test/did-method-conformance.test.ts`). Three adapters that
+get something wrong are run as well - a document about another DID, `notFound` for a malformed identifier, and a
+method name that is not one - and each fails the check it should.
+
+### 12.62 What the possession proof actually catches (R-066)
+
+§12.51 splits the paper's `1 - (1-p1)(1-p2)(1-p3)` into three mechanisms and puts `p1 = 0.95` on proof of unique
+possession. §12.61 showed that the arithmetic is exact and the independence assumption is not. Neither said what
+`p1` is: it was the paper's figure, carried, while the mechanism it describes did not exist in this tree.
+
+It exists now (§12.60), so `p1` can be measured instead of quoted, and the measurement says what the formula
+cannot. **The catch rate is not a property of the mechanism; it is a property of what the adversary reuses.** An
+attempt that brings an entropy source the register already holds is caught every time. One that brings a device
+key the registry already holds is caught every time, by the index that exists for it. One that brings a fresh
+source and a fresh device is caught by nothing here: the register has never seen it, and a pair-absence proof
+about it is true.
+
+`runPupAdversary` runs that: honest entries are registered, then attempts arrive with stated shares that reuse a
+source, reuse a device, or bring both fresh. Measured over 20,000 attempts at seed 7: reuse the source and 20,000
+of 20,000 are refused; reuse the device and 20,000 of 20,000 are refused; bring both fresh and 0 are; reuse each
+with probability one half and the rate is 0.75265, which is `1 - 0.25` as it should be. The three cases are
+reported separately rather than averaged, because an average depends on the mix and the mix is the adversary's
+choice.
+
+At the half-and-half mix the measured `p1` is 0.7527, and the combination with the paper's `p2` and `p3` gives
+`epsilon = 4.9e-4` instead of `1e-6`: it no longer meets the target. At a mix where the adversary brings both
+fresh it is `p1 = 0` and the combination is `p2` and `p3` alone. What the paper's 0.95 describes, then, is an
+adversary that reuses something in almost every attempt, which is an assumption about the adversary and not a
+measurement of the mechanism.
+
 ### 12.61 The adversary, run rather than argued about (R-066)
 
 §12.51 computes the paper's combination and names which mechanism each `p` belongs to. The arithmetic is exact
