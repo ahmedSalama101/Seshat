@@ -3188,7 +3188,11 @@ be overturned by a single reading would be treating ignorance as knowledge.
 with a λ per domain for pricing expertise, and says nothing about a belief nobody refreshed. This build applies
 the same exponential to the covariance, so an unrefreshed belief widens back toward its prior's uncertainty and
 never past it. The rates are the paper's table: 0.693 a year for software engineering, 0.924 security, 0.578 AI,
-0.231 law, 0.139 clinical medicine, 0.070 civil engineering, 0.035 general.
+0.231 law, 0.139 clinical medicine, 0.070 civil engineering, 0.035 general. "Never past it" is a property, not one worked example: a seeded generator drives two
+hundred sequences of eight gaps each - different domains, beliefs already partly decayed, entries above and
+below the prior's - and refuses any step where an entry leaves the interval between the belief and its prior.
+The mutation that makes the exponential overshoot fails that test on the second trial, so the property is one
+the test can catch rather than one it restates.
 
 **A migration converts a count, not a claim.** `exportBeliefs` writes a bundle with a digest over exactly the
 beliefs it holds; `convertBeliefs` places what the destination can and lists what it cannot with the reason -
