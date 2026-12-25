@@ -107,11 +107,21 @@ test("an attestation about another change, or for another population, is refused
 test("an attestation whose signature does not verify is refused, and so is one from an approver nobody holds a key for", async () => {
   const { identities, resolveKey } = await members(1);
   const base = change();
-  const good = await attestSchemaChange({ change: base, population: POPULATION, approver: signerOf(identities[0]!), now: NOW });
-  const [header, payload, signature] = good.split(".") as [string, string, string];
-  const flipped = `${header}.${payload}.${signature.slice(0, -2)}${signature.endsWith("A") ? "B" : "A"}${signature.slice(-1)}`;
+  // A signature by the wrong key over the right name: the claim says the member approved it, and the signature
+  // is somebody else's. This is deterministic, unlike flipping a character of a base64url signature.
+  const attacker = generateAgentIdentity();
+  const forged = await attestSchemaChange({
+    change: base,
+    population: POPULATION,
+    approver: {
+      did: identities[0]!.did,
+      keyId: `${identities[0]!.did}#${identities[0]!.keys.verification.keyId}`,
+      privateKeyJwk: attacker.keys.verification.privateKeyJwk as Record<string, unknown>,
+    },
+    now: NOW,
+  });
 
-  const verdict = await countAttestations({ change: { ...base, approvals: [flipped] }, population: POPULATION, resolveKey });
+  const verdict = await countAttestations({ change: { ...base, approvals: [forged] }, population: POPULATION, resolveKey });
   assert.equal(verdict.count, 0);
   assert.match(verdict.refused[0]?.reason ?? "", /does not verify against .* key/);
 
