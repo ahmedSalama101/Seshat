@@ -1,0 +1,75 @@
+{
+  "kind": "did-resolution-deactivated",
+  "now": "2026-03-10T00:00:00.000Z",
+  "note": "W3C DID Resolution, the Resolve algorithm, step 5.2: a deactivated DID resolves to didDocument null, didDocumentMetadata carrying deactivated true, and no media type - there is no representation to describe. This build used to return the document with the flag beside it; the assertion that required that was changed because the standard is normative. `deactivated: true` is what tells this apart from notFound, which returns no document metadata at all",
+  "did": "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0",
+  "document": {
+    "@context": [
+      "https://www.w3.org/ns/did/v1",
+      "https://w3id.org/security/suites/ed25519-2020/v1",
+      "https://w3id.org/security/suites/x25519-2020/v1"
+    ],
+    "id": "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0",
+    "controller": [
+      "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0"
+    ],
+    "verificationMethod": [
+      {
+        "id": "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0#verification-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0",
+        "publicKeyMultibase": "z6MksAyyuutqTijyLjJy7cYtNvMrj4yHCZrGrmSTww7Z2vBj"
+      },
+      {
+        "id": "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0#assertion-1",
+        "type": "Ed25519VerificationKey2020",
+        "controller": "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0",
+        "publicKeyMultibase": "z6MksfVZH8A6NcV5mmjajrgJAEFwXUU5sVjy4wu4wkPt23xx"
+      },
+      {
+        "id": "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0#agreement-1",
+        "type": "X25519KeyAgreementKey2020",
+        "controller": "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0",
+        "publicKeyMultibase": "z6LSjYBxiDj88VG7HyGkfoDWaogA8bPMiNyfu33K93QCfcPN"
+      }
+    ],
+    "authentication": [
+      "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0#verification-1"
+    ],
+    "assertionMethod": [
+      "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0#assertion-1"
+    ],
+    "keyAgreement": [
+      "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0#agreement-1"
+    ],
+    "seshat": {
+      "creator_did": "did:seshat:2222222222222222222222222222222222222222222222222222222222222222",
+      "agent_name": "Scribe",
+      "agent_version": "1.2.0",
+      "key_archive": [
+        "verification-1",
+        "assertion-1",
+        "agreement-1"
+      ],
+      "retired_keys": []
+    },
+    "proof": {
+      "type": "JsonWebSignature2020",
+      "created": "2026-03-10T00:00:00.000Z",
+      "proofPurpose": "assertionMethod",
+      "verificationMethod": "did:seshat:7201e776fb10ec7e194e5c1601f596d9070bb7b6819627562f3bb6e839e1e2a0#assertion-1",
+      "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6ImRpZC1kb2N1bWVudCIsImtpZCI6ImRpZDpzZXNoYXQ6NzIwMWU3NzZmYjEwZWM3ZTE5NGU1YzE2MDFmNTk2ZDkwNzBiYjdiNjgxOTYyNzU2MmYzYmI2ZTgzOWUxZTJhMCNhc3NlcnRpb24tMSJ9.eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvbnMvZGlkL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMvZWQyNTUxOS0yMDIwL3YxIiwiaHR0cHM6Ly93M2lkLm9yZy9zZWN1cml0eS9zdWl0ZXMveDI1NTE5LTIwMjAvdjEiXSwiYXNzZXJ0aW9uTWV0aG9kIjpbImRpZDpzZXNoYXQ6NzIwMWU3NzZmYjEwZWM3ZTE5NGU1YzE2MDFmNTk2ZDkwNzBiYjdiNjgxOTYyNzU2MmYzYmI2ZTgzOWUxZTJhMCNhc3NlcnRpb24tMSJdLCJhdXRoZW50aWNhdGlvbiI6WyJkaWQ6c2VzaGF0OjcyMDFlNzc2ZmIxMGVjN2UxOTRlNWMxNjAxZjU5NmQ5MDcwYmI3YjY4MTk2Mjc1NjJmM2JiNmU4MzllMWUyYTAjdmVyaWZpY2F0aW9uLTEiXSwiY29udHJvbGxlciI6WyJkaWQ6c2VzaGF0OjcyMDFlNzc2ZmIxMGVjN2UxOTRlNWMxNjAxZjU5NmQ5MDcwYmI3YjY4MTk2Mjc1NjJmM2JiNmU4MzllMWUyYTAiXSwiaWQiOiJkaWQ6c2VzaGF0OjcyMDFlNzc2ZmIxMGVjN2UxOTRlNWMxNjAxZjU5NmQ5MDcwYmI3YjY4MTk2Mjc1NjJmM2JiNmU4MzllMWUyYTAiLCJrZXlBZ3JlZW1lbnQiOlsiZGlkOnNlc2hhdDo3MjAxZTc3NmZiMTBlYzdlMTk0ZTVjMTYwMWY1OTZkOTA3MGJiN2I2ODE5NjI3NTYyZjNiYjZlODM5ZTFlMmEwI2FncmVlbWVudC0xIl0sInNlc2hhdCI6eyJhZ2VudF9uYW1lIjoiU2NyaWJlIiwiYWdlbnRfdmVyc2lvbiI6IjEuMi4wIiwiY3JlYXRvcl9kaWQiOiJkaWQ6c2VzaGF0OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJrZXlfYXJjaGl2ZSI6WyJ2ZXJpZmljYXRpb24tMSIsImFzc2VydGlvbi0xIiwiYWdyZWVtZW50LTEiXSwicmV0aXJlZF9rZXlzIjpbXX0sInZlcmlmaWNhdGlvbk1ldGhvZCI6W3siY29udHJvbGxlciI6ImRpZDpzZXNoYXQ6NzIwMWU3NzZmYjEwZWM3ZTE5NGU1YzE2MDFmNTk2ZDkwNzBiYjdiNjgxOTYyNzU2MmYzYmI2ZTgzOWUxZTJhMCIsImlkIjoiZGlkOnNlc2hhdDo3MjAxZTc3NmZiMTBlYzdlMTk0ZTVjMTYwMWY1OTZkOTA3MGJiN2I2ODE5NjI3NTYyZjNiYjZlODM5ZTFlMmEwI3ZlcmlmaWNhdGlvbi0xIiwicHVibGljS2V5TXVsdGliYXNlIjoiejZNa3NBeXl1dXRxVGlqeUxqSnk3Y1l0TnZNcmo0eUhDWnJHcm1TVHd3N1oydkJqIiwidHlwZSI6IkVkMjU1MTlWZXJpZmljYXRpb25LZXkyMDIwIn0seyJjb250cm9sbGVyIjoiZGlkOnNlc2hhdDo3MjAxZTc3NmZiMTBlYzdlMTk0ZTVjMTYwMWY1OTZkOTA3MGJiN2I2ODE5NjI3NTYyZjNiYjZlODM5ZTFlMmEwIiwiaWQiOiJkaWQ6c2VzaGF0OjcyMDFlNzc2ZmIxMGVjN2UxOTRlNWMxNjAxZjU5NmQ5MDcwYmI3YjY4MTk2Mjc1NjJmM2JiNmU4MzllMWUyYTAjYXNzZXJ0aW9uLTEiLCJwdWJsaWNLZXlNdWx0aWJhc2UiOiJ6Nk1rc2ZWWkg4QTZOY1Y1bW1qYWpyZ0pBRUZ3WFVVNXNWank0d3U0d2tQdDIzeHgiLCJ0eXBlIjoiRWQyNTUxOVZlcmlmaWNhdGlvbktleTIwMjAifSx7ImNvbnRyb2xsZXIiOiJkaWQ6c2VzaGF0OjcyMDFlNzc2ZmIxMGVjN2UxOTRlNWMxNjAxZjU5NmQ5MDcwYmI3YjY4MTk2Mjc1NjJmM2JiNmU4MzllMWUyYTAiLCJpZCI6ImRpZDpzZXNoYXQ6NzIwMWU3NzZmYjEwZWM3ZTE5NGU1YzE2MDFmNTk2ZDkwNzBiYjdiNjgxOTYyNzU2MmYzYmI2ZTgzOWUxZTJhMCNhZ3JlZW1lbnQtMSIsInB1YmxpY0tleU11bHRpYmFzZSI6Ino2TFNqWUJ4aURqODhWRzdIeUdrZm9EV2FvZ0E4YlBNaU55ZnUzM0s5M1FDZmNQTiIsInR5cGUiOiJYMjU1MTlLZXlBZ3JlZW1lbnRLZXkyMDIwIn1dfQ.0CvWvnYPZO1PXA6WXZZYjg8F2eLCbyV3mEPblv0Vwze4Ni0XQJ88M7-IHQALAI2G3DGpAQtNz5-rdKJCsm4KCQ"
+    }
+  },
+  "document_metadata": {
+    "deactivated": true
+  },
+  "expected": {
+    "didDocument": null,
+    "didDocumentMetadata": {
+      "deactivated": true,
+      "created": "2026-03-10T00:00:00.000Z"
+    },
+    "didResolutionMetadata": {}
+  }
+}

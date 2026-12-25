@@ -261,6 +261,42 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
     duplicate: duplicateService,
   });
 
+  // 3c. A deactivated DID, resolved the way W3C DID Resolution's Resolve algorithm says it must be.
+  //
+  // The vector is written from the library's own answer, so what it pins is what this build does; the runner
+  // applies the algorithm's step 5.2 to the same inputs and refuses an answer that differs. A second
+  // implementation therefore cannot pass this vector by returning the document with a flag beside it.
+  const deactivationOwner = fixedIdentity(impl, "deactivated-owner");
+  const deactivationDocument = await impl.didDocumentFromC1({
+    c1: impl.sampleC1(deactivationOwner, impl.SAMPLE_SCRIBE, now),
+    assertionKey: deactivationOwner.keys.assertion,
+    now,
+  });
+  const deactivationMetadata = { deactivated: true };
+  const deactivationSource = {
+    name: "conformance",
+    async get(did) {
+      return did === deactivationOwner.did ? deactivationDocument : null;
+    },
+    async getResolution(did) {
+      return did === deactivationOwner.did ? { document: deactivationDocument, metadata: deactivationMetadata } : null;
+    },
+  };
+  const deactivationResult = await new impl.SeshatResolver({ sources: [deactivationSource], cache: false }).resolve(deactivationOwner.did);
+  write("did-resolution-deactivated.json", {
+    kind: "did-resolution-deactivated",
+    now: now.toISOString(),
+    note: "W3C DID Resolution, the Resolve algorithm, step 5.2: a deactivated DID resolves to didDocument null, didDocumentMetadata carrying deactivated true, and no media type - there is no representation to describe. This build used to return the document with the flag beside it; the assertion that required that was changed because the standard is normative. `deactivated: true` is what tells this apart from notFound, which returns no document metadata at all",
+    did: deactivationOwner.did,
+    document: deactivationDocument,
+    document_metadata: deactivationMetadata,
+    expected: {
+      didDocument: deactivationResult.didDocument,
+      didDocumentMetadata: deactivationResult.didDocumentMetadata,
+      didResolutionMetadata: deactivationResult.didResolutionMetadata,
+    },
+  });
+
   // 4. Three passports that differ only in where the third-party cards came from.
   const presented = await impl.verifyPassport(full.passport, { now });
   const configured = await impl.verifyPassport(full.passport, { now, trustedCards: full.cards, trustedCardSource: "own-list" });

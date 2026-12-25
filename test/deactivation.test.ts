@@ -161,12 +161,21 @@ test("deactivation takes an agent out of circulation, and nothing still says yes
       layerErrors.join("\n"),
     );
 
-    // 3. The document still resolves — a caller must be able to tell "deactivated" from
-    //    "never existed" — and the resolution metadata carries the state.
+    // 3. Resolution answers for a deactivated DID the way W3C DID Resolution says it must.
+    //
+    //    This assertion used to require the document back, with `deactivated: true` beside it, on the
+    //    reasoning that a caller should learn the agent was deactivated rather than that it vanished. The
+    //    reasoning was not wrong, but the answer was: the Resolve algorithm's step 5.2 is normative - a
+    //    deactivated DID resolves to `didDocument: null` with `deactivated` in the document metadata - and a
+    //    protocol does not get to keep its own reading of a MUST because it reads better. The assertion changed
+    //    because the standard is normative, not because it was inconvenient. What the old behaviour was for is
+    //    not lost: `deactivated: true` is what tells this apart from `notFound`, which returns no document
+    //    metadata at all.
     const resolver = new SeshatResolver({ sources: [new HttpDidSource(registry.url)] });
     const resolved = await resolver.resolve(entry.did);
-    assert.equal(resolved.didDocument?.id, entry.did, "a deactivated DID still resolves");
+    assert.equal(resolved.didDocument, null, "a deactivated DID resolves to no document");
     assert.equal(resolved.didDocumentMetadata.deactivated, true);
+    assert.equal(resolved.didResolutionMetadata.contentType, undefined, "there is no representation to name a media type for");
 
     // 4. Deactivation is final: the same DID cannot register its way back in.
     const again = await register(registry, entry);

@@ -3589,9 +3589,23 @@ with no document; a malformed DID is `invalidDid` rather than `notFound`; and a 
 document with `deactivated: true` in its metadata.
 
 Every check runs even after one fails, because a method that gets one thing wrong usually gets two wrong and a
-report that stops at the first has to be run twice. A skipped check is counted separately from a pass: this
-build's method does not offer deactivation, so that check is skipped and the report says so rather than counting
-it as a pass.
+report that stops at the first has to be run twice. A skipped check is counted separately from a pass, and this
+build's method now runs all of them: it offers deactivation, so the tenth check runs and passes.
+
+**What a deactivated DID resolves to is the standard's answer, not this build's.** W3C DID Resolution's Resolve
+algorithm, step 5.2, is normative: a deactivated DID resolves to `didDocument: null`, with `deactivated: true` in
+the document metadata, and the resolution metadata names nothing for that branch. This build used to return the
+document with the flag beside it, on the reasoning that a caller should learn the agent was deactivated rather
+than that it vanished. The reasoning was not wrong and the answer was: a protocol does not keep its own reading of
+a MUST because it reads better. The assertion that required the old answer was changed with it, and the comment in
+`test/deactivation.test.ts` says why. What the old behaviour was for is not lost, because `deactivated: true` is
+what distinguishes this from `notFound`, which returns no document metadata at all. The exact shape is pinned in
+`conformance/vectors/did-resolution-deactivated.json`, so a second implementation cannot pass with a different
+answer, and the Python implementation checks it.
+
+**One window this does not close.** A resolver caches answers (R-052), so a DID deactivated after this resolver
+accepted a document keeps resolving to that document until the entry expires; a caller that deactivates a DID has
+reason to doubt what it was told and clears the cache. The TTL is the bound, and it is stated rather than assumed.
 
 **What the suite does not test.** How the method stores or updates its documents. A suite that reached into that
 would be testing one implementation rather than the interface. A method that passes is a method a generic DID
