@@ -79,12 +79,17 @@ export function didHalves(did: string): { did_hi: string; did_lo: string } {
 
 /** The public inputs, in the artifact's order, from a statement. */
 export function pupPublicInputs(statement: PupProofStatement): string[] {
+  // A field element travels as 32 bytes of hex or as a decimal integer, depending on which side of the code wrote
+  // it: the register publishes hex, the circuit's public inputs are decimal. Both are the same number, and the
+  // inputs are decimal because that is what the proof was generated over.
   const field = (name: "root" | "nullifier" | "device_key_hash" | "did_hi" | "did_lo" | "commitment"): string => {
     const value = statement[name];
-    if (typeof value !== "string" || !/^[0-9]+$/.test(value)) {
-      throw new PassportError(`the statement's ${name} is a decimal field element, got ${JSON.stringify(value)}`);
+    if (typeof value !== "string") {
+      throw new PassportError(`the statement's ${name} is a field element, got ${JSON.stringify(value)}`);
     }
-    return value;
+    if (/^[0-9a-f]{64}$/.test(value)) return BigInt(`0x${value}`).toString();
+    if (/^[0-9]+$/.test(value)) return value;
+    throw new PassportError(`the statement's ${name} is a field element in hex or decimal, got ${JSON.stringify(value)}`);
   };
   return [
     field("root"),

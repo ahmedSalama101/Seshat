@@ -2116,6 +2116,9 @@ export async function registerPassport(
   // Before this, the record was written first and the register second, so a duplicate source was refused after the
   // record had already landed: a registration that was told "no" had still written a record, which is the state a
   // refusal must never leave behind (aggressive review of cfe9e7a, findings 2 and 3).
+  // The root the proof was checked against, captured before the write: the log records what the register looked like
+  // when it accepted this source as well as what it looks like now.
+  const registerRootBefore = previous === null ? pupRegisterFrom(context.store).root() : null;
   // Narrowed here because the closure below is not where TypeScript keeps the shape check's narrowing.
   const carriedPassport = body.passport;
   const carriedDocument = body.did_document;
@@ -2185,6 +2188,7 @@ export async function registerPassport(
     commitment: pup.commitment,
     nullifier: pup.nullifier,
     device_nullifier: pup.device_nullifier,
+    register_root_before: registerRootBefore,
     register_root: pupRegisterFrom(context.store).root(),
     register_size: pupRegisterFrom(context.store).size(),
     empty_register: pup.empty_register === true,
@@ -5155,10 +5159,33 @@ export async function verifyOnline(
  * It goes through the same transport as everything else, which is what lets it talk to a
  * registry whose TLS certificate is signed by a private authority: pass `ca`.
  */
+/** What a prover is given, and what it returns: the proof bytes, base64. */
+export interface PupProverInput {
+  entropy: Uint8Array;
+  salt: Uint8Array;
+  deviceKeyHash: string;
+  did: string;
+  commitment: string;
+  nullifier: string;
+  register: { root: string; size: number; left: AbsenceProof["left"]; right: AbsenceProof["right"] };
+}
+export type PupProver = (input: PupProverInput) => Promise<{ proof: string }>;
+
+/**
+ * The prover this process uses when a client was not given one. `zk/src/pup-prover.ts` is the implementation that
+ * ships here, and a program that registers agents installs it once. Null means none, and a client with none refuses
+ * to build a registration rather than sending a proof it cannot make.
+ */
+let defaultPupProver: PupProver | null = null;
+
+export function setPupProver(prover: PupProver | null): void {
+  defaultPupProver = prover;
+}
+
 export class RegistryClient {
   constructor(
     private readonly baseUrl: string,
-    private readonly options: { ca?: string | string[]; timeoutMs?: number } = {},
+    private readonly options: { ca?: string | string[]; timeoutMs?: number; pupProver?: PupProver } = {},
   ) {}
 
   private cachedRegistryDid: string | null = null;
@@ -5287,7 +5314,7 @@ export class RegistryClient {
     const at = input.now ?? new Date(input.passport.passport_meta.last_updated);
     const pup =
       input.pup ??
-      (input.identity === undefined ? undefined : await this.pupProof(input.identity, input.kind ?? "agent", at));
+      (input.identity === undefined ? undefined : await this.pupProof(input.identity, at));
     // No local refusal when no proof could be built: the gate is the registry's, and it is fail-closed there. A
     // client that answered instead would hide the registry's own answer, and would stop a caller that is testing a
     // refusal for another reason (a forged possession, a card from another registry) from reaching the registry.
@@ -5311,28 +5338,28 @@ export class RegistryClient {
    * The authenticator is the DID's assertion key, which is a device the DID controls; a caller with a real
    * authenticator passes `pup` itself.
    */
-  private async pupProof(
-    identity: AgentIdentity,
-    _kind: RegistryKind,
-    now: Date,
-  ): Promise<{ statement: PupStatement; proof: AbsenceProof; binding: string } | undefined> {
+  /**
+   * Build the proof of unique possession this registration carries (R-063).
+   *
+   * The commitment and the nullifier are computed here, from the agent's own entropy, because they are public
+   * values and cheap. The proof itself is not: it is a ZK proof about the register, and it needs the proving system,
+   * which is in `zk/` and is not a dependency of this package. So the prover is a seam: `setPupProver` installs one
+   * for the process, `zk/src/pup-prover.ts` is the implementation that ships with this repository, and a client
+   * with no prover sends no proof rather than a proof-shaped placeholder. A registry refuses what it cannot verify,
+   * which is the direction this has to fail in.
+   */
+  private async pupProof(identity: AgentIdentity, now: Date): Promise<PupProof | undefined> {
     const entropy = Buffer.from(identity.entropy, "base64url");
     const salt = Buffer.from(sha3_256Hex(`${PUP_SALT_TAG}:${identity.did}`), "hex");
-    const authenticator: AuthenticatorCredential = {
-      credential_id: Buffer.from(`${PUP_SALT_TAG}:device:${identity.did}`).toString("base64url"),
-      public_key_jwk: identity.keys.assertion.publicKeyJwk as Record<string, unknown>,
-      aaguid: null,
-      transports: ["internal"],
-    };
-    const deviceKey = deviceKeyHash(authenticator.public_key_jwk);
+    const deviceKey = deviceKeyHash(identity.keys.assertion.publicKeyJwk as Record<string, unknown>);
     const commitment = entropyCommitment(entropy, salt, deviceKey);
+    const nullifier = entropyNullifier(entropy);
     const rootAnswer = await this.call("GET", "/pup/root", undefined);
     if (rootAnswer.status !== 200) {
       throw new PassportError(
         `this registry did not answer its PUP root (${rootAnswer.status}): a registration cannot carry a proof about a register it could not read`,
       );
     }
-    const root = rootAnswer.body as { root: string; size: number };
     const proofAnswer = await this.call("GET", `/pup/proof?commitment=${commitment}`, undefined);
     // The register already holds this agent's commitment, which means this registry already holds its record: a
     // replacement of that record is not a creation and carries no proof of absence. The server decides that; the
@@ -5345,17 +5372,23 @@ export class RegistryClient {
         }`,
       );
     }
-    const binding = await issueDeviceBinding({
+    const prover = this.options.pupProver ?? defaultPupProver;
+    if (prover === null) {
+      throw new PassportError(
+        "this client has no prover for a proof of unique possession, so it cannot build one: install the zk package and call `setPupProver` (or pass `pupProver`) with its `provePupAbsence`",
+      );
+    }
+    const absence = proofAnswer.body as AbsenceProof;
+    const built = await prover({
+      entropy,
+      salt,
+      deviceKeyHash: deviceKey,
       did: identity.did,
-      authenticator,
-      signer: { did: identity.did, keyId: identity.keys.verification.keyId, privateKeyJwk: identity.keys.verification.privateKeyJwk as Record<string, unknown> },
-      now,
+      commitment,
+      nullifier,
+      register: { root: absence.root, size: absence.size, left: absence.left, right: absence.right },
     });
-    return {
-      statement: { root: root.root, size: root.size, nullifier: entropyNullifier(entropy), deviceKeyHash: deviceKey },
-      proof: proofAnswer.body as AbsenceProof,
-      binding,
-    };
+    return { proof: built.proof, commitment, nullifier };
   }
 
   async verify(
@@ -5462,7 +5495,7 @@ export class RegistryClient {
     // way round the gate.
     const passport = rest.passport as PassportEnvelope;
     const at = now ?? new Date(passport.passport_meta.last_updated);
-    const pup = input.pup ?? (identity === undefined ? undefined : await this.pupProof(identity, "agent", at));
+    const pup = input.pup ?? (identity === undefined ? undefined : await this.pupProof(identity, at));
     if (identity === undefined && input.pup === undefined) {
       throw new PassportError(
         "admitMigration needs a PUP proof (R-063): pass identity so one can be built, or pass pup with a statement, a proof and a device binding",
