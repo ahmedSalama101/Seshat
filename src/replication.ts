@@ -773,6 +773,11 @@ export class ReplicaStore implements RegistryBackend {
     return false;
   }
 
+  pupRegisterProblem(): string | null {
+    // Nothing to report beyond `pupStatePresent`: a replica has no register to be inconsistent with its records.
+    return null;
+  }
+
   pupCommitments(): { commitment: string; added_at: string }[] {
     throw new PassportError(
       "this replica holds no PUP register: the register is the primary's record, and a replica that answered for it would be claiming the primary has admitted nobody",

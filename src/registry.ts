@@ -323,6 +323,14 @@ export interface RegistryBackend {
    * and every route that depends on the register refuses rather than reporting an empty one.
    */
   pupStatePresent(): boolean;
+  /**
+   * Why this store's register cannot be trusted to say what is absent, or null when it can.
+   *
+   * A store that admitted agents before it kept a register has records and no commitments: reading its empty
+   * register as the truth would tell every one of those agents' sources that it is absent, which is exactly the
+   * duplicate the register exists to refuse (R-063, aggressive review: N3).
+   */
+  pupRegisterProblem(): string | null;
   pupCommitments(): { commitment: string; added_at: string }[];
   /** The nullifiers those commitments carried, entropy and device alike. */
   pupNullifiers(): { value: string; kind: "entropy" | "device"; added_at: string }[];
@@ -491,6 +499,15 @@ export class RegistryStore implements RegistryBackend {
 
   pupStatePresent(): boolean {
     return this.state.pup !== undefined;
+  }
+
+  pupRegisterProblem(): string | null {
+    if (this.state.pup === undefined) return null;
+    const held = Object.keys(this.state.records).length;
+    if (held > 0 && this.state.pup.commitments.length === 0) {
+      return `this store holds ${held} registration${held === 1 ? "" : "s"} from before it kept a register, so its register cannot say which sources are already in use`;
+    }
+    return null;
   }
 
   pupCommitments(): { commitment: string; added_at: string }[] {
@@ -847,12 +864,32 @@ export class RegistryStore implements RegistryBackend {
   }
 
   /**
-   * Run a read-modify-write under a lock file, so two registry processes sharing a directory
-   * cannot lose each other's records. An atomic rename makes one write safe; it does not make
-   * read-then-write safe (SECURITY-REVIEW 8).
+   * Run a read-modify-write under a lock file, so two registry processes sharing a directory cannot lose each
+   * other's records (SECURITY-REVIEW 8), and roll the whole thing back when the body throws.
+   *
+   * The rollback is a snapshot of the state taken under the lock and restored before the error leaves this method.
+   * Without it the body's writes stay in memory and the next persist writes them: a registration that was refused
+   * after the record had been written would have written a record, which is exactly what the caller was told had not
+   * happened (aggressive review of `cfe9e7a`, claim 2).
    */
   transaction<T>(body: () => T): T {
-    return this.withLock(body);
+    return this.withLock(() => {
+      const snapshot = structuredClone(this.state);
+      try {
+        const result = body();
+        if (result instanceof Promise) {
+          throw new PassportError(
+            "a registry transaction body is synchronous: a promise would return before the write it describes, and a rollback could not undo what had not happened yet",
+          );
+        }
+        return result;
+      } catch (error) {
+        this.state = snapshot;
+        // The file is what the next process reads, so the rollback has to reach it, not only memory.
+        this.persist();
+        throw error;
+      }
+    });
   }
 
   private withLock<T>(body: () => T): T {
@@ -1385,18 +1422,21 @@ export function clientKey(
  * the timestamps answers the same question exactly, at one array per active client.
  */
 /**
- * The bound on how many registrations a registry will verify at once, and how often one DID may ask (R-063).
+ * The bound on how many registrations a registry will verify at once, and how often one connection may ask (R-063).
  *
  * A proof of unique possession costs about a second of verification on the server, and `/register` is
  * unauthenticated: without a bound, anyone can spend that second as fast as they can open connections. The gate
  * admits `maxInFlight` verifications and refuses the rest immediately with 503 and a retry hint - a bounded queue
  * that answers is better than an unbounded one that stalls, and a refusal costs nothing but the refusal. The second
- * limit is per DID: an agent that asks ten times in a minute is either broken or probing, and both are answered the
- * same way.
+ * limit is per connection: an agent that asks ten times in a minute is either broken or probing, and both are
+ * answered the same way. It is keyed on the connection and not on the DID the request claims, because the claimant
+ * chooses that DID on every request and a fresh one would reset the count (aggressive review: N4).
  */
 export class ProofGate {
   private inFlight = 0;
+  /** Bounded by `maxKeys`: a flood of distinct connections must not grow this without limit (N4). */
   private readonly perKey = new Map<string, number[]>();
+  private readonly maxKeys: number;
   private readonly maxInFlight: number;
   private readonly perKeyMax: number;
   private readonly perKeyWindowMs: number;
@@ -1404,8 +1444,9 @@ export class ProofGate {
   /** Refusals by reason, so an operator can see what is being turned away and why. */
   readonly refusals = { busy: 0, per_key: 0 };
 
-  constructor(options: { maxInFlight?: number; perKeyMax?: number; perKeyWindowMs?: number; nowMs?: () => number } = {}) {
+  constructor(options: { maxInFlight?: number; perKeyMax?: number; perKeyWindowMs?: number; nowMs?: () => number; maxKeys?: number } = {}) {
     this.maxInFlight = options.maxInFlight ?? 4;
+    this.maxKeys = options.maxKeys ?? 10_000;
     this.perKeyMax = options.perKeyMax ?? 10;
     this.perKeyWindowMs = options.perKeyWindowMs ?? 60_000;
     this.nowMs = options.nowMs ?? Date.now;
@@ -1440,9 +1481,29 @@ export class ProofGate {
       };
     }
     stamps.push(now);
+    // Re-inserting moves the key to the end, which is what makes this the least-recently-used order the eviction
+    // below relies on.
+    this.perKey.delete(key);
     this.perKey.set(key, stamps);
+    while (this.perKey.size > this.maxKeys) {
+      const oldest = this.perKey.keys().next();
+      if (oldest.done === true) break;
+      this.perKey.delete(oldest.value);
+    }
     this.inFlight += 1;
     return null;
+  }
+
+  /**
+   * How many keys the map holds right now.
+   *
+   * The bound is a trade, and an honest one: evicting the oldest key forgets its count, so a client willing to spend
+   * ten thousand distinct connections can reset its own window. Ten thousand connections is already the flood the
+   * in-flight bound is refusing, and the alternative - remembering every key a stranger ever used - is the memory
+   * growth the bound exists to stop.
+   */
+  keysHeld(): number {
+    return this.perKey.size;
   }
 
   /** Called when the work the gate admitted is done, whatever its outcome. */
@@ -1887,8 +1948,12 @@ export async function verifyRegistrationPup(options: {
   }
   if (!options.store.pupStatePresent()) {
     return refuse(409, "this registry's store predates the PUP register, so it cannot check a proof against one", [
-      "run `seshat registry upgrade` to give the store the register it is missing; until then this registry admits nobody",
+      NO_REGISTER_ROUTE,
     ]);
+  }
+  const registerProblem = options.store.pupRegisterProblem();
+  if (registerProblem !== null) {
+    return refuse(409, registerProblem, [NO_REGISTER_ROUTE]);
   }
   const register = pupRegisterFrom(options.store);
   if (register.size() >= 2 ** PUP_TREE_DEPTH) {
@@ -3491,9 +3556,9 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             return json(response, {
               status: 409,
               body: {
-                error:
-                  "this registry's store predates the PUP register, so it has none to publish: run `seshat registry upgrade` before admitting registrations",
+                error: "this registry's store predates the PUP register, so it has none to publish",
                 pup_state: "absent",
+                detail: NO_REGISTER_ROUTE,
               },
             });
           }
@@ -3512,9 +3577,9 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             return json(response, {
               status: 409,
               body: {
-                error:
-                  "this registry's store predates the PUP register, so it has none to prove against: run `seshat registry upgrade` before admitting registrations",
+                error: "this registry's store predates the PUP register, so it has none to prove against",
                 pup_state: "absent",
+                detail: NO_REGISTER_ROUTE,
               },
             });
           }
@@ -3595,17 +3660,12 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
 
         if (method === "POST" && path === "/register") {
           const body = (await readBody(request)) as RegistrationRequest | null;
-          // The DID the body claims is the key the per-DID limit counts against, and a body with no readable DID is
-          // counted against the connection instead: an unauthenticated route cannot be limited by an identity the
-          // caller has not proved, but it can be limited by the one it names.
-          const claimed = (body?.passport?.credentials?.C1_core_identity ?? "") as string;
-          let key = String(request.socket?.remoteAddress ?? "unknown");
-          try {
-            const decoded = decodeLayerCredential(claimed).layer as { did?: unknown };
-            if (typeof decoded.did === "string") key = decoded.did;
-          } catch {
-            // A body that does not decode is refused by the registration path itself; the limit still counts it.
-          }
+          // The key is the connection, not the DID the body claims: a sybil picks a fresh DID for every attempt, so a
+          // limit keyed on the claimed identity is a limit nobody hits (aggressive review of `cfe9e7a`, N4). The
+          // forwarded header is honoured only from a trusted proxy, which is the same rule the request limiter uses.
+          const key = limiter
+            ? limiter.keyFor(request.socket?.remoteAddress, request.headers["x-forwarded-for"])
+            : String(request.socket?.remoteAddress ?? "unknown");
           const refusal = proofGate.admit(key);
           if (refusal !== null) {
             registrationContext.log?.({
@@ -5351,8 +5411,35 @@ let defaultPupProver: PupProver | null = null;
  * string and a verifier that accepts exactly that string, which is enough to exercise the plumbing and nothing
  * else - so it is refused outright in production, and the tests that matter for the binding use the real pair.
  */
+/**
+ * What an operator can do about a store with no register, said once so the three routes that refuse agree.
+ *
+ * There is no upgrade: the register holds the commitments of agents admitted, and a store written before it kept one
+ * did not record them, so no command can invent them without the agents' own secrets. Naming a command that does not
+ * exist would send an operator looking for it (R-063, aggressive review: N3).
+ */
+const NO_REGISTER_ROUTE =
+  "a store that admitted agents before it kept a register cannot be given one afterwards, because nothing recorded which sources those agents used: start a registry on a fresh directory (`seshat registry serve --dir <new dir>`) and have agents register there, and until then this store admits nobody";
+
+let standInWarned = false;
+
 function testStandInAllowed(): boolean {
-  return process.env.SESHAT_TEST_PUP === "1" && process.env.NODE_ENV !== "production";
+  // Two switches, not one: `SESHAT_TEST_PUP=1` alone is a typo away from a registry that admits agents on a proof
+  // nothing checked, so it needs a second, explicit acknowledgement that this process is a test (N6).
+  const allowed = process.env.SESHAT_TEST_PUP === "1" && process.env.SESHAT_TEST_PUP_ACKNOWLEDGED === "yes" && process.env.NODE_ENV !== "production";
+  if (allowed && !standInWarned) {
+    standInWarned = true;
+    process.stderr.write(
+      `${JSON.stringify({
+        ts: new Date().toISOString(),
+        level: "warn",
+        msg: "pup-stand-in-in-use",
+        detail:
+          "this process is verifying and proving registrations with a stand-in: a proof it accepts is not a proof, and this must never be how a registry that holds real identities runs",
+      })}\n`,
+    );
+  }
+  return allowed;
 }
 
 /** The stand-in prover: the right shape, no proof. Only reachable through `testStandInAllowed()`. */
@@ -5463,7 +5550,8 @@ export class RegistryClient {
      * to, a salt derived from the DID, and the DID's assertion key as the authenticator. R-063 makes the proof a
      * condition of registering, so a caller with no identity has to supply one.
      */
-    pup?: { statement: PupStatement; proof: AbsenceProof; binding: string };
+    /** The proof of unique possession this registration carries (R-063): the proof's bytes and the two public values. */
+    pup?: PupProof;
     /** The instant the PUP binding is signed at. The caller's clock, so a test's registry and client agree. */
     now?: Date;
   }): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -5679,7 +5767,8 @@ export class RegistryClient {
       token: string;
       /** The agent's identity, so the admission can carry its proof of unique possession (R-063). */
       identity?: AgentIdentity;
-      pup?: { statement: PupStatement; proof: AbsenceProof; binding: string };
+      /** The proof of unique possession this admission carries: an admission is a first registration here. */
+      pup?: PupProof;
       now?: Date;
     },
   ): Promise<{ status: number; body: Record<string, unknown> }> {

@@ -4,8 +4,8 @@
 /**
  * Where a registry and a client get the proving system, and what they refuse to run without (R-063, SPEC §12.60).
  *
- * The protocol package does not depend on `@aztec/bb.js`: a verifier of passports has no business pulling a proving
- * system. But a registry that cannot verify a proof of unique possession cannot admit anybody, and a client that
+ * The protocol package does not depend on the proving system's own library: a verifier of passports has no business
+ * pulling one. But a registry that cannot verify a proof of unique possession cannot admit anybody, and a client that
  * cannot make one cannot register. So both load the `zk` package here, at run time, and both fail loudly rather than
  * quietly: a registry with no verifier refuses to start, and a client with no prover refuses to build a registration.
  *
@@ -127,7 +127,7 @@ async function loadZkModule(environment: NodeJS.ProcessEnv): Promise<ZkModule> {
 export async function loadRegistryPupVerifier(environment: NodeJS.ProcessEnv = process.env): Promise<PupProofVerifier> {
   // The suite runs the same paths with a stand-in, on the same switch the rest of it uses and with the same
   // production guard: proving every fixture registration for real would turn a six-minute suite into hours.
-  if (environment.SESHAT_TEST_PUP === "1" && environment.NODE_ENV !== "production") {
+  if (environment.SESHAT_TEST_PUP === "1" && environment.SESHAT_TEST_PUP_ACKNOWLEDGED === "yes" && environment.NODE_ENV !== "production") {
     const { testStandInPupVerifier } = await import("./registry.js");
     return testStandInPupVerifier;
   }
@@ -147,7 +147,7 @@ export async function loadRegistryPupVerifier(environment: NodeJS.ProcessEnv = p
 
 /** The prover a client registers with, on the same terms. */
 export async function loadClientPupProver(environment: NodeJS.ProcessEnv = process.env): Promise<PupProver> {
-  if (environment.SESHAT_TEST_PUP === "1" && environment.NODE_ENV !== "production") {
+  if (environment.SESHAT_TEST_PUP === "1" && environment.SESHAT_TEST_PUP_ACKNOWLEDGED === "yes" && environment.NODE_ENV !== "production") {
     const { testStandInProver } = await import("./registry.js");
     return testStandInProver;
   }

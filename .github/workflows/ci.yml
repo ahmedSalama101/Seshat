@@ -182,6 +182,12 @@ jobs:
       - name: Build the image
         run: docker build -t seshat-registry:ci .
 
+      # The size is part of what the image costs: it carries the proving system and the pinned reference string now
+      # (R-063), and a number in the log is what makes that a fact rather than an impression.
+      - name: Report the image's size
+        run: docker image ls seshat-registry:ci --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+
+
       - name: Run the image with its own defaults, the way its CMD and ENV are written
         run: |
           # Every other step overrides the command and the probe target, so the image's own defaults

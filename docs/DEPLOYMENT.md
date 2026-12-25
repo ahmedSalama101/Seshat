@@ -56,6 +56,33 @@ node dist/src/cli.js registry serve \
 mounts the same two things: a named volume at `/data` and `./deploy/tls` read-only at `/tls`. See
 `docker-compose.yml`, and "Verified on a real machine" below for the run that proves it.
 
+## The proving system, which a registry now needs
+
+A registry verifies a proof of unique possession on every first registration (R-063, SPEC §12.60), and verifying one
+needs the proving system. Two things follow, and both are deliberate.
+
+**The process refuses to start without it.** `registry serve` loads the `zk` package's verifier before it opens a
+port, checks the circuit artifact and every point of the reference string against the pins committed beside them, and
+exits with a message naming what is missing or what did not match. A reference string that does not match its pin is
+not a slower verification: it is a different curve, and a proof verified against tampered points proves nothing.
+
+**The numbers, measured on this repository's box.** Proving a registration takes about 4.7 s in Node with one thread
+(witness 0.77 s, proving 4.7 s, verification 0.94 s); it happens once per identity, at the moment one is created, and
+a verifier afterwards reads the registry's record rather than the proof. The reference string is 8.1 MB of pinned
+BN254 points and 452 KB of circuit artifacts. The image carries the `zk` package's runtime dependencies, which is
+about 160 MB of payload: `@aztec/bb.js` is 152 MB installed, most of it its wasm builds.
+
+The paths are configurable for a deployment that lays them out differently:
+
+| Variable | What it names |
+| --- | --- |
+| `SESHAT_ZK_ROOT` | the `zk` package's directory: `artifacts/` and `crs/` are read from it |
+| `SESHAT_CRS_DIR` | the reference string's directory, when it is not `$SESHAT_ZK_ROOT/crs` |
+| `SESHAT_ZK_ENTRY` | the compiled module exporting the verifier and the prover, when it is not `zk/dist/src/registry-proof.js` |
+
+The client needs the same proving system to register: `seshat registry register` loads the prover and checks the same
+pins, and refuses with a named error rather than sending a registration a registry must refuse.
+
 ## The flags that matter
 
 | Flag | Why |

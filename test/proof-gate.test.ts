@@ -26,6 +26,7 @@ import {
   type AgentIdentity,
   type PupProofVerifier,
 } from "../src/index.js";
+import { ProofGate } from "../src/registry.js";
 import { startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 
 const NOW = new Date("2026-12-26T06:00:00.000Z");
@@ -122,4 +123,42 @@ test("one DID may ask a fixed number of times a minute, and the refusal says whe
     await registry.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the limit follows the connection, not the DID: a sybil does not reset it by inventing a new identity", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "seshat-gate-"));
+  const registry = await startRegistryServer({
+    dir,
+    port: 0,
+    now: () => NOW,
+    allowFixturePupVerifier: true,
+    proofGate: { perKeyMax: 1, perKeyWindowMs: 60_000, maxInFlight: 4 },
+  });
+  try {
+    const one = generateAgentIdentity();
+    const two = generateAgentIdentity();
+    const a = await registerable(registry, one);
+    const b = await registerable(registry, two);
+    const first = await a.client.register({ passport: a.passport, didDocument: a.document, identity: one, now: NOW });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+
+    // A different DID from the same connection is the same key, so it waits like the first one would. Keying the
+    // limit on the claimed DID would have let this through: a stranger picks the DID on every request.
+    const second = await b.client.register({ passport: b.passport, didDocument: b.document, identity: two, now: NOW });
+    assert.equal(second.status, 429, JSON.stringify(second.body));
+    assert.equal((second.body as { reason?: string }).reason, "per_key");
+  } finally {
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the per-key map is bounded: ten thousand distinct keys do not grow it without limit", () => {
+  // A connection flood is a stream of fresh keys, so the map that remembers them has to forget. The bound is what
+  // keeps a registry's memory flat under that flood (N4).
+  const gate = new ProofGate({ maxInFlight: 100_000, perKeyMax: 1_000_000, maxKeys: 8 });
+  for (let index = 0; index < 50; index += 1) {
+    assert.equal(gate.admit(`10.0.0.${index}`), null);
+  }
+  assert.equal(gate.keysHeld(), 8, "the map holds its bound, not one entry per key seen");
 });

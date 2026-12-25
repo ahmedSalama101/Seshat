@@ -243,6 +243,15 @@ export class SqliteRegistryStore implements RegistryBackend {
     if (!this.meta("next_index")) this.setMeta("next_index", "0");
     if (!this.meta("trust_list_serial")) this.setMeta("trust_list_serial", "0");
     if (!this.meta("status_list_serial")) this.setMeta("status_list_serial", "0");
+    // The register is marked once, when this database is first written by a build that keeps one. `CREATE TABLE IF
+    // NOT EXISTS` above gives even an old database the two tables, so their presence says nothing about whether a
+    // register was ever kept; an old database with records must not be marked, because its records' sources were
+    // never written down and its register would read as empty (R-063, aggressive review: N3). One with no records
+    // has nobody to mislead, so it is safe to mark.
+    if (!this.meta("pup_initialised")) {
+      const held = (this.db.prepare("SELECT count(*) AS n FROM records").get() as { n: number }).n;
+      if (held === 0) this.setMeta("pup_initialised", new Date().toISOString());
+    }
     loadOrCreateAdminToken(this.dir);
   }
 
@@ -252,15 +261,9 @@ export class SqliteRegistryStore implements RegistryBackend {
    * one thing the log exists to make checkable (SECURITY-REVIEW-CRYPTO-STATE 11).
    */
   private atomic<T>(body: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = body();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    // Joins the transaction it is already inside rather than opening a second one: SQLite refuses `BEGIN` within a
+    // transaction, and a caller that wrapped several writes in `transaction()` means them to land together.
+    return this.transaction(body);
   }
 
   private migrate(): void {
@@ -324,10 +327,17 @@ export class SqliteRegistryStore implements RegistryBackend {
    * routes that depend on the register refuse rather than reading an empty register out of a missing table.
    */
   pupStatePresent(): boolean {
-    const row = this.db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pup_commitments'")
-      .get() as { name?: string } | undefined;
-    return row?.name === "pup_commitments";
+    return this.meta("pup_initialised") !== null;
+  }
+
+  pupRegisterProblem(): string | null {
+    if (!this.pupStatePresent()) return null;
+    const held = (this.db.prepare("SELECT count(*) AS n FROM records").get() as { n: number }).n;
+    const commitments = (this.db.prepare("SELECT count(*) AS n FROM pup_commitments").get() as { n: number }).n;
+    if (held > 0 && commitments === 0) {
+      return `this store holds ${held} registration${held === 1 ? "" : "s"} from before it kept a register, so its register cannot say which sources are already in use`;
+    }
+    return null;
   }
 
   pupCommitments(): { commitment: string; added_at: string }[] {
@@ -428,10 +438,41 @@ export class SqliteRegistryStore implements RegistryBackend {
     return rows.map((row) => JSON.parse(row.record) as StoredSnapshot);
   }
 
-  /** SQLite serializes its own writes, and this store is one writer in one process. */
+  /**
+   * One SQLite transaction around the body: `BEGIN IMMEDIATE` takes the write lock up front, `COMMIT` on the way out,
+   * `ROLLBACK` when the body throws.
+   *
+   * SQLite serializing its writes is not the same as the body being atomic: without the rollback, a statement the
+   * body ran before it threw stays written, and a caller told "nothing was written" would be wrong (aggressive review
+   * of `cfe9e7a`, claim 2). A nested call joins the transaction it is already in rather than opening a second one,
+   * which SQLite refuses.
+   */
   transaction<T>(body: () => T): T {
-    return body();
+    if (this.transactionDepth > 0) return body();
+    this.transactionDepth += 1;
+    try {
+      this.db.exec("BEGIN IMMEDIATE");
+      const result = body();
+      if (result instanceof Promise) {
+        throw new PassportError(
+          "a registry transaction body is synchronous: a promise would return before the write it describes, and a rollback could not undo what had not happened yet",
+        );
+      }
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // A body that failed before opening anything has nothing to roll back.
+      }
+      throw error;
+    } finally {
+      this.transactionDepth -= 1;
+    }
   }
+
+  private transactionDepth = 0;
 
   register(input: {
     did: string;
