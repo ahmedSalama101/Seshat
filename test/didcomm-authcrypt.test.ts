@@ -97,8 +97,10 @@ function nodeConcatKdf(z: Buffer, algorithmId: string, apu: string, apv: string,
   keyLength.writeUInt32BE(keyBits, 0);
   const otherInfo = Buffer.concat([
     nodeLengthPrefixed(Buffer.from(algorithmId, "utf8")),
-    nodeLengthPrefixed(Buffer.from(apu, "utf8")),
-    nodeLengthPrefixed(Buffer.from(apv, "utf8")),
+    // The header carries apu/apv base64url-encoded; NIST's OtherInfo carries the octets they encode. Decoding
+    // here is what makes this a second implementation rather than a copy of the same mistake.
+    nodeLengthPrefixed(Buffer.from(apu, "base64url")),
+    nodeLengthPrefixed(Buffer.from(apv, "base64url")),
     keyLength,
   ]);
   const rounds = Math.ceil(keyBits / 256);
@@ -231,12 +233,15 @@ test("the Concat KDF is the NIST function, and its other-info is the spec's", ()
 
 /** The frozen envelope. Regenerating it is a deliberate act: it means the derivation changed. */
 const FROZEN = {
-  encryptedKey: "0rmDoWIdG0tPu0s6Q55bIRIdRGW2VvjymI_VsnruTpQ1THSHMUsCXw",
+  // Rewritten when the Concat KDF started decoding `apu`/`apv` to the octets NIST's OtherInfo carries
+  // (adversarial review F3). The derivation changed on purpose, so the frozen bytes changed with it; what the
+  // test still proves is that the derivation is one function of these inputs and does not drift again quietly.
+  encryptedKey: "Ljnxabf664h-DhTNdqjrB5qp7nHx0bKGGq_EHijjMi9GX64OHqtgJA",
   ciphertext:
     "3xLYOHntjduZsYsqTfPtO1lWL1D_acFUe3mezwInhBo0uu54G3lLoxCFHN2jPBg1JzDFYEqRfJ-NLCPUSVUt_sZHNDNOds7eMXhX2D0GG8O0HTn24CEz1Dz0c-YmfKd-Ocuz7dwxrayrv8uSG76VrwNh10liBBaP7CwZsoOt8ZW8hq12Su-1NcSbufApP92LWgI9FewfGuRxWKVz1Ix6JKcgU00YWsQCOnJWnhYuLeiPi6mHg7sG1DekhS0jYNEB7cQek31ZgBonmYAjIzeKZHpSV944sal0lOXFDbs",
   tag: "FifXEZMGznz4kn0H5WfNBQ",
   envelope:
-    "{\"protected\":\"eyJhbGciOiJFQ0RILTFQVStBMjU2S1ciLCJlbmMiOiJBMjU2R0NNIiwidHlwIjoiYXBwbGljYXRpb24vZGlkY29tbS1lbmNyeXB0ZWQranNvbiIsInNraWQiOiJkaWQ6c2VzaGF0OnNlbmRlciNhZ3JlZW1lbnQtMSIsImFwdSI6IlpHbGtPbk5sYzJoaGREcHpaVzVrWlhJallXZHlaV1Z0Wlc1MExURSJ9\",\"recipients\":[{\"header\":{\"kid\":\"did:seshat:recipient#agreement-1\",\"epk\":{\"kty\":\"OKP\",\"crv\":\"X25519\",\"x\":\"bAPjmM7W2_aN41zpXdlm9IXDyyaS5mfknOnCE-O3EQE\"}},\"encrypted_key\":\"0rmDoWIdG0tPu0s6Q55bIRIdRGW2VvjymI_VsnruTpQ1THSHMUsCXw\"}],\"iv\":\"Dw4NDAsKCQgHBgUE\",\"ciphertext\":\"3xLYOHntjduZsYsqTfPtO1lWL1D_acFUe3mezwInhBo0uu54G3lLoxCFHN2jPBg1JzDFYEqRfJ-NLCPUSVUt_sZHNDNOds7eMXhX2D0GG8O0HTn24CEz1Dz0c-YmfKd-Ocuz7dwxrayrv8uSG76VrwNh10liBBaP7CwZsoOt8ZW8hq12Su-1NcSbufApP92LWgI9FewfGuRxWKVz1Ix6JKcgU00YWsQCOnJWnhYuLeiPi6mHg7sG1DekhS0jYNEB7cQek31ZgBonmYAjIzeKZHpSV944sal0lOXFDbs\",\"tag\":\"FifXEZMGznz4kn0H5WfNBQ\"}",
+    "{\"protected\":\"eyJhbGciOiJFQ0RILTFQVStBMjU2S1ciLCJlbmMiOiJBMjU2R0NNIiwidHlwIjoiYXBwbGljYXRpb24vZGlkY29tbS1lbmNyeXB0ZWQranNvbiIsInNraWQiOiJkaWQ6c2VzaGF0OnNlbmRlciNhZ3JlZW1lbnQtMSIsImFwdSI6IlpHbGtPbk5sYzJoaGREcHpaVzVrWlhJallXZHlaV1Z0Wlc1MExURSJ9\",\"recipients\":[{\"header\":{\"kid\":\"did:seshat:recipient#agreement-1\",\"epk\":{\"kty\":\"OKP\",\"crv\":\"X25519\",\"x\":\"bAPjmM7W2_aN41zpXdlm9IXDyyaS5mfknOnCE-O3EQE\"}},\"encrypted_key\":\"Ljnxabf664h-DhTNdqjrB5qp7nHx0bKGGq_EHijjMi9GX64OHqtgJA\"}],\"iv\":\"Dw4NDAsKCQgHBgUE\",\"ciphertext\":\"3xLYOHntjduZsYsqTfPtO1lWL1D_acFUe3mezwInhBo0uu54G3lLoxCFHN2jPBg1JzDFYEqRfJ-NLCPUSVUt_sZHNDNOds7eMXhX2D0GG8O0HTn24CEz1Dz0c-YmfKd-Ocuz7dwxrayrv8uSG76VrwNh10liBBaP7CwZsoOt8ZW8hq12Su-1NcSbufApP92LWgI9FewfGuRxWKVz1Ix6JKcgU00YWsQCOnJWnhYuLeiPi6mHg7sG1DekhS0jYNEB7cQek31ZgBonmYAjIzeKZHpSV944sal0lOXFDbs\",\"tag\":\"FifXEZMGznz4kn0H5WfNBQ\"}",
 };
 
 test("an authcrypt envelope signed by one key cannot claim to be from another DID", async () => {

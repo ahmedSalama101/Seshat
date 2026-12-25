@@ -2489,7 +2489,16 @@ same message with its real sender still opens.
 (`x25519.getSharedSecret`, `x25519.getPublicKey`) for both the static-ephemeral and the static-static
 steps, the Concat KDF is the NIST SP 800-56A function with SHA-256 and the specification's `OtherInfo`
 (the JWE `alg` as the algorithm id, the sender's key id as party-U and the recipient's as party-V), AES-256
-key wrap and AES-256-GCM come from node's OpenSSL binding. What this repository writes is the composition
+key wrap and AES-256-GCM come from node's OpenSSL binding.
+
+**PartyUInfo and PartyVInfo are the octets, not the header text.** The envelope carries `apu` and `apv`
+base64url-encoded, and NIST's OtherInfo is built over the octet strings they encode, so the KDF decodes them
+before length-prefixing. Encoding the base64url text instead changes the key-encryption key for every
+envelope - consistently on both ends of this build, and never against a peer that follows the specification,
+which is the failure mode that makes it worth stating. The frozen derivation vector in
+`test/didcomm-authcrypt.test.ts` was regenerated when this changed, and the second implementation inside that
+test decodes as well: a second implementation that copied the first one's convention would have agreed with
+it and proved nothing. What this repository writes is the composition
 the specification defines and nothing else. No JOSE library implements 1PU, which is why the derivation
 is here rather than delegated.
 
