@@ -9,6 +9,28 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Changed: C2 discloses its base model, or records a justified refusal the verifier can read
+
+KRS-006 §4.1 gives C2 two answers, `disclosed` or `confidential-justified`, and this build had one field:
+`base_model: string`. A string can say anything, so `"confidential-justified"` passed as a model name and a
+refusal with no reason behind it read exactly like a disclosure of a model nobody had heard of. A MUST that a
+verifier cannot tell from a silence is not enforced.
+
+`base_model_disclosure.disclosure` is now either `{ kind: "disclosed", model }` or
+`{ kind: "confidential-justified", justification }`, and a justification names a basis from a closed set -
+trade secret, safety, contract, law - gives the reason in at least 40 characters, names the party standing
+behind it, points at evidence by hash and sets the review date. The verifier reads all six. The reason has to
+be the credential's own issuer's: a reason attributed to a party that did not sign it is not that party's
+reason. A refusal past its review date still verifies and the check says it is overdue, because the paper
+gives no consequence for a review that did not happen.
+
+**Migrating.** The old field is read strictly. A `base_model` holding a refusal word - `confidential`,
+`confidential-justified`, `undisclosed`, `withheld`, `disclosed` - now fails, and any other string is read as
+a disclosed model, so every passport written before this rule still verifies and still means what it meant. An
+issuer that meant to refuse now records the justification instead. A presentation may keep the claim back,
+and the verifier reports the `base-model` check `skipped` rather than treating a hidden claim as a refusal.
+
+
 ### Added: MIZAN's belief store, so a migration converts beliefs instead of skipping them
 
 R-062 asks a migration to preserve three things. Two were built - the historical record imported only after its

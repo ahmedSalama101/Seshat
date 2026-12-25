@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
+import { inspectBaseModelDisclosure } from "./base-model.js";
 import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
@@ -1608,6 +1609,37 @@ async function verifyPassportUnguarded(
       skip("paper-blocks", "no layer carries one of the papers' mandated blocks");
     } else {
       skip("paper-blocks", `${carried.join(", ")}: carried and not verified here, because the papers define what is in them and not what would make a figure wrong`);
+    }
+  }
+
+  // --- C2's base model, disclosed or withheld with a reason (R-015, §12.56) -----------------
+  {
+    const credential = doc.credentials?.C2_technical_qualifications;
+    if (typeof credential !== "string") {
+      skip("base-model", "no C2 layer is present, so there is no base model to disclose");
+    } else {
+      let layer: Record<string, unknown> | null = null;
+      let issuer: string | null = null;
+      try {
+        // The materialized layer, not the raw payload: in an SD-JWT the disclosed claims live in the
+        // disclosures beside the token, and reading the payload alone would report every selective layer
+        // as carrying nothing.
+        const materialized = materializeSdLayer(credential);
+        issuer = typeof materialized.payload.iss === "string" ? materialized.payload.iss : null;
+        layer = (materialized.payload.layer ?? null) as unknown as Record<string, unknown> | null;
+      } catch {
+        layer = null;
+      }
+      const block = layer?.base_model_disclosure;
+      if (block === undefined && options.allowPartialDisclosure === true) {
+        // A presentation may keep a claim back, and a disclosure that was not shown is not a refusal. The
+        // passport path is where the block is required; here the honest answer is that it was not shown.
+        skip("base-model", "the C2 layer's base_model_disclosure was not shown in this presentation");
+      } else {
+        const reading = inspectBaseModelDisclosure(block, issuer, options.now ?? new Date());
+        if (reading.status === "pass") pass("base-model", reading.detail);
+        else fail("base-model", reading.detail);
+      }
     }
   }
 
