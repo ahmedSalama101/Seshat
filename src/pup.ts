@@ -15,16 +15,30 @@
  * that somebody else holds. So the register is the artefact: a sorted set of entropy commitments, one per
  * registered DID, published as a Merkle root a verifier names.
  *
- * **The entropy never leaves the agent.** What the register holds is `sha3-256(entropy)` - a commitment. A
+ * **The entropy never leaves the agent.** What the register holds is a Poseidon2 commitment to the entropy. A
  * second DID built on the same entropy produces the same commitment, which the register refuses; a different
- * entropy produces a different one. The commitment is what a non-membership proof is about, and it is the
- * only thing the registry ever sees.
+ * entropy produces a different one. The commitment is what a non-membership proof is about, and it is the only
+ * thing the registry ever sees.
  *
- * **Non-membership, without the proof system.** The set is sorted, so absence is shown by two neighbours:
- * the largest commitment below this one and the smallest above it, each with an inclusion proof against the
- * published root. A verifier checks both inclusions and the ordering and learns that nothing sits at this
- * position. The ZK half - proving that without revealing which commitment it is - is the circuit, and it
- * proves exactly this statement against exactly this root.
+ * **The hash is the one the proof can recompute.** The leaf is `poseidon2(tag, entropy, salt, 0)` with the
+ * first lane taken as the digest, and the tree is `poseidon2(left, right, 0, 0)` per node. That is not a
+ * preference: the circuit that proves a leaf absent has to recompute the commitment and every node above it,
+ * and nargo 1.1.0's standard library exposes exactly this permutation and no sha3, no sha256 and no keccak.
+ * A commitment the proof cannot recompute is a commitment that cannot be proved absent. The version before
+ * this one committed with `sha3-256`, which is why `PUP_LEAF_VERSION` exists and why a register written that
+ * way is refused rather than silently re-read.
+ *
+ * **Non-membership, with and without the proof system.** The set is sorted, so absence is shown by two
+ * neighbours: the largest commitment below this one and the smallest above it, each with an inclusion proof
+ * against the published root. A verifier checks both inclusions and the ordering and learns that nothing sits
+ * at this position. The ZK half - proving that without revealing which commitment it is - is
+ * `zk/circuits/pup_absence`, and it proves exactly this statement against exactly this root.
+ *
+ * **What the bracketing assumes.** That the register's leaves are sorted ascending, which `sorted()` enforces
+ * when the root is published. A register that published an unsorted tree could show a leaf absent that is in
+ * it, and no proof over the tree would catch that: the root a verifier names is the register's own claim about
+ * its contents. The proof is sound against an honest register and the register's sort order is auditable by
+ * anyone holding its leaves, which is what the published set is for.
  *
  * **What the proof is only as complete as.** The register it is checked against. An agent that registers at a
  * second registry, or before this one existed, is absent from this root and the proof is true about a set
@@ -32,22 +46,55 @@
  * "never used anywhere".
  */
 
-import { sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
-import { auditPath, merkleRoot, verifyInclusion } from "./log.js";
+import {
+  auditPath2,
+  fieldOfBytes,
+  fieldToHex,
+  hexToField,
+  merkleRoot2,
+  poseidon2,
+  rootFromPath2,
+} from "./poseidon2.js";
+import { sha3_256Hex } from "./canonical.js";
 
 /**
- * The tags the two hashes are derived under, pinned so a second implementation derives the same values.
+ * The tags the two commitments are derived under, pinned so a second implementation derives the same values.
  *
  * The commitment and the nullifier are different functions of the same entropy, and domain separation is what
  * keeps a value that is safe in one place from being a collision in the other. The tags are part of the wire:
- * changing either one changes every commitment and every nullifier ever derived.
+ * changing either one changes every commitment and every nullifier ever derived. As field elements they are the
+ * tag's ASCII bytes read big endian, which is why they are short enough to be one.
  */
 export const PUP_COMMITMENT_TAG = "seshat/pup/commitment/v1";
 export const PUP_NULLIFIER_TAG = "seshat/pup/nullifier/v1";
 
+/** The commitment tag as the field element the circuit is compiled with: `seshat/pup/commitment/v1` in ASCII. */
+export const PUP_COMMITMENT_TAG_FIELD = 0x7365736861742f7075702f636f6d6d69746d656e742f7631n;
+
+/** The nullifier tag as the field element the circuit is compiled with: `seshat/pup/nullifier/v1` in ASCII. */
+export const PUP_NULLIFIER_TAG_FIELD = 0x7365736861742f7075702f6e756c6c69666965722f7631n;
+
+/** The leaf version. 1 was `sha3-256`; 2 is Poseidon2, and a register says which one it is. */
+export const PUP_LEAF_VERSION = 2;
+
+/** Slots in the register's tree. A register with more commitments proves against a narrower one, never a truncated tree. */
+export const PUP_TREE_DEPTH = 8;
+
+/** The most commitments one register root can hold. */
+export const PUP_MAX_COMMITMENTS = 2 ** PUP_TREE_DEPTH;
+
+function tagFieldOf(tag: string): bigint {
+  const bytes = new TextEncoder().encode(tag);
+  const value = fieldOfBytes(bytes);
+  const pinned =
+    tag === PUP_COMMITMENT_TAG ? PUP_COMMITMENT_TAG_FIELD : tag === PUP_NULLIFIER_TAG ? PUP_NULLIFIER_TAG_FIELD : null;
+  if (pinned !== null && pinned !== value) throw new PassportError(`the tag ${tag} is pinned as ${pinned}, not ${value}`);
+  return value;
+}
+
 /**
- * The commitment a DID's entropy source is registered under: `sha3-256(tag, entropy, salt)`.
+ * The commitment a DID's entropy source is registered under: `poseidon2(tag, entropy, salt, 0)[0]`.
  *
  * The salt is what keeps the commitment from being a second name for the entropy: two DIDs built from one
  * source commit differently, so the public set says nothing about which DIDs share a source. The nullifier is
@@ -58,12 +105,13 @@ export function entropyCommitment(entropy: Uint8Array, salt: Uint8Array = new Ui
     throw new PassportError("an entropy source is a non-empty byte string");
   }
   if (!(salt instanceof Uint8Array)) throw new PassportError("a salt is a byte string, empty when none is given");
-  const input = Buffer.concat([Buffer.from(PUP_COMMITMENT_TAG, "utf8"), Buffer.from([0]), Buffer.from(entropy), Buffer.from([0]), Buffer.from(salt)]);
-  return sha3_256Hex(input.toString("base64url"));
+  const saltField = salt.length === 0 ? 0n : fieldOfBytes(salt);
+  return fieldToHex(poseidon2(tagFieldOf(PUP_COMMITMENT_TAG), fieldOfBytes(entropy), saltField, 0n));
 }
 
 /**
- * The nullifier the registry records: `sha3-256(tag, entropy)`, and the same value whatever salt was used.
+ * The nullifier the registry records: `poseidon2(tag, entropy, 0, 0)[0]`, and the same value whatever salt was
+ * used.
  *
  * One entropy source, one nullifier. That is what lets a registry refuse a second DID from a source it has
  * already seen while the commitment that was proved absent stays private. The circuit binds this to the same
@@ -73,7 +121,27 @@ export function entropyNullifier(entropy: Uint8Array): string {
   if (!(entropy instanceof Uint8Array) || entropy.length === 0) {
     throw new PassportError("an entropy source is a non-empty byte string");
   }
-  const input = Buffer.concat([Buffer.from(PUP_NULLIFIER_TAG, "utf8"), Buffer.from([0]), Buffer.from(entropy)]);
+  return fieldToHex(poseidon2(tagFieldOf(PUP_NULLIFIER_TAG), fieldOfBytes(entropy), 0n, 0n));
+}
+
+/**
+ * The leaf this register used before `PUP_LEAF_VERSION` 2: `sha3-256(tag, entropy, salt)`.
+ *
+ * Kept, and only kept, so a register written with it can be recognised and refused instead of being read as if
+ * its leaves were commitments the circuit can prove. It is not a second way to register anything: nothing here
+ * accepts it, and the values it produces are a rejected fixture in `test/pup.test.ts`.
+ */
+export function legacySha3Commitment(entropy: Uint8Array, salt: Uint8Array = new Uint8Array()): string {
+  if (!(entropy instanceof Uint8Array) || entropy.length === 0) {
+    throw new PassportError("an entropy source is a non-empty byte string");
+  }
+  const input = Buffer.concat([
+    Buffer.from(PUP_COMMITMENT_TAG, "utf8"),
+    Buffer.from([0]),
+    Buffer.from(entropy),
+    Buffer.from([0]),
+    Buffer.from(salt),
+  ]);
   return sha3_256Hex(input.toString("base64url"));
 }
 
@@ -107,6 +175,27 @@ export class PupRegister {
   private readonly commitments: string[] = [];
   private readonly commitmentTimes = new Map<string, string>();
   private readonly nullifiers = new Map<string, string>();
+  private readonly version: number;
+
+  /**
+   * A register of one leaf version.
+   *
+   * A register written before the leaf changed commits with `sha3-256`, and no circuit can recompute that
+   * commitment or any node above it, so a proof against such a root would be about nothing. It is refused at
+   * the point it is opened rather than read as if it were this one: the leaves cannot be converted, because the
+   * conversion would need the entropy, which the register never had. The register is rebuilt from the issuers'
+   * own records, and until it is, the v1 root is not a root anything is proved against.
+   */
+  constructor(options: { leafVersion?: number } = {}) {
+    const version = options.leafVersion ?? PUP_LEAF_VERSION;
+    if (version !== PUP_LEAF_VERSION) {
+      throw new PassportError(
+        `this register is leaf version ${version}; version 1 commits with sha3-256, which no circuit can recompute, so nothing can be proved absent against its root. Rebuild it from the issuers' own entropy records under leaf version ${PUP_LEAF_VERSION}`,
+        ["a leaf that the proof cannot recompute makes the register a record with no proof attached to it"],
+      );
+    }
+    this.version = version;
+  }
 
   /**
    * Record a nullifier, and when. A nullifier already held is refused: that is a second DID on the same
@@ -117,9 +206,10 @@ export class PupRegister {
    * of absence it is showing.
    */
   addNullifier(nullifier: string, at: Date = new Date()): { added: boolean; at: string } {
-    if (!/^[A-Za-z0-9_-]{16,}$/.test(nullifier)) {
-      throw new PassportError(`a nullifier is a hash, got ${JSON.stringify(nullifier)}`);
+    if (!/^[0-9a-f]{64}$/.test(nullifier)) {
+      throw new PassportError(`a nullifier is a 32-byte field element in hex, got ${JSON.stringify(nullifier)}`);
     }
+    hexToField(nullifier);
     const existing = this.nullifiers.get(nullifier);
     if (existing !== undefined) {
       throw new PassportError(
@@ -143,8 +233,16 @@ export class PupRegister {
 
   /** Add a commitment to the public set, and note when. A commitment already present is refused. */
   add(commitment: string, at: Date = new Date()): { added: boolean; index: number } {
-    if (!/^[A-Za-z0-9_-]{16,}$/.test(commitment)) {
-      throw new PassportError(`a commitment is a hash, got ${JSON.stringify(commitment)}`);
+    if (!/^[0-9a-f]{64}$/.test(commitment)) {
+      throw new PassportError(
+        `a commitment is a 32-byte field element in hex, got ${JSON.stringify(commitment)}`,
+      );
+    }
+    hexToField(commitment);
+    if (this.commitments.length >= PUP_MAX_COMMITMENTS) {
+      throw new PassportError(
+        `this register holds ${PUP_MAX_COMMITMENTS} commitments, the most one tree of depth ${PUP_TREE_DEPTH} commits to: a larger set is several registers, not a truncated tree`,
+      );
     }
     const existing = this.commitments.indexOf(commitment);
     if (existing >= 0) {
@@ -159,9 +257,19 @@ export class PupRegister {
     return { added: true, index: this.commitments.indexOf(commitment) };
   }
 
-  /** The published root a verifier names. */
+  /** The published root a verifier names, over the sorted leaves. */
   root(): string {
-    return merkleRoot(this.sorted());
+    return fieldToHex(this.rootField());
+  }
+
+  /** The root as a field element, which is what a proof is about. */
+  rootField(): bigint {
+    return merkleRoot2(this.sorted().map(hexToField), PUP_TREE_DEPTH);
+  }
+
+  /** The leaf version this register's leaves are commitments under. */
+  leafVersion(): number {
+    return PUP_LEAF_VERSION;
   }
 
   size(): number {
@@ -182,6 +290,16 @@ export class PupRegister {
     return this.commitmentTimes.get(commitment) ?? null;
   }
 
+  /** The neighbour at one index: its leaf and its path to the root. */
+  neighbourAt(index: number): AbsenceNeighbour {
+    const leaves = this.sorted();
+    return {
+      commitment: leaves[index] as string,
+      index,
+      path: auditPath2(index, leaves.map(hexToField), PUP_TREE_DEPTH).map(fieldToHex),
+    };
+  }
+
   /**
    * The neighbours that show a commitment absent.
    *
@@ -192,17 +310,16 @@ export class PupRegister {
       throw new PassportError(`${commitment} is in this register, so it cannot be shown absent`);
     }
     const leaves = this.sorted();
-    const root = merkleRoot(leaves);
+    const fields = leaves.map(hexToField);
     let leftIndex = -1;
     for (let index = 0; index < leaves.length; index += 1) {
       if ((leaves[index] as string) < commitment) leftIndex = index;
     }
     const rightIndex = leftIndex + 1 < leaves.length ? leftIndex + 1 : -1;
-    const neighbour = (index: number): AbsenceNeighbour | null =>
-      index < 0 ? null : { commitment: leaves[index] as string, index, path: auditPath(index, leaves) };
+    const neighbour = (index: number): AbsenceNeighbour | null => (index < 0 ? null : this.neighbourAt(index));
     return {
       commitment,
-      root,
+      root: fieldToHex(merkleRoot2(fields, PUP_TREE_DEPTH)),
       size: leaves.length,
       left: neighbour(leftIndex),
       right: neighbour(rightIndex),
@@ -230,8 +347,10 @@ export function verifyAbsence(proof: AbsenceProof, options: { root: string; size
   }
   for (const side of [proof.left, proof.right]) {
     if (side === null) continue;
-    const included = verifyInclusion({ index: side.index, size: options.size, leaf: side.commitment, path: side.path, root: options.root });
-    if (!included) return { valid: false, detail: `the ${side === proof.left ? "left" : "right"} neighbour ${side.commitment} is not in the tree at index ${side.index}` };
+    const included = rootFromPath2(hexToField(side.commitment), side.index, side.path.map(hexToField));
+    if (fieldToHex(included) !== options.root) {
+      return { valid: false, detail: `the ${side === proof.left ? "left" : "right"} neighbour ${side.commitment} is not in the tree at index ${side.index}` };
+    }
   }
   if (proof.left !== null && proof.right !== null) {
     if (!(proof.left.index + 1 === proof.right.index)) {

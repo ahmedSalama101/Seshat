@@ -13,7 +13,8 @@ import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { Barretenberg } from "@aztec/bb.js";
+import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
+import { Noir } from "@noir-lang/noir_js";
 import { checkCrs } from "../src/crs.js";
 import { MAX_ENTRIES, rootOf } from "../src/log-root.js";
 import { proveClaim, windowRoot } from "../src/prover.js";
@@ -175,4 +176,67 @@ test("the vendored reference string matches its pins", () => {
   const check = checkCrs();
   assert.equal(check.ok, true, check.problems.join("; "));
   assert.equal(check.bytes, 8_388_736, "the vendored bytes are not the ones this test expects");
+});
+
+/**
+ * The PUP absence circuit (R-063, SPEC §12.60): a leaf the register does not hold proves absent, the same
+ * witness with the root moved does not prove, and the proof verifies against the committed key.
+ *
+ * The witness is the committed `Prover.toml`, written by `scripts/pup-witness.mjs` from a register the
+ * protocol package built. The root suite reads the same file and rebuilds the register, so the two halves are
+ * checked against one file rather than against each other's word.
+ */
+function parseWitness(text: string): Record<string, string | string[] | boolean> {
+  const out: Record<string, string | string[] | boolean> = {};
+  for (const line of text.split("\n")) {
+    const match = /^(\w+) = (.+)$/.exec(line.trim());
+    if (!match) continue;
+    const [, key, raw] = match as unknown as [string, string, string];
+    if (raw.startsWith("[")) {
+      out[key] = [...raw.matchAll(/"([^"]*)"/g)].map((m) => m[1] as string);
+    } else if (raw === "true" || raw === "false") {
+      out[key] = raw === "true";
+    } else {
+      out[key] = raw.replace(/"/g, "");
+    }
+  }
+  return out;
+}
+
+test("a leaf the register does not hold proves absent, and the same witness with the root moved does not", async () => {
+  const artifactPath = new URL("../artifacts/pup_absence.json", import.meta.url).pathname;
+  const witnessPath = new URL("../circuits/pup_absence/Prover.toml", import.meta.url).pathname;
+  const artifact = JSON.parse(readFileSync(artifactPath, "utf8")) as { bytecode: string };
+  const inputs = parseWitness(readFileSync(witnessPath, "utf8"));
+
+  const api = await Barretenberg.new({ skipSrsInit: true });
+  try {
+    const noir = new Noir(artifact as never);
+    const backend = new UltraHonkBackend(artifact.bytecode, api);
+    const { witness } = await noir.execute(inputs as never);
+    const proof = await backend.generateProof(witness);
+    assert.ok(proof.proof.length > 0);
+    assert.equal(await backend.verifyProof(proof), true, "the absence proof does not verify against its key");
+
+    // The negative case: one field moved, and the statement is no longer true.
+    const tampered = { ...inputs, root: (BigInt(inputs.root as string) + 1n).toString() };
+    let refused = false;
+    try {
+      await noir.execute(tampered as never);
+    } catch {
+      refused = true;
+    }
+    assert.equal(refused, true, "a witness with the root moved solved: the circuit proves nothing");
+
+    // And a nullifier from another entropy, which is the substitution the binding exists to stop.
+    let nullifierRefused = false;
+    try {
+      await noir.execute({ ...inputs, nullifier: (BigInt(inputs.nullifier as string) + 1n).toString() } as never);
+    } catch {
+      nullifierRefused = true;
+    }
+    assert.equal(nullifierRefused, true, "a nullifier unrelated to the entropy solved");
+  } finally {
+    await api.destroy();
+  }
 });

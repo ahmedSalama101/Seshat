@@ -1016,12 +1016,19 @@ export type { IssueSuspensionOptions, SuspensionClaims, SuspensionVerdict } from
 export {
   entropyCommitment,
   entropyNullifier,
+  legacySha3Commitment,
   PUP_COMMITMENT_TAG,
+  PUP_COMMITMENT_TAG_FIELD,
+  PUP_LEAF_VERSION,
+  PUP_MAX_COMMITMENTS,
   PUP_NULLIFIER_TAG,
+  PUP_NULLIFIER_TAG_FIELD,
+  PUP_TREE_DEPTH,
   PupRegister,
   verifyAbsence,
 } from "./pup.js";
 export type { AbsenceNeighbour, AbsenceProof } from "./pup.js";
+export { FIELD_MODULUS, fieldOfBytes, fieldToHex, hexToField, poseidon2 } from "./poseidon2.js";
 export {
   issueSuspensionRegister,
   suspensionOf,
