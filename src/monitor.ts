@@ -29,7 +29,8 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import { issueLayerCredential } from "./issue.js";
 import { PassportError } from "./issue.js";
 import { LiveRefreshScheduler, type TickReport } from "./live-scheduler.js";
-import type { C7Update } from "./live-refresh.js";
+import { refreshed as applyUpdate, type C7Update } from "./live-refresh.js";
+import { observeLiveFeed, type LiveFeedSource } from "./live-feed.js";
 import type { AgentKeyPair, C7LiveOperational } from "./types.js";
 
 /** One live layer the monitor keeps fresh. */
@@ -42,6 +43,8 @@ export interface MonitorTarget {
   layer: C7LiveOperational;
   /** What the refresh should change. Omitted means the layer is re-stamped with its own figures. */
   update?: C7Update;
+  /** The endpoints a monitor reads this agent's live numbers from (R-027). */
+  sources?: readonly LiveFeedSource[];
 }
 
 export interface MonitorServiceOptions {
@@ -57,6 +60,12 @@ export interface MonitorServiceOptions {
   intervalMs?: number;
   /** How long a refreshed C7 credential is valid for. Defaults to the passport's rolling window. */
   validForSeconds?: number;
+  /**
+   * The fetch a monitor uses to observe a target's published endpoints. Required for a target that carries
+   * `sources`: the layer's numbers are then read from the answers, and a target nothing could be observed for
+   * is a failed refresh rather than a signed assertion.
+   */
+  fetch?: (url: string) => Promise<{ status: number; body: string }>;
 }
 
 export interface MonitorStatus {
@@ -95,9 +104,28 @@ export class MonitorService {
         if (known === undefined) {
           throw new PassportError(`${target.id} was asked for a refresh and is no longer a target: nothing to issue it to`);
         }
+        // A target with published sources is observed rather than believed: the layer this monitor signs is
+        // the one its own reading produced, and a target nothing answered for is not signed at all.
+        let layer = next;
+        if (known.sources !== undefined) {
+          if (this.options.fetch === undefined) {
+            throw new PassportError(`${known.id} publishes live sources and this monitor has no fetch to read them with`);
+          }
+          const observation = await observeLiveFeed({
+            sources: known.sources,
+            fetch: this.options.fetch,
+            now: clock(),
+          });
+          if (observation.update === null) {
+            throw new PassportError(`${known.id}: ${observation.reason ?? "nothing was observed"}`, [
+              ...observation.refused.map((entry) => `${entry.source}: ${entry.reason}`),
+            ]);
+          }
+          layer = applyUpdate(known.layer, { ...(known.update ?? {}), ...observation.update }, clock());
+        }
         const credential = await issueLayerCredential({
           layer: "C7_live_operational",
-          payload: next,
+          payload: layer,
           subjectDid: known.subject,
           issuerDid: this.options.signer.did,
           issuerRole: "network-monitor",
@@ -106,7 +134,7 @@ export class MonitorService {
           ...(this.options.validForSeconds !== undefined ? { validForSeconds: this.options.validForSeconds } : {}),
         });
         this.pending.set(target.id, credential);
-        return next;
+        return layer;
       },
     });
   }

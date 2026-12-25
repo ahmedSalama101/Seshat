@@ -186,3 +186,52 @@ test("a monitor whose key is not a verification key refuses to start", async () 
     /signed with a verification key/,
   );
 });
+
+test("a target with published sources is signed from what the monitor observed, and refused when nothing answered", async () => {
+  const monitor = generateAgentIdentity();
+  const subject = generateAgentIdentity();
+  const issued: C7LiveOperational[] = [];
+  const answers: Record<string, { status: number; body: string }> = {
+    "https://agent.example/health": { status: 200, body: JSON.stringify({ load: 0.5, capacity: 0.9 }) },
+  };
+  let clockNow = new Date(NOW.getTime() + 10 * 60 * 1000);
+  const service = await startMonitor({
+    now: () => clockNow,
+    targets: () => [
+      {
+        ...target(subject.did),
+        // The agent asserts nothing here: the numbers the monitor signs are the ones its own reading produced.
+        sources: [{ label: "primary", url: "https://agent.example/health" }],
+      },
+    ],
+    signer: { did: monitor.did, key: monitor.keys.verification },
+    fetch: async (url: string) => {
+      const answer = answers[url];
+      if (answer === undefined) throw new Error(`no answer for ${url}`);
+      return answer;
+    },
+    publish: (credential) => {
+      issued.push(decodeLayerCredential(credential).layer as C7LiveOperational);
+    },
+  });
+  try {
+    const report = await service.service.tick();
+    assert.equal(report.failed.length, 0, JSON.stringify(report.failed));
+    assert.equal(issued.length, 1);
+    assert.equal(issued[0]?.current_load, 0.5);
+    assert.equal(issued[0]?.available_capacity, 0.9);
+    assert.equal(issued[0]?.availability, 1);
+
+    // The endpoint goes down. A monitor that observed nothing has nothing to sign, and the tick says which
+    // source refused rather than signing the last numbers it saw.
+    delete answers["https://agent.example/health"];
+    clockNow = new Date(NOW.getTime() + 20 * 60 * 1000);
+    const later = await service.service.tick();
+    assert.equal(later.refreshed.length, 0);
+    assert.equal(later.failed.length, 1);
+    assert.match(later.failed[0]?.error ?? "", /none of the 1 source\(s\) answered/);
+    assert.equal(issued.length, 1, "nothing was published for a target the monitor could not observe");
+  } finally {
+    await service.close();
+  }
+});
