@@ -53,6 +53,17 @@
       "type": "string",
       "minLength": 1,
       "description": "The proof of possession: a compact JWS of typ seshat-registration-possession by a verification key the DID's card holds, over the passport being registered, naming the registry it authorises. Required. A statement that names another registry as the home is refused."
+    },
+    "pup": {
+      "type": "object",
+      "description": "The proof of unique possession (SPEC section 12.60, R-063): a statement that the commitment is absent from this registry's register, the absence proof itself, and the device binding signed by the verification key in the passport's C1. Required for a first registration and refused when it does not check; not required when the registration replaces a record the registry already holds, because a replacement is not a creation. A registry with an empty register accepts the proof that says so, and only that proof.",
+      "properties": {
+        "statement": { "type": "object", "description": "The statement: the commitment, the nullifier, the register's root and size, the device key hash and the window it is good for." },
+        "proof": { "type": "object", "description": "The absence proof: the commitment, the register's root and size, and the neighbours it sorts between. An empty register has no neighbours, and that is the only case where both may be null." },
+        "binding": { "type": "string", "minLength": 1, "description": "The device binding, a compact JWS by the verification key the passport's C1 carries, naming this DID and the device key hash the commitment commits to." }
+      },
+      "required": ["statement", "proof", "binding"],
+      "additionalProperties": false
     }
   },
   "required": ["passport", "did_document", "possession"],

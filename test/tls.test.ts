@@ -107,7 +107,7 @@ async function passportHomedAt(home: RunningRegistry, client: RegistryClient): P
     ],
   });
   const document = await didDocumentForRegistration(passport, identity, NOW);
-  const registered = await client.register({ passport, didDocument: document });
+  const registered = await client.register({ passport, didDocument: document, identity });
   assert.equal(registered.status, 201, JSON.stringify(registered.body));
   return { passport, did: identity.did };
 }

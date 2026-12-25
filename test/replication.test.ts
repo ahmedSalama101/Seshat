@@ -77,7 +77,7 @@ async function passportFor(
 async function register(registry: RunningRegistry, identity: AgentIdentity): Promise<void> {
   const passport = await passportFor(registry, identity);
   const document = await didDocumentForRegistration(passport, identity, NOW);
-  const result = await new RegistryClient(registry.url).register({ passport, didDocument: document });
+  const result = await new RegistryClient(registry.url).register({ passport, didDocument: document, identity });
   assert.equal(result.status, 201, JSON.stringify(result.body));
 }
 
@@ -880,7 +880,7 @@ test("a replica verification request keeps its labelled checkpoint through a con
   t.after(async () => { await primary.close(); rmSync(primaryDir, { recursive: true, force: true }); });
   const identity = generateAgentIdentity();
   const passport = await passportFor(primary, identity);
-  const registered = await new RegistryClient(primary.url).register({ passport, didDocument: await didDocumentForRegistration(passport, identity, NOW) });
+  const registered = await new RegistryClient(primary.url).register({ passport, didDocument: await didDocumentForRegistration(passport, identity, NOW), identity });
   assert.equal(registered.status, 201);
   const initial = await checkpointFrom(primary);
   primary.store.revoke(identity.did, "administrative test fixture", NOW);

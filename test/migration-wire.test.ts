@@ -82,6 +82,7 @@ test("two registries with separate stores: the intent is recorded at the source 
     const registeredAtA = await clientA.register({
       passport: passportAtA,
       didDocument: await didDocumentForRegistration(passportAtA, agent, AT),
+      identity: agent,
     });
     assert.equal(registeredAtA.status, 201, JSON.stringify(registeredAtA.body));
 
@@ -108,6 +109,7 @@ test("two registries with separate stores: the intent is recorded at the source 
     const witnessRegistered = await clientA.register({
       passport: witnessPassport,
       didDocument: await didDocumentForRegistration(witnessPassport, m.witness, AT),
+      identity: m.witness,
     });
     assert.equal(witnessRegistered.status, 201, JSON.stringify(witnessRegistered.body));
 
@@ -201,6 +203,7 @@ test("two registries with separate stores: the intent is recorded at the source 
       // source and ignores this one; before the fix it took the caller's card for the witness's, so a package
       // could have its own history verify against a key the caller chose.
       cards: { [m.witness.did]: m.cards[m.agent.did] as string },
+      identity: agent,
       token: b.store.adminToken,
     });
     assert.equal(admitted.status, 201, JSON.stringify(admitted.body));
@@ -241,6 +244,7 @@ test("two registries with separate stores: the intent is recorded at the source 
       source_snapshot: sourceSnapshot.claims,
       destination_network: { did: m.destination.network.did, name: "Beta" },
       history: { entries: m.history },
+      identity: agent,
       token: b.store.adminToken,
     };
 

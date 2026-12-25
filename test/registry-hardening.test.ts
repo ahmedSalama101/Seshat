@@ -81,7 +81,7 @@ test("a different passport from the same registered DID is refused, and the reas
     const identity = generateAgentIdentity();
     const passport = await boundPassport(registry, identity);
     const document = await didDocumentForRegistration(passport, identity, NOW);
-    const registered = await client.register({ passport, didDocument: document });
+    const registered = await client.register({ passport, didDocument: document, identity });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
     const before = (await client.verify(passport)) as {
@@ -119,7 +119,7 @@ test("a different passport from the same registered DID is refused, and the reas
 
     // Re-registering the new one binds it, which is the documented remedy.
     const secondDocument = await didDocumentForRegistration(second, identity, NOW);
-    assert.equal((await client.register({ passport: second, didDocument: secondDocument })).status, 201);
+    assert.equal((await client.register({ passport: second, didDocument: secondDocument, identity })).status, 201);
     const rebound = (await client.verify(second)) as { valid: boolean };
     assert.equal(rebound.valid, true);
     const old = (await client.verify(passport)) as { valid: boolean };

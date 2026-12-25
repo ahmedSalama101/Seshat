@@ -34,6 +34,7 @@ import {
   statusEntry,
   verifyPassport,
   type DidDocument,
+  type AgentIdentity,
   type PassportEnvelope,
   type RunningRegistry,
 } from "../src/index.js";
@@ -56,6 +57,8 @@ interface Registered {
   document: DidDocument;
   did: string;
   index: number;
+  /** The identity the passport was built for, which the registration's PUP proof is signed with (R-063). */
+  identity: AgentIdentity;
 }
 
 /** Reserve this DID's bit, then build a passport whose own C1 declares it. */
@@ -82,7 +85,7 @@ async function passportAt(registry: RunningRegistry): Promise<Registered> {
     ],
   });
   const document = await didDocumentForRegistration(passport, identity, NOW);
-  return { passport, document, did: identity.did, index };
+  return { passport, document, did: identity.did, index, identity };
 }
 
 async function register(
@@ -92,6 +95,7 @@ async function register(
   return await new RegistryClient(registry.url).register({
     passport: entry.passport,
     didDocument: entry.document,
+    identity: entry.identity,
   });
 }
 

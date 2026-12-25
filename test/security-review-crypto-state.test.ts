@@ -329,6 +329,7 @@ test("poc: after a rotation the rotated key cannot re-register the DID, and the 
     const registered = await new RegistryClient(lab.registry.url).register({
       passport: first.passport,
       didDocument: first.document,
+      identity: victim,
     });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
@@ -404,7 +405,7 @@ test("a captured retired verification key cannot re-register the DID", async () 
     const victim = generateAgentIdentity();
     const first = await homedPassport(lab, victim);
     assert.equal(
-      (await new RegistryClient(lab.registry.url).register({ passport: first.passport, didDocument: first.document }))
+      (await new RegistryClient(lab.registry.url).register({ passport: first.passport, didDocument: first.document, identity: victim }))
         .status,
       201,
     );
@@ -520,6 +521,7 @@ test("an older signed status list cannot replay a revocation away", async () => 
     const registered = await new RegistryClient(lab.registry.url).register({
       passport: homed.passport,
       didDocument: homed.document,
+      identity: subject,
     });
     assert.equal(registered.status, 201);
 
@@ -599,8 +601,8 @@ test("two registrations racing for one DID never both answer 201, and a 201 hold
 
       const client = new RegistryClient(lab.registry.url);
       const [victimResult, attackerResult] = await Promise.all([
-        client.register({ passport: homed.passport, didDocument: homed.document }),
-        client.register({ passport: attackerPassport, didDocument: attackerDocument }),
+        client.register({ passport: homed.passport, didDocument: homed.document, identity: victim }),
+        client.register({ passport: attackerPassport, didDocument: attackerDocument, identity: attackerAsVictim }),
       ]);
       if (victimResult.status === 201 && attackerResult.status === 201) both += 1;
       const record = JSON.parse((await httpRequest(`${lab.registry.url}/registry/${victim.did}`)).body) as {
@@ -615,7 +617,13 @@ test("two registrations racing for one DID never both answer 201, and a 201 hold
       assert.ok(winner !== null, "the record is one of the two");
       assert.equal(winner.status, 201, "whoever holds the record was told 201");
       const loser = winner === attackerResult ? victimResult : attackerResult;
-      assert.equal(loser.status, 409, "and the other was refused, not told it registered");
+      // A refusal, never a second 201. Which refusal: a second registration by the holder loses the
+      // write and gets 409; a stranger's registration never reaches the write at all, because R-063
+      // refuses it at the gate (422) for a proof it cannot make over this DID.
+      assert.ok(
+        loser.status === 409 || loser.status === 422,
+        `and the other was refused, not told it registered (${loser.status}: ${JSON.stringify(loser.body)})`,
+      );
       held += 1;
     } finally {
       await lab.close();
@@ -725,7 +733,7 @@ test("a registry counts each DID once, and a full one is full at its capacity", 
     for (let i = 0; i < 2; i += 1) {
       const subject = generateAgentIdentity();
       const homed = await homedPassport(lab, subject);
-      assert.equal((await client.register({ passport: homed.passport, didDocument: homed.document })).status, 201);
+      assert.equal((await client.register({ passport: homed.passport, didDocument: homed.document, identity: subject })).status, 201);
     }
     // Two registered, two reservations: four bits, which is what the list holds.
     for (let i = 0; i < 2; i += 1) {

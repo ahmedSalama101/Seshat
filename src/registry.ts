@@ -26,6 +26,19 @@
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import type { RevocationAuthority } from "./revocation-record.js";
 import { issueSuspensionRegister } from "./suspension-register.js";
+import {
+  deviceNullifier,
+  entropyCommitment,
+  entropyNullifier,
+  PUP_SALT_TAG,
+  PupRegister,
+  verifyAbsence,
+  verifyPupStatement,
+  type AbsenceProof,
+  type PupStatement,
+} from "./pup.js";
+import { sha3_256Hex } from "./canonical.js";
+import { deviceKeyHash, issueDeviceBinding, verifyDeviceBinding, type AuthenticatorCredential } from "./device-binding.js";
 import { checkMtpReport, transparencyObligation } from "./transparency.js";
 import { recoveryUse, type RecoveryUse } from "./recovery.js";
 import { authorizeRequest, consumePersistedNonce, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
@@ -235,6 +248,12 @@ export interface SanctionState {
 export const SANCTION_LIFT_BASES = ["filing", "authority-decision"] as const;
 export type SanctionLiftBasis = (typeof SANCTION_LIFT_BASES)[number];
 
+/** The registry's own PUP register: the commitments it has admitted, and the nullifiers they carried. */
+export interface PupState {
+  commitments: { commitment: string; added_at: string }[];
+  nullifiers: { value: string; kind: "entropy" | "device"; added_at: string }[];
+}
+
 export interface RegistryState {
   registry_did: string;
   next_index: number;
@@ -243,6 +262,12 @@ export interface RegistryState {
   reservations: Record<string, number>;
   /** DID -> when that reservation was made, so a stale one can be released. */
   reservation_times?: Record<string, string>;
+  /**
+   * The PUP register this registry admits against (R-063). It is the registry's own record, not a copy of
+   * anybody else's: every registration that proved a commitment absent adds that commitment here, so the next
+   * agent with the same entropy has something to be absent from.
+   */
+  pup?: PupState;
   /**
    * Monotonic counter behind the trust list's `serial`. It is persisted so a restart cannot
    * reset it: a verifier that remembers the last serial it saw would otherwise read a fresh
@@ -281,6 +306,15 @@ export interface RegistryBackend {
   readonly adminToken: string;
   get(did: string): RegistryRecord | null;
   all(): RegistryRecord[];
+  /** The commitments this registry has admitted, in the order they were added. */
+  pupCommitments(): { commitment: string; added_at: string }[];
+  /** The nullifiers those commitments carried, entropy and device alike. */
+  pupNullifiers(): { value: string; kind: "entropy" | "device"; added_at: string }[];
+  /**
+   * Record an admitted commitment and the nullifiers it carried. A commitment or nullifier already held is
+   * refused: that is a second DID on the same entropy, which is the duplicate this register exists to catch.
+   */
+  recordPup(input: { commitment: string; nullifier: string; device_nullifier: string; now?: Date }): void;
   register(input: {
     did: string;
     kind: RegistryKind;
@@ -433,6 +467,42 @@ export class RegistryStore implements RegistryBackend {
 
   all(): RegistryRecord[] {
     return Object.values(this.state.records).map((record) => this.withHome(record));
+  }
+
+  pupCommitments(): { commitment: string; added_at: string }[] {
+    return [...(this.state.pup?.commitments ?? [])];
+  }
+
+  pupNullifiers(): { value: string; kind: "entropy" | "device"; added_at: string }[] {
+    return [...(this.state.pup?.nullifiers ?? [])];
+  }
+
+  recordPup(input: { commitment: string; nullifier: string; device_nullifier: string; now?: Date }): void {
+    this.withLock(() => {
+      const at = (input.now ?? new Date()).toISOString();
+      const pup = this.state.pup ?? { commitments: [], nullifiers: [] };
+      for (const [value, kind] of [
+        [input.commitment, "commitment"],
+        [input.nullifier, "entropy"],
+        [input.device_nullifier, "device"],
+      ] as const) {
+        const held =
+          kind === "commitment"
+            ? pup.commitments.some((entry) => entry.commitment === value)
+            : pup.nullifiers.some((entry) => entry.value === value);
+        if (held) {
+          throw new PassportError(
+            `${value} is already in this registry's PUP register as a ${kind}: a second DID on the same source is the duplicate the register exists to catch`,
+          );
+        }
+      }
+      pup.commitments.push({ commitment: input.commitment, added_at: at });
+      pup.nullifiers.push({ value: input.nullifier, kind: "entropy", added_at: at });
+      pup.nullifiers.push({ value: input.device_nullifier, kind: "device", added_at: at });
+      this.state.pup = pup;
+      this.state.updated_at = at;
+      this.persist();
+    });
   }
 
   /** A record written before federation is homed at the registry that holds it. */
@@ -1562,6 +1632,8 @@ export interface RegistrationContext {
   fetcher: StatusListFetcher;
   trustedRegistries: RegistryEndpoint[];
   recordContest: (did: string, reason: string) => void;
+  /** Where a record of a registration decision goes, when the service was given a logger. */
+  log?: (record: Record<string, unknown>) => void;
 }
 
 /** The body `POST /migrate/admit` reads: the four phases' objects, and the registration they authorise. */
@@ -1584,6 +1656,8 @@ export interface MigrationAdmitRequest {
   history?: unknown;
   beliefs?: unknown;
   cards?: unknown;
+  /** The proof of unique possession this admission carries: a migration is a first registration at the destination. */
+  pup?: unknown;
 }
 
 /** The body `/register` reads, and the shape `/migrate/admit` hands this function. */
@@ -1593,6 +1667,12 @@ export interface RegistrationRequest {
   kind?: RegistryKind;
   issuer_role?: IssuerRole;
   possession?: unknown;
+  /**
+   * The proof that this agent's entropy source is absent from this registry's PUP register (R-063), with the
+   * device binding the claim is joined to. Registration is refused without it: the paper's "creating a passport
+   * requires a PUP" is applied here rather than only built.
+   */
+  pup?: unknown;
 }
 
 /**
@@ -1602,6 +1682,108 @@ export interface RegistrationRequest {
  * Returns the status and body the route sends. The checks are not restated here - they are the ones the
  * registration route has always applied, moved so that two callers share one implementation.
  */
+/** The registry's PUP register, rebuilt from its own records. */
+export function pupRegisterFrom(store: RegistryBackend): PupRegister {
+  const register = new PupRegister();
+  for (const entry of store.pupCommitments()) register.add(entry.commitment, new Date(entry.added_at));
+  for (const entry of store.pupNullifiers()) register.addNullifier(entry.value, new Date(entry.added_at));
+  return register;
+}
+
+export interface RegistrationPupVerdict {
+  ok: boolean;
+  status: number;
+  error: string;
+  details?: string[];
+  commitment: string;
+  nullifier: string;
+  device_nullifier: string;
+  /** True when the accepted proof was the empty-register case, which is worth a log line of its own. */
+  empty_register?: boolean;
+}
+
+/**
+ * Check the PUP proof a registration carries (R-063).
+ *
+ * Three checks, each of which refuses on its own: the device binding is signed by the DID's own verification key
+ * and states the hash of the key it carries; the absence proof is about the register this registry holds, at the
+ * root and size it holds; and the statement joins the two - the device key the proof commits to is the one the
+ * binding carries. The commitment, the entropy nullifier and the device nullifier come back for the caller to
+ * record once the registration is written.
+ */
+export async function verifyRegistrationPup(options: {
+  store: RegistryBackend;
+  subject: string;
+  c1: C1CoreIdentity;
+  pup: unknown;
+  now: Date;
+}): Promise<RegistrationPupVerdict> {
+  const refuse = (status: number, error: string, details?: string[]): RegistrationPupVerdict => ({
+    ok: false,
+    status,
+    error,
+    ...(details === undefined ? {} : { details }),
+    commitment: "",
+    nullifier: "",
+    device_nullifier: "",
+  });
+  const carried = options.pup as { statement?: unknown; proof?: unknown; binding?: unknown } | null | undefined;
+  if (carried === null || typeof carried !== "object") {
+    return refuse(422, "registration needs a PUP proof: this registry admits no passport whose source has not been proved absent from its register", [
+      "send `pup: { statement, proof, binding }`; GET /pup/root and GET /pup/proof?commitment=<hex> are what a client builds it from",
+    ]);
+  }
+  for (const field of ["statement", "proof", "binding"] as const) {
+    if (carried[field] === undefined || carried[field] === null) {
+      return refuse(422, `the PUP proof carries no ${field}: a proof without its ${field} is not a proof this registry can check`);
+    }
+  }
+  const verificationKey = options.c1.cryptographic_keys?.verification_key;
+  if (verificationKey === undefined) {
+    return refuse(422, "the passport's C1 carries no verification key, so the device binding cannot be checked against the DID it claims");
+  }
+  const binding = await verifyDeviceBinding(carried.binding as string, {
+    did: options.subject,
+    // The card carries the key as a multibase string, and the binding names it by key id: resolve the one the C1
+    // holds, and refuse when the C1 carries no verification key at all.
+    resolveKey: () => {
+      const carriedKey = verificationKey as { public_key_jwk?: Record<string, unknown>; public_key_multibase?: string };
+      if (carriedKey.public_key_jwk !== undefined) return carriedKey.public_key_jwk;
+      if (typeof carriedKey.public_key_multibase === "string") {
+        return publicJwkFromMultibase(carriedKey.public_key_multibase) as unknown as Record<string, unknown>;
+      }
+      return null;
+    },
+    now: options.now,
+  });
+  if (!binding.valid || binding.claims === null) {
+    return refuse(422, `the device binding does not verify: ${binding.errors.slice(0, 3).join("; ")}`);
+  }
+  if (binding.claims.did !== options.subject) {
+    return refuse(422, `the device binding is about ${binding.claims.did}, and this registration is for ${options.subject}`);
+  }
+  const register = pupRegisterFrom(options.store);
+  const statement = carried.statement as PupStatement;
+  const proof = carried.proof as AbsenceProof;
+  const absence = verifyAbsence(proof, { root: register.root(), size: register.size() });
+  if (!absence.valid) {
+    return refuse(422, `the absence proof does not hold against this registry's register: ${absence.detail}`);
+  }
+  const joined = verifyPupStatement(statement, { root: register.root(), size: register.size(), binding: binding.claims });
+  if (!joined.valid) {
+    return refuse(422, `the proof and the binding are not one statement: ${joined.detail}`);
+  }
+  return {
+    ok: true,
+    status: 201,
+    error: "",
+    commitment: proof.commitment,
+    nullifier: statement.nullifier,
+    device_nullifier: deviceNullifier(statement.deviceKeyHash),
+    ...(register.size() === 0 ? { empty_register: true } : {}),
+  };
+}
+
 export async function registerPassport(
   context: RegistrationContext,
   body: RegistrationRequest | null,
@@ -1828,6 +2010,39 @@ export async function registerPassport(
     });
   }
 
+  // --- R-063: no passport without a proof of unique possession -------------------------------------------------
+  // The paper makes a PUP a condition of creating a passport, and until now this registry built the mechanism and
+  // never asked for it: POST /register accepted an agent that had proved nothing. The gate is fail-closed - a
+  // missing proof, one that does not verify, one about another register, or one joined to another device is a
+  // refusal that names which.
+  //
+  // A first registration is the one that creates the passport, and it is the one R-063 is about. Replacing a
+  // record this registry already holds is not a creation: the DID is in the register already, and asking it to
+  // prove its own source absent would refuse every rotation of credentials it is entitled to make.
+  const pup =
+    previous === null
+      ? await verifyRegistrationPup({ store: context.store, subject, c1: c1Payload, pup: body.pup, now: context.clock() })
+      : { ok: true, status: 201, error: "", commitment: "", nullifier: "", device_nullifier: "" };
+  if (!pup.ok) {
+    return respond({ status: pup.status, body: { error: pup.error, ...(pup.details === undefined ? {} : { details: pup.details }) } });
+  }
+
+  // The empty-register case is the one acceptance that rests on this registry having admitted nobody, so every use of
+  // it is logged with the root it was accepted against and the commitment it admitted. An audit can then say which
+  // registrations were the first ones, and what the register looked like when they landed.
+  if (previous === null && pup.empty_register === true) {
+    context.log?.({
+      ts: context.clock().toISOString(),
+      level: "info",
+      msg: "pup-empty-register",
+      registry_did: context.store.registryDid,
+      subject,
+      root: pupRegisterFrom(context.store).root(),
+      commitment: pup.commitment,
+      nullifier: pup.nullifier,
+    });
+  }
+
   let record: RegistryRecord;
   try {
     record = context.store.register({
@@ -1848,6 +2063,27 @@ export async function registerPassport(
       return respond({ status: 409, body: { error: error.message } });
     }
     throw error;
+  }
+  // The commitment is recorded only after the record is written: a registration that failed must not consume the
+  // agent's source, or a failed attempt would lock the agent out of the registry it never joined.
+  try {
+    if (previous === null) {
+      context.store.recordPup({
+        commitment: pup.commitment,
+        nullifier: pup.nullifier,
+        device_nullifier: pup.device_nullifier,
+        now: context.clock(),
+      });
+    }
+  } catch (error) {
+    return respond({
+      status: 409,
+      body: {
+        error: error instanceof Error ? error.message : String(error),
+        registered: false,
+        note: `${record.did} was written and its commitment was refused, which is a registry state this build does not expect: the record and the register are written in that order so a duplicate cannot win a race, and a refusal here means the same source registered between the check and the write`,
+      },
+    });
   }
   return respond({
     status: 201,
@@ -2230,6 +2466,20 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     return { ok: true, problems: [] };
   };
 
+  /**
+   * The registry's PUP register, rebuilt from its own records.
+   *
+   * The register is a sorted tree over the commitments this registry has admitted, so it is derived from the
+   * store rather than kept as a second copy of it: a register kept beside the records is a register that can
+   * disagree with them.
+   */
+  const pupRegister = (): PupRegister => {
+    const register = new PupRegister();
+    for (const entry of store.pupCommitments()) register.add(entry.commitment, new Date(entry.added_at));
+    for (const entry of store.pupNullifiers()) register.addNullifier(entry.value, new Date(entry.added_at));
+    return register;
+  };
+
   const callerOf = async (
     route: string,
     request: IncomingMessage,
@@ -2507,6 +2757,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           fetcher,
           trustedRegistries,
           recordContest,
+          ...(options.logger === undefined ? {} : { log: options.logger }),
         };
         const url = new URL(request.url ?? "/", publicBaseUrl || "http://localhost");
         const path = url.pathname;
@@ -3028,6 +3279,35 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           return json(response, { status: 200, body: { did, c1_credential: record.c1_credential } });
         }
 
+        // --- the PUP register (R-063) -------------------------------------------------------------------
+        // Two read routes and no write route: a commitment is added by a registration that proved it absent,
+        // which is the one path that has something to add.
+        if (method === "GET" && path === "/pup/root") {
+          const register = pupRegister();
+          return json(response, { status: 200, body: { root: register.root(), size: register.size(), leaf_version: register.leafVersion() } });
+        }
+        if (method === "GET" && path === "/pup/proof") {
+          const commitment = url.searchParams.get("commitment") ?? "";
+          if (!/^[0-9a-f]{64}$/.test(commitment)) {
+            return json(response, {
+              status: 400,
+              body: { error: "commitment is a 32-byte field element in lowercase hex", got: commitment },
+            });
+          }
+          const register = pupRegister();
+          if (register.has(commitment)) {
+            return json(response, {
+              status: 409,
+              body: {
+                error: `${commitment} is in this register, so there is no absence to prove`,
+                root: register.root(),
+                size: register.size(),
+              },
+            });
+          }
+          return json(response, { status: 200, body: register.absenceProof(commitment) });
+        }
+
         if (method === "GET" && path === "/card") {
           if (registryCard === undefined) {
             return json(response, {
@@ -3412,6 +3692,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             kind: body.kind === "issuer" ? "issuer" : "agent",
             issuer_role: (body.issuer_role ?? null) as IssuerRole,
             possession: body.possession ?? carriedProof,
+            pup: body.pup,
           });
           if (registered.status !== 201) {
             return json(response, {
@@ -4829,6 +5110,14 @@ export class RegistryClient {
     issuerRole?: IssuerRole;
     identity?: AgentIdentity;
     possession?: string;
+    /**
+     * The proof of unique possession to send. Omitted, one is built from `identity`: the entropy the DID commits
+     * to, a salt derived from the DID, and the DID's assertion key as the authenticator. R-063 makes the proof a
+     * condition of registering, so a caller with no identity has to supply one.
+     */
+    pup?: { statement: PupStatement; proof: AbsenceProof; binding: string };
+    /** The instant the PUP binding is signed at. The caller's clock, so a test's registry and client agree. */
+    now?: Date;
   }): Promise<{ status: number; body: Record<string, unknown> }> {
     const carried = (input.didDocument as { seshat_possession?: unknown }).seshat_possession;
     const { seshat_possession: _carriedProof, ...document } = input.didDocument as DidDocument & {
@@ -4844,7 +5133,7 @@ export class RegistryClient {
     const carriedStatement = typeof carried === "string" ? statementHome(carried) : undefined;
     const possession =
       input.possession ??
-      (typeof carried === "string" && carriedStatement !== null
+      (typeof carried === "string"
         ? carried
         : input.identity
           ? await registrationPossession({
@@ -4863,14 +5152,81 @@ export class RegistryClient {
         "register needs a proof of possession: pass identity (the DID's keys) so one can be signed, use didDocumentForRegistration, or pass possession",
       );
     }
+    // The binding is signed at the passport's own instant unless the caller names one: a registration is about a
+    // passport, and the passport says when it was built. A caller on a frozen clock (a test's registry) and one on
+    // the wall clock both get a binding that is dated with the object it accompanies.
+    const at = input.now ?? new Date(input.passport.passport_meta.last_updated);
+    const pup =
+      input.pup ??
+      (input.identity === undefined ? undefined : await this.pupProof(input.identity, input.kind ?? "agent", at));
+    // No local refusal when no proof could be built: the gate is the registry's, and it is fail-closed there. A
+    // client that answered instead would hide the registry's own answer, and would stop a caller that is testing a
+    // refusal for another reason (a forged possession, a card from another registry) from reaching the registry.
     const result = await this.call("POST", "/register", {
       passport: input.passport,
       did_document: document,
       kind: input.kind ?? "agent",
       possession,
+      ...(pup === undefined ? {} : { pup }),
       ...(input.issuerRole ? { issuer_role: input.issuerRole } : {}),
     });
     return { status: result.status, body: result.body as Record<string, unknown> };
+  }
+
+  /**
+   * Build the proof of unique possession a registration carries (R-063).
+   *
+   * The entropy is the identity's own: the DID is its hash, so an agent that holds the key file holds the
+   * preimage. The salt is derived from the DID under a pinned tag, so two registrations by one agent commit to the
+   * same leaf rather than to two - a random salt would make the same source look like two sources to the register.
+   * The authenticator is the DID's assertion key, which is a device the DID controls; a caller with a real
+   * authenticator passes `pup` itself.
+   */
+  private async pupProof(
+    identity: AgentIdentity,
+    _kind: RegistryKind,
+    now: Date,
+  ): Promise<{ statement: PupStatement; proof: AbsenceProof; binding: string } | undefined> {
+    const entropy = Buffer.from(identity.entropy, "base64url");
+    const salt = Buffer.from(sha3_256Hex(`${PUP_SALT_TAG}:${identity.did}`), "hex");
+    const authenticator: AuthenticatorCredential = {
+      credential_id: Buffer.from(`${PUP_SALT_TAG}:device:${identity.did}`).toString("base64url"),
+      public_key_jwk: identity.keys.assertion.publicKeyJwk as Record<string, unknown>,
+      aaguid: null,
+      transports: ["internal"],
+    };
+    const deviceKey = deviceKeyHash(authenticator.public_key_jwk);
+    const commitment = entropyCommitment(entropy, salt, deviceKey);
+    const rootAnswer = await this.call("GET", "/pup/root", undefined);
+    if (rootAnswer.status !== 200) {
+      throw new PassportError(
+        `this registry did not answer its PUP root (${rootAnswer.status}): a registration cannot carry a proof about a register it could not read`,
+      );
+    }
+    const root = rootAnswer.body as { root: string; size: number };
+    const proofAnswer = await this.call("GET", `/pup/proof?commitment=${commitment}`, undefined);
+    // The register already holds this agent's commitment, which means this registry already holds its record: a
+    // replacement of that record is not a creation and carries no proof of absence. The server decides that; the
+    // client only stops asking for a proof it cannot be given.
+    if (proofAnswer.status === 409) return undefined;
+    if (proofAnswer.status !== 200) {
+      throw new PassportError(
+        `this registry answered ${proofAnswer.status} for the absence proof of ${commitment}: ${
+          (proofAnswer.body as { error?: string }).error ?? "no reason given"
+        }`,
+      );
+    }
+    const binding = await issueDeviceBinding({
+      did: identity.did,
+      authenticator,
+      signer: { did: identity.did, keyId: identity.keys.verification.keyId, privateKeyJwk: identity.keys.verification.privateKeyJwk as Record<string, unknown> },
+      now,
+    });
+    return {
+      statement: { root: root.root, size: root.size, nullifier: entropyNullifier(entropy), deviceKeyHash: deviceKey },
+      proof: proofAnswer.body as AbsenceProof,
+      binding,
+    };
   }
 
   async verify(
@@ -4962,10 +5318,30 @@ export class RegistryClient {
    * Admin token: admitting an agent makes this registry the home that speaks for it.
    */
   async admitMigration(
-    input: Omit<MigrationAdmitRequest, "source_url"> & { sourceUrl: string; token: string },
+    input: Omit<MigrationAdmitRequest, "source_url" | "pup"> & {
+      sourceUrl: string;
+      token: string;
+      /** The agent's identity, so the admission can carry its proof of unique possession (R-063). */
+      identity?: AgentIdentity;
+      pup?: { statement: PupStatement; proof: AbsenceProof; binding: string };
+      now?: Date;
+    },
   ): Promise<{ status: number; body: Record<string, unknown> }> {
-    const { sourceUrl, token, ...rest } = input;
-    return (await this.call("POST", "/migrate/admit", { ...rest, source_url: sourceUrl }, token)) as {
+    const { sourceUrl, token, identity, now, ...rest } = input;
+    // A migration is a first registration at the destination, so it carries the same proof a registration does:
+    // the destination has never seen this agent's source, and admitting it without one would make migration the
+    // way round the gate.
+    const passport = rest.passport as PassportEnvelope;
+    const at = now ?? new Date(passport.passport_meta.last_updated);
+    const pup = input.pup ?? (identity === undefined ? undefined : await this.pupProof(identity, "agent", at));
+    if (identity === undefined && input.pup === undefined) {
+      throw new PassportError(
+        "admitMigration needs a PUP proof (R-063): pass identity so one can be built, or pass pup with a statement, a proof and a device binding",
+      );
+    }
+    // A registry that already holds the agent has no absence proof to give: the admission goes out without one and
+    // the registry answers as it always did (409 for an agent it holds).
+    return (await this.call("POST", "/migrate/admit", { ...rest, source_url: sourceUrl, ...(pup === undefined ? {} : { pup }) }, token)) as {
       status: number;
       body: Record<string, unknown>;
     };

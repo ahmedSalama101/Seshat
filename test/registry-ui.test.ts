@@ -120,7 +120,7 @@ test("the server runs on the sqlite backend", { skip: sqliteUnavailable }, async
     const reserved = await client.reserve(identity.did, { identity: identity, now: NOW });
     const passport = await boundPassportFor(identity, registry.listId, reserved.body.status_list_index as number);
     const document = await didDocumentForRegistration(passport, identity, NOW);
-    const registered = await client.register({ passport, didDocument: document });
+    const registered = await client.register({ passport, didDocument: document, identity });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     const online = (await client.verify(passport)) as { valid: boolean };
     assert.equal(online.valid, true);
@@ -145,7 +145,7 @@ test("the browser surface lists records, verifies a passport, and escapes what i
       "<script>alert(1)</script>",
     );
     const document = await didDocumentForRegistration(passport, identity, NOW);
-    assert.equal((await client.register({ passport, didDocument: document })).status, 201);
+    assert.equal((await client.register({ passport, didDocument: document, identity })).status, 201);
 
     const index = await fetch(`${registry.url}/ui`);
     const indexHtml = await index.text();
