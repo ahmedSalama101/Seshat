@@ -2,7 +2,12 @@
 //
 // The private inputs are the entropy, the salt, and the two neighbours that bracket the position the
 // commitment would occupy, each with its path to the root. The public inputs are the register's root, its
-// size, and the nullifier the registry records. Nothing about the entropy is disclosed: the verifier learns
+// size, the nullifier the registry records, and the hash of the device key the claim is about.
+//
+// The device key hash is public because it is the join: a verifier compares it with the hash in the device
+// binding credential it was given, and the leaf commits to it in its fourth lane. Without it the proof would
+// say "this entropy is new" and the credential "this device is mine", which are two statements that can be
+// made about two different pairs. Nothing about the entropy is disclosed: the verifier learns
 // that some value sorts between two leaves it can check are in the tree, and that the nullifier it holds
 // belongs to that value.
 //
@@ -80,10 +85,11 @@ fn main(
     root: pub Field,
     size: pub u32,
     nullifier: pub Field,
+    device_key_hash: pub Field,
 ) {
-    // The commitment is built here, from the entropy, so the bracketing is about this entropy and not about a
-    // value the prover chose separately from the nullifier it presents.
-    let commitment = p2(TAG_COMMITMENT, entropy, salt, 0);
+    // The commitment is built here, from the entropy and the device key, so the bracketing is about this pair
+    // and not about a value the prover chose separately from the nullifier it presents.
+    let commitment = p2(TAG_COMMITMENT, entropy, salt, device_key_hash);
 
     // The nullifier is a second function of the same entropy, under its own tag. Bound inside the circuit
     // rather than by convention outside it: a prover that presented a nullifier from a different source would

@@ -114,6 +114,9 @@ export {
   answerDeviceChallenge,
   DEVICE_ASSERTION_TYP,
   DEVICE_BINDING_TYP,
+  DEVICE_KEY_TAG,
+  DEVICE_KEY_TAG_FIELD,
+  deviceKeyHash,
   issueDeviceBinding,
   verifyDeviceAssertion,
   verifyDeviceBinding,
@@ -1014,11 +1017,15 @@ export {
 } from "./suspension.js";
 export type { IssueSuspensionOptions, SuspensionClaims, SuspensionVerdict } from "./suspension.js";
 export {
+  deviceNullifier,
   entropyCommitment,
+  entropyCommitmentV2,
   entropyNullifier,
   legacySha3Commitment,
   PUP_COMMITMENT_TAG,
   PUP_COMMITMENT_TAG_FIELD,
+  PUP_DEVICE_NULLIFIER_TAG,
+  PUP_DEVICE_NULLIFIER_TAG_FIELD,
   PUP_LEAF_VERSION,
   PUP_MAX_COMMITMENTS,
   PUP_NULLIFIER_TAG,
@@ -1026,8 +1033,9 @@ export {
   PUP_TREE_DEPTH,
   PupRegister,
   verifyAbsence,
+  verifyPupStatement,
 } from "./pup.js";
-export type { AbsenceNeighbour, AbsenceProof } from "./pup.js";
+export type { AbsenceNeighbour, AbsenceProof, PupStatement } from "./pup.js";
 export { FIELD_MODULUS, fieldOfBytes, fieldToHex, hexToField, poseidon2 } from "./poseidon2.js";
 export {
   issueSuspensionRegister,

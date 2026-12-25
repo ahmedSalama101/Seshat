@@ -16,19 +16,27 @@ to recompute the commitment and every node above it, and nargo 1.1.0's standard 
 `poseidon2_permutation` and no sha3, no sha256 and no keccak: a commitment no proof can recompute is a
 commitment that cannot be proved absent, which left the register a record with no proof attached to it.
 
-The leaf is now `poseidon2(tag, entropy, salt, 0)`, the node is `poseidon2(left, right, 0, 0)`, and the tree is
-over `2^8` slots. `PUP_LEAF_VERSION` is 2. A register written with the old leaf is refused when it is opened,
-not read as if its leaves were these: the conversion would need the entropy, which the register never held, so
-a v1 register is rebuilt from the issuers' own records. The v1 vector stays in `test/pup.test.ts` as a rejected
-fixture.
+The leaf is now `poseidon2(tag, entropy, salt, device_key_hash)`, the node is `poseidon2(left, right, 0, 0)`, and
+the tree is over `2^8` slots. `PUP_LEAF_VERSION` is 3. A register written under an earlier leaf is refused when
+it is opened, not read as if its leaves were these: the conversion would need the entropy and the device key,
+which the register never held, so an old register is rebuilt from the issuers' own records. Both earlier vectors
+stay in `test/pup.test.ts` as rejected fixtures.
+
+The fourth lane is the join that R-063 was missing. The device-binding credential now states
+`device_key_hash` - `poseidon2("seshat/pup/device-key/v1", canonical JWK, 0, 0)` - and a verifier recomputes it
+from the key the credential carries, so a credential that states another hash is refused. The leaf commits to
+the same value, and it is a public input of the circuit: a proof about one pair and a credential about another
+are refused (`verifyPupStatement`). The registry also records a device-key nullifier, so one device key
+registers one DID, exactly as one entropy source does.
 
 ### Added: the circuit that proves a leaf absent from that register
 
-`zk/circuits/pup_absence` takes the register's root, size and nullifier as public inputs and the entropy, the
-salt and both bracketing neighbours with their paths as private ones. It rebuilds the commitment from the
-entropy inside the circuit, binds the public nullifier to the same entropy, checks both inclusions against the
-public root, and checks the commitment sorts strictly between its neighbours on the big-endian bytes. 3257 ACIR
-opcodes; a proof is 14656 bytes, 0.53-0.59 s to generate warm, 0.11-0.13 s to verify. The committed
+`zk/circuits/pup_absence` takes the register's root, size, nullifier and device key hash as public inputs and the
+entropy, the salt and both bracketing neighbours with their paths as private ones. It rebuilds the commitment
+from the entropy and the device key inside the circuit, binds the public nullifier to the same entropy, checks
+both inclusions against the public root, and checks the commitment sorts strictly between its neighbours on the
+big-endian bytes. 3257 ACIR opcodes; a proof is 14656 bytes, 0.53-0.58 s to generate warm, 0.11-0.13 s to
+verify, and a witness with the root moved, the nullifier replaced or the device key hash moved does not solve. The committed
 `Prover.toml` is written from a register the protocol package built, and the root suite rebuilds that register
 and compares every field, so the two halves cannot drift apart silently.
 

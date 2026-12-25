@@ -33,6 +33,7 @@
 import { CompactSign, compactVerify } from "jose";
 import { canonicalize } from "./canonical.js";
 import { PassportError } from "./issue.js";
+import { fieldOfBytes, fieldToHex, poseidon2 } from "./poseidon2.js";
 
 /** The credential's `typ`, so a JWS for something else cannot be passed off as a binding. */
 export const DEVICE_BINDING_TYP = "seshat-device-binding+jws";
@@ -52,12 +53,46 @@ export interface AuthenticatorCredential {
   transports?: string[];
 }
 
+/**
+ * The tag the device key's hash is derived under, pinned so a second implementation derives the same value.
+ * Its ASCII bytes read big endian are the field constant the circuit is compiled with.
+ */
+export const DEVICE_KEY_TAG = "seshat/pup/device-key/v1";
+
+/** `seshat/pup/device-key/v1` as a field element: the tag's ASCII bytes, big endian. */
+export const DEVICE_KEY_TAG_FIELD = 0x7365736861742f7075702f6465766963652d6b65792f7631n;
+
+/**
+ * The hash of the authenticator's public key: `poseidon2(tag, canonical JWK, 0, 0)`, first lane.
+ *
+ * This is the value that joins the two halves of R-063. The device binding commits to it, and the PUP leaf
+ * commits to it in its fourth lane, so the entropy and the device are one commitment rather than two
+ * statements that happen to be presented together: a prover cannot prove absence for its entropy and answer
+ * a challenge with somebody else's device, because the value in the credential and the value in the leaf have
+ * to be the same one.
+ *
+ * It is computed from the JWK in canonical form, so two serialisations of one key hash the same, and it is
+ * public wherever it is checked: it is a hash of a key the verifier is already holding.
+ */
+export function deviceKeyHash(publicKeyJwk: Record<string, unknown>): string {
+  const canonical = new TextEncoder().encode(canonicalize(publicKeyJwk as never));
+  return fieldToHex(poseidon2(DEVICE_KEY_TAG_FIELD, fieldOfBytes(canonical), 0n, 0n));
+}
+
 /** What a device binding states. */
 export interface DeviceBindingClaims {
   /** The DID the device is bound to. */
   did: string;
   /** The authenticator's credential id and public key. */
   authenticator: AuthenticatorCredential;
+  /**
+   * The hash of the authenticator's public key, as `deviceKeyHash` computes it.
+   *
+   * Present so the credential states the same value the PUP leaf commits to. A verifier recomputes it from the
+   * key in `authenticator` and refuses a credential that claims another one, so the field cannot be used to
+   * present a device the credential does not hold.
+   */
+  device_key_hash: string;
   /** When the binding was made, RFC 3339. */
   iat: string;
 }
@@ -106,6 +141,7 @@ export async function issueDeviceBinding(options: IssueDeviceBindingOptions): Pr
   const claims: DeviceBindingClaims = {
     did: options.did,
     authenticator: options.authenticator,
+    device_key_hash: deviceKeyHash(options.authenticator.public_key_jwk),
     iat: options.now.toISOString(),
   };
   return await new CompactSign(new TextEncoder().encode(canonicalize(claims)))
@@ -161,6 +197,14 @@ export async function verifyDeviceBinding(jws: string, options: VerifyDeviceBind
     refuseBadAuthenticator(claims.authenticator);
   } catch (error) {
     errors.push((error as Error).message);
+  }
+  // The credential's own claim about its device key has to be the hash of the key it carries: a binding that
+  // stated one hash and held another key would be a device it does not have.
+  const expected = deviceKeyHash(claims.authenticator.public_key_jwk ?? {});
+  if (claims.device_key_hash !== expected) {
+    errors.push(
+      `the binding states device key ${JSON.stringify(claims.device_key_hash)}, and the key it carries hashes to ${expected}`,
+    );
   }
   const iat = Date.parse(claims.iat);
   const skew = (options.clockSkewSeconds ?? 60) * 1000;

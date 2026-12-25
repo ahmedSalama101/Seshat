@@ -3301,20 +3301,36 @@ registrar against what it has registered. This section is the registrar's half: 
 about, without which the proof is a claim about the prover's own word.
 
 **Two commitments, domain-separated, with the tags pinned.** The commitment is
-`poseidon2(0x7365736861742f7075702f636f6d6d69746d656e742f7631, entropy, salt, 0)` and the nullifier is
+`poseidon2(0x7365736861742f7075702f636f6d6d69746d656e742f7631, entropy, salt, device_key_hash)` and the nullifier is
 `poseidon2(0x7365736861742f7075702f6e756c6c69666965722f7631, entropy, 0, 0)`, each with the first lane of the
 permutation taken as the digest. The two constants are the ASCII bytes of `seshat/pup/commitment/v1` and
 `seshat/pup/nullifier/v1` read big endian, so the tag is in the wire and a second implementation that derives
 different bytes finds out against the frozen vector in `test/pup.test.ts`.
 
+**The leaf states the pair, which is the claim the paper makes.** KRS-006 §5.3 asks for one statement over
+`(entropy_source, hardware_binding)`. The fourth lane is the hash of the authenticator's public key - the key
+the device-binding credential in §12.29 carries - so the register holds one commitment to the entropy and the
+device together rather than two statements that happen to be presented side by side. `device_key_hash` is
+`poseidon2("seshat/pup/device-key/v1", canonical JWK, 0, 0)`, it is a public input of the circuit, and a verifier
+compares it with the hash in the binding it was given: a proof about one pair and a credential about another are
+refused, and neither half can be swapped for another. A binding that states a hash other than the one its own key
+hashes to is refused too, so the credential cannot be used to present a device it does not hold.
+
+**One device key, one DID.** The leaf commits to the pair, so pair absence alone would let an agent present a
+fresh entropy source with a device key it has already registered. The registry therefore records a second
+index: `poseidon2("seshat/pup/device-nullifier/v1", device_key_hash, 0, 0)`, refused when it is presented twice,
+exactly as the entropy nullifier is. An agent that is absent from this register twice over needs both a source
+and a device it has not used here.
+
 **Why Poseidon2 and not a hash of taste.** The proof has to recompute the commitment and every node above it
 inside the circuit. nargo 1.1.0's standard library exposes `poseidon2_permutation` and no sha3, no sha256 and no
 keccak; a hand-written keccak is tens of thousands of constraints and a hash implementation of our own in the
 trusted base. A commitment the proof cannot recompute is a commitment that cannot be proved absent, which would
-leave the register a record with no proof attached to it. This build committed with `sha3-256` before the
-circuit existed; that leaf is `PUP_LEAF_VERSION` 1, `PupRegister` refuses to open a register written with it
-(the conversion would need the entropy, which the register never held), and the v1 vector stays in the test
-file as a rejected fixture rather than being deleted.
+leave the register a record with no proof attached to it. Two earlier leaves exist and neither is readable: `PUP_LEAF_VERSION` 1
+committed with `sha3-256`, and version 2 committed with Poseidon2 over the entropy and the salt alone, which is
+not the claim. `PupRegister` refuses to open a register written under either version (the conversion would need
+the entropy and the device key, which the register never held), and both vectors stay in the test file as
+rejected fixtures rather than being deleted.
 
 **One hash, not two.** A register that carried a sha3 commitment and a Poseidon2 commitment per entry would
 have two fields that look like two views of one secret and are two independent declarations: the registry never
@@ -3349,13 +3365,14 @@ an honest register, and the sort order is auditable by anyone holding the publis
 set is for.
 
 **The ZK half proves this statement against this root, and it is built.** `zk/circuits/pup_absence` takes the
-register's root, its size and the nullifier as public inputs and the entropy, the salt and both neighbours with
-their paths as private ones. It rebuilds the commitment from the entropy inside the circuit, binds the public
+register's root, its size, the nullifier and the device key hash as public inputs and the entropy, the salt and
+both neighbours with their paths as private ones. It rebuilds the commitment from the entropy inside the circuit, binds the public
 nullifier to that same entropy, checks both inclusions against the public root, and checks that the commitment
 sorts strictly between the neighbours - on the big-endian bytes, because Noir refuses `<` on field elements and
 the register's order is the order of its published hex. The circuit is 3257 ACIR opcodes; a proof is 14656
-bytes, takes 0.53 s to 0.59 s to generate warm and 0.11 s to 0.13 s to verify, and the same witness with the
-root moved or the nullifier replaced does not solve (`zk/scripts/measure-pup.mjs`, `zk/test/zk.test.ts`).
+bytes, takes 0.53 s to 0.58 s to generate warm and 0.11 s to 0.13 s to verify, and the same witness with the
+root moved, the nullifier replaced or the device key hash moved does not solve (`zk/scripts/measure-pup.mjs`,
+`zk/test/zk.test.ts`). It has four public inputs: root, size, nullifier, device key hash.
 
 **The two halves are one file.** `zk/circuits/pup_absence/Prover.toml` is the witness the circuit was executed
 and proved with, written by `zk/scripts/pup-witness.mjs` from a register the protocol package built. The root
@@ -3640,10 +3657,12 @@ generation cost.
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
-prior one, and a hardware binding. **The binding is built. The proof is not**, and the difference is
-worth stating plainly rather than blurring: a passkey proves a specific authenticator is bound to the
-DID and can answer a challenge; it cannot prove a negative about the history of the world, which is
-what "this entropy was never used before" is. `docs/PAPER-GAPS.md` carries the half that is missing.
+prior one, and a hardware binding. Both are built, and they are joined by one value: the credential states
+`device_key_hash`, the hash of the authenticator's public key, and the PUP leaf commits to the same hash in its
+fourth lane (§12.60). A verifier recomputes the hash from the key in the credential, refuses a credential that
+states another one, and refuses a proof whose public device key hash is not the credential's. What a passkey
+still cannot do is prove a negative about the history of the world; that is what the register and the circuit
+are for, and `docs/PAPER-GAPS.md` carries what the join does not cover.
 
 A binding is a credential signed by the DID's own verification key, naming the authenticator's
 credential id, its public key as a JWK, its AAGUID and its transports - what a WebAuthn registration
