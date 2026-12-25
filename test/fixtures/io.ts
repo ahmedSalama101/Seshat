@@ -156,7 +156,14 @@ export function closeServerForTest(server: TestServer): Promise<void> {
 }
 
 export async function startRegistryForTest(options: RegistryServerOptions): Promise<RunningRegistry> {
-  const starting = startRegistryServer({ pupProofVerifier: fixturePupVerifier, allowFixturePupVerifier: true, ...options });
+  const starting = startRegistryServer({
+    pupProofVerifier: fixturePupVerifier,
+    allowFixturePupVerifier: true,
+    // The suite drives many registrations through one DID on purpose, and the bound is measured by its own tests
+    // (`test/proof-gate.test.ts`), which pass their own numbers and win over this default.
+    proofGate: { perKeyMax: 1_000, maxInFlight: 8 },
+    ...options,
+  });
   let registry: RunningRegistry;
   try {
     registry = await withinTestDeadline("test registry start", starting);

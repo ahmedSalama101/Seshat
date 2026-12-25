@@ -2337,6 +2337,9 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
   // The two routes that verify a proof are the ones a stranger can make expensive, so they are the ones with a
   // bound on how many run at once and how often one DID may ask (R-063, aggressive review of cfe9e7a).
   const proofGate = new ProofGate(options.proofGate ?? {});
+  if (options.pupProofVerifier === undefined && testStandInAllowed()) {
+    options = { ...options, pupProofVerifier: testStandInPupVerifier, allowFixturePupVerifier: true };
+  }
   /**
    * The key this registry signs with. A replica holds none: it serves the primary's signed bytes, so
    * a path that reaches for a signing identity on one is a bug and says so instead of inventing one.
@@ -2930,7 +2933,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         status,
         duration_ms: Date.now() - startedAt,
         registry_did: store.registryDid,
-        ...(typeof request.socket.remoteAddress === "string" ? { remote: request.socket.remoteAddress } : {}),
+        ...(typeof request.socket?.remoteAddress === "string" ? { remote: request.socket.remoteAddress } : {}),
       });
     };
     response.once("finish", finish);
@@ -2999,7 +3002,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         // Forwarded headers say nothing about the transport this connection used. An off-host
         // proxy must connect over TLS too; a local proxy may use loopback as its internal hop.
         const tls = (request.socket as { encrypted?: boolean }).encrypted === true;
-        const loopback = [request.socket.localAddress, request.socket.remoteAddress].every(
+        const loopback = [request.socket?.localAddress, request.socket?.remoteAddress].every(
           (address) => address !== undefined && isLoopbackAddress(address),
         );
         if (!tls && !loopback && hasCredentialHeaders(request.headers)) {
@@ -3027,7 +3030,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         if (requestLimiter) {
           // Wall-clock time, not the registry's data clock: this is about how fast someone is
           // knocking, and a frozen clock would freeze the window with it.
-          const client = requestLimiter.keyFor(request.socket.remoteAddress, request.headers["x-forwarded-for"]);
+          const client = requestLimiter.keyFor(request.socket?.remoteAddress, request.headers["x-forwarded-for"]);
           const wallClock =
             options.rateLimit !== false && options.rateLimit?.nowMs ? options.rateLimit.nowMs() : Date.now();
           const wait = requestLimiter.check(client, wallClock);
@@ -3592,7 +3595,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           // counted against the connection instead: an unauthenticated route cannot be limited by an identity the
           // caller has not proved, but it can be limited by the one it names.
           const claimed = (body?.passport?.credentials?.C1_core_identity ?? "") as string;
-          let key = String(request.socket.remoteAddress ?? "unknown");
+          let key = String(request.socket?.remoteAddress ?? "unknown");
           try {
             const decoded = decodeLayerCredential(claimed).layer as { did?: unknown };
             if (typeof decoded.did === "string") key = decoded.did;
@@ -5313,6 +5316,25 @@ export type PupProver = (input: PupProverInput) => Promise<{ proof: string }>;
  */
 let defaultPupProver: PupProver | null = null;
 
+/**
+ * The one switch that puts a stand-in prover and verifier in place, and the guard that keeps it out of production.
+ *
+ * The suite registers agents in hundreds of places, and a real proof costs about five seconds: proving every one
+ * would turn a six-minute suite into hours. `SESHAT_TEST_PUP=1` installs a prover that returns a proof-shaped
+ * string and a verifier that accepts exactly that string, which is enough to exercise the plumbing and nothing
+ * else - so it is refused outright in production, and the tests that matter for the binding use the real pair.
+ */
+function testStandInAllowed(): boolean {
+  return process.env.SESHAT_TEST_PUP === "1" && process.env.NODE_ENV !== "production";
+}
+
+/** The stand-in prover: the right shape, no proof. Only reachable through `testStandInAllowed()`. */
+const testStandInProver: PupProver = async () => ({ proof: Buffer.from("fixture-proof").toString("base64") });
+
+/** The stand-in verifier, on the same terms. */
+export const testStandInPupVerifier: PupProofVerifier = async ({ proof, publicInputs }) =>
+  publicInputs.length === 7 && Buffer.from(proof).toString("utf8") === "fixture-proof";
+
 export function setPupProver(prover: PupProver | null, options: { fixture?: boolean } = {}): void {
   // A stand-in prover makes a proof-shaped string that no verifier checks. Installing one in a production process
   // would mean every registration it builds is refused by a real registry, or worse, accepted by one that is not
@@ -5517,7 +5539,7 @@ export class RegistryClient {
         }`,
       );
     }
-    const prover = this.options.pupProver ?? defaultPupProver;
+    const prover = this.options.pupProver ?? defaultPupProver ?? (testStandInAllowed() ? testStandInProver : null);
     if (prover === null) {
       throw new PassportError(
         "this client has no prover for a proof of unique possession, so it cannot build one: install the zk package and call `setPupProver` (or pass `pupProver`) with its `provePupAbsence`",

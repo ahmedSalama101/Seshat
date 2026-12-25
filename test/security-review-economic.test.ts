@@ -1154,7 +1154,7 @@ test("poc: squatting a DID costs two POSTs, and R-063 makes those two POSTs buy 
       }),
     });
     assert.equal(squatted.status, 422, JSON.stringify(squatted.body));
-    assert.match(String(squatted.body.error), /PUP proof/);
+    assert.match(String(squatted.body.error), /proof of unique possession/);
     assert.equal(h.registry.store.get(victim.did), null, "the refused squat wrote nothing");
 
     // The holder arrives with everything: its own keys, its own passport, its own document, its own proof. The

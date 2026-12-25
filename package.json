@@ -22,7 +22,7 @@
     "build": "tsc -p tsconfig.json",
     "build:image": "tsc -p tsconfig.image.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test --test-timeout 45000 dist/test/*.test.js",
+    "test": "npm run build && SESHAT_TEST_PUP=1 node --test --test-timeout 45000 dist/test/*.test.js",
     "demo": "npm run build && node dist/demo/agents.js",
     "demo:work": "npm run build && node dist/demo/work.js",
     "demo:two-owners": "npm run build && node dist/demo/two-owners.js",

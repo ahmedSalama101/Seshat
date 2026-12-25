@@ -54,6 +54,9 @@ async function withRegistry<T>(
     // The point of these tests is the concurrency, not the per-client rate limit, and a burst of
     // eight readers twenty-five times over would hit it and answer 429.
     rateLimit: false,
+    // The same reasoning for the proof gate: this test drives five hundred refusals through one DID on purpose, so
+    // the per-DID bound is widened rather than being what the test measures.
+    proofGate: { perKeyMax: 1_000 }, 
     ...(options.maxRegistrations !== undefined ? { maxRegistrations: options.maxRegistrations } : {}),
     ...(options.statusListRefreshSeconds !== undefined
       ? { statusListRefreshSeconds: options.statusListRefreshSeconds }
