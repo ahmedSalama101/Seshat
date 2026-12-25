@@ -3395,6 +3395,34 @@ about a set that does not contain it. This is the paper's own limitation rather 
 only as complete as the record it is checked against, and §12.60 says so here rather than letting a verifier
 infer more.
 
+### 12.64 Two registries, and what the wire between them proves (R-059)
+
+§12.28 describes a transfer as four signed objects and a gate that runs them in order. That was exercised against
+two in-process objects, which proves the sequence and not the federation: a replication or federation claim that
+has only ever run against one instance is a claim nobody has tested.
+
+So there is a test that boots two registries on their own directories and their own ports, with no shared store,
+and drives the transfer between them (`test/federation-transfer.test.ts`). The agent registers at the source and
+nowhere else; the destination answers `404` for it before the transfer, which is the state the transfer changes.
+The source signs the export with its own registry key, and the destination checks that export against the
+source's card **fetched from the source's `/card` route** - not against anything the request carried. A
+destination that is handed the wrong card refuses: an attacker who runs their own registry and presents its card
+gets a signature that does not check out, and an export signed by the destination itself cannot speak for the
+source either, because the card decides who signs.
+
+**A replica cannot sign as the primary, and the test says why in the only way that is checkable.** A replica is
+started against a primary and publishes the primary's card byte for byte - the same `c1_credential` the primary
+serves - because what it serves is the primary's signature rather than one of its own. And its directory holds no
+registry key file at all: a registry that has nothing to sign with cannot sign as anybody, which is a stronger
+statement than a policy that says it should not.
+
+**What the wire still does not prove.** Phases two to four - the intent, the calibration and the destination's
+admission - are still an in-process operation rather than an HTTP route, so the transfer is driven across two
+instances up to and including the source's export and the destination's verification of it, and the admission
+itself is exercised in §12.28's test. A federation surface for admission is the remaining work, and the row says
+so rather than reading this test as a completed transfer. A real platform on the other end and a real L3 stay the
+operator's, which no test here can supply.
+
 ### 12.63 The suite a DID method has to pass (R-067)
 
 R-067's last half is registration, and a method name belongs to a standards body: this repository cannot grant
