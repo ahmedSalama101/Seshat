@@ -25,6 +25,7 @@
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import type { RevocationAuthority } from "./revocation-record.js";
+import { checkMtpReport, transparencyObligation } from "./transparency.js";
 import { recoveryUse, type RecoveryUse } from "./recovery.js";
 import { authorizeRequest, consumePersistedNonce, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
@@ -189,7 +190,34 @@ export interface RegistryRecord {
    * before this was kept, and an absent list is counted as a gap rather than assumed full.
    */
   layers?: LayerKey[];
+  /**
+   * A sanction the registry imposed on this DID (R-099): not the same thing as the passport declaring
+   * itself suspended on its way out, which is R-032's state and the agent's own choice.
+   *
+   * `sanction_suspension` is imposed on an agent that did not choose it, it stops the agent acting while
+   * it holds, and it is lifted with a record of who lifted it and on what basis. Absent on a record
+   * written before the field existed, and absent means never sanctioned.
+   */
+  sanction?: SanctionState;
+  /** The MTP quarter this DID last filed (R-099). Absent means it never filed one. */
+  mtp_period?: string | null;
 }
+
+/** A suspension the registry imposed, with the record of its lift when it has one. */
+export interface SanctionState {
+  suspended: boolean;
+  since: string | null;
+  reason: string | null;
+  authority: string | null;
+  /** The lift, once it happens. A state that flips back with no record is worse than one that stays stuck. */
+  lifted_at?: string | null;
+  lifted_by?: string | null;
+  lifted_on?: SanctionLiftBasis | null;
+}
+
+/** What a lift rests on. The filing that cleared it, or an authority's decision. */
+export const SANCTION_LIFT_BASES = ["filing", "authority-decision"] as const;
+export type SanctionLiftBasis = (typeof SANCTION_LIFT_BASES)[number];
 
 export interface RegistryState {
   registry_did: string;
@@ -261,6 +289,20 @@ export interface RegistryBackend {
   revoke(did: string, reason: string, now?: Date, authority?: RevocationAuthority | null): RegistryRecord;
   /** Take a DID out of circulation for good. Refuses an unknown DID. */
   deactivate(did: string, reason: string, now?: Date): RegistryRecord;
+  /**
+   * Suspend a DID under a sanction (R-099). Refuses a record that is revoked or deactivated: a sanction
+   * on an agent that is already out of circulation is not a suspension, it is noise.
+   */
+  suspend(did: string, input: { reason: string; authority: string; now?: Date }): RegistryRecord;
+  /**
+   * Lift a suspension, recording who lifted it and on what basis. Refuses a DID that is not suspended:
+   * a lift that was never imposed is not a lift.
+   */
+  liftSuspension(did: string, input: { by: string; basis: SanctionLiftBasis; now?: Date }): RegistryRecord;
+  /** The MTP quarter this DID last filed, or null when it never has. */
+  mtpPeriod(did: string): string | null;
+  /** Record a filed MTP quarter. Refuses a DID that is not registered. */
+  setMtpPeriod(did: string, period: string, now?: Date): RegistryRecord;
   /**
    * The bit this DID owns, assigning one if it has neither a record nor a reservation. A
    * passport must declare its status entry when it is issued, which is before it can be
@@ -536,6 +578,48 @@ export class RegistryStore implements RegistryBackend {
 
   deactivate(did: string, reason: string, now: Date = new Date()): RegistryRecord {
     return this.withLock(() => this.deactivateLocked(did, reason, now));
+  }
+
+  suspend(did: string, input: { reason: string; authority: string; now?: Date }): RegistryRecord {
+    return this.withLock(() => {
+      const record = this.state.records[did];
+      if (!record) throw new PassportError(`${did} is not registered`);
+      if (record.deactivated) throw new PassportError(`${did} is deactivated: a sanction on an agent out of circulation is not a suspension`);
+      if (record.revoked) throw new PassportError(`${did} is revoked: a suspension of a revoked record says nothing a verifier can act on`);
+      if (record.sanction?.suspended === true) {
+        throw new PassportError(`${did} was suspended at ${record.sanction.since} by ${record.sanction.authority} and has not been lifted`);
+      }
+      const at = (input.now ?? new Date()).toISOString();
+      record.sanction = { suspended: true, since: at, reason: input.reason, authority: input.authority, lifted_at: null, lifted_by: null, lifted_on: null };
+      this.persist();
+      return record;
+    });
+  }
+
+  liftSuspension(did: string, input: { by: string; basis: SanctionLiftBasis; now?: Date }): RegistryRecord {
+    return this.withLock(() => {
+      const record = this.state.records[did];
+      if (!record) throw new PassportError(`${did} is not registered`);
+      if (record.sanction?.suspended !== true) throw new PassportError(`${did} is not suspended: there is nothing to lift`);
+      const at = (input.now ?? new Date()).toISOString();
+      record.sanction = { ...record.sanction, suspended: false, lifted_at: at, lifted_by: input.by, lifted_on: input.basis };
+      this.persist();
+      return record;
+    });
+  }
+
+  mtpPeriod(did: string): string | null {
+    return this.state.records[did]?.mtp_period ?? null;
+  }
+
+  setMtpPeriod(did: string, period: string, now: Date = new Date()): RegistryRecord {
+    return this.withLock(() => {
+      const record = this.state.records[did];
+      if (!record) throw new PassportError(`${did} is not registered`);
+      record.mtp_period = period;
+      this.persist();
+      return record;
+    });
   }
 
   private deactivateLocked(did: string, reason: string, now: Date): RegistryRecord {
@@ -1611,8 +1695,12 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     return signed;
   };
 
+  // A suspended record's bit is set while the sanction holds: a suspension stops the agent acting, which
+  // is what the bit says. The list carries one bit per DID and cannot say which of the three reasons set
+  // it, so the registry serves the sanction beside it (see `/suspensions`) and a verifier that wants to
+  // name the reason reads that.
   const revokedIndexes = (records: readonly RegistryRecord[]): number[] => records
-    .filter((record) => record.revoked || record.deactivated)
+    .filter((record) => record.revoked || record.deactivated || record.sanction?.suspended === true)
     .map((record) => record.status_list_index)
     .sort((a, b) => a - b);
 
@@ -2588,6 +2676,9 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               home_registry: record.home_registry,
               revoked: record.revoked,
               deactivated: record.deactivated,
+              // R-099: the third state, carried so a reader can tell a sanction from a revocation.
+              ...(record.sanction === undefined ? {} : { sanction: record.sanction }),
+              mtp_period: record.mtp_period ?? null,
             })),
           });
         }
@@ -3265,6 +3356,96 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           }
         }
 
+        if (method === "GET" && path === "/suspensions") {
+          // The sanction register: which DIDs are suspended under a sanction, why, by whom and since when.
+          // The status list cannot say this - one bit per DID, three reasons to set it - so a verifier that
+          // means to name a suspension rather than a revocation reads this beside the bit.
+          const suspended = store
+            .all()
+            .filter((record) => record.sanction?.suspended === true)
+            .map((record) => ({
+              did: record.did,
+              since: record.sanction?.since ?? null,
+              reason: record.sanction?.reason ?? null,
+              authority: record.sanction?.authority ?? null,
+            }));
+          return json(response, { status: 200, body: { count: suspended.length, suspensions: suspended } });
+        }
+        if (method === "POST" && (path === "/suspend" || path === "/suspend/lift")) {
+          const body = (await readBody(request)) as { did?: string; reason?: string; basis?: string } | null;
+          if (!body?.did) return json(response, { status: 400, body: { error: "did is required" } });
+          const lift = path === "/suspend/lift";
+          const caller = await callerOf(`POST ${path}`, request, url, body.did, body);
+          if (!caller.ok) {
+            return json(response, {
+              status: 401,
+              body: { error: lift ? "only the operator or the authority may lift a suspension" : "only the operator or an authority may suspend a record", problems: caller.problems },
+            });
+          }
+          try {
+            const record = lift
+              ? store.liftSuspension(body.did, {
+                  by: caller.did ?? "the registry operator",
+                  basis: (body.basis === "authority-decision" ? "authority-decision" : "filing"),
+                  now: clock(),
+                })
+              : store.suspend(body.did, { reason: body.reason ?? "unspecified", authority: caller.did ?? "operator", now: clock() });
+            wakeListWaiters();
+            return json(response, { status: 200, body: { did: record.did, sanction: record.sanction ?? null, status_list: listId() } });
+          } catch (error) {
+            return json(response, { status: 409, body: { error: error instanceof Error ? error.message : String(error) } });
+          }
+        }
+        if (method === "POST" && path === "/mtp") {
+          const body = (await readBody(request)) as { did?: string; period?: string; report?: unknown } | null;
+          if (!body?.did || !body?.period) return json(response, { status: 400, body: { error: "did and period are required" } });
+          // The subject files its own report, or the operator files it on the agent's behalf: both are
+          // parties the registry can name, and a filing nobody is accountable for is not a filing.
+          const filer = await callerOf("POST /mtp", request, url, body.did, body);
+          if (!filer.ok) {
+            return json(response, { status: 401, body: { error: "filing a report needs the subject's signed request or the operator's token", problems: filer.problems } });
+          }
+          if (body.report !== undefined) {
+            const check = checkMtpReport(body.report);
+            if (!check.complete) {
+              return json(response, {
+                status: 400,
+                body: { error: "the report is not one the paper describes", missing_blocks: check.missing_blocks, missing_leaves: check.missing_leaves },
+              });
+            }
+          }
+          try {
+            const record = store.setMtpPeriod(body.did, body.period, clock());
+            return json(response, { status: 200, body: { did: record.did, period: body.period, status_list: listId() } });
+          } catch (error) {
+            return json(response, { status: 404, body: { error: error instanceof Error ? error.message : String(error) } });
+          }
+        }
+        if (method === "POST" && path === "/mtp/sweep") {
+          const caller = await callerOf("POST /mtp/sweep", request, url, null, {});
+          if (!caller.ok) {
+            return json(response, { status: 401, body: { error: "the sweep is the operator's", problems: caller.problems } });
+          }
+          const now = clock();
+          const suspended: string[] = [];
+          const lifted: string[] = [];
+          for (const record of store.all()) {
+            const obligation = transparencyObligation({ last_period: record.mtp_period ?? null, now });
+            if (obligation.suspension_required && record.sanction?.suspended !== true && !record.revoked && !record.deactivated) {
+              store.suspend(record.did, { reason: `mtp-non-disclosure: ${obligation.detail}`, authority: store.registryDid, now });
+              suspended.push(record.did);
+              continue;
+            }
+            // Only the sanction this sweep imposed is lifted here: a suspension an authority imposed for
+            // another reason is not cleared by a form arriving.
+            if (!obligation.suspension_required && record.sanction?.suspended === true && (record.sanction.reason ?? "").startsWith("mtp-non-disclosure")) {
+              store.liftSuspension(record.did, { by: store.registryDid, basis: "filing", now });
+              lifted.push(record.did);
+            }
+          }
+          if (suspended.length > 0 || lifted.length > 0) wakeListWaiters();
+          return json(response, { status: 200, body: { suspended, lifted, at: now.toISOString() } });
+        }
         if (method === "POST" && path === "/deactivate") {
           const body = (await readBody(request)) as { did?: string; reason?: string } | null;
           if (!body?.did) return json(response, { status: 400, body: { error: "did is required" } });

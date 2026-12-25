@@ -66,7 +66,17 @@ export interface LogRegistry {
   url: string;
 }
 
-export type LogEntryType = "registration" | "revocation" | "deactivation" | "contest" | "vouch";
+export type LogEntryType =
+  | "registration"
+  | "revocation"
+  | "deactivation"
+  | "contest"
+  | "vouch"
+  // R-099: a sanction the registry imposed, and its lift. Both are entries because a state that flips
+  // back with no record is worse than one that stays stuck.
+  | "sanction-suspension"
+  | "sanction-lift"
+  | "mtp-report";
 
 /**
  * One thing a registry did, in the order it did it.
