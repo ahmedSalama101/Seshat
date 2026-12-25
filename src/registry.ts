@@ -2008,7 +2008,14 @@ export async function registerPassport(
   // never asked for it: POST /register accepted an agent that had proved nothing. The gate is fail-closed - a
   // missing proof, one that does not verify, one about another register, or one joined to another device is a
   // refusal that names which.
-  const pup = await verifyRegistrationPup({ store: context.store, subject, c1: c1Payload, pup: body.pup, now: context.clock() });
+  //
+  // A first registration is the one that creates the passport, and it is the one R-063 is about. Replacing a
+  // record this registry already holds is not a creation: the DID is in the register already, and asking it to
+  // prove its own source absent would refuse every rotation of credentials it is entitled to make.
+  const pup =
+    previous === null
+      ? await verifyRegistrationPup({ store: context.store, subject, c1: c1Payload, pup: body.pup, now: context.clock() })
+      : { ok: true, status: 201, error: "", commitment: "", nullifier: "", device_nullifier: "" };
   if (!pup.ok) {
     return respond({ status: pup.status, body: { error: pup.error, ...(pup.details === undefined ? {} : { details: pup.details }) } });
   }
@@ -2037,12 +2044,14 @@ export async function registerPassport(
   // The commitment is recorded only after the record is written: a registration that failed must not consume the
   // agent's source, or a failed attempt would lock the agent out of the registry it never joined.
   try {
-    context.store.recordPup({
-      commitment: pup.commitment,
-      nullifier: pup.nullifier,
-      device_nullifier: pup.device_nullifier,
-      now: context.clock(),
-    });
+    if (previous === null) {
+      context.store.recordPup({
+        commitment: pup.commitment,
+        nullifier: pup.nullifier,
+        device_nullifier: pup.device_nullifier,
+        now: context.clock(),
+      });
+    }
   } catch (error) {
     return respond({
       status: 409,
@@ -5121,7 +5130,7 @@ export class RegistryClient {
     const pup =
       input.pup ??
       (input.identity === undefined ? undefined : await this.pupProof(input.identity, input.kind ?? "agent", input.now ?? new Date()));
-    if (pup === undefined) {
+    if (pup === undefined && input.pup === undefined && input.identity === undefined) {
       throw new PassportError(
         "register needs a PUP proof (R-063): pass identity so one can be built, or pass pup with a statement, a proof and a device binding",
         ["GET /pup/root and GET /pup/proof?commitment=<hex> are what a proof is built from"],
@@ -5132,7 +5141,7 @@ export class RegistryClient {
       did_document: document,
       kind: input.kind ?? "agent",
       possession,
-      pup,
+      ...(pup === undefined ? {} : { pup }),
       ...(input.issuerRole ? { issuer_role: input.issuerRole } : {}),
     });
     return { status: result.status, body: result.body as Record<string, unknown> };
@@ -5151,7 +5160,7 @@ export class RegistryClient {
     identity: AgentIdentity,
     _kind: RegistryKind,
     now: Date,
-  ): Promise<{ statement: PupStatement; proof: AbsenceProof; binding: string }> {
+  ): Promise<{ statement: PupStatement; proof: AbsenceProof; binding: string } | undefined> {
     const entropy = Buffer.from(identity.entropy, "base64url");
     const salt = Buffer.from(sha3_256Hex(`${PUP_SALT_TAG}:${identity.did}`), "hex");
     const authenticator: AuthenticatorCredential = {
@@ -5170,6 +5179,10 @@ export class RegistryClient {
     }
     const root = rootAnswer.body as { root: string; size: number };
     const proofAnswer = await this.call("GET", `/pup/proof?commitment=${commitment}`, undefined);
+    // The register already holds this agent's commitment, which means this registry already holds its record: a
+    // replacement of that record is not a creation and carries no proof of absence. The server decides that; the
+    // client only stops asking for a proof it cannot be given.
+    if (proofAnswer.status === 409) return undefined;
     if (proofAnswer.status !== 200) {
       throw new PassportError(
         `this registry answered ${proofAnswer.status} for the absence proof of ${commitment}: ${

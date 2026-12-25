@@ -101,6 +101,8 @@ function endpointOf(registry: RunningRegistry, maxPathLength?: number): Registry
 }
 
 interface Homed {
+  /** The instant the passport was built and reserved at, which the registration is signed at too. */
+  at: Date;
   identity: AgentIdentity;
   passport: PassportEnvelope;
   document: DidDocument;
@@ -141,11 +143,16 @@ async function passportHomedAt(
     ],
   });
   const document = await didDocumentForRegistration(passport, identity, at);
-  return { identity, passport, document, index };
+  return { identity, passport, document, index, at };
 }
 
 async function registerAt(home: RunningRegistry, homed: Homed): Promise<{ status: number; body: Record<string, unknown> }> {
-  return await new RegistryClient(home.url).register({ passport: homed.passport, didDocument: homed.document });
+  return await new RegistryClient(home.url).register({
+    passport: homed.passport,
+    didDocument: homed.document,
+    identity: homed.identity,
+    now: homed.at,
+  });
 }
 
 function adminToken(dir: string): string {
@@ -307,7 +314,7 @@ test("a DID document that names another registry as its home is refused at regis
         home_registry: homed.identity.did,
       },
     };
-    const result = await new RegistryClient(b.url).register({ passport: homed.passport, didDocument: forged });
+    const result = await new RegistryClient(b.url).register({ passport: homed.passport, didDocument: forged, identity: homed.identity, now: homed.at });
     // The document no longer verifies, which is the first line of defence; either way it does
     // not register.
     assert.equal(result.status, 422);
@@ -738,6 +745,8 @@ test("the home registry's cards let third-party layers be role-attested, and the
         didDocument: document,
         kind: "issuer",
         issuerRole: role,
+        identity: issuer.identity,
+        now: NOW,
       });
       assert.equal(registered.status, 201, JSON.stringify(registered.body));
       issuerCards[issuer.identity.did] = issuer.passport.credentials.C1_core_identity as string;
@@ -789,7 +798,7 @@ test("the home registry's cards let third-party layers be role-attested, and the
       issuerCards,
     });
     const document = await didDocumentForRegistration(passport, subject, NOW);
-    const registered = await new RegistryClient(b.url).register({ passport, didDocument: document });
+    const registered = await new RegistryClient(b.url).register({ passport, didDocument: document, identity: subject, now: NOW });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
     // "Strong" is not "a registry has heard of these DIDs": the parties that attested have to be
@@ -835,6 +844,8 @@ test("the online verdict and the federated verdict agree about strength", async 
         didDocument: document,
         kind: "issuer",
         issuerRole: role,
+        identity: issuer.identity,
+        now: NOW,
       });
       assert.equal(registered.status, 201, JSON.stringify(registered.body));
       issuerCards[issuer.identity.did] = issuer.passport.credentials.C1_core_identity as string;
@@ -868,7 +879,7 @@ test("the online verdict and the federated verdict agree about strength", async 
       issuerCards,
     });
     const document = await didDocumentForRegistration(passport, subject, NOW);
-    const registered = await new RegistryClient(b.url).register({ passport, didDocument: document });
+    const registered = await new RegistryClient(b.url).register({ passport, didDocument: document, identity: subject, now: NOW });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
     // Nobody has vouched for the three issuers, so neither verifier may call this strong.
@@ -939,7 +950,7 @@ test("a lying /vouches front cannot make a passport strong", async () => {
     const issuerFor = async (role: "guild" | "guard" | "registry", name: string) => {
       const issuer = await passportHomedAt(b, { name });
       const document = await didDocumentForRegistration(issuer.passport, issuer.identity, NOW, { kind: "issuer", issuerRole: role });
-      const registered = await new RegistryClient(b.url).register({ passport: issuer.passport, didDocument: document, kind: "issuer", issuerRole: role });
+      const registered = await new RegistryClient(b.url).register({ passport: issuer.passport, didDocument: document, kind: "issuer", issuerRole: role, identity: issuer.identity, now: NOW });
       assert.equal(registered.status, 201, JSON.stringify(registered.body));
       issuerCards[issuer.identity.did] = issuer.passport.credentials.C1_core_identity as string;
       return { identity: issuer.identity, role };
@@ -963,7 +974,7 @@ test("a lying /vouches front cannot make a passport strong", async () => {
       issuerCards,
     });
     const document = await didDocumentForRegistration(passport, subject, NOW);
-    const registered = await new RegistryClient(b.url).register({ passport, didDocument: document });
+    const registered = await new RegistryClient(b.url).register({ passport, didDocument: document, identity: subject, now: NOW });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
     // Nobody vouches for the three issuers. The front says the home registry vouched for every one
@@ -1168,7 +1179,7 @@ test("a registry on the chain cannot mint a card and a vouch for the anchor's DI
     const issuer = await passportHomedAt(b, { name: "Issuer" });
     const issuerDocument = await didDocumentForRegistration(issuer.passport, issuer.identity, NOW, { kind: "issuer", issuerRole: "guild" });
     assert.equal(
-      (await new RegistryClient(b.url).register({ passport: issuer.passport, didDocument: issuerDocument, kind: "issuer", issuerRole: "guild" })).status,
+      (await new RegistryClient(b.url).register({ passport: issuer.passport, didDocument: issuerDocument, kind: "issuer", issuerRole: "guild", identity: issuer.identity, now: NOW })).status,
       201,
     );
     // A vouch claiming to be the anchor, signed by the forger, committing to the forged card.
@@ -1229,7 +1240,7 @@ test("a registry on the chain cannot mint a card and a vouch for the anchor's DI
       issuerCards: { [issuer.identity.did]: issuer.passport.credentials.C1_core_identity as string },
     });
     const document = await didDocumentForRegistration(passport, subject, NOW);
-    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: document })).status, 201);
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: document, identity: subject, now: NOW })).status, 201);
 
     const result = await verifyFederatedPassport(passport, {
       anchors: [endpointOf(a)],
@@ -1261,10 +1272,10 @@ test("a vouch counts only from a party whose card the verifier holds, and not fr
 
     const guild = await passportHomedAt(b, { name: "Guild" });
     const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, NOW, { kind: "issuer", issuerRole: "guild" });
-    assert.equal((await client.register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status, 201);
+    assert.equal((await client.register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild", identity: guild.identity, now: NOW })).status, 201);
     const stranger = await passportHomedAt(b, { name: "A Stranger" });
     const strangerDocument = await didDocumentForRegistration(stranger.passport, stranger.identity, NOW, { kind: "agent" });
-    assert.equal((await client.register({ passport: stranger.passport, didDocument: strangerDocument })).status, 201);
+    assert.equal((await client.register({ passport: stranger.passport, didDocument: strangerDocument, identity: stranger.identity, now: NOW })).status, 201);
 
     const subject = generateAgentIdentity();
     const reserved = await client.reserve(subject.did, { identity: subject, now: NOW });
@@ -1279,7 +1290,7 @@ test("a vouch counts only from a party whose card the verifier holds, and not fr
       issuerCards: { [guild.identity.did]: guild.passport.credentials.C1_core_identity as string },
     });
     const document = await didDocumentForRegistration(passport, subject, NOW);
-    assert.equal((await client.register({ passport, didDocument: document })).status, 201);
+    assert.equal((await client.register({ passport, didDocument: document, identity: subject, now: NOW })).status, 201);
 
     // 1. A registered agent vouches for the guild. The verifier is told to accept that agent, and it
     // still must not count: it holds no card for the agent from its own walk, so there is nothing to
@@ -1412,7 +1423,7 @@ test("the party the verifier chose can vouch, and the verdict says where each ca
     const clientA = new RegistryClient(a.url);
     const guild = await passportHomedAt(a, { name: "Guild" });
     const guildDocument = await didDocumentForRegistration(guild.passport, guild.identity, NOW, { kind: "issuer", issuerRole: "guild" });
-    assert.equal((await clientA.register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status, 201);
+    assert.equal((await clientA.register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild", identity: guild.identity, now: NOW })).status, 201);
     assert.ok([200, 201].includes((await clientA.vouchAnchor(guild.identity.did, adminToken(a.store.dir), "guild")).status));
 
     const clientB = new RegistryClient(b.url);
@@ -1429,7 +1440,7 @@ test("the party the verifier chose can vouch, and the verdict says where each ca
       issuerCards: { [guild.identity.did]: guild.passport.credentials.C1_core_identity as string },
     });
     const document = await didDocumentForRegistration(passport, subject, NOW);
-    assert.equal((await clientB.register({ passport, didDocument: document })).status, 201);
+    assert.equal((await clientB.register({ passport, didDocument: document, identity: subject, now: NOW })).status, 201);
 
     const result = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW });
     assert.deepEqual(result.vouched, [{ issuer: guild.identity.did, voucher: a.registryDid }], "the anchor's own vouch counts");
@@ -1598,7 +1609,7 @@ test("the reported request counters are the requests the registries served", asy
       issuerRole: "guild",
     });
     assert.equal(
-      (await new RegistryClient(b.url).register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status,
+      (await new RegistryClient(b.url).register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild", identity: guild.identity, now: NOW })).status,
       201,
     );
     const subject = generateAgentIdentity();
@@ -1626,7 +1637,7 @@ test("the reported request counters are the requests the registries served", asy
         },
       ],
     });
-    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW) })).status, 201);
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW), identity: subject, now: NOW })).status, 201);
 
     const withIssuer = await measure(() => verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW }));
     assert.equal(
@@ -1692,7 +1703,7 @@ test("a card the passport shipped is labelled as the passport's, not left withou
       // holds a record for it and no verifier-chosen source can answer for the card.
       issuerCards: { [guild.did]: guildCard },
     });
-    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW) })).status, 201);
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW), identity: subject, now: NOW })).status, 201);
 
     const result = await verifyFederatedPassport(passport, { anchors: [endpointOf(a)], now: NOW });
     assert.equal(
@@ -1782,7 +1793,7 @@ test("a card the verifier already holds is not replaced by a registry below it",
       issuerRole: "guild",
     });
     assert.equal(
-      (await new RegistryClient(b.url).register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status,
+      (await new RegistryClient(b.url).register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild", identity: guild.identity, now: NOW })).status,
       201,
     );
     const guildCard = guild.passport.credentials.C1_core_identity as string;
@@ -1852,7 +1863,7 @@ test("a card the verifier already holds is not replaced by a registry below it",
         },
       ],
     });
-    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW) })).status, 201);
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, NOW), identity: subject, now: NOW })).status, 201);
 
     // The verifier holds the guild's real card from the caller, and the home - through the front -
     // would answer with the forged one.
@@ -1900,7 +1911,7 @@ test("the federated report a person reads says where each card came from", async
       issuerRole: "guild",
     });
     assert.equal(
-      (await new RegistryClient(b.url).register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status,
+      (await new RegistryClient(b.url).register({ passport: guild.passport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild", identity: guild.identity, now: NOW })).status,
       201,
     );
     const subject = generateAgentIdentity();
@@ -1928,7 +1939,7 @@ test("the federated report a person reads says where each card came from", async
         },
       ],
     });
-    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, AT) })).status, 201);
+    assert.equal((await new RegistryClient(b.url).register({ passport, didDocument: await didDocumentForRegistration(passport, subject, AT), identity: subject, now: AT })).status, 201);
 
     const dir = mkdtempSync(join(tmpdir(), "seshat-cli-cards-"));
     try {
