@@ -18,6 +18,7 @@ import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
 import { Noir } from "@noir-lang/noir_js";
 import {
   PUP_TREE_DEPTH,
+  deviceKeyHash,
   entropyCommitment,
   entropyNullifier,
   fieldOfBytes,
@@ -28,13 +29,14 @@ import {
 const root = new URL("..", import.meta.url).pathname;
 const artifact = JSON.parse(readFileSync(join(root, "artifacts", "pup_absence.json"), "utf8"));
 
+const deviceKey = deviceKeyHash({ kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" });
 const register = new PupRegister();
 for (const seed of ["seshat-witness-a", "seshat-witness-b", "seshat-witness-c", "seshat-witness-d", "seshat-witness-e"]) {
-  register.add(entropyCommitment(new TextEncoder().encode(seed)));
+  register.add(entropyCommitment(new TextEncoder().encode(seed), new Uint8Array(), deviceKey));
 }
 const entropy = new TextEncoder().encode("seshat-witness-absent");
 const salt = new TextEncoder().encode("witness-salt");
-const proof = register.absenceProof(entropyCommitment(entropy, salt));
+const proof = register.absenceProof(entropyCommitment(entropy, salt, deviceKey));
 const f = (hex) => hexToField(hex).toString();
 const pad = (side) =>
   Array.from({ length: PUP_TREE_DEPTH }, (_, i) => (side ? f(side.path[i]) : "0"));
@@ -53,6 +55,7 @@ const inputs = {
   root: register.rootField().toString(),
   size: String(register.size()),
   nullifier: hexToField(entropyNullifier(entropy)).toString(),
+  device_key_hash: hexToField(deviceKey).toString(),
 };
 
 const api = await Barretenberg.new({ skipSrsInit: true });
@@ -92,6 +95,9 @@ try {
         verify_ms: verifyMs,
         verified,
         tampered_root_refused: tampered,
+        tampered_device_key_refused: await noir
+          .execute({ ...inputs, device_key_hash: (BigInt(inputs.device_key_hash) + 1n).toString() })
+          .then(() => false, () => true),
       },
       null,
       1,

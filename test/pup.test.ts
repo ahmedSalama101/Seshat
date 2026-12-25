@@ -15,7 +15,10 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   entropyCommitment,
+  entropyCommitmentV2,
   entropyNullifier,
+  deviceKeyHash,
+  deviceNullifier,
   fieldOfBytes,
   hexToField,
   legacySha3Commitment,
@@ -24,23 +27,32 @@ import {
   PUP_NULLIFIER_TAG,
   PupRegister,
   verifyAbsence,
+  verifyPupStatement,
 } from "../src/index.js";
 
 function entropy(seed: string): Uint8Array {
   return new TextEncoder().encode(seed.repeat(8));
 }
 
+/** The device key the fixtures are registered against: an Ed25519 authenticator key, hashed as the leaf does. */
+const DEVICE = deviceKeyHash({ kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" });
+
+/** A commitment for these tests: entropy, an optional salt, and the device key above unless one is named. */
+function commit(source: Uint8Array, salt: Uint8Array = new Uint8Array(), deviceKey: string = DEVICE): string {
+  return entropyCommitment(source, salt, deviceKey);
+}
+
 test("the commitment is the hash of the entropy and nothing else, and different entropy commits differently", () => {
-  const a = entropyCommitment(entropy("a"));
-  const b = entropyCommitment(entropy("b"));
+  const a = commit(entropy("a"));
+  const b = commit(entropy("b"));
   assert.notEqual(a, b);
-  assert.equal(a, entropyCommitment(entropy("a")), "the same entropy commits to the same value");
+  assert.equal(a, commit(entropy("a")), "the same entropy commits to the same value");
   assert.match(a, /^[A-Za-z0-9_-]{16,}$/);
 });
 
 test("the register refuses the same commitment twice, which is the duplicate it exists to catch", () => {
   const register = new PupRegister();
-  const commitment = entropyCommitment(entropy("a"));
+  const commitment = commit(entropy("a"));
   register.add(commitment);
   assert.throws(
     () => register.add(commitment),
@@ -51,8 +63,8 @@ test("the register refuses the same commitment twice, which is the duplicate it 
 
 test("an absent commitment is proved absent with its two neighbours, and the proof checks", () => {
   const register = new PupRegister();
-  for (const seed of ["a", "b", "c", "d", "e", "f", "g"]) register.add(entropyCommitment(entropy(seed)));
-  const absent = entropyCommitment(entropy("not-registered"));
+  for (const seed of ["a", "b", "c", "d", "e", "f", "g"]) register.add(commit(entropy(seed)));
+  const absent = commit(entropy("not-registered"));
   const proof = register.absenceProof(absent);
   const verdict = verifyAbsence(proof, { root: register.root(), size: register.size() });
   assert.equal(verdict.valid, true, verdict.detail);
@@ -60,7 +72,7 @@ test("an absent commitment is proved absent with its two neighbours, and the pro
 
 test("a commitment that sorts before every leaf and one that sorts after are both provable", () => {
   const register = new PupRegister();
-  for (const seed of ["m", "n", "o"]) register.add(entropyCommitment(entropy(seed)));
+  for (const seed of ["m", "n", "o"]) register.add(commit(entropy(seed)));
   const leaves = register.sorted();
 
   // A value below every leaf and one above every leaf, in the alphabet the hashes use.
@@ -75,7 +87,7 @@ test("a commitment that sorts before every leaf and one that sorts after are bot
 
 test("a present commitment cannot be proved absent", () => {
   const register = new PupRegister();
-  const commitment = entropyCommitment(entropy("a"));
+  const commitment = commit(entropy("a"));
   register.add(commitment);
   assert.throws(() => register.absenceProof(commitment), /is in this register/);
 });
@@ -83,10 +95,10 @@ test("a present commitment cannot be proved absent", () => {
 test("a proof about another register is refused, and so is one about another size", () => {
   const mine = new PupRegister();
   const theirs = new PupRegister();
-  for (const seed of ["a", "b", "c"]) mine.add(entropyCommitment(entropy(seed)));
-  for (const seed of ["x", "y", "z"]) theirs.add(entropyCommitment(entropy(seed)));
+  for (const seed of ["a", "b", "c"]) mine.add(commit(entropy(seed)));
+  for (const seed of ["x", "y", "z"]) theirs.add(commit(entropy(seed)));
 
-  const proof = theirs.absenceProof(entropyCommitment(entropy("absent")));
+  const proof = theirs.absenceProof(commit(entropy("absent")));
   const wrongRoot = verifyAbsence(proof, { root: mine.root(), size: mine.size() });
   assert.equal(wrongRoot.valid, false);
   assert.match(wrongRoot.detail, /a claim about another register is not a claim about this one/);
@@ -98,7 +110,7 @@ test("a proof about another register is refused, and so is one about another siz
 
 test("neighbours that are not adjacent are refused, so nothing can hide between them", () => {
   const register = new PupRegister();
-  for (const seed of ["a", "b", "c", "d", "e"]) register.add(entropyCommitment(entropy(seed)));
+  for (const seed of ["a", "b", "c", "d", "e"]) register.add(commit(entropy(seed)));
   // A commitment that sorts between the second and third leaves, found by trying values until the proof has
   // a neighbour on each side: the fixture is about adjacency, not about which value is absent.
   const between = register.sorted()[1] as string;
@@ -136,9 +148,9 @@ test("a proof with no neighbour at all is refused: an empty register is not evid
 
 test("the root moves when a commitment is added, which is what makes it a statement about a set", () => {
   const register = new PupRegister();
-  register.add(entropyCommitment(entropy("a")));
+  register.add(commit(entropy("a")));
   const first = register.root();
-  register.add(entropyCommitment(entropy("b")));
+  register.add(commit(entropy("b")));
   assert.notEqual(register.root(), first);
 });
 
@@ -147,31 +159,40 @@ test("the commitment and the nullifier are different functions of the same entro
   // safe in one place becomes a collision in the other.
   assert.notEqual(PUP_COMMITMENT_TAG, PUP_NULLIFIER_TAG);
   const source = entropy("a");
-  assert.notEqual(entropyCommitment(source), entropyNullifier(source));
-  assert.notEqual(entropyCommitment(source), entropyCommitment(source, new TextEncoder().encode("salt")));
+  assert.notEqual(commit(source), entropyNullifier(source));
+  assert.notEqual(commit(source), commit(source, new TextEncoder().encode("salt")));
   assert.equal(entropyNullifier(source), entropyNullifier(source), "one source, one nullifier, whatever salt");
 
   // A vector frozen from this build, so a second implementation that derives different bytes finds out here.
   const vector = new TextEncoder().encode("seshat-pup-vector-2026");
   const salt = new TextEncoder().encode("salt-1");
-  assert.equal(entropyCommitment(vector, salt), "09b8f570b4006fce7717bc13c353872bac9c0337b8ad9e352e85595345f1cc36");
-  assert.equal(entropyCommitment(vector), "2af398549deb763633669979577183f0b28a016bc5f9c84f23aece68254ed096");
+  assert.equal(DEVICE, "3013ae28325becc51f4e9bdc463b0f4fd8ad39d55ad1e1c947a6d299f9b6c58f");
+  assert.equal(commit(vector, salt), "1432b141e56335275b9b271f27a7b6df787e82e6faddb3f248ca34855b3beaf0");
+  assert.equal(commit(vector), "01e72aa3f00c1a676e1b393080cbfdee7c6170a042b373062b3ec89534261758");
   assert.equal(entropyNullifier(vector), "02628d911272f982fad50ed474b93d11913ba242b0ff88c95025badab8d2ae55");
+  assert.equal(deviceNullifier(DEVICE), "1405bce082ef676c5cbe64f06869d999366054c5483db45d576cb51c987fb0df");
 
-  // The same values nargo produced by executing `poseidon2_permutation` itself, so this implementation and the
-  // circuit are the same function rather than two implementations that agree with each other.
-  assert.equal(PUP_LEAF_VERSION, 2);
+  // The leaf states the pair, so the same entropy and salt under another device key is another commitment:
+  // that is what stops a prover proving one pair and answering a challenge with another device.
+  assert.notEqual(commit(vector, salt), commit(vector, salt, deviceKeyHash({ kty: "OKP", crv: "Ed25519", x: "other" })));
+  assert.equal(PUP_LEAF_VERSION, 3);
 });
 
-test("the leaf version before this one is refused rather than read, and its vector stays as a rejected fixture", () => {
-  // Version 1 committed with sha3-256. Its leaves have the same shape as version 2's and are not the same
-  // values, so a register written with them is not readable as this one: the conversion would need the entropy,
-  // which the register never held.
+test("the leaf versions before this one are refused rather than read, and their vectors stay as rejected fixtures", () => {
+  // Version 1 committed with sha3-256, which no circuit can recompute. Version 2 committed with Poseidon2 over
+  // the entropy and the salt alone, which is not the claim: it says nothing about the device. Both leave leaves
+  // of the same shape and different values, so a register written with either is refused rather than read as if
+  // its leaves were these, and neither can be converted - the conversion would need the entropy, which the
+  // register never held.
   const vector = new TextEncoder().encode("seshat-pup-vector-2026");
   const salt = new TextEncoder().encode("salt-1");
   assert.equal(legacySha3Commitment(vector, salt), "6d92bd7ed4ae187d70b508bb15a4035f290a80ff304db92e1388f8bfabd66262");
-  assert.notEqual(legacySha3Commitment(vector, salt), entropyCommitment(vector, salt));
+  assert.notEqual(legacySha3Commitment(vector, salt), commit(vector, salt));
+  // The version 2 vector, kept exactly as it was frozen: Poseidon2 over the entropy and the salt, no device.
+  assert.equal(entropyCommitmentV2(vector, salt), "09b8f570b4006fce7717bc13c353872bac9c0337b8ad9e352e85595345f1cc36");
+  assert.notEqual(entropyCommitmentV2(vector, salt), commit(vector, salt));
   assert.throws(() => new PupRegister({ leafVersion: 1 }), /version 1 commits with sha3-256/);
+  assert.throws(() => new PupRegister({ leafVersion: 2 }), /version 2 commits to the entropy alone/);
   assert.equal(new PupRegister().leafVersion(), PUP_LEAF_VERSION);
 });
 
@@ -194,10 +215,10 @@ test("a nullifier the register has never seen answers null, which is what makes 
 test("a commitment's entry time is recorded, and an absent one answers null", () => {
   const register = new PupRegister();
   const at = new Date("2026-12-14T10:00:00.000Z");
-  const commitment = entropyCommitment(entropy("a"));
+  const commitment = commit(entropy("a"));
   register.add(commitment, at);
   assert.equal(register.addedAt(commitment), at.toISOString());
-  assert.equal(register.addedAt(entropyCommitment(entropy("b"))), null);
+  assert.equal(register.addedAt(commit(entropy("b"))), null);
 });
 
 test("the circuit's committed witness is this register, leaf for leaf", () => {
@@ -219,22 +240,65 @@ test("the circuit's committed witness is this register, leaf for leaf", () => {
 
   const register = new PupRegister();
   for (const seed of ["seshat-witness-a", "seshat-witness-b", "seshat-witness-c", "seshat-witness-d", "seshat-witness-e"]) {
-    register.add(entropyCommitment(new TextEncoder().encode(seed)));
+    register.add(commit(new TextEncoder().encode(seed)));
   }
   const entropy = new TextEncoder().encode("seshat-witness-absent");
   const salt = new TextEncoder().encode("witness-salt");
-  const commitment = entropyCommitment(entropy, salt);
+  const commitment = commit(entropy, salt);
   const proof = register.absenceProof(commitment);
 
   assert.equal(field("root"), register.rootField().toString(), "the circuit's root is not this register's");
   assert.equal(field("size"), String(register.size()));
   assert.equal(field("nullifier"), hexToField(entropyNullifier(entropy)).toString());
+  assert.equal(field("device_key_hash"), hexToField(DEVICE).toString(), "the circuit's device key is not the leaf's");
   assert.equal(field("entropy"), fieldOfBytes(entropy).toString());
   assert.equal(field("salt"), fieldOfBytes(salt).toString());
-  assert.equal(field("left"), hexToField(proof.left?.commitment as string).toString());
-  assert.equal(field("left_index"), String(proof.left?.index));
-  assert.deepEqual(list("left_path"), (proof.left?.path as string[]).map((hex) => hexToField(hex).toString()));
-  assert.equal(field("right"), hexToField(proof.right?.commitment as string).toString());
-  assert.equal(field("right_index"), String(proof.right?.index));
-  assert.deepEqual(list("right_path"), (proof.right?.path as string[]).map((hex) => hexToField(hex).toString()));
+  const side = (neighbour: { commitment: string } | null): string =>
+    neighbour === null ? "0" : hexToField(neighbour.commitment).toString();
+  const path = (neighbour: { path: string[] } | null): string[] =>
+    Array.from({ length: 8 }, (_, i) => (neighbour === null ? "0" : hexToField(neighbour.path[i] as string).toString()));
+  assert.equal(field("left"), side(proof.left));
+  assert.equal(field("left_index"), String(proof.left === null ? 0 : proof.left.index));
+  assert.deepEqual(list("left_path"), path(proof.left));
+  assert.equal(field("right"), side(proof.right));
+  assert.equal(field("right_index"), String(proof.right === null ? 0 : proof.right.index));
+  assert.deepEqual(list("right_path"), path(proof.right));
+});
+
+test("a proof that names one device and a binding that names another is refused: the join is the pair", () => {
+  // The entropy half proves a leaf absent; the binding proves the agent holds a device. Neither is worth
+  // anything as the paper's claim unless they are about the same pair, and this is where that is checked.
+  const authenticator = { public_key_jwk: { kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" } };
+  const otherDevice = deviceKeyHash({ kty: "OKP", crv: "Ed25519", x: "somebody-elses-key" });
+  const register = new PupRegister();
+  register.add(commit(entropy("a")));
+  const statement = { root: register.root(), size: register.size(), nullifier: entropyNullifier(entropy("b")), deviceKeyHash: otherDevice };
+  const binding = { device_key_hash: DEVICE, authenticator };
+
+  const refused = verifyPupStatement(statement, { root: register.root(), size: register.size(), binding });
+  assert.equal(refused.valid, false);
+  assert.match(refused.detail, /the entropy and the device have to be the pair the register holds/);
+
+  const accepted = verifyPupStatement({ ...statement, deviceKeyHash: DEVICE }, { root: register.root(), size: register.size(), binding });
+  assert.equal(accepted.valid, true, accepted.detail);
+
+  // A binding from before the leaf committed to the device carries no hash at all, and cannot carry this claim.
+  const old = verifyPupStatement({ ...statement, deviceKeyHash: DEVICE }, {
+    root: register.root(),
+    size: register.size(),
+    binding: { device_key_hash: undefined as unknown as string, authenticator },
+  });
+  assert.equal(old.valid, false);
+  assert.match(old.detail, /a binding from before the leaf committed to the device/);
+});
+
+test("one device key registers one DID, which is the other half of the pair", () => {
+  const register = new PupRegister();
+  const nullifier = deviceNullifier(DEVICE);
+  const at = new Date("2026-12-25T03:00:00.000Z");
+  assert.equal(register.addDeviceNullifier(nullifier, at).at, at.toISOString());
+  assert.equal(register.deviceNullifierAddedAt(nullifier), at.toISOString());
+  assert.throws(() => register.addDeviceNullifier(nullifier), /a second DID on one device is the duplicate/);
+  assert.equal(register.deviceNullifierCount(), 1);
+  assert.equal(register.deviceNullifierAddedAt(deviceNullifier(deviceKeyHash({ kty: "OKP", crv: "Ed25519", x: "fresh" }))), null);
 });
