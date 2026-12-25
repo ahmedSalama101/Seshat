@@ -9,13 +9,13 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
 import { Noir } from "@noir-lang/noir_js";
-import { checkCrs } from "../src/crs.js";
+import { checkCrs, defaultCrsDir } from "../src/crs.js";
 import { MAX_ENTRIES, rootOf } from "../src/log-root.js";
 import { proveClaim, windowRoot } from "../src/prover.js";
 import { closeVerifier, verifyClaim } from "../src/verifier.js";
@@ -239,4 +239,75 @@ test("a leaf the register does not hold proves absent, and the same witness with
   } finally {
     await api.destroy();
   }
+});
+
+/** A number as the 32-byte field element the circuit's public inputs are made of. */
+function fieldHex(value: number): string {
+  return "0x" + BigInt(value).toString(16).padStart(64, "0");
+}
+
+test("a proof about one window cannot be replayed as a proof about another, whatever the statement says", async () => {
+  const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
+  // The replay a caller would try: rewrite the window in the statement *and* in the public inputs, so this
+  // package's own statement checks agree with each other. What is left holding the claim together is the proof,
+  // and the proof is about the old window. If the verifier answered yes here, a proof about a quiet window would
+  // speak for any window a caller named.
+  const movedStart = claim.statement.windowStart + 86_400;
+  const replayed = {
+    ...claim,
+    statement: { ...claim.statement, windowStart: movedStart },
+    publicInputs: [claim.publicInputs[0] as string, fieldHex(movedStart), claim.publicInputs[2] as string, claim.publicInputs[3] as string],
+  };
+  const verdict = await verifyClaim(replayed, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, false, "a proof about one window verified as a proof about another");
+  // The refusal has to come from the proof and not from a statement check: the statement and the public inputs
+  // agree with each other here, so a verifier that refused for any other reason would leave this untested.
+  assert.match(verdict.reason, /proof does not verify/, verdict.reason);
+
+  // The same proof, unchanged, still verifies: the refusal above is about the replay and not about the proof.
+  const honest = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(honest.verified, true, honest.reason);
+});
+
+test("a threshold proof cannot be replayed at a higher threshold", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "tasks-gt-N", minTasks: 3 };
+  const claim = await proveClaim(windowOf(tasks(4)), statement);
+  const honest = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(honest.verified, true, honest.reason);
+
+  // The threshold is public input 4 (index 3), and the statement is rewritten to match it, so only the proof can
+  // refuse this. A claim that "at least 3 tasks" was proved must not be readable as "at least 9".
+  const raised = {
+    ...claim,
+    statement: { ...claim.statement, minTasks: 9 },
+    publicInputs: [claim.publicInputs[0] as string, claim.publicInputs[1] as string, claim.publicInputs[2] as string, fieldHex(9), claim.publicInputs[4] as string],
+  };
+  const verdict = await verifyClaim(raised, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, false, "a threshold proof verified at a threshold it was not made for");
+  assert.match(verdict.reason, /proof does not verify/, verdict.reason);
+});
+
+test("the vendored reference string is refused when one byte of it changes", async () => {
+  const clean = checkCrs();
+  assert.equal(clean.ok, true, clean.problems.join("; "));
+
+  // A copy of the vendored bytes with one byte of the 128-byte G2 file flipped. The pins are the only thing that
+  // can tell this from the real string, and a prover that read it would be proving against a string nobody
+  // pinned - which is the failure the pins exist to make loud.
+  const copy = mkdtempSync(join(tmpdir(), "seshat-zk-crs-"));
+  for (const name of readdirSync(defaultCrsDir())) {
+    const from = join(defaultCrsDir(), name);
+    if (!statSync(from).isFile()) continue;
+    copyFileSync(from, join(copy, name));
+  }
+  const target = join(copy, "bn254_g2.dat");
+  const bytes = readFileSync(target);
+  bytes[bytes.length - 1] = (bytes[bytes.length - 1] as number) ^ 0xff;
+  writeFileSync(target, bytes);
+
+  const tampered = checkCrs(copy);
+  assert.equal(tampered.ok, false, "a reference string with a changed byte passed the pins");
+  assert.match(tampered.problems.join("; "), /bn254_g2\.dat hashes to .*, not the pinned /);
+  // And the untouched files are not blamed for it.
+  assert.equal(tampered.problems.length, 1, tampered.problems.join("; "));
 });
