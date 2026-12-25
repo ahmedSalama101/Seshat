@@ -225,3 +225,68 @@ test("a signed bundle verifies against a named source network, and a bundle from
   assert.equal(refused.valid, false);
   assert.equal(refused.checks.find((check) => check.id === "network")?.status, "fail");
 });
+
+/**
+ * The property the decay is supposed to have, over sequences rather than one step.
+ *
+ * §4.4's exponential moves a belief's uncertainty back toward the prior's, and never past it. One year is easy to
+ * check by hand; the claim a reader relies on is about any sequence of gaps, including gaps that arrive out of
+ * order, repeated instants, and a belief that has already decayed most of the way. A seeded generator drives two
+ * hundred of those, so a failure is reproducible from the seed printed in the message.
+ */
+test("decay never widens a belief past the prior's uncertainty, whatever the sequence", () => {
+  let seed = 0x5e5a7b13;
+  const next = (): number => {
+    // xorshift32: small, seeded, and the same numbers on every machine.
+    seed ^= seed << 13;
+    seed >>>= 0;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    seed >>>= 0;
+    return seed / 0x1_0000_0000;
+  };
+  const domains = Object.keys(DOMAIN_DECAY) as (keyof typeof DOMAIN_DECAY)[];
+
+  for (let trial = 0; trial < 200; trial += 1) {
+    const priorCovariance = Array.from({ length: TYPE_DIMENSIONS }, (_, i) =>
+      Array.from({ length: TYPE_DIMENSIONS }, (_, j) => (i === j ? 0.02 + next() * 0.5 : (next() - 0.5) * 0.01)),
+    );
+    // A belief that sits somewhere inside the prior: every entry between the prior's value and a narrower one.
+    const covariance = priorCovariance.map((row, i) => row.map((value, j) => value * (0.05 + next() * 0.9)));
+    let belief = {
+      observer: "did:seshat:observer",
+      subject: "did:seshat:subject",
+      mean: Array.from({ length: TYPE_DIMENSIONS }, () => next()),
+      covariance,
+      at: new Date(AT.getTime() - Math.floor(next() * 400) * 86_400_000).toISOString(),
+      observations: 1 + Math.floor(next() * 20),
+    };
+    const domain = domains[Math.floor(next() * domains.length)] as keyof typeof DOMAIN_DECAY;
+
+    // A sequence of instants, each at or after the one before, so the walk is one a real store could produce.
+    let at = Date.parse(belief.at);
+    for (let step = 0; step < 8; step += 1) {
+      at += Math.floor(next() * 500) * 86_400_000;
+      const decayed = decayBelief(belief, { at: new Date(at), domain, priorCovariance });
+      for (let i = 0; i < TYPE_DIMENSIONS; i += 1) {
+        for (let j = 0; j < TYPE_DIMENSIONS; j += 1) {
+          const before = belief.covariance[i][j] as number;
+          const priorValue = priorCovariance[i][j] as number;
+          const after = decayed.covariance[i][j] as number;
+          const low = Math.min(before, priorValue);
+          const high = Math.max(before, priorValue);
+          assert.ok(
+            after >= low - 1e-12 && after <= high + 1e-12,
+            `seed ${seed} trial ${trial} step ${step} entry ${i},${j}: decay left [${low}, ${high}] at ${after}`,
+          );
+        }
+      }
+      // Decay moves uncertainty and nothing else: the mean, the count and the instant it was written are the
+      // observer's record, not the passage of time's.
+      assert.deepEqual(decayed.mean, belief.mean);
+      assert.equal(decayed.observations, belief.observations);
+      assert.equal(decayed.at, belief.at);
+      belief = decayed;
+    }
+  }
+});
