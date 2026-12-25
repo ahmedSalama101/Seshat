@@ -37,6 +37,7 @@ import {
   type PupStatement,
 } from "./pup.js";
 import { sha3_256Hex } from "./canonical.js";
+import { fieldOfBytes } from "./poseidon2.js";
 import { deviceKeyHash, issueDeviceBinding, verifyDeviceBinding, type AuthenticatorCredential } from "./device-binding.js";
 import {
   didHalves,
@@ -5295,7 +5296,8 @@ export async function verifyOnline(
 /** What a prover is given, and what it returns: the proof bytes, base64. */
 export interface PupProverInput {
   entropy: Uint8Array;
-  salt: Uint8Array;
+  /** The salt as the field element the commitment is built from: `fieldOfBytes` of the salt bytes, or zero. */
+  saltField: string;
   deviceKeyHash: string;
   did: string;
   commitment: string;
@@ -5492,7 +5494,9 @@ export class RegistryClient {
   private async pupProof(identity: AgentIdentity, now: Date): Promise<PupProof | undefined> {
     const entropy = Buffer.from(identity.entropy, "base64url");
     const salt = Buffer.from(sha3_256Hex(`${PUP_SALT_TAG}:${identity.did}`), "hex");
-    const deviceKey = deviceKeyHash(identity.keys.assertion.publicKeyJwk as Record<string, unknown>);
+    // The device key is the one the C1 carries, which is what the registry recomputes the hash from: the two
+    // sides have to agree on which key the proof is bound to, and the registry cannot see any other.
+    const deviceKey = deviceKeyHash(identity.keys.verification.publicKeyJwk as Record<string, unknown>);
     const commitment = entropyCommitment(entropy, salt, deviceKey);
     const nullifier = entropyNullifier(entropy);
     const rootAnswer = await this.call("GET", "/pup/root", undefined);
@@ -5522,7 +5526,7 @@ export class RegistryClient {
     const absence = proofAnswer.body as AbsenceProof;
     const built = await prover({
       entropy,
-      salt,
+      saltField: fieldOfBytes(salt).toString(),
       deviceKeyHash: deviceKey,
       did: identity.did,
       commitment,

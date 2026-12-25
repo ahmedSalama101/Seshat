@@ -19,10 +19,30 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
 import { Noir } from "@noir-lang/noir_js";
-import { didHalves, PUP_PROOF_PUBLIC_INPUTS, type PupProofVerifier, type PupProver } from "../../dist/src/index.js";
+import type { PupProofVerifier, PupProver } from "../../dist/src/index.js";
+
+/**
+ * The circuit's public inputs, in the artifact's order, and the DID's two halves.
+ *
+ * Written here rather than imported because this package's compiled output sits one directory deeper than its
+ * source: a runtime import of the protocol package would resolve to the wrong place from `dist/`. The order is not
+ * a convention either side may drift on, so the protocol package's own test reads the order out of the artifact and
+ * `test/pup-registration.test.ts` proves a real proof against a real registry - if the two disagreed, that proof
+ * would not verify.
+ */
+const PUBLIC_INPUTS = ["root", "size", "nullifier", "device_key_hash", "did_hi", "did_lo", "commitment"] as const;
+
+function didHalves(did: string): { did_hi: string; did_lo: string } {
+  const match = /^did:seshat:([0-9a-f]{64})$/.exec(did);
+  if (match === null) throw new Error(`a DID is did:seshat: followed by 64 lowercase hex characters, got ${did}`);
+  const hex = match[1] as string;
+  return { did_hi: BigInt(`0x${hex.slice(0, 32)}`).toString(), did_lo: BigInt(`0x${hex.slice(32)}`).toString() };
+}
 import { ensureCrsDir, SRS_SIZE } from "./crs.js";
 
-const here = new URL("..", import.meta.url).pathname;
+// The artifact lives beside the package, not beside the compiled file: this module is in dist/src at run time, so
+// the path climbs two directories rather than one.
+const here = new URL("../../", import.meta.url).pathname;
 const artifactPath = join(here, "artifacts", "pup_absence.json");
 
 let backend: { api: Barretenberg; crsDir: string } | null = null;
@@ -54,7 +74,7 @@ export const provePupAbsence: PupProver = async (input) => {
   const witnessInput = {
     entropy: Array.from(input.entropy).concat(Array.from({ length: Math.max(0, 32 - input.entropy.length) }, () => 0)),
     entropy_len: input.entropy.length,
-    salt: field(Buffer.from(input.salt).toString("hex")),
+    salt: input.saltField,
     left: input.register.left === null ? "0" : field(input.register.left.commitment),
     left_index: input.register.left === null ? 0 : input.register.left.index,
     left_path: (input.register.left?.path ?? Array.from({ length: 8 }, () => "0")).map(field),
@@ -86,9 +106,9 @@ export const provePupAbsence: PupProver = async (input) => {
  * passport claims and the device key in that passport's C1. A proof about any other statement fails here.
  */
 export const registryPupVerifier: PupProofVerifier = async ({ proof, publicInputs }) => {
-  if (publicInputs.length !== PUP_PROOF_PUBLIC_INPUTS.length) {
+  if (publicInputs.length !== PUBLIC_INPUTS.length) {
     throw new Error(
-      `a proof of unique possession carries ${PUP_PROOF_PUBLIC_INPUTS.length} public inputs, this statement has ${publicInputs.length}`,
+      `a proof of unique possession carries ${PUBLIC_INPUTS.length} public inputs, this statement has ${publicInputs.length}`,
     );
   }
   const artifact = JSON.parse(readFileSync(artifactPath, "utf8")) as { bytecode: string };
