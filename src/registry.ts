@@ -95,6 +95,7 @@ import {
   type CheckpointSnapshot,
 } from "./replication.js";
 import { STRONG_LAYERS } from "./layers.js";
+import { registryCoverage } from "./coverage.js";
 import { validateEnvelopeShell } from "./schema.js";
 import { issueIssuerVouch, levelOf, verifyIssuerVouch, vouchBook, type IssuerLevel } from "./vouch.js";
 import { didDocumentHash, registrationPossession, verifyRegistrationPossession } from "./registration.js";
@@ -103,7 +104,9 @@ import {
   type AgentIdentity,
   type C1CoreIdentity,
   type CredentialStatus,
+  LAYER_KEYS,
   type IssuerRole,
+  type LayerKey,
   type PassportEnvelope,
 } from "./types.js";
 
@@ -178,6 +181,14 @@ export interface RegistryRecord {
   deactivated: boolean;
   deactivated_at: string | null;
   deactivated_reason: string | null;
+  /**
+   * The layers this passport carried when it registered (R-096).
+   *
+   * Recorded because coverage is a question about the population the registry holds, and a registry that
+   * did not keep the answer could only report on a list somebody handed it. Absent on records written
+   * before this was kept, and an absent list is counted as a gap rather than assumed full.
+   */
+  layers?: LayerKey[];
 }
 
 export interface RegistryState {
@@ -234,6 +245,8 @@ export interface RegistryBackend {
     credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
+    /** The layers the passport carried, which is what coverage is measured over (R-096). */
+    layers?: LayerKey[];
     /** The proof of possession this registration was authorised by, kept for a verifier to check. */
     possession?: string | null;
     now?: Date;
@@ -419,6 +432,8 @@ export class RegistryStore implements RegistryBackend {
     credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
+    /** The layers the passport carried, which is what coverage is measured over (R-096). */
+    layers?: LayerKey[];
     now?: Date;
     /**
      * The credentials hash of the record this registration was authorised against, or null when
@@ -439,6 +454,7 @@ export class RegistryStore implements RegistryBackend {
     credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
+    layers?: LayerKey[];
     possession?: string | null;
     now?: Date;
     expectedPrevious?: string | null;
@@ -470,6 +486,13 @@ export class RegistryStore implements RegistryBackend {
       deactivated: existing?.deactivated ?? false,
       deactivated_at: existing?.deactivated_at ?? null,
       deactivated_reason: existing?.deactivated_reason ?? null,
+      // A re-registration carries the layers it presented; one that presents none keeps what the record
+      // already said rather than erasing the only evidence of what the passport held (R-096).
+      ...(input.layers !== undefined && input.layers.length > 0
+        ? { layers: [...input.layers] }
+        : existing?.layers !== undefined
+          ? { layers: [...existing.layers] }
+          : {}),
     };
     this.state.records[input.did] = record;
     this.appendLogLocked({
@@ -2809,6 +2832,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             credentialsHash: credentialsHash(body.passport),
             c1Credential: c1,
             didDocument: body.did_document,
+            layers: LAYER_KEYS.filter((layer) => typeof body.passport?.credentials[layer] === "string"),
             possession: body.possession,
             now: clock(),
             });
@@ -2928,6 +2952,13 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             });
           });
           return json(response, { status: 201, body: { vouched: true, voucher: store.registryDid, subject: subject.did } });
+        }
+
+        // Coverage over the population this registry holds (R-096). A read: it measures records the
+        // registry already has and changes nothing.
+        if (method === "GET" && path === "/coverage") {
+          const report = registryCoverage(store.all(), { population: `the DIDs registered at ${store.registryDid}` });
+          return json(response, { status: 200, body: report });
         }
 
         // --- DIDComm v2 (R-054) --------------------------------------------------------------

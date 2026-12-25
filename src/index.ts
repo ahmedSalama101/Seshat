@@ -636,6 +636,8 @@ export {
 export type { AuthcryptSenderKey, DidcommMessage, RecipientKey, SenderKey, UnpackedMessage } from "./didcomm.js";
 export { DID_ION, DidIonSource, didIonToUrl, ionResolutionFor, isDidIon } from "./didion.js";
 export type { DidIonSourceOptions } from "./didion.js";
+export { registryCoverage } from "./coverage.js";
+export type { RegistryCoverage } from "./coverage.js";
 export { LiveRefreshScheduler, startLiveRefresh } from "./live-scheduler.js";
 export type { LiveRefreshSchedulerOptions, LiveRefreshTarget, TickReport } from "./live-scheduler.js";
 export {
