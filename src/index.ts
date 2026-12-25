@@ -177,6 +177,8 @@ export {
   type SignedRequestFields,
 } from "./registry-auth.js";
 export {
+  PAPER_THRESHOLD,
+  paperThresholdProblem,
   signThresholdShare,
   thresholdStatement,
   verifyThresholdQuorum,
