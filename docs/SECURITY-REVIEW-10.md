@@ -33,4 +33,4 @@ keep-alive connection is open, and a listener's `listen`/`close` callbacks with 
 Closed by `9c0ddf8`: `test/security-fixes.test.ts` bounds the registry teardown and both listener
 calls through `within`, so a stall fails the test that stalled and names what it waited for instead
 of taking the file down silently. The commit does not claim to have proved which of the two waits
-hung on CI, only that neither can now. Recorded in `docs/REMAINING.md`, tenth pass.
+hung on CI, only that neither can now. Tenth pass.

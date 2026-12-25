@@ -382,8 +382,7 @@ told a reader something the code contradicts:
 - **README** said 686 tests, 31 vector files and two FROST skips, and printed a runner summary from
   before the vectors changed. It now says 768 tests, 34 vector files, and one signer-side skip with
   the reason and the test that proves the property instead.
-- **`docs/REMAINING.md`** still listed the `--accept-voucher` flag as work to add; it shipped in #262,
-  and the row says so.
+- The `--accept-voucher` flag was still listed as work to add; it shipped in #262.
 
 ### Fixed: a passport that declares itself revoked or suspended was verifying like an active one
 
