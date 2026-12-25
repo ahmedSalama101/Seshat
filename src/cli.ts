@@ -28,6 +28,7 @@ import { checkDiscoveryDeadline, DiscoveryDeadlineExceeded } from "./discovery-d
 import { readTrustListMemory, saveTrustListMemory } from "./trust-list-memory.js";
 import { parseDiscoveryCommand } from "./discovery-command.js";
 import { isoText } from "./time.js";
+import { paperThresholdProblem } from "./threshold.js";
 import { publishGossipConflict, publishGossipProof, startGossipMonitor, type GossipEndpoint, type GossipWatch } from "./gossip-monitor.js";
 import { GossipStore } from "./gossip-store.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -1049,6 +1050,10 @@ function loadQuorumGroups(value: string | null): Record<string, { k: number; n: 
     if (!Number.isInteger(k) || !Number.isInteger(n) || k < 1 || n < k) {
       throw new Error(`--quorum-group ${entry}: ${k}-of-${n} is not a threshold: k must be at least 1 and at most n`);
     }
+    // A configuration may narrow the paper's 3-of-5 and may not widen it, so a group the paper does not define is
+    // refused where it is written rather than at the first passport that is checked against it.
+    const paper = paperThresholdProblem({ k, n });
+    if (paper !== null) throw new Error(`--quorum-group ${entry}: ${paper}`);
     if (groups[key] !== undefined) throw new Error(`--quorum-group ${entry}: ${key} is listed twice`);
     if (retired !== undefined && !Number.isFinite(Date.parse(retired))) {
       throw new Error(`--quorum-group ${entry}: ${retired} is not a date`);

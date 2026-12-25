@@ -279,7 +279,7 @@ spellings of one instant are one instant.
 | `previous_version_hash` | required | allowed | `null` on a first issue; when set, `update_proof` is required (§3) |
 | `revocation_status` | required | no | `active`, `revoked` or `suspended`. It is the subject's own claim and never a revocation check (§9) |
 | `revocation_registry` | required | allowed | a bare DID, or `null` |
-| `threshold` | optional | not written | absent when the passport carries no quorum signature; when present, `{ k, n, signers }` with `1 <= k <= n`, `n === signers.length`, and every signer a bare DID (§20) |
+| `threshold` | optional | not written | absent when the passport carries no quorum signature; when present, `{ k, n, signers }` with `n === signers.length`, every signer a bare DID (§20), and on the counted path the paper's rule: `k >= 3` and `n <= 5`, because KRS-006 §4.1 fixes `passport_signature` as a 3-of-5 threshold |
 
 The signed C1 layer:
 
@@ -2911,6 +2911,8 @@ because "0% of nobody" and "100% of nobody" are both lies with a decimal point.
 requirement does not define "full" beyond the word, so the definition is stated rather than assumed; a
 seven-layer passport that fails verification does not count as full, because a full passport nobody can
 rely on is not coverage of anything.
+
+**The threshold is the paper's, not the operator's.** KRS-006 §4.1 writes `passport_signature: "{threshold-sig-3-of-5}"`, and this build fixes that number in `PAPER_THRESHOLD` rather than taking it from configuration: a declared counted quorum with fewer than three signers is refused with the paper's sentence in the verdict, and a group of more than five shares is refused as a different body rather than a narrower one. Configuration may narrow the paper's threshold - four or five of the five - and never widen it, and the command line refuses a `--quorum-group` the paper does not define where it is written, so a weak group cannot be configured into existence. The FROST scheme (§20.5) is this build's addition rather than the paper's: its `k` and `n` are a property of the dealt key, configured beside the key by the relying party, and the passport's declaration is checked against that key.
 
 **The two thresholds, kept separate.** The population as a whole is measured against 95%, and exactly
 95% passes because that is the requirement's number rather than a hair above it. Gate 3 is absolute and
