@@ -86,9 +86,18 @@ jobs:
       - name: Rebuild the artifacts from the circuits that were just compiled
         run: node zk/scripts/build-artifacts.mjs
 
-      # The forgeries the review found, at the constraint level: a padding slot as a neighbour, and a
-      # one-sided proof whose neighbour is not the last leaf. Each has to be refused by an assertion, and the
-      # honest witness has to keep solving.
+      # The forgeries the review found, at the constraint level: a padding slot as a neighbour, a one-sided
+      # proof whose neighbour is not the last leaf, and a leaf that is in the register with its own preimage.
+      # Each has to be refused by an assertion, and the honest witness has to keep solving.
+      #
+      # The script builds its registers with the protocol package's own Poseidon2, so that package is built
+      # here. This job's separation is that the core suite runs with `zk/` absent, not that this one runs
+      # without the core.
+      - name: Build the protocol package the refusal witnesses are built from
+        run: |
+          npm ci
+          npm run build
+
       - name: The circuit refuses the forged witnesses
         run: node zk/scripts/check-circuit-refusals.mjs
 
