@@ -9,6 +9,33 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: the Institutional Alignment Layer, which emits an exclusion and stops
+
+KRS-037 describes a layer that watches agents drift, classifies what it sees against a sanction ladder, and
+on exclusion tells the network, finalises contracts, distributes the balance, invalidates a MIZAN
+certificate and revokes the passport. This repository had the intake of that event and the terminal state it
+puts a passport in, and nothing that produced one, so the ladder existed only in the paper.
+
+`src/ial.ts` is the reference layer. It classifies a drift reading against §5.1's boundaries - below 0.3 a
+warning, 0.3 to 0.6 a resource restriction, 0.6 to 0.85 a suspension, 0.85 or Type III an exclusion - applies
+the ladder's repetition edges and §5.4's circuit breaker, and signs an exclusion event through the same code
+path §12.43 verifies, so the emitter and the intake cannot disagree about the line. It emits and does not
+act: the four steps §3.4 takes after the decision come back as named obligations with the paper's own call
+for each, and nothing here performs them.
+
+The ladder reaches exclusion two ways, and the event now says which one it is on. A violation past the
+boundary needs nothing else. Repetition - a suspension repeated, or one the agent did not comply with - names
+the prior suspensions it rests on, each by the hash of its own signed record, and the verifier resolves them
+rather than believing a count: a record it cannot find, one that is not a suspension, one that suspends
+another agent, a record that does not hash to the name given, and a rule the named records do not support are
+each a refusal. The two routes are exclusive in one event.
+
+One limit is in the spec rather than in a comment: §2.2's behavioural distance is never defined, so the layer
+takes drift readings and computes the network index with the paper's own mean instead of inventing a metric.
+R-089 moves to met on the requirement's own words - the passport is revoked on an Exclusion Event from the
+layer - and docs/PAPER-GAPS.md says what each route rests on.
+
+
 ### Changed: a credential the agent signed for a guild's, a guard's or a registry's layer is refused
 
 The papers assign each layer to a party: C2 to a guild or a platform, C3 to a guard, C4 to a registry,

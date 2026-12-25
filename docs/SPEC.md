@@ -3067,6 +3067,78 @@ certificate to invalidate. What it can do is refuse an event that is not an excl
 authority the verifier does not name, and make the resulting state one that re-issuance cannot quietly
 leave.
 
+### 12.53 The Institutional Alignment Layer, and what it hands to an operator (R-089)
+
+KRS-037 §3.4 gives the layer three engines in sequence: an Observation Engine that gathers evidence, a
+Classification Engine that maps evidence onto the sanction ladder, and an Enforcement Engine that acts. This
+repository now has the first two and the emission that starts the third: `src/ial.ts` classifies a reading
+against §5.1's ladder, and when the ladder says exclusion it signs the event §12.43 verifies. The passport is
+revoked on that event, which is what R-089 asks for.
+
+**The boundaries are the paper's, not this build's.** §5.1 draws four: `Drift < 0.3` a warning,
+`0.3 ≤ Drift < 0.6` a resource restriction, `0.6 ≤ Drift < 0.85` a suspension, and `Drift ≥ 0.85 أو Type III`
+an exclusion. `LADDER_BOUNDARIES` carries them, the exclusion boundary is `EXCLUSION_DRIFT_THRESHOLD` itself,
+and `sanctionTierFor` reads a violation off them and nothing else. The emitter calls the same `isExclusion`
+the intake calls, so the layer cannot decide a violation is an exclusion while the verifier decides it is a
+suspension. The paper's one aside about moving the figure - "REDUCE DRIFT_THRESHOLD temporarily" in the
+circuit-breaker remedy - is a governance committee's emergency measure, and there is no function here that
+moves it.
+
+**Repetition and the circuit breaker are the ladder's other two edges.** `W -->|تكرار ×3| R`,
+`R -->|تكرار ×2| S`, `S -->|تكرار أو عدم امتثال| E`. The paper gives the counts and not which occurrence is
+the escalated one; this build reads three occurrences of a warning as an escalation on the third, because a
+rule whose third repetition is still a warning gives three free ones, and §5.4's breaker pauses new sanctions
+once `SuspendedAgents / TotalAgents > 0.20`, with exclusion exempt, as the paper writes it.
+
+**It emits; it does not act.** §3.4's EXCLUSION branch does six things. Two are the protocol's: the event is
+signed, and `applyExclusion` makes the passport terminal. The other four touch the world - the broadcast
+reaches parties this process cannot name, a contract finalisation moves obligations, a distribution moves
+money, and a MIZAN certificate belongs to a deployment - so `emitExclusion` returns them as
+`EXCLUSION_OBLIGATIONS`, each with the paper's own call, and performs none of them.
+
+**What the paper does not define, this build does not invent.** §2.2 defines the Drift Index as the mean of
+`d(Behaviour, IntendedBehaviour)` over the observed set and says `d` is "defined via the Governance Graph",
+which it never writes down. An index computed from a metric this repository made up would be this build's
+number wearing the paper's name, so the layer takes per-agent drift readings and computes the network index
+with the paper's own mean. `driftIndex` of no readings is `null`, not zero: a mean over nobody is not a
+statement that the network is aligned.
+
+**The ladder's second route names its evidence.** Repetition reaches exclusion with no violation past the
+boundary, so an event on that route says so: it carries a `basis`, either `violation` or `repetition`, and a
+repetition basis names the prior suspensions it rests on, each by the hash of its own signed record
+(§12.54), with the rule that produced the exclusion. The verifier resolves every named record and checks the
+rule against what they say, so an exclusion on repetition is a claim a reader can falsify. The two routes are
+exclusive in one event: an event carrying a violation past the boundary and a repetition basis is refused at
+issue and at the intake, because a reader could not tell which one the authority decided on.
+
+### 12.54 The Suspension Record, and what an exclusion on repetition has to name (R-089)
+
+The ladder's second route to exclusion is `S -->|تكرار أو عدم امتثال| E`, and it needs something a reader can
+look at, or an exclusion on it is a claim about a history nobody can check. `src/suspension.ts` is that
+something: a signed record by an authority that it suspended an agent, from when until when, on what drift and
+evidence, and - once it knows - whether the agent complied. The record carries its own hash, and that hash is
+what an exclusion names.
+
+**A suspension record is checked the way every other authority in this protocol is.** The signature proves who
+wrote it; `verifySuspension` also requires the issuer to be an authority the verifier names, and refuses a
+record whose type is not a suspension record at all - an exclusion or a rehabilitation named as a prior
+suspension is refused as not a suspension rather than as a bad signature. A verifier that names no authority
+cannot resolve a suspension from anyone.
+
+**What the intake checks on the repetition route.** Each named suspension must resolve; the record returned
+must hash to the name the event gave it, so a verifier cannot be handed a different record than the one the
+authority cited; it must verify against a named authority; and it must suspend the same subject, because
+another agent's history is not this agent's. Then the rule: `non-compliance` needs at least one named record
+that says the agent did not comply, and `repeated-suspension` needs at least one named suspension, which is
+the ladder's "تكرار". The violation the event carries must be one the ladder suspends on - `0.6 ≤ Drift < 0.85`
+and not Type III - because repetition escalates out of the suspension state and not out of a warning.
+
+**What a verifier cannot check, and says so by refusing.** Whether the suspension happened. A signature proves
+who wrote the record; a verifier that cannot resolve the named records is given no way to accept the event,
+and `verifyExclusionEvent` throws a configuration error rather than treating an unresolvable chain as a count
+to trust. A verifier that can resolve them has something to check against the authority that wrote it, which
+is the most this route can offer and more than a claimed drift figure can.
+
 ### 12.44 A science record whose rates are computed from its own contributions (R-081)
 
 KRS-008 §9.4 prints the C6 block: per contribution a type (literature-review, hypothesis, experiment,
