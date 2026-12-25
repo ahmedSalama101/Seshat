@@ -63,6 +63,7 @@ import {
   readReceipt,
   verifyExportCredential,
   verifyMigrationIntent,
+  witnessDidsOf,
   type MigrationIntentClaims,
   type Signer,
 } from "./migration.js";
@@ -3340,9 +3341,37 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           const heldCards: Record<string, string> = {};
           for (const heldRecord of store.all()) heldCards[heldRecord.did] = heldRecord.c1_credential;
           heldCards[store.registryDid] = registryCardFor();
-          const suppliedCards =
-            typeof body.cards === "object" && body.cards !== null ? (body.cards as Record<string, string>) : {};
-          const agentCard = suppliedCards[subject] ?? (passport.credentials.C1_core_identity as string);
+          // No card comes from the caller. A package is a set of signed objects; the cards that check them are
+          // the destination's own records, the source's card fetched above, the passport's own C1, and the
+          // witnesses' cards fetched from the source - all of them evidence this registry can trace, none of
+          // them a claim the caller typed. A caller that could name a witness's key could have its forged
+          // history verify.
+          const agentCard = passport.credentials.C1_core_identity as string;
+          const cards: Record<string, string> = { ...heldCards, [subject]: agentCard, [sourceCard.did]: sourceCard.c1_credential };
+          const witnesses = witnessDidsOf(((body.history ?? null) as { entries?: readonly ActionEntry[] } | null)?.entries ?? []);
+          for (const witness of witnesses) {
+            if (cards[witness] !== undefined) continue;
+            const answer = await asked(`the card of ${witness}`, `${sourceBase}/card/${encodeURIComponent(witness)}`);
+            if ("failure" in answer) return json(response, { status: 502, body: { error: answer.failure } });
+            if (answer.status !== 200) {
+              return json(response, {
+                status: 422,
+                body: {
+                  error: `the imported history names ${witness} as a witness and the source holds no card for it: a witness this destination cannot check is a stranger, and a record kept on a stranger's word is not kept`,
+                },
+              });
+            }
+            let witnessCard: { c1_credential?: unknown };
+            try {
+              witnessCard = JSON.parse(answer.body) as { c1_credential?: unknown };
+            } catch {
+              return json(response, { status: 502, body: { error: `the source's card for ${witness} is not JSON` } });
+            }
+            if (typeof witnessCard.c1_credential !== "string") {
+              return json(response, { status: 502, body: { error: `the source's card for ${witness} carries no credential` } });
+            }
+            cards[witness] = witnessCard.c1_credential;
+          }
           const outcome = await admitMigration({
             subject,
             passport,
@@ -3359,7 +3388,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             sourceSnapshot: (body.source_snapshot ?? null) as SnapshotClaims | null,
             history: (body.history ?? null) as { entries: readonly ActionEntry[] } | null,
             beliefs: (body.beliefs ?? null) as BeliefBundle | null,
-            cards: { ...heldCards, ...suppliedCards, [subject]: agentCard },
+            cards,
             destination: destinationSigner,
             destinationNetwork: { did: destinationNetwork.did, name: destinationNetwork.name },
             now: clock(),
