@@ -5356,7 +5356,7 @@ function testStandInAllowed(): boolean {
 }
 
 /** The stand-in prover: the right shape, no proof. Only reachable through `testStandInAllowed()`. */
-const testStandInProver: PupProver = async () => ({ proof: Buffer.from("fixture-proof").toString("base64") });
+export const testStandInProver: PupProver = async () => ({ proof: Buffer.from("fixture-proof").toString("base64") });
 
 /** The stand-in verifier, on the same terms. */
 export const testStandInPupVerifier: PupProofVerifier = async ({ proof, publicInputs }) =>

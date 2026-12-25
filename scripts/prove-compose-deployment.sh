@@ -95,9 +95,13 @@ cmd curl -fsS --cacert "$CA" "$PUBLIC/card" -o "$WORK/card.json"
 REGISTRY_DID=$(json "$WORK/card.json" "j.did")
 printf 'registry did: %s\n' "$REGISTRY_DID"
 
-step "4. the operator's CLI, built from the same tree"
+step "4. the operator's CLI, built from the same tree, with the proving system"
 cmd npm ci --silent
 cmd npm run build
+# Registering an agent carries a proof of unique possession (R-063), and the client proves it: the zk package is
+# where the proving system is, and the CLI refuses to register without it rather than sending a registration a
+# registry must refuse. This costs a few seconds per registration and needs the pinned reference string.
+cmd bash -c 'cd zk && npm ci --silent && npm run build'
 
 step "5. an agent, its status bit, and its passport, against the container"
 cmd $CLI keygen --out "$WORK/agent"
