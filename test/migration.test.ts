@@ -27,6 +27,10 @@ import {
   createWorkAgreement,
   generateAgentIdentity,
   importHistory,
+  BeliefStore,
+  exportBeliefs,
+  priorFrom,
+  TYPE_DIMENSIONS,
   issueCalibrationCredential,
   issueCompletionAttestation,
   issueExportCredential,
@@ -301,11 +305,36 @@ test("the four phases hold in order, and the destination signs the admission", a
   const admission = await verifyAdmission({ admission: result.admission, destinationCard: m.destinationCard });
   assert.equal(admission.valid, true, admission.errors.join("\n"));
 
-  // R-062's three preservations: the record imported, the score calibrated, the beliefs named as absent.
+  // R-062's three preservations: the record imported, the score calibrated, the beliefs named as absent
+  // when no bundle was handed over - and as converted, with a count, when one was.
   assert.equal(result.verdict.record?.history?.head, m.history[m.history.length - 1]?.hash);
   assert.equal(result.verdict.record?.beliefs.converted, false);
-  assert.match(result.verdict.record?.beliefs.reason ?? "", /belief store does not exist/);
+  assert.match(result.verdict.record?.beliefs.reason ?? "", /no belief bundle was handed over/);
   assert.ok(result.verdict.record?.calibration !== null);
+});
+
+test("R-062's second preservation: the source's beliefs convert, and the count says what was dropped", async () => {
+  const m = await migration();
+  const store = new BeliefStore();
+  const mean = new Array(TYPE_DIMENSIONS).fill(0.5);
+  const covariance = Array.from({ length: TYPE_DIMENSIONS }, (_unused, i) =>
+    Array.from({ length: TYPE_DIMENSIONS }, (_v, j) => (i === j ? 1 : 0)),
+  );
+  const held = { ...priorFrom({ mean, covariance }), observer: m.source.network.did, subject: m.agent.did, at: WORK_AT.toISOString() };
+  store.seed(held);
+  // One belief the destination can place, and one it cannot: an observer it does not name.
+  store.seed({ ...held, observer: "did:web:a-network-nobody-here-names" });
+  const bundle = exportBeliefs(store, { network: m.source.network.did, now: ADMIT_AT });
+
+  const result = await admit(m, { beliefs: bundle });
+  assert.equal(result.admitted, true, result.verdict.errors.join("\n"));
+  const record = result.verdict.record?.beliefs;
+  assert.equal(record?.converted, true);
+  assert.equal(record?.count, 1);
+  assert.deepEqual(record?.subjects, [m.agent.did]);
+  assert.equal(record?.dropped.length, 1);
+  assert.match(record?.dropped[0].reason ?? "", /not an observer this destination names/);
+  assert.match(result.verdict.phases.find((phase) => phase.phase === 4)?.detail ?? "", /beliefs 1 converted/);
 });
 
 test("R-061: a passport that does not verify stops the migration at the door", async () => {
