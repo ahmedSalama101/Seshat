@@ -37,7 +37,7 @@ const NOW = new Date("2026-12-25T03:00:00.000Z");
 
 /** A registry card, as its own `/card` route publishes it. */
 async function cardOf(url: string): Promise<{ did: string; c1_credential: string }> {
-  const response = await fetch(`${url}/card`);
+  const response = await fetch(`${url}/card`, undefined, 30_000);
   assert.equal(response.status, 200, `GET /card answered ${response.status}`);
   return (await response.json()) as { did: string; c1_credential: string };
 }
@@ -50,7 +50,9 @@ test("two registries with separate stores: the destination verifies the export a
   try {
     // The agent registers at the source and nowhere else.
     const agent = generateAgentIdentity();
-    const clientA = new RegistryClient(a.url);
+    // Two registries in one test, on a runner shared with the rest of the suite: the deadlines are the network's
+    // problem, not the claim's, so they are generous here rather than tight.
+    const clientA = new RegistryClient(a.url, { timeoutMs: 30_000 });
     const reserved = await clientA.reserve(agent.did, { identity: agent, now: NOW });
     assert.equal(reserved.status, 200, JSON.stringify(reserved.body));
     const passport = await assemblePassport({
@@ -71,7 +73,7 @@ test("two registries with separate stores: the destination verifies the export a
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
     // The destination has never seen this agent, and says so.
-    const unknown = await fetch(`${b.url}/resolve/${encodeURIComponent(agent.did)}`);
+    const unknown = await fetch(`${b.url}/resolve/${encodeURIComponent(agent.did)}`, undefined, 30_000);
     assert.equal(unknown.status, 404, "the destination knew about an agent it was never told about");
 
     // The source signs the export with its own registry key, and the destination gets the source's card from
