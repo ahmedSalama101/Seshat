@@ -3347,6 +3347,15 @@ the trade, stated rather than implied: refusing a duplicate is a comparison agai
 holds, and what it holds is the nullifier. The circuit binds the nullifier to the same entropy the commitment
 was built from, so a prover cannot present a nullifier unrelated to what it proved absent.
 
+**The registry can tell that two DIDs share a device, exactly as it can tell that two DIDs share an entropy
+source.** That is a second linkage and it is stated here rather than left for whoever reads the register next to
+find: the device-key nullifier is derived from the hash of the authenticator's public key, so presenting the same
+device twice is visible to the registry in the same way as presenting the same source twice. What it cannot tell
+is which device, which DID, or whether two nullifiers belong to one agent. Both nullifiers are records of a
+refusal rather than of an identity: what is held is that a value was presented twice, and the value is a hash of
+something the registry never sees. The refusal is the only thing a duplicate check is for, and it is the whole of
+what either index says.
+
 **The register records when.** Each nullifier carries the instant it was added, because a timestamp cannot be
 added later without ambiguity: an agent registered before this register existed is distinguishable from one
 that never registered at all, and a proof can say which kind of absence it is showing.
