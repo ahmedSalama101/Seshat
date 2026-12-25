@@ -678,6 +678,8 @@ export {
   importHistory,
   issueCalibrationCredential,
   issueExportCredential,
+  issueMigrationApproval,
+  verifyMigrationApproval,
   issueMigrationIntent,
   readParameters,
   verifyAdmission,

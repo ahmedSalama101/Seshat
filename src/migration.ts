@@ -288,6 +288,85 @@ export async function issueMigrationIntent(options: IssueIntentOptions): Promise
     .sign(options.agent.privateKeyJwk);
 }
 
+/** The typ of the agent's own approval of an admission: the destination's act, agreed by the party it moves. */
+export const MIGRATION_APPROVAL_TYP = "seshat-migration-approval+jws";
+
+export interface MigrationApprovalClaims {
+  iss: string;
+  sub: string;
+  iat: string;
+  /** The destination the agent agrees to be admitted by. */
+  to: string;
+  /** The export this approval is about, by the hash of its bytes. */
+  export_hash: string;
+  /** The intent it accompanies, by the hash of its bytes: an approval for another intent approves nothing here. */
+  intent_hash: string;
+}
+
+export interface IssueApprovalOptions {
+  agent: Signer;
+  subject: string;
+  destination: string;
+  exportCredential: string;
+  intent: string;
+  now: Date;
+}
+
+/**
+ * The agent's own approval of its admission at the destination (R-063, aggressive review of `cfe9e7a`).
+ *
+ * The intent is signed by the agent at the source and recorded there, which is what makes it the agent's. This is
+ * the second half: the destination's admission is the destination's act, and an operator that assembled a package
+ * from another agent's export and its own say-so would be admitting a record nobody agreed to. The approval names
+ * the destination, the export and the intent, so it cannot be moved to another one of any of them.
+ */
+export async function issueMigrationApproval(options: IssueApprovalOptions): Promise<string> {
+  const claims: MigrationApprovalClaims = {
+    iss: options.agent.did,
+    sub: options.subject,
+    iat: options.now.toISOString(),
+    to: options.destination,
+    export_hash: hashOf(options.exportCredential),
+    intent_hash: hashOf(options.intent),
+  };
+  return await new CompactSign(new TextEncoder().encode(canonicalize(claims)))
+    .setProtectedHeader({ alg: "EdDSA", typ: MIGRATION_APPROVAL_TYP, kid: options.agent.keyId })
+    .sign(options.agent.privateKeyJwk);
+}
+
+/** Check that approval: the agent's signature, and that it is about this subject, this destination and this package. */
+export async function verifyMigrationApproval(options: {
+  approval: string;
+  subject: string;
+  destination: string;
+  exportCredential: string;
+  intent: string;
+  agentCard: string;
+}): Promise<{ valid: boolean; errors: string[] }> {
+  const errors: string[] = [];
+  let claims: MigrationApprovalClaims;
+  try {
+    claims = payloadOf(options.approval) as unknown as MigrationApprovalClaims;
+  } catch {
+    return { valid: false, errors: ["the approval is not a readable JWS"] };
+  }
+  const signature = await checkSigned(options.approval, options.agentCard, claims.iss, claims.iat, MIGRATION_APPROVAL_TYP);
+  if (!signature.ok) errors.push(signature.reason);
+  if (claims.iss !== options.subject || claims.sub !== options.subject) {
+    errors.push(`the approval is signed by ${claims.iss} for ${claims.sub}, and this admission is for ${options.subject}`);
+  }
+  if (claims.to !== options.destination) {
+    errors.push(`the approval names ${claims.to} as the destination, and this registry is ${options.destination}`);
+  }
+  if (claims.export_hash !== hashOf(options.exportCredential)) {
+    errors.push("the approval is about another export");
+  }
+  if (claims.intent_hash !== hashOf(options.intent)) {
+    errors.push("the approval is about another intent");
+  }
+  return { valid: errors.length === 0, errors };
+}
+
 export interface VerifyIntentOptions {
   intent: string;
   agentCard: string;

@@ -84,6 +84,8 @@ import {
   readIntent,
   readReceipt,
   verifyExportCredential,
+  verifyMigrationApproval,
+  issueMigrationApproval,
   verifyMigrationIntent,
   witnessDidsOf,
   type MigrationIntentClaims,
@@ -1776,6 +1778,8 @@ export interface MigrationAdmitRequest {
   cards?: unknown;
   /** The proof of unique possession this admission carries: a migration is a first registration at the destination. */
   pup?: unknown;
+  /** The agent's own approval of this admission: the destination's act, agreed by the party it moves (R-063). */
+  approval?: unknown;
 }
 
 /** The body `/register` reads, and the shape `/migrate/admit` hands this function. */
@@ -3900,6 +3904,29 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             }
             cards[witness] = witnessCard.c1_credential;
           }
+          // The agent's own approval, over this destination, this export and this intent. Without it the package is
+          // the operator's alone: the intent proves the agent meant to leave, not that it agreed to land here.
+          if (typeof body.approval !== "string" || body.approval === "") {
+            return json(response, {
+              status: 422,
+              body: {
+                error: "the package carries no approval from the agent: an admission is the destination's act and the agent's agreement, and `RegistryClient.admitMigration` signs one from the identity it is given",
+              },
+            });
+          }
+          const approval = await verifyMigrationApproval({
+            approval: body.approval,
+            subject,
+            // The network the agent agreed to join, which is what the intent names too: the registry is the
+            // destination's operator, and the agent's agreement is with the network.
+            destination: String(destinationNetwork.did),
+            exportCredential: String(body.export_credential),
+            intent: String(body.intent),
+            agentCard: passport.credentials.C1_core_identity as string,
+          });
+          if (!approval.valid) {
+            return json(response, { status: 422, body: { error: "the agent's approval does not hold", errors: approval.errors } });
+          }
           const outcome = await admitMigration({
             subject,
             passport,
@@ -5670,7 +5697,26 @@ export class RegistryClient {
     }
     // A registry that already holds the agent has no absence proof to give: the admission goes out without one and
     // the registry answers as it always did (409 for an agent it holds).
-    return (await this.call("POST", "/migrate/admit", { ...rest, source_url: sourceUrl, ...(pup === undefined ? {} : { pup }) }, token)) as {
+    // The agent's own approval, signed here rather than by the operator: the destination admits a party, and the
+    // party says so.
+    // A caller that brought its own approval keeps it: the client signs one only when it was given an identity and
+    // the caller did not sign one itself.
+    const approval =
+      (rest.approval as string | undefined) ?? (identity === undefined
+        ? undefined
+        : await issueMigrationApproval({
+            agent: {
+              did: identity.did,
+              keyId: `${identity.did}#${identity.keys.verification.keyId}`,
+              privateKeyJwk: identity.keys.verification.privateKeyJwk as Record<string, unknown>,
+            },
+            subject: rest.subject as string,
+            destination: (rest.destination_network as { did: string }).did,
+            exportCredential: rest.export_credential as string,
+            intent: rest.intent as string,
+            now: at,
+          }));
+    return (await this.call("POST", "/migrate/admit", { ...rest, source_url: sourceUrl, ...(pup === undefined ? {} : { pup }), ...(approval === undefined ? {} : { approval }) }, token)) as {
       status: number;
       body: Record<string, unknown>;
     };

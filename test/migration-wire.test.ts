@@ -28,6 +28,7 @@ import {
   assemblePassport,
   didDocumentForRegistration,
   issueExportCredential,
+  issueMigrationApproval,
   issueMigrationIntent,
   RegistryClient,
   SAMPLE_SCRIBE,
@@ -247,6 +248,35 @@ test("two registries with separate stores: the intent is recorded at the source 
       identity: agent,
       token: b.store.adminToken,
     };
+
+    // No approval from the agent: the operator assembled the package and the party it moves said nothing. Sent
+    // raw, because the client signs one from the identity it is given and this is the package a caller writes by
+    // hand.
+    const rawBody = { ...base } as Record<string, unknown>;
+    delete rawBody.approval;
+    delete rawBody.token;
+    rawBody.source_url = a.url;
+    const unapproved = await fetch(`${c.url}/migrate/admit`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${c.store.adminToken}` },
+      body: JSON.stringify(rawBody),
+    });
+    const unapprovedBody = (await unapproved.json()) as { error?: string };
+    assert.equal(unapproved.status, 422, JSON.stringify(unapprovedBody));
+    assert.match(String(unapprovedBody.error), /carries no approval from the agent/);
+
+    // An approval for another destination does not authorise this one.
+    const elsewhere = await issueMigrationApproval({
+      agent: { did: agent.did, keyId: `${agent.did}#${agent.keys.verification.keyId}`, privateKeyJwk: agent.keys.verification.privateKeyJwk as Record<string, unknown> },
+      subject: agent.did,
+      destination: `did:seshat:${"f".repeat(64)}`,
+      exportCredential,
+      intent,
+      now: AT,
+    });
+    const wrongDestination = await clientC.admitMigration({ ...base, approval: elsewhere, token: c.store.adminToken });
+    assert.equal(wrongDestination.status, 422, JSON.stringify(wrongDestination.body));
+    assert.match(JSON.stringify(wrongDestination.body), /as the destination, and this registry is/);
 
     // Already registered: a migration is for an agent this registry does not hold.
     const twice = await clientB.admitMigration(base);
