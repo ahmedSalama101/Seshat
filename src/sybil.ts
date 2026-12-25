@@ -100,3 +100,100 @@ export function detectionProbability(
     not_built_here: DETECTION_MECHANISMS.filter((mechanism) => !mechanism.built_here).map((mechanism) => mechanism.id),
   };
 }
+
+/**
+ * An adversary, run rather than argued about (R-066, SPEC §12.61).
+ *
+ * The theorem's arithmetic is exact and its independence assumption is not: three mechanisms that fire for
+ * the same reason on the same attempt are not three mechanisms. This simulates attempts and counts what
+ * escapes, so the assumption can be seen failing instead of being asserted.
+ *
+ * **The model, stated rather than implied.** Each attempt draws a common cause with probability `correlation`.
+ * When the common cause decides the attempt, all three detectors fire on the same draw - the adversary's
+ * behaviour is the same signature for each - and the attempt escapes only if it passes the strictest one. When
+ * it does not, each detector draws independently at its own `p`. `correlation` 0 is the theorem's world;
+ * `correlation` 1 is an adversary whose every duplicate looks identical to all three.
+ *
+ * This is not a model of a real adversary, and it does not measure `p1`, `p2` or `p3`: those stay the paper's
+ * figures. What it measures is how much the answer depends on an assumption the paper does not defend.
+ */
+export interface AdversaryOptions {
+  /** How many entities attempt a second identity. */
+  attempts: number;
+  /** The seed, so a run is reproducible and a test can assert on it. */
+  seed: number;
+  /** The per-mechanism detection probabilities. Defaults to the paper's. */
+  parameters?: { p1: number; p2: number; p3: number };
+  /** The share of attempts whose three detectors fire on one common cause, in [0, 1]. */
+  correlation?: number;
+}
+
+export interface AdversaryReport {
+  attempts: number;
+  detected: number;
+  escaped: number;
+  /** What escaped, as a share of attempts. */
+  escape_rate: number;
+  /** The paper's formula at the same parameters, for comparison: what independence would give. */
+  formula_escape: number;
+  correlation: number;
+  seed: number;
+  /** `escape_rate / formula_escape`, or null when the formula gives zero. How far the assumption is off. */
+  times_worse: number | null;
+}
+
+/** mulberry32: small, deterministic, and good enough for counting coin flips. */
+function random(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function runAdversary(options: AdversaryOptions): AdversaryReport {
+  if (!Number.isInteger(options.attempts) || options.attempts <= 0) {
+    throw new PassportError(`attempts is a positive whole number, got ${JSON.stringify(options.attempts)}`);
+  }
+  const parameters = options.parameters ?? DETECTION_PARAMETERS;
+  const correlation = options.correlation ?? 0;
+  if (!(correlation >= 0 && correlation <= 1)) {
+    throw new PassportError(`correlation is a share in [0, 1], got ${JSON.stringify(correlation)}`);
+  }
+  for (const [name, value] of Object.entries(parameters)) {
+    if (!(value >= 0 && value <= 1)) {
+      throw new PassportError(`${name} is a probability in [0, 1], got ${JSON.stringify(value)}`);
+    }
+  }
+  const draws = random(options.seed);
+  const strictest = Math.max(parameters.p1, parameters.p2, parameters.p3);
+  let escaped = 0;
+  for (let attempt = 0; attempt < options.attempts; attempt += 1) {
+    const common = draws() < correlation;
+    if (common) {
+      // One cause, one draw: every detector sees the same signature, so the attempt passes all three or
+      // none of them, and only the strictest mechanism can catch it.
+      if (draws() >= strictest) escaped += 1;
+      continue;
+    }
+    const p1 = draws() < parameters.p1;
+    const p2 = draws() < parameters.p2;
+    const p3 = draws() < parameters.p3;
+    if (!p1 && !p2 && !p3) escaped += 1;
+  }
+  const escapeRate = escaped / options.attempts;
+  const formulaEscape = (1 - parameters.p1) * (1 - parameters.p2) * (1 - parameters.p3);
+  return {
+    attempts: options.attempts,
+    detected: options.attempts - escaped,
+    escaped,
+    escape_rate: escapeRate,
+    formula_escape: formulaEscape,
+    correlation,
+    seed: options.seed,
+    times_worse: formulaEscape === 0 ? null : escapeRate / formulaEscape,
+  };
+}

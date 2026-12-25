@@ -3336,6 +3336,34 @@ about a set that does not contain it. This is the paper's own limitation rather 
 only as complete as the record it is checked against, and §12.60 says so here rather than letting a verifier
 infer more.
 
+### 12.61 The adversary, run rather than argued about (R-066)
+
+§12.51 computes the paper's combination and names which mechanism each `p` belongs to. The arithmetic is exact
+and the assumption under it is not: three mechanisms that fire for the same reason on the same attempt are not
+three mechanisms. `runAdversary` simulates attempts and counts what escapes, so the assumption can be seen
+failing instead of being asserted.
+
+**The model, stated rather than implied.** Each attempt draws a common cause with probability `correlation`.
+When the common cause decides the attempt, all three detectors fire on one draw - the adversary's duplicate
+looks the same to each - and the attempt escapes only by passing the strictest mechanism. Otherwise each
+detector draws independently at its own `p`. `correlation` 0 is the theorem's world; 1 is an adversary whose
+every duplicate is one signature.
+
+**What it measured, at the paper's own parameters.** Independent, the simulation reproduces the formula: at
+`p = 0.5` for all three, 200,000 attempts gave an escape rate of 0.1266 against 0.125 expected. At the paper's
+`0.95 / 0.99 / 0.998`, two million attempts produced no escape, which is consistent with one in a million and
+does not measure it. With a common cause deciding half the attempts, 200,000 attempts gave 1.08e-3 - a thousand
+times the theorem's figure - and with the common cause deciding all of them, 1.98e-3, which is `1 - p3`: only
+the strictest mechanism was left doing any work.
+
+**What that means for the requirement.** The target `1 - 10^-6` holds in the world the theorem assumes and
+does not survive a shared cause. The row carries the measured number rather than the promised one, and says
+that defending the independence assumption is what the paper does not do and this build cannot.
+
+**It measures no `p`.** `p1`, `p2` and `p3` stay the paper's figures, and the mechanisms are the paper's three.
+What the simulation measures is how much the answer depends on an assumption, which is a different question
+from how often a real detector catches a real adversary.
+
 ### 12.44 A science record whose rates are computed from its own contributions (R-081)
 
 KRS-008 §9.4 prints the C6 block: per contribution a type (literature-review, hypothesis, experiment,
