@@ -28,6 +28,7 @@ import {
   PUP_LEAF_VERSION,
   PUP_NULLIFIER_TAG,
   PupRegister,
+  PUP_EMPTY_ROOT,
   verifyAbsence,
   verifyPupStatement,
 } from "../src/index.js";
@@ -386,4 +387,59 @@ test("a commitment below the first leaf needs the first leaf as its neighbour, n
   const honest = register.absenceProof(below);
   const accepted = verifyAbsence(honest, { root: register.root(), size: register.size() });
   assert.equal(accepted.valid, true, accepted.detail);
+});
+
+test("an empty register accepts a proof that says it is empty, and only that proof", () => {
+  const register = new PupRegister();
+  assert.equal(register.size(), 0);
+  const empty = register.absenceProof(commit(entropy("first-ever")));
+  // The register states its own emptiness: zero leaves, no neighbours, and the root of a tree of zeros.
+  assert.equal(empty.size, 0);
+  assert.equal(empty.left, null);
+  assert.equal(empty.right, null);
+  assert.equal(empty.root, PUP_EMPTY_ROOT);
+
+  const accepted = verifyAbsence(empty, { root: register.root(), size: register.size() });
+  assert.equal(accepted.valid, true, accepted.detail);
+  assert.match(accepted.detail, /the register holds no commitments/);
+
+  // An empty register has one root. A proof that agrees with the verifier about a root that is not the empty
+  // tree's is still refused: the empty case is only the empty tree, not any root with a zero size beside it.
+  const other = "1".repeat(64);
+  const otherRoot = verifyAbsence({ ...empty, root: other }, { root: other, size: 0 });
+  assert.equal(otherRoot.valid, false);
+  assert.match(otherRoot.detail, /not the empty-tree root/);
+
+  // A proof that brackets something is a claim about a register that has something in it, whatever the
+  // verifier's size says. The size it states has to be the verifier's, so this one claims zero leaves and then
+  // hands over a neighbour.
+  const bracketing = { ...empty, left: { commitment: "0".repeat(64), index: 0, path: [] as string[] } };
+  const refused = verifyAbsence(bracketing, { root: register.root(), size: 0 });
+  assert.equal(refused.valid, false);
+  assert.match(refused.detail, /a proof that brackets something/);
+
+  // And a proof that says one leaf is absent from a register the verifier knows is empty is a size disagreement.
+  const disagreeing = { ...empty, size: 1 };
+  assert.match(
+    verifyAbsence(disagreeing, { root: register.root(), size: 0 }).detail,
+    /the proof is about 1 commitments and the register holds 0/,
+  );
+});
+
+test("the empty-register case never applies to a register that holds a leaf, even with the empty root", () => {
+  const register = new PupRegister();
+  const empty = register.absenceProof(commit(entropy("first")));
+  register.add(commit(entropy("second")));
+
+  // The proof is still the one built against the empty tree. Against a register that now holds a leaf it is
+  // refused, because the root the verifier names is no longer the one it carries.
+  const verdict = verifyAbsence(empty, { root: register.root(), size: register.size() });
+  assert.equal(verdict.valid, false);
+  assert.match(verdict.detail, /a claim about another register/);
+
+  // And a proof built against the one-leaf register cannot borrow the empty case either: its size is not zero.
+  const one = register.absenceProof(commit(entropy("absent")));
+  const borrowed = verifyAbsence({ ...one, size: 0, left: null, right: null }, { root: register.root(), size: 0 });
+  assert.equal(borrowed.valid, false);
+  assert.match(borrowed.detail, /not the empty-tree root/);
 });

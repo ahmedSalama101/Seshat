@@ -101,6 +101,18 @@ export const PUP_TREE_DEPTH = 8;
 /** The most commitments one register root can hold. */
 export const PUP_MAX_COMMITMENTS = 2 ** PUP_TREE_DEPTH;
 
+/**
+ * The root of a register that holds nothing.
+ *
+ * A register with no leaves is a tree of zeros to the depth, and its root is a value like any other. It is
+ * published here because the registration gate needs to name it: an agent registering at a registry that has
+ * admitted nobody yet cannot show a commitment absent between two neighbours, because there are none, and the
+ * honest proof of absence from an empty register is a proof that says the register is empty. Naming the root
+ * is what makes that proof checkable: a proof carrying any other root is a claim about another register, and a
+ * registry that accepted it would be accepting an argument about somebody else's tree.
+ */
+export const PUP_EMPTY_ROOT = fieldToHex(merkleRoot2([], PUP_TREE_DEPTH));
+
 function tagFieldOf(tag: string): bigint {
   const bytes = new TextEncoder().encode(tag);
   const value = fieldOfBytes(bytes);
@@ -480,6 +492,26 @@ export function verifyAbsence(proof: AbsenceProof, options: { root: string; size
   }
   if (proof.size !== options.size) {
     return { valid: false, detail: `the proof is about ${proof.size} commitments and the register holds ${options.size}` };
+  }
+  // A register that holds nothing is the one case where a proof has no neighbours to bracket with, and the
+  // honest proof of absence from it is a proof that says so. It is accepted only when all three hold: the
+  // verifier's register is empty, its root is exactly the empty-tree root this build publishes, and the proof
+  // itself states zero leaves with no neighbours. Any one of them missing is a refusal, and the case never
+  // applies to a register that holds a leaf, whatever root the proof carries.
+  if (options.size === 0) {
+    if (options.root !== PUP_EMPTY_ROOT) {
+      return {
+        valid: false,
+        detail: `the register is empty and its root is ${options.root}, not the empty-tree root ${PUP_EMPTY_ROOT}: an empty register has one root, and a proof against another one is about another tree`,
+      };
+    }
+    if (proof.size !== 0 || proof.left !== null || proof.right !== null) {
+      return {
+        valid: false,
+        detail: `the register holds no commitments, and this proof states ${proof.size} of them with a neighbour: a proof that brackets something is a claim about a register that has something in it`,
+      };
+    }
+    return { valid: true, detail: `the register holds no commitments, so ${proof.commitment} is absent from it at the empty-tree root ${options.root}` };
   }
   if (proof.left === null && proof.right === null) {
     return { valid: false, detail: "a proof with no neighbour at all is a claim about an empty register: register the commitment instead of proving it absent" };
