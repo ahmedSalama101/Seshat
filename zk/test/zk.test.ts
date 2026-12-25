@@ -204,8 +204,8 @@ function parseWitness(text: string): Record<string, string | string[] | boolean>
 }
 
 test("a leaf the register does not hold proves absent, and the same witness with the root moved does not", async () => {
-  const artifactPath = new URL("../artifacts/pup_absence.json", import.meta.url).pathname;
-  const witnessPath = new URL("../circuits/pup_absence/Prover.toml", import.meta.url).pathname;
+  const artifactPath = new URL("../../artifacts/pup_absence.json", import.meta.url).pathname;
+  const witnessPath = new URL("../../circuits/pup_absence/Prover.toml", import.meta.url).pathname;
   const artifact = JSON.parse(readFileSync(artifactPath, "utf8")) as { bytecode: string };
   const inputs = parseWitness(readFileSync(witnessPath, "utf8"));
 
