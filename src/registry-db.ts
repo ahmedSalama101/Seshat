@@ -319,6 +319,17 @@ export class SqliteRegistryStore implements RegistryBackend {
     return record.home_registry ? record : { ...record, home_registry: this.registryDid };
   }
 
+  /**
+   * A SQLite store written by this build has the two PUP tables. A store written before them answers false, and the
+   * routes that depend on the register refuse rather than reading an empty register out of a missing table.
+   */
+  pupStatePresent(): boolean {
+    const row = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pup_commitments'")
+      .get() as { name?: string } | undefined;
+    return row?.name === "pup_commitments";
+  }
+
   pupCommitments(): { commitment: string; added_at: string }[] {
     return this.db.prepare("SELECT commitment, added_at FROM pup_commitments ORDER BY added_at, commitment").all() as unknown as {
       commitment: string;

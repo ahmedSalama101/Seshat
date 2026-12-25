@@ -767,6 +767,12 @@ export class ReplicaStore implements RegistryBackend {
    * Refusing by name is the honest answer - a replica that answered "no commitments" would be telling a
    * registering agent that the primary's register is empty.
    */
+  pupStatePresent(): boolean {
+    // A replica reads the primary's register rather than keeping one, so it answers the same way for every store:
+    // the register is not here, which is a refusal and not an empty register.
+    return false;
+  }
+
   pupCommitments(): { commitment: string; added_at: string }[] {
     throw new PassportError(
       "this replica holds no PUP register: the register is the primary's record, and a replica that answered for it would be claiming the primary has admitted nobody",
