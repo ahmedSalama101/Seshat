@@ -1037,6 +1037,10 @@ export {
 } from "./pup.js";
 export type { AbsenceNeighbour, AbsenceProof, PupStatement } from "./pup.js";
 export { FIELD_MODULUS, fieldOfBytes, fieldToHex, hexToField, poseidon2 } from "./poseidon2.js";
+export { runDidMethodConformance } from "./did-method-conformance.js";
+export type { ConformanceCheck, ConformanceReport, DidMethodUnderTest, DidResolution } from "./did-method-conformance.js";
+export { runPupAdversary } from "./sybil-pup.js";
+export type { PupAdversaryOptions, PupAdversaryReport } from "./sybil-pup.js";
 export {
   issueSuspensionRegister,
   suspensionOf,
