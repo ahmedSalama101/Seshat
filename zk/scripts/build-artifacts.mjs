@@ -22,7 +22,7 @@ import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
 const root = new URL("..", import.meta.url).pathname;
 const api = await Barretenberg.new({ skipSrsInit: true });
 try {
-  for (const name of ["no_p0", "tasks_gt_n"]) {
+  for (const name of ["no_p0", "tasks_gt_n", "pup_absence"]) {
     const built = join(root, "circuits", name, "target", `${name}.json`);
     const artifact = JSON.parse(readFileSync(built, "utf8"));
     copyFileSync(built, join(root, "artifacts", `${name}.json`));

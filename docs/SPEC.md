@@ -3300,11 +3300,26 @@ KRS-006 §5.3 defines PUP as a ZK-SNARK whose statement is "no prior DID from th
 registrar against what it has registered. This section is the registrar's half: the record the statement is
 about, without which the proof is a claim about the prover's own word.
 
-**Two hashes, domain-separated, with the tags pinned.** The commitment is
-`sha3-256("seshat/pup/commitment/v1", 0x00, entropy, 0x00, salt)` and the nullifier is
-`sha3-256("seshat/pup/nullifier/v1", 0x00, entropy)`. The tags are part of the wire: changing either one
-changes every commitment and every nullifier ever derived, and a second implementation that derives different
-bytes finds out against the frozen vector in `test/pup.test.ts`.
+**Two commitments, domain-separated, with the tags pinned.** The commitment is
+`poseidon2(0x7365736861742f7075702f636f6d6d69746d656e742f7631, entropy, salt, 0)` and the nullifier is
+`poseidon2(0x7365736861742f7075702f6e756c6c69666965722f7631, entropy, 0, 0)`, each with the first lane of the
+permutation taken as the digest. The two constants are the ASCII bytes of `seshat/pup/commitment/v1` and
+`seshat/pup/nullifier/v1` read big endian, so the tag is in the wire and a second implementation that derives
+different bytes finds out against the frozen vector in `test/pup.test.ts`.
+
+**Why Poseidon2 and not a hash of taste.** The proof has to recompute the commitment and every node above it
+inside the circuit. nargo 1.1.0's standard library exposes `poseidon2_permutation` and no sha3, no sha256 and no
+keccak; a hand-written keccak is tens of thousands of constraints and a hash implementation of our own in the
+trusted base. A commitment the proof cannot recompute is a commitment that cannot be proved absent, which would
+leave the register a record with no proof attached to it. This build committed with `sha3-256` before the
+circuit existed; that leaf is `PUP_LEAF_VERSION` 1, `PupRegister` refuses to open a register written with it
+(the conversion would need the entropy, which the register never held), and the v1 vector stays in the test
+file as a rejected fixture rather than being deleted.
+
+**One hash, not two.** A register that carried a sha3 commitment and a Poseidon2 commitment per entry would
+have two fields that look like two views of one secret and are two independent declarations: the registry never
+sees the entropy, so nothing could check they came from the same preimage, and the only circuit that could
+would need sha3. The leaf is the commitment the proof is about, and there is one of it.
 
 **The commitment is never the entropy, and the nullifier is not a second name for it.** A second DID on the
 same entropy commits differently because of the salt, so the public set says nothing about which DIDs share a
@@ -3320,15 +3335,33 @@ was built from, so a prover cannot present a nullifier unrelated to what it prov
 added later without ambiguity: an agent registered before this register existed is distinguishable from one
 that never registered at all, and a proof can say which kind of absence it is showing.
 
-**Sorted, so absence has neighbours.** `PupRegister` keeps the commitments sorted and publishes a Merkle root.
-Absence is shown by the two adjacent leaves that bracket the position - each with an RFC 9162 inclusion proof
-against the published root - and `verifyAbsence` checks the root the verifier names, the size, both inclusions
+**Sorted, so absence has neighbours.** `PupRegister` keeps the commitments sorted ascending by their
+thirty-two-byte value and publishes a Poseidon2 Merkle root over `2^8` slots, empty slots as zero, each node
+`poseidon2(left, right, 0, 0)`. Absence is shown by the two adjacent leaves that bracket the position, each
+with its path to the root, and `verifyAbsence` checks the root the verifier names, the size, both inclusions
 and the adjacency. A pair that is not adjacent is refused, because a gap is where a matching commitment could
-hide.
+hide. A register of more than 256 commitments is several registers, never a truncated tree.
 
-**The ZK half proves this statement against this root.** A circuit that showed a commitment absent from a tree
-nobody named would prove nothing; the public input is the register's root and its size, and the private input
-is the commitment and its neighbour path. What that proof is worth is exactly what the register is worth.
+**What the bracketing assumes.** That the leaves are sorted, which `sorted()` enforces when the root is
+published. A register that published an unsorted tree could show a leaf absent that is in it, and no proof over
+the tree would catch that: the root is the register's own claim about its contents. The proof is sound against
+an honest register, and the sort order is auditable by anyone holding the published leaves, which is what the
+set is for.
+
+**The ZK half proves this statement against this root, and it is built.** `zk/circuits/pup_absence` takes the
+register's root, its size and the nullifier as public inputs and the entropy, the salt and both neighbours with
+their paths as private ones. It rebuilds the commitment from the entropy inside the circuit, binds the public
+nullifier to that same entropy, checks both inclusions against the public root, and checks that the commitment
+sorts strictly between the neighbours - on the big-endian bytes, because Noir refuses `<` on field elements and
+the register's order is the order of its published hex. The circuit is 3257 ACIR opcodes; a proof is 14656
+bytes, takes 0.53 s to 0.59 s to generate warm and 0.11 s to 0.13 s to verify, and the same witness with the
+root moved or the nullifier replaced does not solve (`zk/scripts/measure-pup.mjs`, `zk/test/zk.test.ts`).
+
+**The two halves are one file.** `zk/circuits/pup_absence/Prover.toml` is the witness the circuit was executed
+and proved with, written by `zk/scripts/pup-witness.mjs` from a register the protocol package built. The root
+suite rebuilds that register from the same seeds and compares every field of the witness, so a change to the
+leaf, the node, the depth or the sort order on either side fails a test rather than producing a proof about a
+root nobody publishes.
 
 **What the claim is, and what it is not.** "Not in this register" - never "never used anywhere". An agent
 registered at a second registry, or before this one existed, is absent from this root and the proof is true
