@@ -522,7 +522,7 @@ python -m seshat.conformance \
 ```
 
 ```
-39/40 PASS, 0 FAIL, 1 SKIP
+41/42 PASS, 0 FAIL, 1 SKIP
   (strict)
 signer-side, not verification
 properties:
@@ -531,23 +531,8 @@ properties:
 
 The one it skips is signer-side, not verifier-side: reusing a nonce pair produces a valid signature that leaks the signing share, so a verifier sees nothing to refuse and cannot check it. The vector carries a `signerOnly` marker naming the TypeScript test that does prove it, and the runner prints that reason on every run, so a green build never reads as "checked twice". The other FROST property a verifier does owe - that a two-share signature verifies under a 3-of-3 key, and that nothing in the bytes says how many shares stood behind it - is a vector this implementation runs, verified from the bytes with plain Ed25519.
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
-**The test suite** is 1204 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
-=======
->>>>>>> 21e657f (docs: the README's test count is counted, not typed)
-=======
-<<<<<<< HEAD
->>>>>>> 415783b (test: fail a hang with the name of the test that hung, not with silence)
-=======
->>>>>>> fe95401 (test: fail a hang with the name of the test that hung, not with silence)
-=======
->>>>>>> 7c8b8b9 (registry: a shutdown ends the connections it accepted instead of waiting for them)
->>>>>>> d89019d (registry: a shutdown ends the connections it accepted instead of waiting for them)
-=======
->>>>>>> 85c8312 (R-088: a signed delegation grant, actions bound to it, and a local log)
+**The test suite** is 1209 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
+
 ```bash
 npm test
 npm run typecheck

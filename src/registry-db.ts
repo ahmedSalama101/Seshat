@@ -31,7 +31,7 @@ import {
 import type { LogEntry } from "./log.js";
 import { snapshotRefusal, type StoredSnapshot, type VcAnchor } from "./l3.js";
 import type { CheckpointSnapshot } from "./replication.js";
-import type { AgentIdentity, IssuerRole } from "./types.js";
+import type { AgentIdentity, IssuerRole, LayerKey } from "./types.js";
 import type { DidDocument } from "./didresolver.js";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS records (
   deactivated_reason TEXT,
   credentials_hash  TEXT,
   home_registry     TEXT,
-  possession        TEXT
+  possession        TEXT,
+  layers            TEXT
 );
 CREATE TABLE IF NOT EXISTS reservations (
   did               TEXT PRIMARY KEY,
@@ -109,6 +110,9 @@ const ADDED_COLUMNS: { name: string; declaration: string }[] = [
   // The proof of possession that authorised the record, kept so a verifier can check who authorised
   // it instead of taking the registry's word (tenth pass, the equivocation veto).
   { name: "possession", declaration: "TEXT" },
+  // The layers the passport carried at registration (R-096): coverage is measured over the population
+  // this registry holds, and a record without the list counts as a gap rather than as a full passport.
+  { name: "layers", declaration: "TEXT" },
   // Which of the three authorities revoked the record (R-036): self, security, governance. A record
   // revoked before this was recorded carries null, and null means "not recorded", not "no authority".
   { name: "revoked_authority", declaration: "TEXT" },
@@ -116,6 +120,7 @@ const ADDED_COLUMNS: { name: string; declaration: string }[] = [
 
 interface RecordRow {
   possession?: string | null;
+  layers?: string | null;
   did: string;
   kind: string;
   issuer_role: string | null;
@@ -159,6 +164,11 @@ function toRecord(row: RecordRow): RegistryRecord {
     deactivated: row.deactivated === 1,
     deactivated_at: row.deactivated_at,
     deactivated_reason: row.deactivated_reason,
+    // Absent means the record was written before the list was kept: coverage counts it as a gap rather
+    // than assuming the passport was full (R-096).
+    ...(row.layers === null || row.layers === undefined
+      ? {}
+      : { layers: JSON.parse(row.layers) as RegistryRecord["layers"] }),
   };
 }
 
@@ -356,6 +366,7 @@ export class SqliteRegistryStore implements RegistryBackend {
     credentialsHash: string;
     c1Credential: string;
     didDocument: DidDocument;
+    layers?: LayerKey[];
     possession?: string | null;
     now?: Date;
     expectedPrevious?: string | null;
@@ -367,8 +378,8 @@ export class SqliteRegistryStore implements RegistryBackend {
         `INSERT INTO records(did, kind, issuer_role, registered_at, passport_hash, c1_credential,
                              did_document, status_list_index, revoked, revoked_at, revoked_reason,
                              revoked_authority, deactivated, deactivated_at, deactivated_reason,
-                             credentials_hash, home_registry, possession)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             credentials_hash, home_registry, possession, layers)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(did) DO UPDATE SET
            kind = excluded.kind,
            issuer_role = excluded.issuer_role,
@@ -378,7 +389,8 @@ export class SqliteRegistryStore implements RegistryBackend {
            did_document = excluded.did_document,
            credentials_hash = excluded.credentials_hash,
            home_registry = excluded.home_registry,
-           possession = excluded.possession`,
+           possession = excluded.possession,
+           layers = COALESCE(excluded.layers, records.layers)`,
       )
       .run(
         input.did,
@@ -399,6 +411,7 @@ export class SqliteRegistryStore implements RegistryBackend {
         input.credentialsHash,
         this.registryDid,
         input.possession ?? null,
+        input.layers === undefined || input.layers.length === 0 ? null : JSON.stringify(input.layers),
       );
     const record = this.get(input.did) as RegistryRecord;
     this.appendLog({
