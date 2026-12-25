@@ -85,6 +85,32 @@ test("two registries with separate stores: the intent is recorded at the source 
     });
     assert.equal(registeredAtA.status, 201, JSON.stringify(registeredAtA.body));
 
+    // The witness that signed the agent's action log lives at the source too, so the destination can fetch its
+    // card from the registry that holds it. Nothing about the migration package carries a card: the destination
+    // reads them from the source over the wire, which is the only way it can tell a witness from a stranger.
+    const witnessReserved = await clientA.reserve(m.witness.did, { identity: m.witness, now: AT });
+    assert.equal(witnessReserved.status, 200, JSON.stringify(witnessReserved.body));
+    const witnessPassport = await assemblePassport({
+      subjectDid: m.witness.did,
+      now: AT,
+      homeRegistry: cardA.did,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(m.witness, SAMPLE_SCRIBE, AT),
+          issuerDid: m.witness.did,
+          issuerRole: "agent",
+          issuerKey: m.witness.keys.verification,
+          credentialStatus: statusEntry(a.listId, witnessReserved.body.status_list_index as number),
+        },
+      ],
+    });
+    const witnessRegistered = await clientA.register({
+      passport: witnessPassport,
+      didDocument: await didDocumentForRegistration(witnessPassport, m.witness, AT),
+    });
+    assert.equal(witnessRegistered.status, 201, JSON.stringify(witnessRegistered.body));
+
     const unknown = await fetch(`${b.url}/resolve/${encodeURIComponent(agent.did)}`);
     assert.equal(unknown.status, 404, "the destination knew about an agent it was never told about");
 
@@ -171,7 +197,10 @@ test("two registries with separate stores: the intent is recorded at the source 
       source_snapshot: sourceSnapshot.claims,
       destination_network: { did: m.destination.network.did, name: "Beta" },
       history: { entries: m.history },
-      cards: { ...m.cards, ...m.destination.cards() },
+      // A card in the package is a claim, not evidence. The destination fetches the witness's card from the
+      // source and ignores this one; before the fix it took the caller's card for the witness's, so a package
+      // could have its own history verify against a key the caller chose.
+      cards: { [m.witness.did]: m.cards[m.agent.did] as string },
       token: b.store.adminToken,
     });
     assert.equal(admitted.status, 201, JSON.stringify(admitted.body));
@@ -212,7 +241,6 @@ test("two registries with separate stores: the intent is recorded at the source 
       source_snapshot: sourceSnapshot.claims,
       destination_network: { did: m.destination.network.did, name: "Beta" },
       history: { entries: m.history },
-      cards: { ...m.cards, ...m.destination.cards() },
       token: b.store.adminToken,
     };
 
