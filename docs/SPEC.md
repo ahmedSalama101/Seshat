@@ -2477,6 +2477,14 @@ is supported as well, as the way to authenticate a sender when the sender's key-
 one the recipient resolves; and **no other envelope type is**: a peer that sends anything else is refused
 with the algorithm or type named, not with a generic decryption error.
 
+**An authenticated envelope says one thing about its sender, not two.** In authcrypt and in
+signed-then-anoncrypt the recipient learns which key signed, and the body says who the message is from; those
+are two statements, and the only thing that joins them is the DID the signing key belongs to. `unpack` requires
+them to be the same DID and refuses otherwise with both named, so an envelope signed by one agent cannot claim
+to be from another - which is what the sender's key-agreement key swapped for another agent's used to buy,
+because the recipient resolves that key from the envelope itself. Both modes are tested with the swap, and the
+same message with its real sender still opens.
+
 **ECDH-1PU is composed here, and the primitives are not.** X25519 comes from `@noble/curves`
 (`x25519.getSharedSecret`, `x25519.getPublicKey`) for both the static-ephemeral and the static-static
 steps, the Concat KDF is the NIST SP 800-56A function with SHA-256 and the specification's `OtherInfo`
