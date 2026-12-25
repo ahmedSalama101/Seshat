@@ -121,3 +121,39 @@ test("signed then anoncrypt: the recipient checks the sender, and a key it does 
     "a signature checked against another key fails",
   );
 });
+
+test("a signed message cannot claim a sender other than the key that signed it", async () => {
+  const alice = generateAgentIdentity();
+  const bob = generateAgentIdentity();
+  const ping = { ...message(alice, bob), from: alice.did };
+
+  // Signed by alice's key, claiming to be from bob. The recipient holds alice's key for the kid, so the
+  // signature verifies - and before this was bound it came back `authenticated: true` with `from` naming bob.
+  const impostor = { ...ping, from: bob.did };
+  const packed = await packSignedAnoncrypt(
+    impostor,
+    { kid: `${alice.did}#${alice.keys.verification.keyId}`, privateKeyJwk: alice.keys.verification.privateKeyJwk as Record<string, unknown> },
+    [recipientOf(bob)],
+  );
+  await assert.rejects(
+    () =>
+      unpack(packed, {
+        recipientKeyJwk: bob.keys.agreement.privateKeyJwk as Record<string, unknown>,
+        senderKeys: { [`${alice.did}#${alice.keys.verification.keyId}`]: alice.keys.verification.publicKeyJwk as Record<string, unknown> },
+      }),
+    new RegExp(`signed by ${alice.did} and the message is from ${bob.did}`),
+  );
+
+  // The same message signed by its real sender still reads, so the refusal is about the mismatch.
+  const honest = await packSignedAnoncrypt(
+    ping,
+    { kid: `${alice.did}#${alice.keys.verification.keyId}`, privateKeyJwk: alice.keys.verification.privateKeyJwk as Record<string, unknown> },
+    [recipientOf(bob)],
+  );
+  const read = await unpack(honest, {
+    recipientKeyJwk: bob.keys.agreement.privateKeyJwk as Record<string, unknown>,
+    senderKeys: { [`${alice.did}#${alice.keys.verification.keyId}`]: alice.keys.verification.publicKeyJwk as Record<string, unknown> },
+  });
+  assert.equal(read.authenticated, true);
+  assert.equal(read.message.from, alice.did);
+});
