@@ -1189,6 +1189,8 @@ export {
 } from "./live-refresh.js";
 export type { C7Update } from "./live-refresh.js";
 export { observeLiveFeed } from "./live-feed.js";
+export { fetchPinnedBackup, pinBackup } from "./ipfs.js";
+export type { FetchPinnedOptions, FetchPinnedResult, IpfsClientOptions, IpfsRequest, IpfsResponse, IpfsTransport, PinResult, PinnedFile } from "./ipfs.js";
 export type { LiveFeedObservation, LiveFeedSource, ObserveLiveFeedOptions } from "./live-feed.js";
 export {
   chooseSourceState,

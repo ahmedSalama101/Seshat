@@ -2452,6 +2452,15 @@ both back. What a content-addressed copy on another store (IPFS, Filecoin) adds 
 the same bytes from, and the anchor is already the thing that makes such a copy checkable: the hash names
 the bytes, so a copy from anywhere either matches or does not.
 
+**The copy on IPFS is pinned and read back checked** (R-098, KRS-017 §6.1). `pinBackup` sends each file of a
+backup to a node's HTTP API with `pin=true` and keeps the CIDs it answers, and `fetchPinnedBackup` reads them
+back and refuses any file whose bytes do not hash to the digest the backup pinned it with - naming the file and
+the CID. That check is the whole point: a restore from a store somebody else serves is a restore of whatever
+they served unless the bytes are verified, and verifying against the digest the backup already carries needs no
+trust in the store. A node that refuses one file fails the whole pin, because a backup half-pinned is a backup
+whose restore depends on which half survived. What this cannot do is promise that a node keeps the pin or that
+the network keeps serving it: that is an operator's promise, like every other one in this build.
+
 **C3 records the recovery rate** (R-098, KRS-017 §9). The paper asks for it and does not name the field, so
 `recovery_stats` is this build's reading: how many restores were attempted, how many came back with every
 layer the backup held, the rate between them, and when the last one was. It is optional - a layer written
