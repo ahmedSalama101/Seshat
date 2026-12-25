@@ -1710,6 +1710,7 @@ export async function verifyRegistrationPup(options: {
   subject: string;
   c1: C1CoreIdentity;
   pup: unknown;
+  now: Date;
 }): Promise<RegistrationPupVerdict> {
   const refuse = (status: number, error: string, details?: string[]): RegistrationPupVerdict => ({
     ok: false,
@@ -1736,8 +1737,19 @@ export async function verifyRegistrationPup(options: {
     return refuse(422, "the passport's C1 carries no verification key, so the device binding cannot be checked against the DID it claims");
   }
   const binding = await verifyDeviceBinding(carried.binding as string, {
-    resolveKey: () => (verificationKey as { public_key_jwk?: Record<string, unknown> }).public_key_jwk ?? null,
-  } as never);
+    did: options.subject,
+    // The card carries the key as a multibase string, and the binding names it by key id: resolve the one the C1
+    // holds, and refuse when the C1 carries no verification key at all.
+    resolveKey: () => {
+      const carriedKey = verificationKey as { public_key_jwk?: Record<string, unknown>; public_key_multibase?: string };
+      if (carriedKey.public_key_jwk !== undefined) return carriedKey.public_key_jwk;
+      if (typeof carriedKey.public_key_multibase === "string") {
+        return publicJwkFromMultibase(carriedKey.public_key_multibase) as unknown as Record<string, unknown>;
+      }
+      return null;
+    },
+    now: options.now,
+  });
   if (!binding.valid || binding.claims === null) {
     return refuse(422, `the device binding does not verify: ${binding.errors.slice(0, 3).join("; ")}`);
   }
@@ -1996,7 +2008,7 @@ export async function registerPassport(
   // never asked for it: POST /register accepted an agent that had proved nothing. The gate is fail-closed - a
   // missing proof, one that does not verify, one about another register, or one joined to another device is a
   // refusal that names which.
-  const pup = await verifyRegistrationPup({ store: context.store, subject, c1: c1Payload, pup: body.pup });
+  const pup = await verifyRegistrationPup({ store: context.store, subject, c1: c1Payload, pup: body.pup, now: context.clock() });
   if (!pup.ok) {
     return respond({ status: pup.status, body: { error: pup.error, ...(pup.details === undefined ? {} : { details: pup.details }) } });
   }
@@ -5070,6 +5082,8 @@ export class RegistryClient {
      * condition of registering, so a caller with no identity has to supply one.
      */
     pup?: { statement: PupStatement; proof: AbsenceProof; binding: string };
+    /** The instant the PUP binding is signed at. The caller's clock, so a test's registry and client agree. */
+    now?: Date;
   }): Promise<{ status: number; body: Record<string, unknown> }> {
     const carried = (input.didDocument as { seshat_possession?: unknown }).seshat_possession;
     const { seshat_possession: _carriedProof, ...document } = input.didDocument as DidDocument & {
@@ -5085,7 +5099,7 @@ export class RegistryClient {
     const carriedStatement = typeof carried === "string" ? statementHome(carried) : undefined;
     const possession =
       input.possession ??
-      (typeof carried === "string" && carriedStatement !== null
+      (typeof carried === "string"
         ? carried
         : input.identity
           ? await registrationPossession({
@@ -5104,7 +5118,9 @@ export class RegistryClient {
         "register needs a proof of possession: pass identity (the DID's keys) so one can be signed, use didDocumentForRegistration, or pass possession",
       );
     }
-    const pup = input.pup ?? (input.identity === undefined ? undefined : await this.pupProof(input.identity, input.kind ?? "agent"));
+    const pup =
+      input.pup ??
+      (input.identity === undefined ? undefined : await this.pupProof(input.identity, input.kind ?? "agent", input.now ?? new Date()));
     if (pup === undefined) {
       throw new PassportError(
         "register needs a PUP proof (R-063): pass identity so one can be built, or pass pup with a statement, a proof and a device binding",
@@ -5131,7 +5147,11 @@ export class RegistryClient {
    * The authenticator is the DID's assertion key, which is a device the DID controls; a caller with a real
    * authenticator passes `pup` itself.
    */
-  private async pupProof(identity: AgentIdentity, _kind: RegistryKind): Promise<{ statement: PupStatement; proof: AbsenceProof; binding: string }> {
+  private async pupProof(
+    identity: AgentIdentity,
+    _kind: RegistryKind,
+    now: Date,
+  ): Promise<{ statement: PupStatement; proof: AbsenceProof; binding: string }> {
     const entropy = Buffer.from(identity.entropy, "base64url");
     const salt = Buffer.from(sha3_256Hex(`${PUP_SALT_TAG}:${identity.did}`), "hex");
     const authenticator: AuthenticatorCredential = {
@@ -5161,7 +5181,7 @@ export class RegistryClient {
       did: identity.did,
       authenticator,
       signer: { did: identity.did, keyId: identity.keys.verification.keyId, privateKeyJwk: identity.keys.verification.privateKeyJwk as Record<string, unknown> },
-      now: new Date(),
+      now,
     });
     return {
       statement: { root: root.root, size: root.size, nullifier: entropyNullifier(entropy), deviceKeyHash: deviceKey },

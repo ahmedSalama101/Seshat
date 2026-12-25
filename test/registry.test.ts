@@ -91,7 +91,7 @@ test("an agent registers, and its DID document resolves over HTTPS", async () =>
     const { passport } = await passportFor(registry, identity);
     const document = await didDocumentForRegistration(passport, identity, NOW);
 
-    const registered = await client.register({ passport, didDocument: document });
+    const registered = await client.register({ passport, didDocument: document, identity, now: NOW });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     assert.equal(registered.body.registered, true);
     assert.equal(registered.body.did, identity.did);
@@ -119,7 +119,7 @@ test("a passport that does not verify is refused at registration", async () => {
       ...passport,
       credentials: { ...passport.credentials, C1_core_identity: otherPassport.credentials.C1_core_identity as string },
     };
-    const result = await client.register({ passport: broken, didDocument: document });
+    const result = await client.register({ passport: broken, didDocument: document, identity, now: NOW });
     assert.equal(result.status, 422);
   });
 });
@@ -132,7 +132,7 @@ test("a DID document for another DID is refused at registration", async () => {
     const { passport } = await passportFor(registry, identity);
     const otherPassport = (await passportFor(registry, other)).passport;
     const document = await didDocumentForRegistration(otherPassport, other, NOW);
-    const result = await client.register({ passport, didDocument: document });
+    const result = await client.register({ passport, didDocument: document, identity, now: NOW });
     assert.equal(result.status, 422);
     assert.match(JSON.stringify(result.body), /not did:seshat:/);
   });
@@ -150,7 +150,7 @@ test("online verification fills in an issuer card the passport did not ship", as
       kind: "issuer",
       issuerRole: "guild",
     });
-    assert.equal((await client.register({ passport: guildPassport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild" })).status, 201);
+    assert.equal((await client.register({ passport: guildPassport, didDocument: guildDocument, kind: "issuer", issuerRole: "guild", identity: guild, now: NOW })).status, 201);
 
     // A passport whose C2 is signed by the guild but which does not carry the guild's card.
     const workerReservation = await client.reserve(worker.did, { identity: worker, now: NOW });
@@ -178,7 +178,7 @@ test("online verification fills in an issuer card the passport did not ship", as
     });
     const workerDocument = await didDocumentForRegistration(withGuildLayer, worker, NOW);
     // Registration fills in the guild's card too, which is what a registry is for.
-    const registered = await client.register({ passport: withGuildLayer, didDocument: workerDocument });
+    const registered = await client.register({ passport: withGuildLayer, didDocument: workerDocument, identity: worker, now: NOW });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
     const offline = await verifyPassport(withGuildLayer, { now: NOW, allowUncheckedRevocation: true });
@@ -230,7 +230,7 @@ test("an unregistered issuer is reported as unknown, and the passport is not val
     });
 
     const strangerDocument = await didDocumentForRegistration(withStrangerIssuer, worker, NOW);
-    assert.equal((await client.register({ passport: withStrangerIssuer, didDocument: strangerDocument })).status, 201);
+    assert.equal((await client.register({ passport: withStrangerIssuer, didDocument: strangerDocument, identity: worker, now: NOW })).status, 201);
 
     const online = (await client.verify(withStrangerIssuer)) as {
       valid: boolean;
@@ -249,7 +249,7 @@ test("revocation at the registry makes online verification fail", async () => {
     const identity = generateAgentIdentity();
     const { passport } = await passportFor(registry, identity);
     const document = await didDocumentForRegistration(passport, identity, NOW);
-    const registered = await client.register({ passport, didDocument: document });
+    const registered = await client.register({ passport, didDocument: document, identity, now: NOW });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     const index = registered.body.status_list_index as number;
 
@@ -299,7 +299,7 @@ test("a passport that declares another registry's list is refused at registratio
       ],
     });
     const document = await didDocumentForRegistration(passport, identity, NOW);
-    const result = await client.register({ passport, didDocument: document });
+    const result = await client.register({ passport, didDocument: document, identity, now: NOW });
     assert.equal(result.status, 422);
     assert.match(JSON.stringify(result.body), /example\.invalid/);
   });
@@ -324,7 +324,7 @@ test("a passport with no status entry at all is refused at registration", async 
       ],
     });
     const document = await didDocumentForRegistration(passport, identity, NOW);
-    const result = await client.register({ passport, didDocument: document });
+    const result = await client.register({ passport, didDocument: document, identity, now: NOW });
     assert.equal(result.status, 422);
     assert.match(JSON.stringify(result.body), /declares no status entry/);
   });
@@ -349,7 +349,7 @@ test("a DID that never reserved a bit cannot register", async () => {
       ],
     });
     const document = await didDocumentForRegistration(passport, identity, NOW);
-    const result = await client.register({ passport, didDocument: document });
+    const result = await client.register({ passport, didDocument: document, identity, now: NOW });
     assert.equal(result.status, 422);
     assert.match(JSON.stringify(result.body), /no reserved status entry/);
   });
@@ -362,7 +362,7 @@ test("the registry keeps its state on disk and reloads it", async () => {
     const identity = generateAgentIdentity();
     const { passport } = await passportFor(first, identity);
     const document = await didDocumentForRegistration(passport, identity, NOW);
-    const registered = await new RegistryClient(first.url).register({ passport, didDocument: document });
+    const registered = await new RegistryClient(first.url).register({ passport, didDocument: document, identity, now: NOW });
     assert.equal(registered.status, 201);
     const registryDid = first.registryDid;
     await first.close();
@@ -385,7 +385,7 @@ test("a revocation records which of the three authorities acted (R-036)", async 
     const identity = generateAgentIdentity();
     const { passport } = await passportFor(registry, identity);
     const document = await didDocumentForRegistration(passport, identity, NOW);
-    assert.equal((await client.register({ passport, didDocument: document })).status, 201);
+    assert.equal((await client.register({ passport, didDocument: document, identity, now: NOW })).status, 201);
 
     const { readFileSync } = await import("node:fs");
     const token = readFileSync(join(dir, "admin.token"), "utf8").trim();
