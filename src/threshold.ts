@@ -30,6 +30,34 @@ import { decodeLayerCredential } from "./issue.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import type { AgentKeyPair, FrostQuorumSignature, PassportEnvelope } from "./types.js";
 
+/**
+ * The threshold the paper fixes: `passport_signature: "{threshold-sig-3-of-5}"` in KRS-006 §4.1.
+ *
+ * It is a constant rather than a default that a configuration may overwrite. A quorum weaker than three signers
+ * is not this threshold, and a group larger than five shares is not this group: configuration can narrow it -
+ * requiring four or five of the five - and cannot widen it. What that refuses is a passport signed by two
+ * parties calling itself a 3-of-5 threshold, which is the one thing the paper's sentence exists to prevent.
+ */
+export const PAPER_THRESHOLD = { k: 3, n: 5 } as const;
+
+/**
+ * Whether a threshold is the paper's or narrower than it.
+ *
+ * Returns the reason it is neither, in the paper's terms, or null when it is acceptable.
+ */
+export function paperThresholdProblem(policy: { k: number; n: number }): string | null {
+  if (!Number.isInteger(policy.k) || !Number.isInteger(policy.n) || policy.k < 1 || policy.n < policy.k) {
+    return `threshold is ${JSON.stringify({ k: policy.k, n: policy.n })}, which is not a quorum: k must be at least 1 and n at least k`;
+  }
+  if (policy.k < PAPER_THRESHOLD.k) {
+    return `threshold is ${policy.k}-of-${policy.n}: KRS-006 §4.1 fixes passport_signature as a ${PAPER_THRESHOLD.k}-of-${PAPER_THRESHOLD.n} threshold, and ${policy.k} signers is weaker than the paper's ${PAPER_THRESHOLD.k}`;
+  }
+  if (policy.n > PAPER_THRESHOLD.n) {
+    return `threshold is ${policy.k}-of-${policy.n}: the paper's group is ${PAPER_THRESHOLD.n} shares, and a group of ${policy.n} is a different body rather than a narrower one`;
+  }
+  return null;
+}
+
 export interface ThresholdPolicy {
   k: number;
   n: number;
@@ -167,6 +195,17 @@ export async function verifyThresholdQuorum(
     if (!frost && (!Number.isInteger(k) || k < 1 || !Number.isInteger(n) || n < k)) {
       problems.push(`threshold is ${JSON.stringify({ k, n })}, which is not a quorum: k must be at least 1 and n at least k`);
       return verdict;
+    }
+    // The paper's threshold, enforced rather than configured: a declared counted quorum may be narrower than
+    // 3-of-5 and never weaker. It is not applied on the FROST path: that scheme is this build's addition rather
+    // than the paper's, its k and n are a property of the dealt key, and the declaration is checked against the
+    // configured group key a few lines below, which is where a FROST threshold is actually decided.
+    if (!frost) {
+      const paper = paperThresholdProblem({ k, n });
+      if (paper !== null) {
+        problems.push(paper);
+        return verdict;
+      }
     }
     // The declared signer list belongs to the counted path. On the threshold scheme it is
     // informational - a FROST signature names nobody, and the participants are the group whose key
