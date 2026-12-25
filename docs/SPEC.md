@@ -3418,6 +3418,15 @@ threshold: a `tasks-gt-N` proof made at three tasks, re-presented at nine with t
 moved together, is refused by the proof. A verifier that answered yes to either would let a proof about a quiet
 window, or a low threshold, speak for any window or threshold a caller named.
 
+**The circuit is compiled by CI, not trusted as a committed artifact.** An artifact that is only ever committed
+is an artifact nobody rebuilds: a constraint added to `main.nr` then sits in the source while the bytecode a
+verifier runs keeps the old rules. That is how the absence circuit carried the one-sided hole through a green
+job. The ZK job now installs the Noir toolchain, compiles every circuit, fails if `zk/artifacts` is not what the
+circuits compile to, and runs `zk/scripts/check-circuit-refusals.mjs`, which hands the circuit a padding slot as
+a neighbour and a one-sided proof whose neighbour is not the last leaf. Both are refused by a named assertion,
+and the honest witness still solves - so the constraint is the thing that refuses them, not the helper that
+builds the witness.
+
 **And the reference string is pinned, not trusted.** A copy of the vendored bytes with one byte of the 128-byte
 G2 file flipped is refused by the pins, naming the file and both hashes, while the untouched files are not
 blamed for it. That is the check `zk/scripts/fetch-crs.mjs --verify-only` runs in CI, and it is also a test, so a

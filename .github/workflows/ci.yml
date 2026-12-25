@@ -60,6 +60,43 @@ jobs:
       - name: Install the package
         run: npm ci --prefix zk
 
+      # The circuit is compiled here rather than trusted as a committed artifact. An artifact that is only
+      # ever committed is an artifact nobody rebuilds, and a constraint added to `main.nr` then sits in the
+      # source while the bytecode a verifier actually runs keeps the old rules - which is how the absence
+      # circuit carried a hole through a green job (adversarial review F1).
+      - name: Install the Noir toolchain
+        run: |
+          mkdir -p "$HOME/noir"
+          curl -sSL -o "$RUNNER_TEMP/noir.tgz" https://github.com/noir-lang/noir/releases/download/v1.1.0/noir-x86_64-unknown-linux-gnu.tar.gz
+          tar xzf "$RUNNER_TEMP/noir.tgz" -C "$HOME/noir"
+          "$HOME/noir/nargo" --version
+          echo "$HOME/noir" >> "$GITHUB_PATH"
+
+      - name: Compile every circuit
+        run: |
+          for circuit in zk/circuits/*/; do
+            (cd "$circuit" && nargo compile --package "$(basename "$circuit")")
+          done
+
+      # The committed artifact has to be the one this toolchain produces, or the tests below prove against
+      # bytecode the source no longer describes.
+      - name: The committed artifacts are what the circuits compile to
+        run: |
+          status=0
+          for name in no_p0 tasks_gt_n pup_absence; do
+            if ! cmp -s "zk/circuits/$name/target/$name.json" "zk/artifacts/$name.json"; then
+              echo "::error::zk/artifacts/$name.json is not what zk/circuits/$name compiles to: run nargo compile and zk/scripts/build-artifacts.mjs, and commit both"
+              status=1
+            fi
+          done
+          exit $status
+
+      # The forgeries the review found, at the constraint level: a padding slot as a neighbour, and a
+      # one-sided proof whose neighbour is not the last leaf. Each has to be refused by an assertion, and the
+      # honest witness has to keep solving.
+      - name: The circuit refuses the forged witnesses
+        run: node zk/scripts/check-circuit-refusals.mjs
+
       # No network for the reference string: the bytes are in the tree and their hashes are pinned.
       # A changed byte is a red job rather than a quiet re-download.
       - name: The vendored reference string matches its pins
