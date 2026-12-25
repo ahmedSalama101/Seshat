@@ -105,7 +105,19 @@ for (const name of FILES) {
   process.stdout.write(`${name}: fetched ${fetched.byteLength} bytes, ${digest}\n`);
 }
 if (bootstrap) {
-  const lines = FILES.map((name) => `${pins[name]}  ${name}`).join("\n") + "\n";
-  writeFileSync(join(dir, "SHA256SUMS"), lines);
+  // Merged, not replaced: the file also pins the grumpkin reference string, which this tool does not fetch, and
+  // a refresh that wrote only the two files it downloaded dropped that pin from the tree.
+  const { mergePins } = await import("../dist/src/crs.js");
+  let existing = "";
+  try {
+    existing = readFileSync(join(dir, "SHA256SUMS"), "utf8");
+  } catch {}
+  const merged = mergePins(existing, pins, FILES);
+  writeFileSync(join(dir, "SHA256SUMS"), merged);
+  for (const name of FILES) {
+    if (!merged.includes(`${pins[name]}  ${name}`)) {
+      throw new Error(`${name}: the merged SHA256SUMS does not carry its pin, so the refresh would have lost it`);
+    }
+  }
   process.stdout.write(`crs/SHA256SUMS written - review these hashes in the pull request\n`);
 }

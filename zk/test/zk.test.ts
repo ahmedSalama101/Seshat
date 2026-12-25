@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
 import { Noir } from "@noir-lang/noir_js";
-import { checkCrs, defaultCrsDir } from "../src/crs.js";
+import { checkCrs, defaultCrsDir, mergePins } from "../src/crs.js";
 import { MAX_ENTRIES, rootOf } from "../src/log-root.js";
 import { proveClaim, windowRoot } from "../src/prover.js";
 import { closeVerifier, verifyClaim } from "../src/verifier.js";
@@ -310,4 +310,51 @@ test("the vendored reference string is refused when one byte of it changes", asy
   assert.match(tampered.problems.join("; "), /bn254_g2\.dat hashes to .*, not the pinned /);
   // And the untouched files are not blamed for it.
   assert.equal(tampered.problems.length, 1, tampered.problems.join("; "));
+});
+
+test("windowRoot reads the vendored reference string and refuses when it is not there", async () => {
+  // The prover passes the pinned size; the root function used to let the library pick its own, which is 2^19
+  // points and a download on a runtime without the native binary. A root is computed from the bytes in the tree
+  // or it is refused, and the refusal is the same one proveClaim gives.
+  await assert.rejects(
+    () => windowRoot(windowOf([{ id: "1", kind: 1, severity: 0, time: 1_600_000_000 }]), ISSUER_FIELD, { crsDir: join(tmpdir(), "seshat-no-crs-here") }),
+    /the reference string is not usable/,
+  );
+});
+
+test("a refresh merges the pins it fetched into SHA256SUMS instead of replacing the file", () => {
+  const existing = [
+    "fad8203ae1fd103658d4bb33b2b4cf126a28352b5de4684737cff23cc15fb94b  bn254_g1_compressed.dat",
+    "01797bfc4de5a96f0e516a9ea4537d18786dc30cb991aca4274c95822b69c32f  bn254_g2.dat",
+    "64236c9455e75aeea77a94587ea607eed2e978d2609a421d66bf10bb9698b8fd  grumpkin_g1_v2.flat.dat",
+    "",
+  ].join("\n");
+  const refreshed = mergePins(
+    existing,
+    {
+      "bn254_g1_compressed.dat": "a".repeat(64),
+      "bn254_g2.dat": "b".repeat(64),
+    },
+    ["bn254_g1_compressed.dat", "bn254_g2.dat"],
+  );
+  // The two files the tool fetched carry the new pins...
+  assert.match(refreshed, new RegExp(`^${"a".repeat(64)}  bn254_g1_compressed\\.dat$`, "m"));
+  assert.match(refreshed, new RegExp(`^${"b".repeat(64)}  bn254_g2\\.dat$`, "m"));
+  // ...and the pin it did not fetch is still there. A refresh that wrote only what it downloaded dropped the
+  // grumpkin pin from the tree, which is a pin nobody would have noticed missing until a prover needed it.
+  assert.match(refreshed, /^64236c9455e75aeea77a94587ea607eed2e978d2609a421d66bf10bb9698b8fd  grumpkin_g1_v2\.flat\.dat$/m);
+  assert.equal(refreshed.trim().split("\n").length, 3);
+
+  // A file that was not in the file at all is appended rather than lost.
+  const appended = mergePins("", { "bn254_g2.dat": "c".repeat(64) }, ["bn254_g2.dat"]);
+  assert.equal(appended, `${"c".repeat(64)}  bn254_g2.dat\n`);
+});
+
+test("the refresh tool writes SHA256SUMS through mergePins, not from the files it fetched", () => {
+  // A source-level check, like the runner-timeout one: the defect was a line in the tool, and a tool is run by a
+  // maintainer rather than by the suite, so the suite reads what it says. Writing the fetched files alone is
+  // what dropped the grumpkin pin; a merge is what keeps it.
+  const script = readFileSync(new URL("../../scripts/fetch-crs.mjs", import.meta.url), "utf8");
+  assert.match(script, /mergePins\(/);
+  assert.doesNotMatch(script, /FILES\.map\(\(name\) => `\$\{pins\[name\]\}  \$\{name\}`\)/);
 });

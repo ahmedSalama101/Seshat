@@ -75,7 +75,15 @@ export async function proveClaim(
 
 /** The root a window commits to, computed with the same function the circuit uses. */
 export async function windowRoot(window: LogWindow, issuerField: string, options: ProveOptions = {}): Promise<string> {
-  const api = await Barretenberg.new({ crsPath: options.crsDir ?? defaultCrsDir() });
+  // The same reference string the prover uses, checked and sized the same way. Without `srsSize` the library
+  // falls back to its own default - 2^19 points, 16 MB - which on a runtime without the native binary is a
+  // download, and a hash function that downloads is not a hash function this package can promise anything
+  // about. A root that cannot be computed from the vendored bytes is refused rather than fetched.
+  const crs = checkCrs(options.crsDir ?? defaultCrsDir());
+  if (!crs.ok) {
+    throw new Error(`the reference string is not usable: ${crs.problems.join("; ")}`);
+  }
+  const api = await Barretenberg.new({ crsPath: crs.dir, srsSize: SRS_SIZE });
   try {
     const { rootOf } = await import("./log-root.js");
     const root = await rootOf(api, window.entries, issuerField);

@@ -3972,6 +3972,18 @@ the verifier seeds a cache from them and checks the hashes on the way in; it nev
 a ZK claim requires the reference string on disk, it comes from the package rather than a network, and the
 verify path downloads zero bytes.
 
+**The size is stated to the library, not left to its default.** `bb.js` defaults to 2^19 points - 16 MB - and
+on a runtime without its native binary that default is a download. Every entry point that opens the backend
+passes the pinned size (2^17 points, four times what these circuits need), and the log-root function that
+`windowRoot` computes does too: it used to open the backend with a path and no size, which is the one call that
+could fetch bytes this package says it never fetches. It now runs the same `checkCrs` the prover does and refuses
+a directory that is not the vendored one, so a root is computed from the pinned bytes or not at all.
+
+**A refresh merges the pins it fetched; it does not rewrite the file.** `crs/SHA256SUMS` pins three files, and
+`scripts/fetch-crs.mjs` downloads two of them. Writing the file from the two it fetched dropped the Grumpkin pin,
+which is a pin nobody would notice missing until a prover needed it. The tool merges through `mergePins`: the
+lines it did not fetch keep their hashes and their order, and the ones it did are replaced in place.
+
 **The size, stated for both sides.** Installing `@seshat/zk` costs 8.2 MB of reference string plus the
 proof-system wasm; installing the core package costs nothing for this, because the core has no dependency on
 `zk/` and never imports it. An implementer who verifies passports without ZK claims inherits neither.
