@@ -1844,13 +1844,22 @@ async function verifyPassportUnguarded(
       const verdict = await verifySuspensionRegister(options.suspensionRegister, {
         registryCardKeyJwk: options.suspensionRegisterKeyJwk,
         trustedRegistries: options.suspensionRegistries,
+        now,
       });
       if (!verdict.valid) {
         const failed = verdict.checks.find((check) => check.status === "fail");
         fail("suspension-register", `the suspension register did not verify: ${failed?.detail ?? "no detail"}`);
       } else {
         const entry = suspensionOf(verdict.claims, subjectDid);
-        if (entry !== null) {
+        if (entry !== null && !bitSet) {
+          // The register names a suspension and the registry's own status list does not: the two disagree, and
+          // the register is the older of them, because the registry mints one on every read. A verifier that
+          // took the register's word here would report a lifted suspension as a live one.
+          fail(
+            "suspension-register",
+            `the register names a suspension for ${subjectDid} (${entry.reason ?? "no reason given"} by ${entry.authority ?? "an unnamed authority"} since ${entry.since ?? "an unrecorded instant"}) and the status list bit against it is clear: the register is older than the list it is read beside, so a suspension lifted since would still read as live. This verifier will not say the passport is suspended on it`,
+          );
+        } else if (entry !== null) {
           pass(
             "suspension-register",
             `${subjectDid} is suspended under a sanction, not revoked: ${entry.reason ?? "no reason given"} by ${entry.authority ?? "an unnamed authority"} since ${entry.since ?? "an unrecorded instant"}`,
