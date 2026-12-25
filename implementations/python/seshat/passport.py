@@ -407,6 +407,10 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
         # §12.13: a role is a claim unless the verifier names an authority that accredits it. This
         # implementation reports the claim; it does not verify accreditations yet, and says so rather
         # than staying silent.
+        # §12.59: a status list bit cannot say which of three reasons set it. This implementation does not
+        # read a registry's suspension register, so it reports that it could not tell why rather than
+        # guessing at the bit.
+        result.checks["suspension-register"] = "skipped"
         result.checks["role-accreditation"] = "skipped"
         # §12.14: an extension is published or refused. This implementation does not read the register,
         # so it reports that it did not look rather than reporting that there was nothing to see.

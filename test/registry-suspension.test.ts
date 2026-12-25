@@ -79,6 +79,18 @@ async function adminToken(dir: string): Promise<string> {
   return readFileSync(join(dir, "admin.token"), "utf8").trim();
 }
 
+/** The register's payload, read without checking its signature: these tests are about what it says. */
+async function registerOf(url: string): Promise<{ iss: string; suspensions: { did: string; reason: string | null }[] }> {
+  const response = await fetch(`${url}/suspensions`);
+  assert.equal(response.status, 200);
+  const jwt = await response.text();
+  assert.equal(jwt.split(".").length, 3, "the register is a signed JWT, not a JSON body");
+  return JSON.parse(Buffer.from(jwt.split(".")[1] as string, "base64url").toString("utf8")) as {
+    iss: string;
+    suspensions: { did: string; reason: string | null }[];
+  };
+}
+
 function post(url: string, path: string, body: unknown, token?: string): Promise<Response> {
   return fetch(`${url}${path}`, {
     method: "POST",
@@ -102,8 +114,9 @@ test("a suspension is imposed, shows in the register, and is distinguishable fro
     assert.equal(body.sanction.since, NOW.toISOString());
     assert.equal(body.sanction.reason, "no filing");
 
-    const register = await (await fetch(`${registry.url}/suspensions`)).json() as { count: number; suspensions: { did: string; reason: string }[] };
-    assert.equal(register.count, 1);
+    const register = await registerOf(registry.url);
+    assert.equal(register.iss, registry.registryDid, "the registry signs its own register");
+    assert.equal(register.suspensions.length, 1);
     assert.equal(register.suspensions[0].did, entry.did);
 
     // The record is suspended, not revoked and not deactivated: three states, and a reader can tell them apart.
@@ -170,8 +183,8 @@ test("the MTP sweep suspends an agent that stopped filing, and a filing lifts it
     const second = await (await post(registry.url, "/mtp/sweep", {}, token)).json() as { suspended: string[]; lifted: string[] };
     assert.deepEqual(second.lifted, [entry.did]);
 
-    const register = await (await fetch(`${registry.url}/suspensions`)).json() as { count: number };
-    assert.equal(register.count, 0);
+    const register = await registerOf(registry.url);
+    assert.equal(register.suspensions.length, 0);
   });
 });
 
@@ -185,7 +198,7 @@ test("the sweep lifts only the sanction it imposed, not one an authority imposed
 
     const sweep = await (await post(registry.url, "/mtp/sweep", {}, token)).json() as { lifted: string[] };
     assert.deepEqual(sweep.lifted, [], "a form arriving does not clear somebody else's sanction");
-    const register = await (await fetch(`${registry.url}/suspensions`)).json() as { count: number };
-    assert.equal(register.count, 1);
+    const register = await registerOf(registry.url);
+    assert.equal(register.suspensions.length, 1);
   });
 });

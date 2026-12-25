@@ -2,6 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 import { inspectBaseModelDisclosure } from "./base-model.js";
+import { suspensionOf, verifySuspensionRegister } from "./suspension-register.js";
 import { isDateSeconds, isoOrNull, isoText } from "./time.js";
 import { compactVerify } from "jose";
 import { hashOf } from "./canonical.js";
@@ -356,6 +357,18 @@ export interface VerifyResult {
 }
 
 export interface VerifyOptions {
+  /**
+   * The registry's suspension register, as it serves it (R-099, §12.59).
+   *
+   * The status list carries one bit per DID and this registry sets it for a revocation, a deactivation and a
+   * sanction alike. With the register a verifier names a suspension and what it rests on; without one it
+   * refuses and says it cannot tell why, which is the honest answer rather than a guess at the bit.
+   */
+  suspensionRegister?: string;
+  /** The key to check the register against: the registry's card, resolved by the caller. */
+  suspensionRegisterKeyJwk?: Record<string, unknown>;
+  /** The registries this verifier accepts a register from. */
+  suspensionRegistries?: string[];
   /** How long this verdict may be relied on, in seconds. Default: DEFAULT_VERDICT_MAX_AGE_SECONDS. */
   maxVerdictAgeSeconds?: number;
   revocations?: RevocationList | null;
@@ -1808,6 +1821,58 @@ async function verifyPassportUnguarded(
       pass("status-lists", `${checked.length} credential(s) checked against ${lists.size} status list(s)`);
     } else {
       skip("status-lists", "status lists declared but not checked");
+    }
+  }
+
+  // --- what the bit meant, when this verifier can tell (R-099, §12.59) -----
+  {
+    const listsFailed = result.layers.filter((layer) => layer.checks.some((check) => check.id === "status-list" && check.status === "fail"));
+    const bitSet = listsFailed.length > 0;
+    if (options.suspensionRegister === undefined) {
+      skip(
+        "suspension-register",
+        bitSet
+          ? "a status list bit is set and this verifier holds no suspension register: it refuses the passport and cannot say whether that was a revocation, a deactivation or a suspension"
+          : "this verifier holds no suspension register; the status list bit, when set, cannot say which of the three reasons set it",
+      );
+    } else if (options.suspensionRegisterKeyJwk === undefined || options.suspensionRegistries === undefined) {
+      throw new PassportError(
+        "a verifier given a suspension register needs the registry's key and the registries it names",
+        ["pass suspensionRegisterKeyJwk and suspensionRegistries, or leave the register out and say you cannot tell why"],
+      );
+    } else {
+      const verdict = await verifySuspensionRegister(options.suspensionRegister, {
+        registryCardKeyJwk: options.suspensionRegisterKeyJwk,
+        trustedRegistries: options.suspensionRegistries,
+      });
+      if (!verdict.valid) {
+        const failed = verdict.checks.find((check) => check.status === "fail");
+        fail("suspension-register", `the suspension register did not verify: ${failed?.detail ?? "no detail"}`);
+      } else {
+        const entry = suspensionOf(verdict.claims, subjectDid);
+        if (entry !== null) {
+          pass(
+            "suspension-register",
+            `${subjectDid} is suspended under a sanction, not revoked: ${entry.reason ?? "no reason given"} by ${entry.authority ?? "an unnamed authority"} since ${entry.since ?? "an unrecorded instant"}`,
+          );
+          // The status-lists check refuses the passport either way; what changes is that it now says why.
+          const index = checks.findIndex((check) => check.id === "status-lists");
+          if (index >= 0 && checks[index].status === "fail") {
+            checks[index] = {
+              id: "status-lists",
+              status: "fail",
+              detail: `${checks[index].detail}. The bit is a suspension, not a revocation: ${entry.reason ?? "no reason given"} by ${entry.authority ?? "an unnamed authority"} since ${entry.since ?? "an unrecorded instant"}`,
+            };
+          }
+        } else if (bitSet) {
+          pass(
+            "suspension-register",
+            `the register names no suspension for ${subjectDid}, so the bit set against it is a revocation or a deactivation rather than a sanction`,
+          );
+        } else {
+          skip("suspension-register", "no status list bit is set, so there is no refusal to explain");
+        }
+      }
     }
   }
 
