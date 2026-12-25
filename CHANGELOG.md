@@ -9,6 +9,15 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a commitment to the action log's head, so a rewritten log is detectable
+
+R-088 asks that delegated actions be logged on chain. The whole log cannot go on one - a chain charges for every
+byte forever and an action log grows with every action - so what is published is a commitment: `issueActionLogAnchor`
+signs the log's head, length, DID and ledger, `anchorCommitment` is the 32-byte value a transaction would carry,
+and `verifyActionLogAnchor` checks the signature, the head and length against the anchor, and the log's own chain
+entry by entry, catching a rewritten entry, a shortened log and an extended log separately. The row stays PARTIAL
+on the literal reading, because there is no ledger here that the operator does not run. SPEC §12.66.
+
 ### Added: a schema change carries its approvals, and the count is checkable
 
 R-073 asks for a 75% supermajority for changes to the schema and the API. This build cannot decide who the DAO
