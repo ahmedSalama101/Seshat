@@ -9,6 +9,15 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: the update root the paper writes, beside the Merkle root
+
+KRS-006 §8.2 writes `NewRoot = H(OldRoot ‖ H(I_new) ‖ t_update ‖ Nonce)`. The build had the previous-version hash
+chain and a Merkle root over the ordered hashes, and not that formula. `versionRoot` computes it under the domain
+tag `seshat:version-root:v1`, `buildVersionRoots` produces the running root and its steps, and
+`verifyVersionRoots` recomputes each step from the one before it from the genesis the verifier names - a rewritten
+version changes its own root and every root after it, and the verdict names the index. The Merkle root and
+`chainAuditPath` remain the inclusion half. SPEC §18.1, R-035.
+
 ### Changed: the passport's threshold is the paper's 3-of-5, enforced rather than configured
 
 KRS-006 §4.1 writes `passport_signature: "{threshold-sig-3-of-5}"`, and the build took `k` and `n` from

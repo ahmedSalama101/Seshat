@@ -233,10 +233,13 @@ export {
 export { crossLayerProblems } from "./crosslayer.js";
 export {
   chainAuditPath,
+  buildVersionRoots,
   chainMerkleRoot,
   rootFromAuditPath,
   verifyPassportChain,
+  verifyVersionRoots,
   versionHash,
+  versionRoot,
   type ChainVerdict,
   type ChainStep,
   type ChainVersion,
