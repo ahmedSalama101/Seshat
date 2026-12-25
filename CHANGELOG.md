@@ -9,6 +9,15 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a creator on record cannot be dropped at renewal
+
+KRS-000 FR-009.4 asks for the creating professional's signature at every 90-day renewal; the paper also calls the
+agent self-sovereign, and the build reads that second sentence as the one that decides what an agent can do alone.
+So the rule enforced is narrower than the paper's sentence and stronger than ignoring it: a passport that carries
+a `creator_attestation` cannot be renewed without a fresh one from the same creator, and `renewPassport` refuses a
+renewal with none, one from a different creator, and one whose `iat` is not later than the attestation it
+replaces. A self-created agent renews on its own signature and the row says so. SPEC §12.67, R-094.
+
 ### Added: the update root the paper writes, beside the Merkle root
 
 KRS-006 §8.2 writes `NewRoot = H(OldRoot ‖ H(I_new) ‖ t_update ‖ Nonce)`. The build had the previous-version hash

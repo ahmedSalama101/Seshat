@@ -3433,6 +3433,26 @@ published as a 32-byte commitment, and any holder of that commitment can tell wh
 the log that was anchored. Read as "on chain", it is not met, because there is no ledger here that the operator
 does not run. The row says both, and stays PARTIAL on the second reading rather than claiming the first.
 
+### 12.67 A creator on record is not dropped at renewal (R-094)
+
+KRS-000 FR-009.4 asks that the passport be renewed every 90 days with a signature from the creating professional.
+The paper also says, elsewhere, that the agent is self-sovereign (the contradiction is recorded as C-04 in
+`docs/PAPER-GAPS.md`), and this build reads the second sentence as the one that decides what an agent can do
+alone: a renewal that depends on a party the agent may not control makes a passport lapse for reasons outside the
+agent's hands, which is the opposite of what a 90-day renewal is for.
+
+So the rule this build enforces is narrower than the paper's sentence and stronger than ignoring it. **Where a
+creator is on record - the passport carries `creator_attestation` - a renewal must carry a fresh attestation from
+that same creator**, and `renewPassport` refuses three things: a renewal with none, which would drop the creator
+silently; an attestation from a different creator, because a renewal replaces a signature rather than choosing a
+new one; and one whose `iat` is not later than the attestation it replaces, because a renewal needs a signature
+made for it rather than the one it is replacing. The attestation's signature is checked where every issuer's is,
+by the verifier, against the creator's card.
+
+**Where no creator is on record** - a self-created agent, or one whose creator never attested - the subject's own
+signature is the whole statement, and the renewal carries `creator_attestation: null`. This build does not invent
+a creator for such an agent, and the row says so rather than reading the paper's sentence as satisfied.
+
 ### 12.65 A schema change, its attestations, and the count a verifier can check (R-073)
 
 The charter asks that a change to the passport schema or the API carry a 75% supermajority of a DAO. This build

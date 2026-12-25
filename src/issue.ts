@@ -511,6 +511,15 @@ export interface RenewOptions {
   /** The home registry to keep in the new C1. Defaults to the one the previous C1 named. */
   homeRegistry?: string | null;
   /**
+   * A fresh attestation from the creating professional, when the passport being renewed carries one (R-094).
+   *
+   * KRS-000 FR-009.4 asks for the creator's signature at every 90-day renewal. Where a creator is on record, a
+   * renewal without one drops them silently, so it is refused; where the passport carries no creator attestation
+   * - a self-created agent, or one whose creator never attested - the subject's own signature is the whole
+   * statement, and the row says why the build does not invent a creator for it.
+   */
+  creatorAttestation?: string | null;
+  /**
    * Who is lifting the suspension this renewal is lifting (R-031).
    *
    * A renewal writes `revocation_status: "active"`, which means a suspended passport comes back as a
@@ -616,6 +625,50 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
       throw new PassportError(`the attestation names ${claims.authority}, and the caller says ${lift.authority}`);
     }
   }
+  // R-094: a creator on record is not dropped silently at renewal. The attestation is the creator's own claim
+  // (iss, sub, iat); its signature is checked by whoever verifies the passport, against the creator's card, which
+  // is where every issuer's signature is checked in this build.
+  let creatorAttestation = options.previous.creator_attestation ?? null;
+  if (creatorAttestation !== null) {
+    const fresh = options.creatorAttestation ?? null;
+    if (fresh === null) {
+      throw new PassportError(
+        "this passport carries a creating professional's attestation, and a renewal without a fresh one drops the creator silently (KRS-000 FR-009.4)",
+        ["pass creatorAttestation: a new attestation from the same creator, or issue a passport that names no creator rather than one that forgets it"],
+      );
+    }
+    const read = (jws: string): { iss?: unknown; sub?: unknown; iat?: unknown } => {
+      const parts = jws.split(".");
+      if (parts.length !== 3) throw new PassportError("a creator attestation is a compact JWS");
+      try {
+        return JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8")) as { iss?: unknown; sub?: unknown; iat?: unknown };
+      } catch {
+        throw new PassportError("a creator attestation's payload is not JSON");
+      }
+    };
+    const before = read(creatorAttestation);
+    const after = read(fresh);
+    if (after.iss !== before.iss) {
+      throw new PassportError(
+        `the renewal's attestation is from ${JSON.stringify(after.iss)}, and this passport's creator is ${JSON.stringify(before.iss)}: a renewal replaces the creator's signature, it does not choose another creator`,
+      );
+    }
+    if (after.sub !== options.identity.did) {
+      throw new PassportError(`the renewal's attestation is about ${JSON.stringify(after.sub)}, and this agent is ${options.identity.did}`);
+    }
+    const beforeIat = typeof before.iat === "number" ? before.iat : Number.NaN;
+    const afterIat = typeof after.iat === "number" ? after.iat : Number.NaN;
+    if (!Number.isFinite(afterIat) || !Number.isFinite(beforeIat)) {
+      throw new PassportError("a creator attestation carries a numeric iat");
+    }
+    if (!(afterIat > beforeIat)) {
+      throw new PassportError(
+        `the renewal's attestation is dated ${afterIat} and the one it replaces is dated ${beforeIat}: a renewal needs a signature made for it, not the one it is replacing`,
+      );
+    }
+    creatorAttestation = fresh;
+  }
+
   const validity = options.validForSeconds ?? DEFAULT_VALIDITY_SECONDS;
 
   if (options.c1.did !== options.identity.did) {
@@ -705,7 +758,7 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     issuers: options.previous.issuers ?? {},
     attestations: options.previous.attestations ?? [],
     update_proof: updateProof,
-    creator_attestation: options.previous.creator_attestation ?? null,
+    creator_attestation: creatorAttestation,
   };
 
   // A renewal is a move in the paper's state machine, so the machine is asked before the move is
