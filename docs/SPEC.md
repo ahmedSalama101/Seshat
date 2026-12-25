@@ -3246,6 +3246,17 @@ the other layers belong to their own issuers and the update proof belongs to the
 monitor that re-signed them would be forging them. The monitor produces the credential and hands it on; who
 registers the re-assembled passport is the operator's, with the keys that re-assembly needs.
 
+**The numbers are read, not believed (R-027).** KRS-006 §3.1 makes C7 the network's reading of an agent, and
+R-027 says it must be produced by monitoring rather than asserted by the agent. A target that publishes
+`GET`-able sources is observed by `observeLiveFeed`: `availability` is the share of those sources that answered,
+`current_load` and `available_capacity` are the fractions the answering sources publish, and a target that
+nothing answered for is a failed refresh rather than a signed assertion. The timestamp is the monitor's clock in
+every case. A source whose own numbers contradict each other - a load above its capacity, a value outside
+`[0, 1]`, a body that is not JSON - is refused by name, because a monitor that averaged a contradiction into the
+layer would be signing a number nobody measured. What this cannot do is measure an agent's internals: it reads a
+published surface, so an agent that lies on its own endpoint is lying to the monitor, and the report keeps
+`answered` and `refused` apart so a reader can tell that from an agent nothing could see.
+
 **Three routes, and no fourth.** `GET /health` answers liveness and whether the clock halted the loop,
 `GET /status` answers what the last tick refreshed, what failed, what was skipped and how many passes have
 run, and `POST /tick` drives one pass so an operator does not have to wait for the timer. There is no route
