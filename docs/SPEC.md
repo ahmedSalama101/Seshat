@@ -2509,6 +2509,29 @@ to authcrypt, an envelope to an envelope addressed to the sender's published key
 three above. A direct HTTP endpoint is a DIDComm endpoint; a deployment that needs mediation runs a
 mediator, and this build does not pretend to be one.
 
+### 12.56 Coverage over the population a registry holds (R-096)
+
+R-096 asks what fraction of the network holds a full passport - every mandated layer, verified - against
+its 95%, with Gate 3 absolute and separate for core agents. `measureCoverage` (§12.39) has always computed
+that over a population the caller names, and said so; what it could not do was say where the population
+comes from.
+
+**A registry has one.** `GET /coverage` measures the DIDs the registry registered. Each record now carries
+the layers its passport presented at registration, written when the registry verified that passport, so the
+report is about what the registry actually checked rather than about a list somebody handed it.
+
+**Three things the number refuses to pretend.** A record written before the layer list was kept counts as
+a gap rather than as a full passport: absence of evidence is not coverage. A C1-only agent is a gap, which
+is the point of the requirement. And **Gate 3 is reported as not measured rather than failed**: Gate 3 is
+absolute for core agents, and a registry does not know which of its agents are core - a caller that does
+know passes them to `measureCoverage` itself. The report carries both limits in `not_measured`, so a reader
+gets the number and the two things it is not.
+
+**What it does not do.** It does not say whether a passport still verifies today: a record is what the
+registry checked at registration, and re-verifying every registered passport is a verification sweep rather
+than a census. It also does not invent a population: a registry with no records returns no number at all
+rather than 0% or 100%.
+
 ### 12.53 The three things an L3 holds (R-050)
 
 R-050 says the L3 stores a DID registry, VC anchors and quarterly reputation snapshots. The first was

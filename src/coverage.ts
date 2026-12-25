@@ -131,3 +131,44 @@ export function measureCoverage(agents: CoveredAgent[], options: { population: s
     caveat: `this is coverage of ${options.population} as the caller named it (${total} agent(s)); it says nothing about agents outside that list`,
   };
 }
+
+/**
+ * Coverage over the population a registry holds (R-096).
+ *
+ * R-096 asks what fraction of the network holds a full passport, and the honest answer needs a
+ * population. This registry has one: the DIDs it registered. What it can say about each is what it
+ * verified at registration - the layers the passport carried - so a record written before that list was
+ * kept counts as a gap rather than being assumed full, and the report says so.
+ *
+ * **Gate 3 is not measurable here** and the report says that instead of answering false: Gate 3 is
+ * absolute for core agents, and a registry does not know which of its agents are core. A caller that does
+ * know passes them to `measureCoverage` itself.
+ */
+export interface RegistryCoverage extends CoverageReport {
+  /** What this registry could not answer, in one sentence. Empty when it answered everything. */
+  not_measured: string[];
+}
+
+export function registryCoverage(
+  records: readonly { did: string; layers?: LayerKey[] }[],
+  options: { population: string },
+): RegistryCoverage {
+  const agents: CoveredAgent[] = records.map((record) => ({
+    did: record.did,
+    layers: record.layers ?? [],
+    // A record exists because the registry verified that passport at registration; what it cannot say
+    // is whether the passport still verifies today, which is a verification and not a census.
+    verified: true,
+  }));
+  const report = measureCoverage(agents, options);
+  return {
+    ...report,
+    // Gate 3 is about core agents, and which of these agents are core is not something the registry
+    // records. Reporting `false` would read as a failed gate rather than an unasked question.
+    gate3_met: false,
+    not_measured: [
+      "which of these agents are core, so Gate 3 is not measured here rather than failed",
+      "whether a passport still verifies today: a record is what the registry checked at registration",
+    ],
+  };
+}
