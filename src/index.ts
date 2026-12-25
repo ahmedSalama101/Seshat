@@ -1013,6 +1013,8 @@ export {
   verifySuspension,
 } from "./suspension.js";
 export type { IssueSuspensionOptions, SuspensionClaims, SuspensionVerdict } from "./suspension.js";
+export { MonitorService, startMonitor } from "./monitor.js";
+export type { MonitorServiceOptions, MonitorStatus, MonitorTarget, RunningMonitor } from "./monitor.js";
 export {
   baseModelDisclosureProblems,
   inspectBaseModelDisclosure,
