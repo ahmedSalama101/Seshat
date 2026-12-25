@@ -3395,6 +3395,42 @@ about a set that does not contain it. This is the paper's own limitation rather 
 only as complete as the record it is checked against, and §12.60 says so here rather than letting a verifier
 infer more.
 
+### 12.66 What goes on a chain, and what cannot (R-088)
+
+KRS-028 §4.2 asks that delegated actions be logged on chain via the passport. The whole log cannot go on a chain:
+a chain charges for every byte it stores, forever, and an action log grows with every action an agent takes, so
+"log everything on chain" is a requirement that prices an agent out of acting after a few thousand delegations.
+The paper's sentence describes a property - a record the log's owner cannot change afterwards - and the ledger is
+one way to get it, not the only one.
+
+**The chain record is a commitment.** `issueActionLogAnchor` signs, with the passport's own key, the DID, the
+log's head hash, its length, the ledger it was published to when an operator names one, and the instant.
+`anchorCommitment` is the 32-byte value a chain transaction would carry: the hash of those claims, so the record
+on chain names the head, the length and the DID and holds none of the log's content.
+
+**Anyone holding the record can check a log against it.** `verifyActionLogAnchor` checks the subject's signature,
+that the log's length and head are the anchored ones, and that the log's own chain holds entry by entry. Three
+tamperings are caught and named separately: a rewritten entry (it does not hash to the value it carries), a
+shortened log (entries were removed after the anchor), and an extended log (an entry was added after the anchor -
+a later anchor is how more is covered, never a truncated check that happens to pass).
+
+**What a verifier can conclude, and what it cannot.** It can conclude that the log it was shown is the log that was
+anchored, and that nobody extended or truncated it since. It cannot conclude that the agent never acted without
+anchoring: an unanchored action leaves no trace on the chain at all, and an agent that acts and publishes nothing
+is indistinguishable from one that did not act. That is the whole difference between tamper-evident and complete,
+and it is the sentence an implementer would otherwise assume in the wrong direction.
+
+**What this does not do, and why the row stays partial.** It does not put a third party between the parties. An
+operator that publishes an anchor and then rewrites the log is caught by anyone who kept the anchor, but nothing
+here makes the operator publish, and nothing stops them publishing two anchors to two ledgers. Consensus and
+ordering by a body the parties do not control are what a ledger adds, and this package cannot supply them.
+
+**The decision, stated rather than implied.** Read as "delegated actions are tamper-evidently published", the
+requirement is now met: the action log is hash-chained, its head and length are signed by the passport and
+published as a 32-byte commitment, and any holder of that commitment can tell whether the log they were given is
+the log that was anchored. Read as "on chain", it is not met, because there is no ledger here that the operator
+does not run. The row says both, and stays PARTIAL on the second reading rather than claiming the first.
+
 ### 12.65 A schema change, its attestations, and the count a verifier can check (R-073)
 
 The charter asks that a change to the passport schema or the API carry a 75% supermajority of a DAO. This build
