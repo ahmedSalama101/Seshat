@@ -1111,7 +1111,9 @@ test("poc: squatting a DID costs two POSTs, and R-063 makes those two POSTs buy 
     const squatter = generateAgentIdentity();
     const client = new RegistryClient(h.registry.url);
 
-    // Two calls, with keys the squatter generated a moment ago and a C1 it signed itself.
+    // Two calls, with keys the squatter generated a moment ago and a C1 it signed itself. The reservation below is
+    // signed by the holder's identity, not the squatter's, because a reservation is a claim the DID's own key makes;
+    // the squatter's second call is the registration, and that is the one R-063 refuses.
     const reserved = await client.reserve(victim.did, { identity: victim, now: NOW });
     assert.equal(reserved.status, 200);
     const index = reserved.body.status_list_index as number;

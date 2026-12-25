@@ -3387,6 +3387,15 @@ index: `poseidon2("seshat/pup/device-nullifier/v1", device_key_hash, 0, 0)`, ref
 exactly as the entropy nullifier is. An agent that is absent from this register twice over needs both a source
 and a device it has not used here.
 
+**The device binding this build checks is the C1's key, and the paper's is not checked at all.** KRS-006 §5.3
+names a hardware binding, which §12.29 describes as an authenticator attesting that a key lives in a secure
+element. Nothing here verifies an attestation chain, and nothing here can tell a key held in hardware from a key
+in a file: the fourth lane is the hash of the verification key the agent's C1 carries, and that is the whole of
+what the register and the circuit bind. So "one device, one DID" means "one key, one DID", and an agent that
+generates two software keys is two devices by this rule. The paper's stronger claim - that the same physical
+device cannot present two sources - needs the attestation §12.29 describes, which this build does not have; the
+register is honest about the binding it enforces rather than reporting the paper's as enforced.
+
 **Why Poseidon2 and not a hash of taste.** The proof has to recompute the commitment and every node above it
 inside the circuit. nargo 1.1.0's standard library exposes `poseidon2_permutation` and no sha3, no sha256 and no
 keccak; a hand-written keccak is tens of thousands of constraints and a hash implementation of our own in the

@@ -70,7 +70,8 @@ global EMPTY_ROOT: Field = 17054277004828909152275312629851131172913304484760396
 // prover could prove that *some* entropy is absent and present a passport claiming any DID at all: the statement
 // would be true about a source the claimant never had. nargo 1.1.0's standard library has no sha3 (checked by
 // compiling against `std::hash::sha3_256`), so the permutation is written out below and checked against vectors
-// from node's `crypto` in `test/pup-circuit-sha3.test.ts`.
+// from node's `crypto` in `test/pup-circuit-sha3.test.ts`, over several sources and with a changed half refused, and
+// that test also holds this circuit's refusal of any length other than the thirty-two bytes it signs.
 // ---------------------------------------------------------------------------------------------------------------
 
 global RC: [u64; 24] = [

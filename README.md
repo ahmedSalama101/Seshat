@@ -411,7 +411,7 @@ A trust list says who vouches for a registry; it does not make the registry hone
 - `tier issue`, `tier verify` — vouch for a client's tier without naming it.
 - `work agree`, `attest`, `attach`, `verify` — the two-party work loop.
 - `work pay`, `reverse`, `payment` — payment receipts and their reversals.
-- `registry serve`, `register`, `verify`, `revoke`, `deactivate`, `status-entry`, `trustlist`, `backup`, `restore`, `promote` — run a registry, drive one, and promote a replica to primary.
+- `registry serve`, `register`, `verify`, `revoke`, `deactivate`, `status-entry`, `trustlist`, `backup`, `restore`, `promote` — run a registry, drive one, and promote a replica to primary. A registry admits nobody without a verifier for a proof of unique possession (R-063): it loads the one the zk package exports, checks its artifact and reference string against their pins at startup, and refuses to start if it cannot. There is no flag that turns that off, and a proof it cannot check is a refusal with a reason rather than a registration taken on trust.
 - `monitor`, `gossip serve`, `gossip status`, `gossip publish` — compare registries' logs, and carry a proven conflict or an equivocation proof to a peer.
 - `oracle init`, `ingest`, `cycle`, `serve`, `show`, `verify` — run a reputation oracle: verify the records, publish the distribution, serve the parameters.
 - `demo`, `work demo`, `demo:two-owners`, `demo:oracle` — two agents end to end in one process, and two networks with a ported score and a migration; the two-owners one also writes a verification page.
