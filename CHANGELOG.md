@@ -9,6 +9,27 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: the Sybil adversary, run rather than argued about
+
+R-066 asks the three mechanisms together to give detection at `1 - 10^-6`. The repository computed the paper's
+formula and named which mechanism each `p` belongs to; it had never run an adversary against them, so the
+independence assumption the theorem rests on was untested.
+
+`runAdversary` simulates attempts with a stated common-cause model: each attempt draws a common cause with
+probability `correlation`, and when it decides the attempt all three detectors fire on one draw - the
+adversary's duplicate looks the same to each - so only the strictest mechanism can catch it.
+
+What it measured. Independent at `p = 0.5` the simulation reproduces the formula, 0.1266 against 0.125. At the
+paper's `0.95 / 0.99 / 0.998`, two million attempts produced no escape, which is consistent with one in a
+million and does not measure it. With a common cause deciding half the attempts, 1.08e-3 - a thousand times the
+theorem's figure. With the common cause deciding all of them, 1.98e-3, which is `1 - p3`: only the strictest
+mechanism left doing any work.
+
+So the target holds in the world the theorem assumes and does not survive a shared cause. The row carries the
+measured number rather than the promised one, and R-066 stays partial: the simulation measures no `p`, and the
+third mechanism is the PUP circuit.
+
+
 ### Added: the register a unique-possession claim is checked against
 
 KRS-006 §5.3 asks for a proof that a new DID's entropy was never used for a registered one. A proof about
