@@ -18,6 +18,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   PUP_TREE_DEPTH,
+  deviceKeyHash,
   entropyCommitment,
   entropyNullifier,
   fieldOfBytes,
@@ -26,14 +27,15 @@ import {
 } from "../../dist/src/index.js";
 
 const root = new URL("..", import.meta.url).pathname;
+const deviceKey = deviceKeyHash({ kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" });
 const register = new PupRegister();
 for (const seed of ["seshat-witness-a", "seshat-witness-b", "seshat-witness-c", "seshat-witness-d", "seshat-witness-e"]) {
-  register.add(entropyCommitment(new TextEncoder().encode(seed)));
+  register.add(entropyCommitment(new TextEncoder().encode(seed), new Uint8Array(), deviceKey));
 }
 
 const entropy = new TextEncoder().encode("seshat-witness-absent");
 const salt = new TextEncoder().encode("witness-salt");
-const commitment = entropyCommitment(entropy, salt);
+const commitment = entropyCommitment(entropy, salt, deviceKey);
 const proof = register.absenceProof(commitment);
 
 const tamper = process.argv.includes("--tamper") ? process.argv[process.argv.indexOf("--tamper") + 1] : null;
@@ -54,6 +56,7 @@ const lines = [
   `root = "${(tamper === "root" ? rootField + 1n : rootField).toString()}"`,
   `size = "${register.size()}"`,
   `nullifier = "${(tamper === "nullifier" ? hexToField(entropyNullifier(entropy)) + 1n : hexToField(entropyNullifier(entropy))).toString()}"`,
+  `device_key_hash = "${(tamper === "device" ? hexToField(deviceKey) + 1n : hexToField(deviceKey)).toString()}"`,
 ];
 writeFileSync(join(root, "circuits", "pup_absence", "Prover.toml"), lines.join("\n") + "\n");
 process.stdout.write(`wrote witness for ${commitment} against root ${register.root()} (${register.size()} leaves)\n`);
