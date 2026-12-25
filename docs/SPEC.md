@@ -3395,6 +3395,37 @@ about a set that does not contain it. This is the paper's own limitation rather 
 only as complete as the record it is checked against, and §12.60 says so here rather than letting a verifier
 infer more.
 
+### 12.63 The suite a DID method has to pass (R-067)
+
+R-067's last half is registration, and a method name belongs to a standards body: this repository cannot grant
+one. What it can do is have the suite ready, because registering a method means showing it satisfies the
+requirements a method has to satisfy, and a suite written after the registration is a suite written to fit
+whatever the implementation turned out to do.
+
+`runDidMethodConformance` takes an adapter - a method name, one DID it holds, one it does not, one string that is
+not a DID, a resolve function and optionally a deactivate - and runs ten checks, each naming the requirement it
+comes from: the identifier matches the generic DID syntax and names the method under test; a resolution result
+carries a document, resolution metadata and document metadata; a successful resolution names its media type; a
+DID the method holds resolves to a document whose `id` is that DID and whose `@context` includes the DID Core
+context; verification method ids and controllers are absolute and inside the DID's namespace; service ids are
+absolute; resolving the same DID twice gives the same document; a DID the method does not hold is `notFound`
+with no document; a malformed DID is `invalidDid` rather than `notFound`; and a deactivated DID resolves to no
+document with `deactivated: true` in its metadata.
+
+Every check runs even after one fails, because a method that gets one thing wrong usually gets two wrong and a
+report that stops at the first has to be run twice. A skipped check is counted separately from a pass: this
+build's method does not offer deactivation, so that check is skipped and the report says so rather than counting
+it as a pass.
+
+**What the suite does not test.** How the method stores or updates its documents. A suite that reached into that
+would be testing one implementation rather than the interface. A method that passes is a method a generic DID
+resolver can call; it is not a claim that the method is good.
+
+This build's `did:seshat` method passes: nine checks pass and the deactivation check is skipped, which is the
+whole of what a resolver can be held to from outside (`test/did-method-conformance.test.ts`). Three adapters that
+get something wrong are run as well - a document about another DID, `notFound` for a malformed identifier, and a
+method name that is not one - and each fails the check it should.
+
 ### 12.62 What the possession proof actually catches (R-066)
 
 §12.51 splits the paper's `1 - (1-p1)(1-p2)(1-p3)` into three mechanisms and puts `p1 = 0.95` on proof of unique

@@ -9,6 +9,14 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: the conformance suite a DID method has to pass
+
+R-067's remaining half is registration, which belongs to a standards body. `runDidMethodConformance` is the half
+that does not: ten checks a generic resolver can hold a method to, each naming the requirement it comes from, and
+this build's `did:seshat` passes nine with deactivation skipped because the method has no deactivation. Three
+adapters that get something wrong are run as failures, so the suite is shown refusing as well as passing. SPEC
+§12.63.
+
 ### Added: what the possession proof actually catches, measured
 
 `p1 = 0.95` in the paper's combination belonged to proof of unique possession, and the mechanism did not exist
