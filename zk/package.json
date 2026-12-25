@@ -19,7 +19,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test --test-timeout 120000 dist/test/*.test.js",
-    "crs:verify": "node scripts/fetch-crs.mjs --verify-only"
+    "crs:verify": "node scripts/fetch-crs.mjs --verify-only",
+    "measure": "node scripts/measure.mjs",
+    "measure:load": "node scripts/measure-load.mjs"
   },
   "dependencies": {
     "@aztec/bb.js": "5.3.0",
