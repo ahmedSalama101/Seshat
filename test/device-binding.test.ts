@@ -13,8 +13,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { generateKeyPairSync } from "node:crypto";
+import { CompactSign } from "jose";
 import {
   answerDeviceChallenge,
+  canonicalize,
+  DEVICE_BINDING_TYP,
+  deviceKeyHash,
   generateAgentIdentity,
   issueDeviceBinding,
   verifyDeviceAssertion,
@@ -163,4 +167,31 @@ test("an assertion for another challenge, or from another credential, is refused
   const otherCredential = { ...claims, authenticator: { ...claims.authenticator, credential_id: "cred-" + "f".repeat(32) } };
   const wrongCredential = await verifyDeviceAssertion(assertion, { binding: otherCredential, challenge: "challenge-" + "d".repeat(24), now: LATER });
   assert.equal(wrongCredential.valid, false);
+});
+
+test("the binding states the hash of the key it carries, and a binding that states another is refused", async () => {
+  // The hash is what the PUP leaf commits to in its fourth lane, so a credential that could state any hash it
+  // liked would let an agent prove one pair and answer with another device. It is recomputed from the key in
+  // the credential, not taken on the credential's word.
+  const identity = generateAgentIdentity();
+  const device = authenticator();
+  const binding = await issueDeviceBinding({ did: identity.did, authenticator: device, signer: signerOf(identity), now: NOW });
+  const claims = JSON.parse(Buffer.from(binding.split(".")[1] as string, "base64url").toString("utf8")) as {
+    device_key_hash: string;
+  };
+  assert.equal(claims.device_key_hash, deviceKeyHash(device.public_key_jwk));
+
+  // The same claims with the hash replaced, signed by the same DID key: the signature is valid and the claim
+  // is false, which is exactly the case the recomputation exists to catch.
+  const swapped = { ...claims, device_key_hash: deviceKeyHash({ kty: "OKP", crv: "Ed25519", x: "somebody-else" }) };
+  const forged = await new CompactSign(new TextEncoder().encode(canonicalize(swapped as never)))
+    .setProtectedHeader({ alg: "EdDSA", typ: DEVICE_BINDING_TYP, kid: signerOf(identity).keyId })
+    .sign(signerOf(identity).privateKeyJwk);
+  const verdict = await verifyDeviceBinding(forged, {
+    did: identity.did,
+    resolveKey: () => identity.keys.verification.publicKeyJwk as Record<string, unknown>,
+    now: NOW,
+  });
+  assert.equal(verdict.valid, false);
+  assert.match(verdict.errors.join("; "), /the binding states device key .* and the key it carries hashes to/);
 });
