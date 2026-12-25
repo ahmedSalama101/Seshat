@@ -20,10 +20,14 @@
  *     the recipient. The DIDComm v2 specification names this as the way to get sender authentication
  *     where 1PU is not available.
  *
- * What is not built: **authcrypt with ECDH-1PU**, the standard's own authenticated envelope. A peer
- * that sends 1PU cannot be read here, and a peer that expects it cannot read these. That is stated in
- * SPEC §12.54 rather than papered over, because a message layer that claims 1PU and does something
- * else is worse than one that says which mode it speaks.
+ * **Authcrypt with ECDH-1PU**, the standard's own authenticated envelope, is built: the derivation is
+ * composed in this file because no JOSE library implements a DIDComm draft, and `packAuthcrypt` /
+ * `unpack` are the two ends of it. A message layer that claims 1PU and does something else is worse
+ * than one that says which mode it speaks, which is why the modes are listed here rather than assumed.
+ *
+ * In every mode that authenticates, the sender the signature proves and the `from` the body names are
+ * the same DID. They are two statements, and the only thing that joins them is the DID the signing key
+ * belongs to - so an envelope signed by one agent cannot claim to be from another (adversarial review F2).
  */
 
 import { GeneralEncrypt, GeneralSign, generalDecrypt, generalVerify } from "jose";
@@ -191,6 +195,33 @@ export async function packSignedAnoncrypt(
   return JSON.stringify(jwe);
 }
 
+/** The DID a key identifier belongs to: `did:seshat:...#verification-1` is `did:seshat:...`. */
+function didOfKid(kid: string): string {
+  const hash = kid.indexOf("#");
+  return hash === -1 ? kid : kid.slice(0, hash);
+}
+
+/**
+ * A signature authenticates the sender only when the key that made it is the sender's.
+ *
+ * Without this, `authenticated: true` meant "somebody with a key the recipient trusts signed these bytes", and
+ * the body was free to name anybody as `from`: a message signed by one agent could claim to come from another,
+ * and the recipient would pass it on as authenticated. The signature and the `from` are two statements, and the
+ * only thing that joins them is the DID the signing key belongs to.
+ */
+function assertSignerIsSender(message: DidcommMessage, kid: string): void {
+  const signer = didOfKid(kid);
+  const from = typeof message.from === "string" ? message.from : "";
+  if (from === "") {
+    throw new Error("didcomm: a signed message that names no sender cannot be authenticated: the signature says which key signed it, and nothing says whose message it is");
+  }
+  if (signer !== from) {
+    throw new Error(
+      `didcomm: the envelope is signed by ${signer} and the message is from ${from}: a signature by another key authenticates another sender, whatever the body says`,
+    );
+  }
+}
+
 export interface UnpackedMessage {
   message: DidcommMessage;
   /** Whether the sender proved itself: true for a signed message, false for an anonymous one. */
@@ -248,7 +279,10 @@ export async function unpack(
       ...(options.recipientKid !== undefined ? { recipientKid: options.recipientKid } : {}),
       resolveSenderKey: resolver,
     });
-    return { message: unpackPlaintext(new TextDecoder().decode(plaintext)), authenticated: true, signerKid: String(protectedHeader.skid ?? "") };
+    const opened = unpackPlaintext(new TextDecoder().decode(plaintext));
+    const signerKid = String(protectedHeader.skid ?? "");
+    assertSignerIsSender(opened, signerKid);
+    return { message: opened, authenticated: true, signerKid };
   }
   if (typeof protectedHeader.alg === "string" && protectedHeader.alg !== "ECDH-ES+A256KW") {
     throw new Error(`didcomm: ${protectedHeader.alg} is an envelope algorithm this build does not read (it reads ECDH-ES+A256KW and ${DIDCOMM_AUTHCRYPT_ALG})`);
@@ -271,6 +305,7 @@ export async function unpack(
   if (senderKey === undefined || senderKey === null) throw new Error(`didcomm: no key for ${kid}, so the sender cannot be checked`);
   await generalVerify(signed as unknown as Parameters<typeof generalVerify>[0], senderKey);
   const message = unpackPlaintext(Buffer.from(signed.payload, "base64url").toString("utf8"));
+  assertSignerIsSender(message, kid);
   return { message, authenticated: true, signerKid: kid };
 }
 

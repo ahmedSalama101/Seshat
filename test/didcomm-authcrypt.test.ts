@@ -238,3 +238,37 @@ const FROZEN = {
   envelope:
     "{\"protected\":\"eyJhbGciOiJFQ0RILTFQVStBMjU2S1ciLCJlbmMiOiJBMjU2R0NNIiwidHlwIjoiYXBwbGljYXRpb24vZGlkY29tbS1lbmNyeXB0ZWQranNvbiIsInNraWQiOiJkaWQ6c2VzaGF0OnNlbmRlciNhZ3JlZW1lbnQtMSIsImFwdSI6IlpHbGtPbk5sYzJoaGREcHpaVzVrWlhJallXZHlaV1Z0Wlc1MExURSJ9\",\"recipients\":[{\"header\":{\"kid\":\"did:seshat:recipient#agreement-1\",\"epk\":{\"kty\":\"OKP\",\"crv\":\"X25519\",\"x\":\"bAPjmM7W2_aN41zpXdlm9IXDyyaS5mfknOnCE-O3EQE\"}},\"encrypted_key\":\"0rmDoWIdG0tPu0s6Q55bIRIdRGW2VvjymI_VsnruTpQ1THSHMUsCXw\"}],\"iv\":\"Dw4NDAsKCQgHBgUE\",\"ciphertext\":\"3xLYOHntjduZsYsqTfPtO1lWL1D_acFUe3mezwInhBo0uu54G3lLoxCFHN2jPBg1JzDFYEqRfJ-NLCPUSVUt_sZHNDNOds7eMXhX2D0GG8O0HTn24CEz1Dz0c-YmfKd-Ocuz7dwxrayrv8uSG76VrwNh10liBBaP7CwZsoOt8ZW8hq12Su-1NcSbufApP92LWgI9FewfGuRxWKVz1Ix6JKcgU00YWsQCOnJWnhYuLeiPi6mHg7sG1DekhS0jYNEB7cQek31ZgBonmYAjIzeKZHpSV944sal0lOXFDbs\",\"tag\":\"FifXEZMGznz4kn0H5WfNBQ\"}",
 };
+
+test("an authcrypt envelope signed by one key cannot claim to be from another DID", async () => {
+  // The recipient resolves the sender's key from the `skid` in the protected header, so the envelope is opened
+  // by whoever holds that key. Before this was bound, `authenticated: true` meant "a key the recipient trusts
+  // signed this" and the body could name any sender at all: the sender's key-agreement key swapped for another
+  // registered agent's, with `from` naming that other agent, was authenticated as that other agent.
+  const impostor = { ...MESSAGE, from: "did:seshat:someone-else" };
+  const packed = await packAuthcrypt(
+    impostor,
+    { kid: SENDER_KID, privateKeyJwk: SENDER.privateKeyJwk },
+    [{ kid: RECIPIENT_KID, publicKeyJwk: RECIPIENT.publicKeyJwk }],
+  );
+  await assert.rejects(
+    () =>
+      unpack(packed, {
+        recipientKeyJwk: RECIPIENT.privateKeyJwk,
+        resolveSenderKey: (kid) => (kid === SENDER_KID ? SENDER.publicKeyJwk : null),
+      }),
+    /signed by did:seshat:sender and the message is from did:seshat:someone-else/,
+  );
+
+  // The same envelope with the sender it actually names still opens, so the refusal is about the mismatch.
+  const honest = await packAuthcrypt(
+    MESSAGE,
+    { kid: SENDER_KID, privateKeyJwk: SENDER.privateKeyJwk },
+    [{ kid: RECIPIENT_KID, publicKeyJwk: RECIPIENT.publicKeyJwk }],
+  );
+  const read = await unpack(honest, {
+    recipientKeyJwk: RECIPIENT.privateKeyJwk,
+    resolveSenderKey: (kid) => (kid === SENDER_KID ? SENDER.publicKeyJwk : null),
+  });
+  assert.equal(read.authenticated, true);
+  assert.equal(read.message.from, MESSAGE.from);
+});
