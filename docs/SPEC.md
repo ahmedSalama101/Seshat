@@ -3558,6 +3558,19 @@ read-only by design, and a write route that accepted calibration requests would 
 phase three is a statement the destination already holds rather than an object fetched from a third party. A real
 L3 and a real second platform remain the operator's, as §12.64 says.
 
+### 12.69 A deadline the caller states, and one the library does not guess
+
+Every client in this package sends a request under a deadline, and a request that names none used to get five
+seconds: a policy for a client reaching a registry across the internet. It is not a deadline a test that starts a
+server on loopback should be measured against - on a loaded runner a healthy local server can take longer than a
+fixed number, and a suite that fails there is measuring the machine rather than the claim it was written for.
+
+So the ceiling is a value the caller's environment states. `defaultTimeoutMs()` reads `SESHAT_HTTP_TIMEOUT_MS`
+when the request is made and falls back to five seconds when the variable is absent or is not a number of
+milliseconds; a caller that passes `timeoutMs` is unaffected, and no assertion about timing is weaker for it.
+The test fixtures set the variable once, to the suite's own network budget, so every request in the suite that
+names no deadline is measured against the number the suite chose.
+
 ### 12.63 The suite a DID method has to pass (R-067)
 
 R-067's last half is registration, and a method name belongs to a standards body: this repository cannot grant

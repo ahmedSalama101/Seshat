@@ -264,7 +264,7 @@ export {
 } from "./backup.js";
 
 export { canonicalize, hashOf, sha256Hex, sha3_256Hex } from "./canonical.js";
-export { httpJson, httpRequest, HttpError, type HttpRequestOptions, type HttpResponse, type HttpTransport } from "./http.js";
+export { defaultTimeoutMs, httpJson, httpRequest, HttpError, type HttpRequestOptions, type HttpResponse, type HttpTransport } from "./http.js";
 export {
   base58btcDecode,
   base58btcEncode,
