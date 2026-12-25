@@ -181,6 +181,31 @@ test("the authority table says who may do what", () => {
     false,
     "a vouch is the voucher's own statement, whoever else is asking",
   );
+  // The sanction routes had no rule at all, and a route with no rule refuses everybody: the operator's own
+  // signed suspension was turned away and the admin token was the only way to sanction anyone.
+  assert.equal(authorizeRequest({ ...base, route: "POST /suspend", callerDid: operator, targetDid: subject }).ok, true);
+  assert.equal(authorizeRequest({ ...base, route: "POST /suspend", callerDid: guard, targetDid: subject }).ok, true);
+  assert.equal(
+    authorizeRequest({ ...base, route: "POST /suspend", callerDid: other, targetDid: subject }).ok,
+    false,
+    "a registered stranger may not suspend another agent",
+  );
+  assert.equal(
+    authorizeRequest({ ...base, route: "POST /suspend", callerDid: subject, targetDid: subject }).ok,
+    false,
+    "a sanction is an authority's act, not the subject's own",
+  );
+  assert.equal(authorizeRequest({ ...base, route: "POST /suspend/lift", callerDid: operator, targetDid: subject }).ok, true);
+  assert.equal(
+    authorizeRequest({ ...base, route: "POST /suspend/lift", callerDid: subject, targetDid: subject }).ok,
+    false,
+    "a subject cannot lift its own suspension",
+  );
+  assert.equal(authorizeRequest({ ...base, route: "POST /mtp", callerDid: subject, targetDid: subject }).ok, true);
+  assert.equal(authorizeRequest({ ...base, route: "POST /mtp", callerDid: operator, targetDid: subject }).ok, true);
+  assert.equal(authorizeRequest({ ...base, route: "POST /mtp", callerDid: other, targetDid: subject }).ok, false);
+  assert.equal(authorizeRequest({ ...base, route: "POST /mtp/sweep", callerDid: operator, targetDid: null }).ok, true);
+  assert.equal(authorizeRequest({ ...base, route: "POST /mtp/sweep", callerDid: subject, targetDid: null }).ok, false);
 });
 
 test("against a running registry: the subject revokes itself, a stranger cannot, the operator deactivates", async () => {
@@ -427,4 +452,100 @@ test("a deactivated guard cannot exercise a configured signed grant", async (t) 
   const refusal = await fetch(`${registry.url}/revoke`, { method: "POST", headers: { "content-type": "application/json", authorization }, body: JSON.stringify(body) });
   assert.equal(refusal.status, 401);
   assert.equal(registry.store.get(subject.did)?.revoked, false);
+});
+
+test("signed requests to the sanction routes follow the authority table, one route at a time", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "seshat-registry-sanction-auth-"));
+  const operator = generateAgentIdentity();
+  const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, operatorDids: [operator.did] });
+  try {
+    const subject = generateAgentIdentity();
+    const stranger = generateAgentIdentity();
+    // The operator's signature is verified like anyone's, so its key has to resolve: an operator named in the
+    // configuration but absent from the records could not sign anything.
+    registry.store.register({
+      did: operator.did,
+      kind: "agent",
+      passportHash: "c".repeat(64),
+      credentialsHash: "d".repeat(64),
+      c1Credential: await c1For(operator),
+      didDocument: { id: operator.did, verificationMethod: [], authentication: [], assertionMethod: [], keyAgreement: [], service: [] } as never,
+      now: NOW,
+    });
+    // The stranger is a registered agent too: what refuses it has to be the authority rule and not a key the
+    // registry cannot resolve, or the test would pass for the wrong reason.
+    registry.store.register({
+      did: stranger.did,
+      kind: "agent",
+      passportHash: "e".repeat(64),
+      credentialsHash: "f".repeat(64),
+      c1Credential: await c1For(stranger),
+      didDocument: { id: stranger.did, verificationMethod: [], authentication: [], assertionMethod: [], keyAgreement: [], service: [] } as never,
+      now: NOW,
+    });
+    registry.store.register({
+      did: subject.did,
+      kind: "agent",
+      passportHash: "a".repeat(64),
+      credentialsHash: "b".repeat(64),
+      c1Credential: await c1For(subject),
+      didDocument: { id: subject.did, verificationMethod: [], authentication: [], assertionMethod: [], keyAgreement: [], service: [] } as never,
+      now: NOW,
+    });
+    const call = async (path: string, body: Record<string, unknown>, signer: AgentIdentity, nonce: string) => {
+      const authorization = await signRequest({
+        method: "POST",
+        path,
+        query: "",
+        body,
+        registry: registry.registryDid,
+        iat: Math.floor(NOW.getTime() / 1000),
+        nonce,
+        signerDid: signer.did,
+        key: signer.keys.verification,
+      });
+      return await fetch(`${registry.url}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+      });
+    };
+
+    // Before these routes had a rule the table answered "no authority rule, so nobody may call it", which
+    // refused the operator's own signed request and left the admin token as the only way to sanction anybody.
+    await t.test("/suspend: an operator suspends, a stranger cannot", async () => {
+      const refused = await call("/suspend", { did: subject.did, reason: "r" }, stranger, "suspend-stranger");
+      const refusedBody = (await refused.json()) as { problems?: string[] };
+      assert.equal(refused.status, 401, JSON.stringify(refusedBody));
+      assert.match((refusedBody.problems ?? []).join("; "), /neither an operator nor a guard/);
+
+      const accepted = await call("/suspend", { did: subject.did, reason: "mtp-non-disclosure: 2026-Q3" }, operator, "suspend-operator");
+      assert.equal(accepted.status, 200, await accepted.text());
+    });
+
+    await t.test("/suspend/lift: an operator lifts, and the suspended DID cannot lift itself", async () => {
+      const self = await call("/suspend/lift", { did: subject.did, basis: "authority-decision" }, subject, "lift-self");
+      assert.equal(self.status, 401, await self.text());
+      const accepted = await call("/suspend/lift", { did: subject.did, basis: "authority-decision" }, operator, "lift-operator");
+      assert.equal(accepted.status, 200, await accepted.text());
+    });
+
+    await t.test("/mtp: the subject files its own report, a stranger cannot file for it", async () => {
+      const refused = await call("/mtp", { did: subject.did, period: "2026-Q4" }, stranger, "mtp-stranger");
+      assert.equal(refused.status, 401, await refused.text());
+      const accepted = await call("/mtp", { did: subject.did, period: "2026-Q4" }, subject, "mtp-self");
+      assert.equal(accepted.status, 200, await accepted.text());
+    });
+
+    await t.test("/mtp/sweep: the operator sweeps, a subject cannot sweep the registry", async () => {
+      const refused = await call("/mtp/sweep", {}, subject, "sweep-subject");
+      assert.equal(refused.status, 401, await refused.text());
+      const accepted = await call("/mtp/sweep", {}, operator, "sweep-operator");
+      assert.equal(accepted.status, 200, await accepted.text());
+    });
+  } finally {
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
