@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * Publishing a schema document through the gate, and what the gate refuses (SPEC §12.65, R-073).
+ *
+ * §12.65 made the count a fact. These tests hold the publish path: the digest the change approves is the digest of
+ * the bytes written, the `$id` it names is the `$id` in the document, the version it replaces is the version on
+ * disk, and a change short of the share writes nothing at all. The tree check is held the same way: a document
+ * nobody approved is named, and the ones that predate the rule are accounted for by the baseline rather than
+ * quietly passed.
+ */
+
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  attestSchemaChange,
+  generateAgentIdentity,
+  issueSchemaChange,
+  publishSchemaDocument,
+  sha3_256Hex,
+  verifySchemaTree,
+  type BaselineEntry,
+  type Population,
+  type SchemaChange,
+} from "../src/index.js";
+
+const NOW = new Date("2026-12-26T05:00:00.000Z");
+
+function signerOf(identity: ReturnType<typeof generateAgentIdentity>) {
+  return {
+    did: identity.did,
+    keyId: `${identity.did}#${identity.keys.verification.keyId}`,
+    privateKeyJwk: identity.keys.verification.privateKeyJwk as Record<string, unknown>,
+  };
+}
+
+const STEWARDS = Array.from({ length: 10 }, () => generateAgentIdentity());
+const POPULATION: Population = {
+  did: `did:seshat:${"d".repeat(64)}`,
+  name: "the schema stewards",
+  members: STEWARDS.map((identity) => identity.did),
+};
+const PROPOSER = generateAgentIdentity();
+
+function documentOf(id: string, extra: Record<string, unknown> = {}): string {
+  return `${JSON.stringify({ $schema: "https://json-schema.org/draft/2020-12/schema", $id: id, type: "object", ...extra }, null, 2)}\n`;
+}
+
+function tree(): string {
+  const root = mkdtempSync(join(tmpdir(), "seshat-schemas-"));
+  mkdirSync(join(root, "registry", "v1.1"), { recursive: true });
+  return root;
+}
+
+interface Fixture {
+  root: string;
+  document: string;
+  change: SchemaChange;
+  changeJws: string;
+  resolveKey: (approver: string, keyId: string) => Record<string, unknown> | null;
+}
+
+/** A change over `document`, approved by `approvals` of the ten stewards and signed by the proposer. */
+async function fixture(options: { approvals: number; previous?: string | null; document?: string; root?: string }): Promise<Fixture> {
+  const root = options.root ?? tree();
+  const document = options.document ?? documentOf("urn:seshat:schema:registry:v1.1:register-request");
+  const keys = new Map(
+    [...STEWARDS, PROPOSER].map((identity) => [identity.did, identity.keys.verification.publicKeyJwk as Record<string, unknown>]),
+  );
+  const resolveKey = (approver: string) => keys.get(approver) ?? null;
+  const base: SchemaChange = {
+    id: "urn:seshat:schema:registry:v1.1:register-request",
+    summary: "adds the proof of unique possession to the registration body",
+    document: sha3_256Hex(document),
+    previous: options.previous === undefined ? null : options.previous,
+    proposer: PROPOSER.did,
+    proposed_at: NOW.toISOString(),
+  };
+  const approvals = await Promise.all(
+    STEWARDS.slice(0, options.approvals).map((identity) =>
+      attestSchemaChange({ change: base, population: POPULATION, approver: signerOf(identity), now: NOW }),
+    ),
+  );
+  const changeJws = await issueSchemaChange({ change: { ...base, approvals }, signer: signerOf(PROPOSER) });
+  return { root, document, change: base, changeJws, resolveKey };
+}
+
+test("a change with the share publishes the document and records what it approved", async () => {
+  const f = await fixture({ approvals: 8 });
+  try {
+    const result = await publishSchemaDocument({
+      root: f.root,
+      path: "registry/v1.1/register-request.schema.json",
+      document: f.document,
+      changeJws: f.changeJws,
+      population: POPULATION,
+      resolveKey: f.resolveKey,
+      now: NOW,
+    });
+    assert.equal(result.published, true, JSON.stringify(result));
+    if (!result.published) return;
+    assert.equal(result.digest, sha3_256Hex(f.document));
+    assert.equal(result.count.count, 8);
+    const written = readFileSync(join(f.root, result.path), "utf8");
+    assert.equal(written, f.document, "the bytes published are the bytes approved");
+    const record = JSON.parse(readFileSync(join(f.root, result.record), "utf8")) as { document: string; jws: string };
+    assert.equal(record.document, result.digest);
+    assert.equal(record.jws, f.changeJws);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a change short of the share writes nothing, and says how many were needed", async () => {
+  const f = await fixture({ approvals: 7 });
+  try {
+    const result = await publishSchemaDocument({
+      root: f.root,
+      path: "registry/v1.1/register-request.schema.json",
+      document: f.document,
+      changeJws: f.changeJws,
+      population: POPULATION,
+      resolveKey: f.resolveKey,
+      now: NOW,
+    });
+    assert.equal(result.published, false);
+    if (result.published) return;
+    assert.equal(result.refused, "change");
+    assert.equal(result.count?.count, 7);
+    assert.equal(result.count?.needed, 8);
+    assert.match(result.errors.join(" "), /7 of 10 approved it, and 8 are needed/);
+    assert.equal(existsSync(join(f.root, "registry/v1.1/register-request.schema.json")), false, "nothing was written");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a change that approves other bytes, or another id, or another version, is refused", async () => {
+  const f = await fixture({ approvals: 8 });
+  try {
+    // The change approves one document and the caller publishes another: the approval is about a document.
+    const edited = `${f.document.trimEnd().slice(0, -1)},"additionalProperties":false}\n`;
+    const other = await publishSchemaDocument({
+      root: f.root,
+      path: "registry/v1.1/register-request.schema.json",
+      document: edited,
+      changeJws: f.changeJws,
+      population: POPULATION,
+      resolveKey: f.resolveKey,
+      now: NOW,
+    });
+    assert.equal(other.published, false);
+    if (!other.published) assert.equal(other.refused, "document");
+
+    // A document whose $id is not the one the change names.
+    const wrongId = documentOf("urn:seshat:schema:registry:v1.1:something-else");
+    const g = await fixture({ approvals: 8, document: wrongId, root: f.root });
+    const mismatch = await publishSchemaDocument({
+      root: g.root,
+      path: "registry/v1.1/something-else.schema.json",
+      document: wrongId,
+      changeJws: g.changeJws,
+      population: POPULATION,
+      resolveKey: g.resolveKey,
+      now: NOW,
+    });
+    // The change in this fixture names the register-request id, and the document says otherwise.
+    assert.equal(mismatch.published, false);
+    if (!mismatch.published) {
+      assert.equal(mismatch.refused, "id");
+      assert.match(mismatch.reason, /the document says it is urn:seshat:schema:registry:v1\.1:something-else/);
+    }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("replacing a document names the version it replaces, and an unaccounted document cannot be replaced silently", async () => {
+  const root = tree();
+  const path = "registry/v1.1/register-request.schema.json";
+  const first = documentOf("urn:seshat:schema:registry:v1.1:register-request", { title: "first" });
+  writeFileSync(join(root, path), first);
+  try {
+    // The change says it replaces nothing, and the disk holds a document: refused.
+    const noPrevious = await fixture({ approvals: 8, root });
+    const wrong = await publishSchemaDocument({
+      root,
+      path,
+      document: noPrevious.document,
+      changeJws: noPrevious.changeJws,
+      population: POPULATION,
+      resolveKey: noPrevious.resolveKey,
+      now: NOW,
+    });
+    assert.equal(wrong.published, false);
+    if (!wrong.published) {
+      assert.equal(wrong.refused, "previous");
+      assert.match(wrong.reason, /the change replaces nothing, and the document on disk is urn:seshat:schema:registry:v1\.1:register-request/);
+    }
+
+    // The change names the version it replaces, and the document on disk is in the baseline: published.
+    const baseline: BaselineEntry[] = [
+      { id: "urn:seshat:schema:registry:v1.1:register-request", document: sha3_256Hex(first), governed_from: NOW.toISOString() },
+    ];
+    const next = await fixture({ approvals: 8, root, previous: "urn:seshat:schema:registry:v1.1:register-request" });
+    const published = await publishSchemaDocument({
+      root,
+      path,
+      document: next.document,
+      changeJws: next.changeJws,
+      population: POPULATION,
+      resolveKey: next.resolveKey,
+      baseline,
+      now: NOW,
+    });
+    assert.equal(published.published, true, JSON.stringify(published));
+    assert.equal(readFileSync(join(root, path), "utf8"), next.document);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the tree check names a document nobody approved, and accounts for the ones that predate the rule", async () => {
+  const f = await fixture({ approvals: 8 });
+  try {
+    const approvedPath = join(f.root, "registry/v1.1/register-request.schema.json");
+    const published = await publishSchemaDocument({
+      root: f.root,
+      path: "registry/v1.1/register-request.schema.json",
+      document: f.document,
+      changeJws: f.changeJws,
+      population: POPULATION,
+      resolveKey: f.resolveKey,
+      now: NOW,
+    });
+    assert.equal(published.published, true);
+
+    // A document that predates the rule, named in the baseline.
+    const legacy = documentOf("urn:seshat:schema:registry:v1.0:registry-record");
+    mkdirSync(join(f.root, "registry/v1.0"), { recursive: true });
+    writeFileSync(join(f.root, "registry/v1.0/registry-record.schema.json"), legacy);
+    const baseline: BaselineEntry[] = [
+      { id: "urn:seshat:schema:registry:v1.0:registry-record", document: sha3_256Hex(legacy), governed_from: NOW.toISOString() },
+    ];
+    const covered = verifySchemaTree({ root: f.root, baseline });
+    assert.equal(covered.ok, true, JSON.stringify(covered));
+    assert.equal(covered.approved.length, 1);
+    assert.equal(covered.pre_governance.length, 1);
+
+    // And one that is neither: the tree check is what makes a hand edit visible.
+    writeFileSync(join(f.root, "registry/v1.1/inserted-by-hand.schema.json"), documentOf("urn:seshat:schema:registry:v1.1:inserted"));
+    const found = verifySchemaTree({ root: f.root, baseline });
+    assert.equal(found.ok, false);
+    assert.deepEqual(
+      found.unapproved.map((entry) => entry.path),
+      [join("registry/v1.1/inserted-by-hand.schema.json")],
+    );
+    assert.equal(readFileSync(approvedPath, "utf8"), f.document);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
