@@ -3454,23 +3454,29 @@ suite rebuilds that register from the same seeds and compares every field of the
 leaf, the node, the depth or the sort order on either side fails a test rather than producing a proof about a
 root nobody publishes.
 
-**A registration carries the proof, and a registry refuses one that does not.** `POST /register` takes
-`pup: { statement, proof, binding }` and refuses a passport without it: the proof is checked against the register
-the registry itself holds, not against one the caller names. The order is binding first (the device binding has to
-name this DID and be signed by the verification key in the C1 the passport presents), then absence against this
-registry's own root and size, then the join that makes the statement and the proof one claim. Each refusal names
-which of the three failed. `POST /migrate/admit` takes the same `pup` for the same reason: an admission is a first
-registration at the destination, and a migration that carried no proof would be the way round the gate.
+**A registration carries a zero-knowledge proof, and the registry verifies it against a statement it builds itself.**
+`POST /register` takes `pup: { proof, commitment, nullifier }` and refuses a passport without one. What the registry
+checks is not a claim the caller wrote: it builds the statement from what it knows - its own register's root and
+size, the DID the passport claims, the hash of the device key in that passport's C1 - and verifies the proof against
+exactly those public inputs. The commitment and the nullifier are public values the caller sends and the proof is
+about, so what the registry records is what the proof showed absent. A registry started without a verifier refuses
+every registration with 503 rather than taking a proof on trust.
 
-**The empty register is the one case where a proof has no neighbours, and it is accepted only as itself.** A
-registry that has admitted nobody publishes the empty tree's root, and a proof against it states zero leaves and
-carries no neighbour. All three have to hold together: the register's size is zero, its root is exactly the
-empty-tree root this build publishes, and the proof states zero leaves with no neighbours. A proof that brackets
-something is a claim about a register with something in it and is refused whatever the verifier's size says, and
-the case never applies to a register that holds a leaf, even when the proof carries the empty root - the root no
-longer matches and the refusal says the claim is about another register. Every acceptance that rests on the empty
-case is written to the service log with the root it was accepted against, the subject and the commitment it
-admitted, so an audit can say which registrations were the first ones and what the register looked like then.
+**The DID is one of the public inputs, and that is what closes the impersonation hole.** `did:seshat:<hex>` is
+`sha3-256(entropy)` and nothing else, and the circuit recomputes that hash over the private entropy and asserts both
+halves of the digest. A proof about a source that does not hash to the claimed DID cannot be produced, so a squatter
+cannot prove that its own source is absent and then register someone else's DID. The first version of this gate
+compared the statement's subject with the C1's DID and checked a binding signed by the C1's key, and both of those
+are the caller's to write: the aggressive review of that commit found the hole, and this is what closes it. The
+circuit's standard library has no `sha3_256`, so Keccak-f[1600] is written out in the circuit and checked against
+known vectors.
+
+**The empty register is a statement the circuit can make, not one the registry takes on trust.** A register that has
+admitted nobody has the empty tree's root, and the circuit accepts `size = 0` only with no neighbours and with the
+public root equal to that constant; the DID binding is proved in that branch too, so the first registration at a new
+registry is not the one that skips it. A proof that brackets something is a claim about a register with something in
+it and is refused whatever the size says, and the case never applies to a register that holds a leaf, even when the
+proof carries the empty root.
 
 **Replacing a record is not a creation.** The gate applies to a first registration, which is the one that creates
 the passport. A registration that replaces a record this registry already holds is not a creation: the DID is in
@@ -3478,11 +3484,35 @@ the register already, and asking it to prove its own source absent would refuse 
 is entitled to make. So the proof is required when there is no previous record and not when there is, and the
 possession rule above still decides who may replace.
 
+**The record and the register's entry are one write, and a refusal leaves nothing behind.** The nullifiers are
+checked inside the same transaction that writes the record, so a registration that is told no - 409 for a source
+this register holds, 409 for a device it holds, 409 for a commitment it holds - has written nothing. Before this,
+the record was written first and the register's entry second, which meant a refusal could leave a record behind.
+
+**A register can be full, and a store can be too old to have one.** The register is a tree of fixed depth, so a
+registration against a full one is refused with 507 and the size it holds, before any proof is verified. A store
+written before the register existed has none: it answers 409 with the state it is in rather than publishing the
+empty tree, because an empty register tells every client that every source is absent and a missing register must
+never say that.
+
+**What a stranger can make the registry spend is bounded.** `/register` is unauthenticated and verifying a proof
+costs about a second, so the route admits a fixed number of verifications at a time (four by default) and refuses
+the rest immediately with 503 rather than queueing them, and one DID may ask a fixed number of times a minute
+(ten by default) before it is answered with 429. `/migrate/admit` is bounded by the same gate: the operator's
+token bounds who may ask, not how often. Refusals are logged with the route, the subject and the counts.
+
+**The proving system is not a dependency of the protocol package.** An agent proves through a seam
+(`setPupProver`, or `pupProver` on the client) and `zk/src/registry-proof.ts` is the implementation that ships here,
+on the same terms as the verifier. The suite installs a stand-in that carries the right shape and no proof, because
+a real proof costs about five seconds and proving every fixture registration would turn a six-minute suite into
+hours: that stand-in is reachable only with `SESHAT_TEST_PUP=1`, and a production process refuses it. The tests that
+matter for the binding use the real pair: `zk/test/pup-registration.test.ts` registers an agent with a real proof
+and refuses the same proof with one half of the DID moved.
+
 **What the gate does and does not buy.** It makes a registry refuse an agent whose source is in its own register,
-which is what R-063 asks and what closes the squatting finding in `docs/SECURITY-REVIEW-ECONOMIC.md`: a squatter
-cannot make a proof over entropy it does not hold, so its registration is refused and the DID it targeted is still
-free for its holder. It does not make two registries agree: an agent registered at another registry is absent from
-this one, and the proof is true about a set that does not contain it, as the paragraph below says.
+which is what R-063 asks and what closes the squatting finding in `docs/SECURITY-REVIEW-ECONOMIC.md`. It does not
+make two registries agree: an agent registered at another registry is absent from this one, and the proof is true
+about a set that does not contain it, as the paragraph below says.
 
 **What the claim is, and what it is not.** "Not in this register" - never "never used anywhere". An agent
 registered at a second registry, or before this one existed, is absent from this root and the proof is true

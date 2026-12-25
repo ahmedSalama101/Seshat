@@ -56,13 +56,13 @@
     },
     "pup": {
       "type": "object",
-      "description": "The proof of unique possession (SPEC section 12.60, R-063): a statement that the commitment is absent from this registry's register, the absence proof itself, and the device binding signed by the verification key in the passport's C1. Required for a first registration and refused when it does not check; not required when the registration replaces a record the registry already holds, because a replacement is not a creation. A registry with an empty register accepts the proof that says so, and only that proof.",
+      "description": "The proof of unique possession (SPEC section 12.60, R-063): a zero-knowledge proof that the commitment is absent from this registry's register, made by a circuit that also asserts the DID is sha3-256 of the entropy. Required for a first registration and refused when it does not verify against the statement the registry builds; not required when the registration replaces a record the registry already holds, because a replacement is not a creation.",
       "properties": {
-        "statement": { "type": "object", "description": "The statement: the commitment, the nullifier, the register's root and size, the device key hash and the window it is good for." },
-        "proof": { "type": "object", "description": "The absence proof: the commitment, the register's root and size, and the neighbours it sorts between. An empty register has no neighbours, and that is the only case where both may be null." },
-        "binding": { "type": "string", "minLength": 1, "description": "The device binding, a compact JWS by the verification key the passport's C1 carries, naming this DID and the device key hash the commitment commits to." }
+        "proof": { "type": "string", "minLength": 1, "description": "The proof, base64. Its public inputs are the register's root and size, the nullifier, the device key hash, the two halves of the DID and the commitment, all as decimal field elements." },
+        "commitment": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The commitment the proof is about, which the registry records. Public, and not a disclosure of the entropy." },
+        "nullifier": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The entropy source's nullifier, recorded and never twice: a second DID on the same source is the duplicate the register exists to catch." }
       },
-      "required": ["statement", "proof", "binding"],
+      "required": ["proof", "commitment", "nullifier"],
       "additionalProperties": false
     }
   },
