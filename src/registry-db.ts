@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { PassportError } from "./issue.js";
 import { recoveryUse, type RecoveryUse } from "./recovery.js";
+import type { SanctionLiftBasis } from "./registry.js";
 import {
   loadOrCreateAdminToken,
   loadOrCreateRegistryIdentity,
@@ -75,7 +76,15 @@ CREATE TABLE IF NOT EXISTS records (
   credentials_hash  TEXT,
   home_registry     TEXT,
   possession        TEXT,
-  layers            TEXT
+  layers            TEXT,
+  sanction_suspended INTEGER NOT NULL DEFAULT 0,
+  sanction_since     TEXT,
+  sanction_reason    TEXT,
+  sanction_authority TEXT,
+  sanction_lifted_at TEXT,
+  sanction_lifted_by TEXT,
+  sanction_lifted_on TEXT,
+  mtp_period         TEXT
 );
 CREATE TABLE IF NOT EXISTS reservations (
   did               TEXT PRIMARY KEY,
@@ -116,6 +125,16 @@ const ADDED_COLUMNS: { name: string; declaration: string }[] = [
   // Which of the three authorities revoked the record (R-036): self, security, governance. A record
   // revoked before this was recorded carries null, and null means "not recorded", not "no authority".
   { name: "revoked_authority", declaration: "TEXT" },
+  // R-099: a sanction the registry imposed, which is a different thing from a passport declaring itself
+  // suspended on its way out (R-032). Absent means never sanctioned.
+  { name: "sanction_suspended", declaration: "INTEGER NOT NULL DEFAULT 0" },
+  { name: "sanction_since", declaration: "TEXT" },
+  { name: "sanction_reason", declaration: "TEXT" },
+  { name: "sanction_authority", declaration: "TEXT" },
+  { name: "sanction_lifted_at", declaration: "TEXT" },
+  { name: "sanction_lifted_by", declaration: "TEXT" },
+  { name: "sanction_lifted_on", declaration: "TEXT" },
+  { name: "mtp_period", declaration: "TEXT" },
 ];
 
 interface RecordRow {
@@ -138,6 +157,14 @@ interface RecordRow {
   deactivated_reason: string | null;
   credentials_hash: string | null;
   home_registry: string | null;
+  sanction_suspended?: number | null;
+  sanction_since?: string | null;
+  sanction_reason?: string | null;
+  sanction_authority?: string | null;
+  sanction_lifted_at?: string | null;
+  sanction_lifted_by?: string | null;
+  sanction_lifted_on?: string | null;
+  mtp_period?: string | null;
 }
 
 function toRecord(row: RecordRow): RegistryRecord {
@@ -169,6 +196,21 @@ function toRecord(row: RecordRow): RegistryRecord {
     ...(row.layers === null || row.layers === undefined
       ? {}
       : { layers: JSON.parse(row.layers) as RegistryRecord["layers"] }),
+    // Absent means never sanctioned: a record written before the field existed is not a suspended one.
+    ...(row.sanction_suspended === null || row.sanction_suspended === undefined
+      ? {}
+      : {
+          sanction: {
+            suspended: row.sanction_suspended === 1,
+            since: row.sanction_since ?? null,
+            reason: row.sanction_reason ?? null,
+            authority: row.sanction_authority ?? null,
+            lifted_at: row.sanction_lifted_at ?? null,
+            lifted_by: row.sanction_lifted_by ?? null,
+            lifted_on: (row.sanction_lifted_on as SanctionLiftBasis | null) ?? null,
+          },
+        }),
+    mtp_period: row.mtp_period ?? null,
   };
 }
 
@@ -437,6 +479,55 @@ export class SqliteRegistryStore implements RegistryBackend {
         .prepare("UPDATE records SET revoked = 1, revoked_at = ?, revoked_reason = ?, revoked_authority = ? WHERE did = ?")
         .run(now.toISOString(), reason, authority, did);
       this.appendLog({ type: "revocation", registry: this.registryDid, did, at: now.toISOString(), reason, authority });
+      return this.get(did) as RegistryRecord;
+    });
+  }
+
+  suspend(did: string, input: { reason: string; authority: string; now?: Date }): RegistryRecord {
+    return this.atomic(() => {
+      const existing = this.get(did);
+      if (!existing) throw new PassportError(`${did} is not registered`);
+      if (existing.deactivated) throw new PassportError(`${did} is deactivated: a sanction on an agent out of circulation is not a suspension`);
+      if (existing.revoked) throw new PassportError(`${did} is revoked: a suspension of a revoked record says nothing a verifier can act on`);
+      if (existing.sanction?.suspended === true) {
+        throw new PassportError(`${did} was suspended at ${existing.sanction.since} by ${existing.sanction.authority} and has not been lifted`);
+      }
+      const at = (input.now ?? new Date()).toISOString();
+      this.db
+        .prepare(
+          "UPDATE records SET sanction_suspended = 1, sanction_since = ?, sanction_reason = ?, sanction_authority = ?, sanction_lifted_at = NULL, sanction_lifted_by = NULL, sanction_lifted_on = NULL WHERE did = ?",
+        )
+        .run(at, input.reason, input.authority, did);
+      this.appendLog({ type: "sanction-suspension", registry: this.registryDid, did, at, reason: input.reason });
+      return this.get(did) as RegistryRecord;
+    });
+  }
+
+  liftSuspension(did: string, input: { by: string; basis: SanctionLiftBasis; now?: Date }): RegistryRecord {
+    return this.atomic(() => {
+      const existing = this.get(did);
+      if (!existing) throw new PassportError(`${did} is not registered`);
+      if (existing.sanction?.suspended !== true) throw new PassportError(`${did} is not suspended: there is nothing to lift`);
+      const at = (input.now ?? new Date()).toISOString();
+      this.db
+        .prepare("UPDATE records SET sanction_suspended = 0, sanction_lifted_at = ?, sanction_lifted_by = ?, sanction_lifted_on = ? WHERE did = ?")
+        .run(at, input.by, input.basis, did);
+      this.appendLog({ type: "sanction-lift", registry: this.registryDid, did, at, reason: `${input.basis} by ${input.by}` });
+      return this.get(did) as RegistryRecord;
+    });
+  }
+
+  mtpPeriod(did: string): string | null {
+    const row = this.db.prepare("SELECT mtp_period AS period FROM records WHERE did = ?").get(did) as { period: string | null } | undefined;
+    return row?.period ?? null;
+  }
+
+  setMtpPeriod(did: string, period: string, now: Date = new Date()): RegistryRecord {
+    return this.atomic(() => {
+      const existing = this.get(did);
+      if (!existing) throw new PassportError(`${did} is not registered`);
+      this.db.prepare("UPDATE records SET mtp_period = ? WHERE did = ?").run(period, did);
+      this.appendLog({ type: "mtp-report", registry: this.registryDid, did, at: now.toISOString(), reason: period });
       return this.get(did) as RegistryRecord;
     });
   }
