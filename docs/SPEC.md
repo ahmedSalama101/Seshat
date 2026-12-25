@@ -3139,6 +3139,45 @@ and `verifyExclusionEvent` throws a configuration error rather than treating an 
 to trust. A verifier that can resolve them has something to check against the authority that wrote it, which
 is the most this route can offer and more than a claimed drift figure can.
 
+### 12.55 MIZAN's belief store, and what a migration converts (R-062)
+
+KRS-002 §4.2 defines an agent's belief about another as a Gaussian over a seven-dimensional type space in
+[0,1]^7, one per (observer, subject) pair, seeded from what is public and updated after every interaction by
+Bayes' rule. The paper makes that computable by keeping the belief Gaussian and giving the update as a Kalman
+step: `K = Σ Hᵀ (H Σ Hᵀ + R)^{-1}`, `θ̂' = θ̂ + K(a − Hθ̂)`, `Σ' = (I − K H) Σ`. `src/beliefs.ts` is the store.
+
+**The likelihood is the observer's.** `H`, `R` and the observed values arrive with the observation. A store
+that invented one to keep the update turning would be manufacturing the thing it exists to record, so an
+update carrying no likelihood is refused, and a belief that says it rests on observations while carrying none
+is refused as a prior wearing an update's clothes. The mean is clipped back into the type space, which is the
+paper's own indicator `1[θ ∈ [0,1]^7]`.
+
+**A contradiction is kept, not resolved.** KRS-002 has no contradiction rule for beliefs; its only mention of
+conflict is a theorem about guild and agent objectives in the pricing model. So the rule is this build's: an
+observation whose innovation is more than `CONTRADICTION_SIGMAS` (three) standard deviations of the belief's
+own innovation covariance is a different belief rather than a correction, and the store keeps both. A lookup
+answers with the conflict named. A prior is the baseline and not a side of a disagreement, so a conflict is
+two beliefs that both rest on observations.
+
+**An observer who knows little is not contradicted.** The innovation covariance carries the belief's own
+uncertainty as well as the observation's, so a vague belief cannot be contradicted at three standard
+deviations: the whole type space lies inside them. That is a property of the rule, not a limit on it. What an
+observer is entitled to say with confidence is bounded by what they know, and a store that let a vague belief
+be overturned by a single reading would be treating ignorance as knowledge.
+
+**Decay is the paper's exponential on the belief's confidence.** §4.4 gives `Exp(d,t) = Exp(d,t₀)·e^{-λ_d(t−t₀)}`
+with a λ per domain for pricing expertise, and says nothing about a belief nobody refreshed. This build applies
+the same exponential to the covariance, so an unrefreshed belief widens back toward its prior's uncertainty and
+never past it. The rates are the paper's table: 0.693 a year for software engineering, 0.924 security, 0.578 AI,
+0.231 law, 0.139 clinical medicine, 0.070 civil engineering, 0.035 general.
+
+**A migration converts a count, not a claim.** `exportBeliefs` writes a bundle with a digest over exactly the
+beliefs it holds; `convertBeliefs` places what the destination can and lists what it cannot with the reason -
+an observer the destination does not name, a subject that does not resolve there - and refuses a bundle whose
+beliefs do not hash to its digest. The migration gate names the observers it can see: itself, the source
+network whose export it just verified, and any agent whose card it holds. Its admission record then carries the
+count, the subjects, and the dropped list, so "converted" means a number rather than a word.
+
 ### 12.44 A science record whose rates are computed from its own contributions (R-081)
 
 KRS-008 §9.4 prints the C6 block: per contribution a type (literature-review, hypothesis, experiment,

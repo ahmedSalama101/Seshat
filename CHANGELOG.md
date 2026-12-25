@@ -9,6 +9,29 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: MIZAN's belief store, so a migration converts beliefs instead of skipping them
+
+R-062 asks a migration to preserve three things. Two were built - the historical record imported only after its
+chain verifies, the score calibrated to the destination's distribution - and the third was reported `skipped`
+with the reason that there was no belief store in this repository to convert from. A field filled with a
+plausible empty value would have read as "converted, and there was nothing to convert".
+
+`src/beliefs.ts` is that store. A belief is the Gaussian over KRS-002's seven-dimensional type space, seeded
+from what is public about an agent and updated by the paper's Kalman step from a likelihood the observer
+supplies. The store never manufactures an observation: an update with no likelihood is refused, and a belief
+that says it rests on observations while carrying none is refused as a prior wearing an update's clothes.
+
+A contradiction is kept rather than resolved - an observation past three standard deviations of what the
+standing belief predicted is stored beside it, and a lookup answers with the conflict named - because KRS-002
+has no contradiction rule for beliefs and a store that silently chose the newer one would hide the
+disagreement its holder most needs to see. §4.4's decay exponential is applied to the covariance, so an
+unrefreshed belief widens back toward its prior.
+
+`convertBeliefs` counts what it placed, names the subjects, and lists every belief it dropped with its reason.
+The migration's admission record now carries that count instead of a fixed `converted: false`, and refuses a
+bundle whose beliefs do not hash to its digest. R-062 moves to met.
+
+
 ### Added: the Institutional Alignment Layer, which emits an exclusion and stops
 
 KRS-037 describes a layer that watches agents drift, classifies what it sees against a sanction ladder, and
