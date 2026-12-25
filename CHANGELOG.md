@@ -9,6 +9,17 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: a schema change carries its approvals, and the count is checkable
+
+R-073 asks for a 75% supermajority for changes to the schema and the API. This build cannot decide who the DAO
+is, so it makes the count a fact instead: `SchemaChange` carries the attestations that approved it,
+`schemaChangeHash` binds each approval to the change's claims and not to the approvals list, `attestSchemaChange`
+signs the change hash with the population's DID and size, and `countAttestations` counts them against a
+population the verifier names - refusing an attestation that does not verify, is for another change, names
+another population, or was signed for another population size, and counting one member once.
+`verifySchemaChange` reports the proposer's signature and the share separately. Who the population is, and who
+enforces the rule when a schema is published, stay the project's. SPEC §12.65.
+
 ### Added: two registries on the wire, and what the federation actually proves
 
 R-059's four phases had only been exercised against two in-process objects, which proves the sequence and not the
