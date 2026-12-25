@@ -3395,6 +3395,32 @@ about a set that does not contain it. This is the paper's own limitation rather 
 only as complete as the record it is checked against, and §12.60 says so here rather than letting a verifier
 infer more.
 
+### 12.62 What the possession proof actually catches (R-066)
+
+§12.51 splits the paper's `1 - (1-p1)(1-p2)(1-p3)` into three mechanisms and puts `p1 = 0.95` on proof of unique
+possession. §12.61 showed that the arithmetic is exact and the independence assumption is not. Neither said what
+`p1` is: it was the paper's figure, carried, while the mechanism it describes did not exist in this tree.
+
+It exists now (§12.60), so `p1` can be measured instead of quoted, and the measurement says what the formula
+cannot. **The catch rate is not a property of the mechanism; it is a property of what the adversary reuses.** An
+attempt that brings an entropy source the register already holds is caught every time. One that brings a device
+key the registry already holds is caught every time, by the index that exists for it. One that brings a fresh
+source and a fresh device is caught by nothing here: the register has never seen it, and a pair-absence proof
+about it is true.
+
+`runPupAdversary` runs that: honest entries are registered, then attempts arrive with stated shares that reuse a
+source, reuse a device, or bring both fresh. Measured over 20,000 attempts at seed 7: reuse the source and 20,000
+of 20,000 are refused; reuse the device and 20,000 of 20,000 are refused; bring both fresh and 0 are; reuse each
+with probability one half and the rate is 0.75265, which is `1 - 0.25` as it should be. The three cases are
+reported separately rather than averaged, because an average depends on the mix and the mix is the adversary's
+choice.
+
+At the half-and-half mix the measured `p1` is 0.7527, and the combination with the paper's `p2` and `p3` gives
+`epsilon = 4.9e-4` instead of `1e-6`: it no longer meets the target. At a mix where the adversary brings both
+fresh it is `p1 = 0` and the combination is `p2` and `p3` alone. What the paper's 0.95 describes, then, is an
+adversary that reuses something in almost every attempt, which is an assumption about the adversary and not a
+measurement of the mechanism.
+
 ### 12.61 The adversary, run rather than argued about (R-066)
 
 §12.51 computes the paper's combination and names which mechanism each `p` belongs to. The arithmetic is exact
