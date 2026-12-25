@@ -1099,8 +1099,12 @@ test("an unauthenticated party cannot permanently exhaust a registry's registrat
  * that distinguishes the registrant from the holder (a signed first-registration timestamp, a
  * challenge the holder can answer later). Otherwise the price of an identity at an open registry
  * is "be early", and being early is worth more to an attacker than to an owner.
+ *
+ * What closed it: R-063 makes a proof of unique possession a condition of registration, and the
+ * proof's commitment is bound to the DID in the C1, so a squatter's registration is refused before
+ * any record is written. The test below keeps the two-POST measurement and asserts the refusal.
  */
-test("poc: squatting a DID costs two POSTs and the victim bears all of it", async () => {
+test("poc: squatting a DID costs two POSTs, and R-063 makes those two POSTs buy nothing", async () => {
   const h = await harness();
   try {
     const victim = generateAgentIdentity();
@@ -1132,6 +1136,12 @@ test("poc: squatting a DID costs two POSTs and the victim bears all of it", asyn
       now: NOW,
       homeRegistry: h.registry.registryDid,
     });
+
+    // This is what the finding above measured: before R-063 the two POSTs above were enough, because nothing in
+    // the registration asked the registrant to prove it held the DID's source. The registration now carries a
+    // proof of unique possession whose commitment is bound to the DID in the C1, and a squatter cannot make one
+    // for entropy it does not hold, so the same two POSTs are refused and write nothing. The finding's remedy -
+    // "be early is the price of an identity" - is what R-063 removes; what remains is that a refusal is free.
     const squatted = await client.register({
       passport: squatterPassport,
       didDocument: squatterDocument,
@@ -1143,26 +1153,19 @@ test("poc: squatting a DID costs two POSTs and the victim bears all of it", asyn
         now: NOW,
       }),
     });
-    assert.equal(squatted.status, 201, JSON.stringify(squatted.body));
+    assert.equal(squatted.status, 422, JSON.stringify(squatted.body));
+    assert.match(String(squatted.body.error), /PUP proof/);
+    assert.equal(h.registry.store.get(victim.did), null, "the refused squat wrote nothing");
 
-    // The holder arrives with everything: its own keys, its own passport, its own document.
+    // The holder arrives with everything: its own keys, its own passport, its own document, its own proof. The
+    // DID it owns is still free, so the squat cost it nothing but the squatter's two calls.
     const victimHomed = await homedPassport(h.registry, victim);
-    const refused = await registerAt(h.registry, victim, victimHomed.passport, "agent");
-    assert.equal(refused.status, 409);
-    assert.match(String(refused.body.error), /only a key in the card it is registered under/);
+    const registered = await registerAt(h.registry, victim, victimHomed.passport, "agent");
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
-    // Its passport is refused at its own home, and the reason is a record it never wrote.
+    // And its passport verifies at its own home, because the record there is its own.
     const verdict = (await client.verify(victimHomed.passport)) as unknown as OnlineFacts;
-    assert.equal(verdict.valid, false);
-    assert.equal(verdict.registry.credentials_match, false);
-
-    // Nothing in the public record says who registered it: the squatter is invisible.
-    const record = (await (await fetch(`${h.registry.url}/registry/${victim.did}`)).json()) as Record<
-      string,
-      unknown
-    >;
-    assert.equal(record.did, victim.did);
-    assert.equal(JSON.stringify(record).includes(squatter.did), false);
+    assert.equal(verdict.valid, true, JSON.stringify(verdict.registry));
   } finally {
     await h.close();
   }
