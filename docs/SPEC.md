@@ -3395,6 +3395,40 @@ about a set that does not contain it. This is the paper's own limitation rather 
 only as complete as the record it is checked against, and §12.60 says so here rather than letting a verifier
 infer more.
 
+### 12.65 A schema change, its attestations, and the count a verifier can check (R-073)
+
+The charter asks that a change to the passport schema or the API carry a 75% supermajority of a DAO. This build
+cannot decide who the DAO is: a population is a membership list somebody maintains, and a protocol that invented
+one would be naming the governors of somebody else's project. What it can do is make the count a fact rather
+than a claim.
+
+**A change carries its approvals.** `SchemaChange` names the version it would publish, the sha3-256 of the
+document, the version it replaces, its proposer and its instant, and carries an optional list of attestations.
+`schemaChangeHash` hashes the claims and not the approvals, so an approver approves exactly one change: an edit
+after the signature is a different change with a different hash, and the attestation no longer counts.
+
+**An attestation is the approver's own statement.** `attestSchemaChange` signs, with the approver's key, the
+change's hash, the population's DID and the population's size. Nothing about it is the proposer's to write.
+
+**The verifier supplies the electorate.** `countAttestations` takes the population the verifier recognises, its
+size, a key resolver and optionally a threshold, and counts. It refuses an attestation that does not verify, is
+for another change, names another population, or was signed for another population size - the last because a
+change must not be approved by an electorate chosen after the vote. One member is one vote: a second attestation
+from an approver already counted is refused and named, so a proposer cannot reach a supermajority by signing the
+same approval twice. `needed` is `ceil(size * threshold)`, and the verdict carries the count, the size, the
+number needed, the approvers by DID and every refusal with its reason.
+
+**`verifySchemaChange` answers two questions separately.** Whether the change is the proposer's (a signature over
+it), and whether it carries the share (the count). A change that is properly signed and short of the rule is a
+change that was proposed and not approved, which is a different thing from a forged one, and the verdict says
+which.
+
+**What this does not do.** It does not know who the members are, whether the size it was told is the size that
+exists, or whether the body that voted is the body the charter means. It also does not require anything at the
+point a schema is published: the repository's schemas are published by the maintainer of this tree, and a rule
+that a change must carry a supermajority is enforced by whoever publishes, which is not a function in this
+package. The row says both.
+
 ### 12.64 Two registries, and what the wire between them proves (R-059)
 
 §12.28 describes a transfer as four signed objects and a gate that runs them in order. That was exercised against
