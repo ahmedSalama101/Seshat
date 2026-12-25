@@ -1014,6 +1014,15 @@ export {
 } from "./suspension.js";
 export type { IssueSuspensionOptions, SuspensionClaims, SuspensionVerdict } from "./suspension.js";
 export {
+  entropyCommitment,
+  entropyNullifier,
+  PUP_COMMITMENT_TAG,
+  PUP_NULLIFIER_TAG,
+  PupRegister,
+  verifyAbsence,
+} from "./pup.js";
+export type { AbsenceNeighbour, AbsenceProof } from "./pup.js";
+export {
   issueSuspensionRegister,
   suspensionOf,
   SUSPENSION_REGISTER_TYP,
