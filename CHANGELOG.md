@@ -9,6 +9,29 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Changed: the PUP register commits with Poseidon2, because the proof has to recompute it
+
+R-063's register committed each entropy source with `sha3-256`. The circuit that proves a commitment absent has
+to recompute the commitment and every node above it, and nargo 1.1.0's standard library exposes
+`poseidon2_permutation` and no sha3, no sha256 and no keccak: a commitment no proof can recompute is a
+commitment that cannot be proved absent, which left the register a record with no proof attached to it.
+
+The leaf is now `poseidon2(tag, entropy, salt, 0)`, the node is `poseidon2(left, right, 0, 0)`, and the tree is
+over `2^8` slots. `PUP_LEAF_VERSION` is 2. A register written with the old leaf is refused when it is opened,
+not read as if its leaves were these: the conversion would need the entropy, which the register never held, so
+a v1 register is rebuilt from the issuers' own records. The v1 vector stays in `test/pup.test.ts` as a rejected
+fixture.
+
+### Added: the circuit that proves a leaf absent from that register
+
+`zk/circuits/pup_absence` takes the register's root, size and nullifier as public inputs and the entropy, the
+salt and both bracketing neighbours with their paths as private ones. It rebuilds the commitment from the
+entropy inside the circuit, binds the public nullifier to the same entropy, checks both inclusions against the
+public root, and checks the commitment sorts strictly between its neighbours on the big-endian bytes. 3257 ACIR
+opcodes; a proof is 14656 bytes, 0.53-0.59 s to generate warm, 0.11-0.13 s to verify. The committed
+`Prover.toml` is written from a register the protocol package built, and the root suite rebuilds that register
+and compares every field, so the two halves cannot drift apart silently.
+
 ### Added: the Sybil adversary, run rather than argued about
 
 R-066 asks the three mechanisms together to give detection at `1 - 10^-6`. The repository computed the paper's

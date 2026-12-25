@@ -10,12 +10,17 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import {
-  auditPath,
   entropyCommitment,
   entropyNullifier,
+  fieldOfBytes,
+  hexToField,
+  legacySha3Commitment,
   PUP_COMMITMENT_TAG,
+  PUP_LEAF_VERSION,
   PUP_NULLIFIER_TAG,
   PupRegister,
   verifyAbsence,
@@ -112,8 +117,8 @@ test("neighbours that are not adjacent are refused, so nothing can hide between 
   assert.ok(rightIndex > leftIndex + 1, "the fixture has a leaf to skip");
   const widened = {
     ...proof,
-    left: { commitment: leaves[leftIndex] as string, index: leftIndex, path: auditPath(leftIndex, leaves) },
-    right: { commitment: leaves[rightIndex] as string, index: rightIndex, path: auditPath(rightIndex, leaves) },
+    left: register.neighbourAt(leftIndex),
+    right: register.neighbourAt(rightIndex),
   };
   const verdict = verifyAbsence(widened, { root: register.root(), size: register.size() });
   assert.equal(verdict.valid, false);
@@ -149,9 +154,25 @@ test("the commitment and the nullifier are different functions of the same entro
   // A vector frozen from this build, so a second implementation that derives different bytes finds out here.
   const vector = new TextEncoder().encode("seshat-pup-vector-2026");
   const salt = new TextEncoder().encode("salt-1");
-  assert.equal(entropyCommitment(vector, salt), "6d92bd7ed4ae187d70b508bb15a4035f290a80ff304db92e1388f8bfabd66262");
-  assert.equal(entropyCommitment(vector), "68396f1441dfa756f558940ae4941847f87339e22b99f9d436c0d4f8fc8509a0");
-  assert.equal(entropyNullifier(vector), "ca42a9ab1b2b7251fa1e63cb7448e453819f80ee6fc39044f57f0fe2eadb5086");
+  assert.equal(entropyCommitment(vector, salt), "09b8f570b4006fce7717bc13c353872bac9c0337b8ad9e352e85595345f1cc36");
+  assert.equal(entropyCommitment(vector), "2af398549deb763633669979577183f0b28a016bc5f9c84f23aece68254ed096");
+  assert.equal(entropyNullifier(vector), "02628d911272f982fad50ed474b93d11913ba242b0ff88c95025badab8d2ae55");
+
+  // The same values nargo produced by executing `poseidon2_permutation` itself, so this implementation and the
+  // circuit are the same function rather than two implementations that agree with each other.
+  assert.equal(PUP_LEAF_VERSION, 2);
+});
+
+test("the leaf version before this one is refused rather than read, and its vector stays as a rejected fixture", () => {
+  // Version 1 committed with sha3-256. Its leaves have the same shape as version 2's and are not the same
+  // values, so a register written with them is not readable as this one: the conversion would need the entropy,
+  // which the register never held.
+  const vector = new TextEncoder().encode("seshat-pup-vector-2026");
+  const salt = new TextEncoder().encode("salt-1");
+  assert.equal(legacySha3Commitment(vector, salt), "6d92bd7ed4ae187d70b508bb15a4035f290a80ff304db92e1388f8bfabd66262");
+  assert.notEqual(legacySha3Commitment(vector, salt), entropyCommitment(vector, salt));
+  assert.throws(() => new PupRegister({ leafVersion: 1 }), /version 1 commits with sha3-256/);
+  assert.equal(new PupRegister().leafVersion(), PUP_LEAF_VERSION);
 });
 
 test("the register records a nullifier with the time it was added, and refuses a second one", () => {
@@ -177,4 +198,43 @@ test("a commitment's entry time is recorded, and an absent one answers null", ()
   register.add(commitment, at);
   assert.equal(register.addedAt(commitment), at.toISOString());
   assert.equal(register.addedAt(entropyCommitment(entropy("b"))), null);
+});
+
+test("the circuit's committed witness is this register, leaf for leaf", () => {
+  // `zk/circuits/pup_absence/Prover.toml` is the witness the circuit was executed and proved with. Rebuilding
+  // the same register here and comparing every field is what keeps the two halves one function: a change to the
+  // leaf, the node, the tree depth or the sort order on either side makes this fail rather than making a proof
+  // about a root nobody publishes.
+  const witness = readFileSync(join(process.cwd(), "zk", "circuits", "pup_absence", "Prover.toml"), "utf8");
+  const field = (key: string): string => {
+    const match = new RegExp(`^${key} = "([^"]*)"$`, "m").exec(witness);
+    assert.ok(match, `the witness has no ${key}`);
+    return (match as RegExpExecArray)[1] as string;
+  };
+  const list = (key: string): string[] => {
+    const match = new RegExp(`^${key} = \\[(.*)\\]$`, "m").exec(witness);
+    assert.ok(match, `the witness has no ${key}`);
+    return [...((match as RegExpExecArray)[1] as string).matchAll(/"([^"]*)"/g)].map((m) => m[1] as string);
+  };
+
+  const register = new PupRegister();
+  for (const seed of ["seshat-witness-a", "seshat-witness-b", "seshat-witness-c", "seshat-witness-d", "seshat-witness-e"]) {
+    register.add(entropyCommitment(new TextEncoder().encode(seed)));
+  }
+  const entropy = new TextEncoder().encode("seshat-witness-absent");
+  const salt = new TextEncoder().encode("witness-salt");
+  const commitment = entropyCommitment(entropy, salt);
+  const proof = register.absenceProof(commitment);
+
+  assert.equal(field("root"), register.rootField().toString(), "the circuit's root is not this register's");
+  assert.equal(field("size"), String(register.size()));
+  assert.equal(field("nullifier"), hexToField(entropyNullifier(entropy)).toString());
+  assert.equal(field("entropy"), fieldOfBytes(entropy).toString());
+  assert.equal(field("salt"), fieldOfBytes(salt).toString());
+  assert.equal(field("left"), hexToField(proof.left?.commitment as string).toString());
+  assert.equal(field("left_index"), String(proof.left?.index));
+  assert.deepEqual(list("left_path"), (proof.left?.path as string[]).map((hex) => hexToField(hex).toString()));
+  assert.equal(field("right"), hexToField(proof.right?.commitment as string).toString());
+  assert.equal(field("right_index"), String(proof.right?.index));
+  assert.deepEqual(list("right_path"), (proof.right?.path as string[]).map((hex) => hexToField(hex).toString()));
 });
