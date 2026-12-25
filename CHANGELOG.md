@@ -9,6 +9,22 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: the monitor as a process, so C7 is refreshed by something that runs
+
+R-093 asks C7 to refresh automatically every five minutes. The rule, the clock and the loop were built and
+tested - `isRefreshDue`, `LiveRefreshScheduler`, a refusal when the clock steps backwards - and nothing ran
+them. A loop nobody starts is a promise that the layer is fresh.
+
+`src/monitor.ts` is the process, in the shape of the reference oracle's server. It holds the monitor's key,
+issues a new C7 credential on each refresh, hands it to a `publish` callback, and answers `GET /health`,
+`GET /status` and `POST /tick`. It signs and does not re-issue: the other layers belong to their own issuers
+and the update proof belongs to the subject's assertion key, so a monitor that re-signed them would be
+forging them. A publish that throws is reported in the tick and the loop carries on.
+
+What remains is the deployment - who runs a monitor, on what host, under what alerting - and R-093 moves to
+met on the requirement's own words.
+
+
 ### Added: proving and verification measured under load, and what that number is not
 
 R-047 is a timing bound over the device a claim is meant to be proved on. The repository had one proof at a

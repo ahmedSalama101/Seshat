@@ -3211,6 +3211,32 @@ not a refusal. A passport, which must carry every disclosure of a layer it prese
 overdue. The paper gives no consequence for a review that did not happen, and a verifier that refused one
 would be inventing a rule; saying so is what a reader needs.
 
+### 12.57 The monitor as a process, and what it does not re-issue (R-093)
+
+§12.46 is the rule and §12.49's loop is the clock: `refreshDueAt`, `isRefreshDue` and `refreshed` say when a C7
+layer is stale, and `LiveRefreshScheduler` ticks, refuses a clock that steps backwards, and remembers what it
+produced. Neither of them is a thing that runs. `src/monitor.ts` is: it holds the monitor's key, issues a new
+C7 credential on every refresh, hands it to a `publish` callback, and answers what it has done.
+
+**It signs, and it does not re-issue anybody else's layer.** C7 is the network monitor's credential in the
+papers' role model, so a refreshed C7 is the monitor's to issue. Re-assembling the passport around it is not:
+the other layers belong to their own issuers and the update proof belongs to the subject's assertion key, so a
+monitor that re-signed them would be forging them. The monitor produces the credential and hands it on; who
+registers the re-assembled passport is the operator's, with the keys that re-assembly needs.
+
+**Three routes, and no fourth.** `GET /health` answers liveness and whether the clock halted the loop,
+`GET /status` answers what the last tick refreshed, what failed, what was skipped and how many passes have
+run, and `POST /tick` drives one pass so an operator does not have to wait for the timer. There is no route
+that registers a passport, because that is not a monitor's act.
+
+**A publish that fails is reported, not fatal.** One agent's registry being down must not stop the other
+layers being kept fresh, so a failed publish lands in the tick report and the loop carries on. A refresh whose
+credential never reached anybody is not counted as refreshed.
+
+**What it is not: a deployment.** Who runs a monitor, on what host, under what alerting, with what authority
+to issue C7 for a given subject, is an operator's. This section is the process and the rule; running it is
+the promise.
+
 ### 12.44 A science record whose rates are computed from its own contributions (R-081)
 
 KRS-008 §9.4 prints the C6 block: per contribution a type (literature-review, hypothesis, experiment,
