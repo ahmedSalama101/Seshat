@@ -236,6 +236,11 @@ export interface MigrationIntentClaims {
   nonce: string;
 }
 
+/** The claims an intent carries, without checking anything: reading is not verifying. */
+export function readIntent(intent: string): MigrationIntentClaims {
+  return payloadOf(intent) as unknown as MigrationIntentClaims;
+}
+
 export interface IssueIntentOptions {
   agent: Signer;
   from: { did: string; name: string };
@@ -317,6 +322,11 @@ export async function verifyMigrationIntent(options: VerifyIntentOptions): Promi
   return verdict;
 }
 
+/** The claims a receipt carries, without checking anything: reading is not verifying. */
+export function readReceipt(record: string): MigrationRecordClaims {
+  return payloadOf(record) as unknown as MigrationRecordClaims;
+}
+
 export interface MigrationRecordClaims {
   iss: string;
   sub: string;
@@ -388,6 +398,34 @@ export class FileMigrationLedger implements MigrationLedger {
     }
   }
 
+  /** Sign a receipt with the ledger's own key. */
+  private async signReceipt(claims: MigrationRecordClaims): Promise<string> {
+    return await new CompactSign(new TextEncoder().encode(canonicalize(claims)))
+      .setProtectedHeader({ alg: "EdDSA", typ: MIGRATION_RECORD_TYP, kid: this.identity.keyId })
+      .sign(this.identity.privateKeyJwk);
+  }
+
+  /**
+   * The receipt for an intent this ledger already holds, or null.
+   *
+   * A destination that asks the source for the receipt gets the same object the source signed when it
+   * recorded the intent: the claims are read back from the entry, and the signature over them is
+   * deterministic, so a re-signed receipt is the receipt rather than a second one.
+   */
+  async receipt(intentHash: string): Promise<string | null> {
+    const entry = this.entries().find((candidate) => candidate.intent_hash === intentHash);
+    if (entry === undefined) return null;
+    return await this.signReceipt({
+      iss: this.identity.did,
+      sub: entry.subject,
+      iat: entry.at,
+      intent_hash: entry.intent_hash,
+      seq: entry.seq,
+      head: entry.hash,
+      at: entry.at,
+    });
+  }
+
   async recordIntent(intent: string): Promise<string> {
     const entries = this.entries();
     const previous = entries[entries.length - 1] ?? null;
@@ -416,9 +454,7 @@ export class FileMigrationLedger implements MigrationLedger {
     mkdirSync(this.dir, { recursive: true });
     writeFileSync(`${this.dir}/ledger.json`, `${JSON.stringify([...entries, entry], null, 2)}\n`, { mode: 0o644 });
     const receipt: MigrationRecordClaims = { ...claims, head };
-    return await new CompactSign(new TextEncoder().encode(canonicalize(receipt)))
-      .setProtectedHeader({ alg: "EdDSA", typ: MIGRATION_RECORD_TYP, kid: this.identity.keyId })
-      .sign(this.identity.privateKeyJwk);
+    return await this.signReceipt(receipt);
   }
 }
 
