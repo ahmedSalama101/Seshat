@@ -245,12 +245,16 @@ test("the relying party's quorum minimum applies to counted shares and the decla
     return await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   };
   const policy = { trustedQuorumSigners: allowed, minQuorumSigners: 3 };
+  // A quorum weaker than the paper's 3-of-5 is now refused by the protocol before any relying party's policy is
+  // consulted, which is the stronger place to catch it. The policy still has its own floor, checked below.
   const two = await verify(2, 2, 2);
-  assert.equal(two.quorum?.met, true);
+  assert.equal(two.quorum?.met, false);
+  assert.match(two.quorum?.problems.join(" ") ?? "", /KRS-006 §4\.1 fixes passport_signature as a 3-of-5 threshold/);
   assert.equal(evaluateAcceptancePolicy(two, policy, { now: NOW }).decision, "reject");
   const lowDeclared = await verify(2, 5, 3);
-  assert.equal(lowDeclared.quorum?.counted.length, 3);
-  assert.match(evaluateAcceptancePolicy(lowDeclared, policy, { now: NOW }).violations.map((row) => row.detail).join(" "), /declares k=2/);
+  assert.equal(lowDeclared.quorum?.met, false);
+  assert.match(lowDeclared.quorum?.problems.join(" ") ?? "", /2 signers is weaker than the paper's 3/);
+  assert.equal(evaluateAcceptancePolicy(lowDeclared, policy, { now: NOW }).decision, "reject");
   const three = await verify(3, 5, 3);
   assert.equal(evaluateAcceptancePolicy(three, policy, { now: NOW }).decision, "accept");
   assert.equal(evaluateAcceptancePolicy(three, { minQuorumSigners: 4 }, { now: NOW }).decision, "reject");
@@ -388,14 +392,14 @@ const GROUP_ROSTER = ["monitor-a", "monitor-b", "monitor-c"];
 
 test("a FROST envelope verifies, and the verdict says frost rather than a count", async () => {
   const { passport } = await fixture();
-  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
-  const signed = frostSigned(passport, group, 2);
+  const group = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
+  const signed = frostSigned(passport, group, 3);
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
   const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     ...OPTIONS,
     trustedCards: passport.issuers,
     trustedCardSource: "own-list",
-    quorumGroups: { [groupKey]: { k: 2, n: 3 } },
+    quorumGroups: { [groupKey]: { k: 3, n: 3 } },
   });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "pass", check?.detail);
@@ -405,19 +409,19 @@ test("a FROST envelope verifies, and the verdict says frost rather than a count"
   assert.deepEqual(result.quorum?.counted, [], "a FROST envelope names nobody");
   // The threshold is the configured one, not the passport's: the fixture's passport declares 3-of-5
   // in `passport_meta`, and a FROST verdict must ignore it.
-  assert.equal(result.quorum?.k, 2);
+  assert.equal(result.quorum?.k, 3);
   assert.equal(result.quorum?.n, 3);
   assert.match(formatVerifyReport(result), /QUORUM\s+frost/);
 });
 
 test("a FROST envelope's declared signer list decides nothing, and nonsense in it changes nothing", async () => {
   const { passport, identity } = await fixture();
-  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const group = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
   const options = { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" as const,
-    quorumGroups: { [groupKey]: { k: 2, n: 3 } } };
+    quorumGroups: { [groupKey]: { k: 3, n: 3 } } };
 
-  const good = frostSigned(passport, group, 2);
+  const good = frostSigned(passport, group, 3);
   const valid = await verifyPassport(good, options);
   assert.equal(valid.quorum?.met, true);
 
@@ -426,14 +430,14 @@ test("a FROST envelope's declared signer list decides nothing, and nonsense in i
   // later change starts reading these names - for shape, for a count, for the report - this fails.
   const nonsense = {
     ...good,
-    passport_meta: { ...good.passport_meta, threshold: { k: 2, n: 3, signers: ["not-a-did", "not-a-did", identity.did] } },
+    passport_meta: { ...good.passport_meta, threshold: { k: 3, n: 3, signers: ["not-a-did", "not-a-did", identity.did] } },
   };
   const ignored = await verifyPassport(nonsense, options);
   assert.equal(ignored.quorum?.met, true, ignored.quorum?.problems.join("; "));
   assert.equal(ignored.quorum?.quorum_scheme, "frost");
   assert.deepEqual(ignored.quorum?.counted, [], "a FROST envelope names nobody, whatever the passport says");
   assert.deepEqual(ignored.quorum?.rejected, []);
-  assert.equal(ignored.quorum?.k, 2, "the threshold is the configured one");
+  assert.equal(ignored.quorum?.k, 3, "the threshold is the configured one");
   assert.equal(ignored.quorum?.n, 3);
   assert.equal(formatVerifyReport(ignored), formatVerifyReport(valid), "the same verdict, word for word");
 
@@ -450,11 +454,11 @@ test("a FROST envelope's declared signer list decides nothing, and nonsense in i
 
 test("flipping the scheme byte downgrades nothing: an unknown scheme is a failure", async () => {
   const { passport } = await fixture();
-  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const group = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
   const options = { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" as const,
-    quorumGroups: { [groupKey]: { k: 2, n: 3 } } };
-  const good = frostSigned(passport, group, 2);
+    quorumGroups: { [groupKey]: { k: 3, n: 3 } } };
+  const good = frostSigned(passport, group, 3);
   assert.equal((await verifyPassport(good, options)).quorum?.met, true);
 
   // `scheme` is a member of the envelope that no signature covers, so flipping it must not change
@@ -474,8 +478,8 @@ test("flipping the scheme byte downgrades nothing: an unknown scheme is a failur
 
 test("a FROST envelope is refused when the verifier does not accept the group key", async () => {
   const { passport } = await fixture();
-  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
-  const signed = frostSigned(passport, group, 2);
+  const group = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
+  const signed = frostSigned(passport, group, 3);
   const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list" });
   const check = result.checks.find((entry) => entry.id === "threshold-quorum");
   assert.equal(check?.status, "skipped", "an unaccepted group key is not a failure of the passport, it is an assurance nobody offered");
@@ -485,14 +489,14 @@ test("a FROST envelope is refused when the verifier does not accept the group ke
 
 test("a FROST envelope under a retired group key is refused", async () => {
   const { passport } = await fixture();
-  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
-  const signed = frostSigned(passport, group, 2);
+  const group = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
+  const signed = frostSigned(passport, group, 3);
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
   const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     ...OPTIONS,
     trustedCards: passport.issuers,
     trustedCardSource: "own-list",
-    quorumGroups: { [groupKey]: { k: 2, n: 3, retired_at: "2026-12-01T00:00:00.000Z" } },
+    quorumGroups: { [groupKey]: { k: 3, n: 3, retired_at: "2026-12-01T00:00:00.000Z" } },
   });
   assert.equal(result.quorum?.met, false);
   assert.match(result.quorum?.problems.join(" ") ?? "", /retired at 2026-12-01/);
@@ -500,12 +504,12 @@ test("a FROST envelope under a retired group key is refused", async () => {
 
 test("a FROST envelope over another statement is refused", async () => {
   const { passport } = await fixture();
-  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
-  const envelope = frostEnvelope(passport, group, 2) as FrostQuorumSignature;
+  const group = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
+  const envelope = frostEnvelope(passport, group, 3) as FrostQuorumSignature;
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
   const result = await verifyPassport(
-    { ...frostSigned(passport, group, 2), passport_signature: { ...envelope, statement: Buffer.from("another passport", "utf8").toString("base64url") } },
-    { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list", quorumGroups: { [groupKey]: { k: 2, n: 3 } } },
+    { ...frostSigned(passport, group, 3), passport_signature: { ...envelope, statement: Buffer.from("another passport", "utf8").toString("base64url") } },
+    { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list", quorumGroups: { [groupKey]: { k: 3, n: 3 } } },
   );
   assert.equal(result.quorum?.met, false);
   assert.match(result.quorum?.problems.join(" ") ?? "", /different statement/);
@@ -513,13 +517,13 @@ test("a FROST envelope over another statement is refused", async () => {
 
 test("a signature that does not verify under the accepted group key is refused", async () => {
   const { passport } = await fixture();
-  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
-  const envelope = frostEnvelope(passport, group, 2) as FrostQuorumSignature;
+  const group = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
+  const envelope = frostEnvelope(passport, group, 3) as FrostQuorumSignature;
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
-  const other = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const other = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
   const result = await verifyPassport(
-    { ...frostSigned(passport, group, 2), passport_signature: { ...envelope, signature: Buffer.alloc(64, 1).toString("base64url") } },
-    { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list", quorumGroups: { [groupKey]: { k: 2, n: 3 } } },
+    { ...frostSigned(passport, group, 3), passport_signature: { ...envelope, signature: Buffer.alloc(64, 1).toString("base64url") } },
+    { ...OPTIONS, trustedCards: passport.issuers, trustedCardSource: "own-list", quorumGroups: { [groupKey]: { k: 3, n: 3 } } },
   );
   assert.equal(result.quorum?.met, false);
   assert.match(result.quorum?.problems.join(" ") ?? "", /does not verify under the group key/);
@@ -528,16 +532,16 @@ test("a signature that does not verify under the accepted group key is refused",
 
 test("a passport that declares a different threshold than the accepted key fails", async () => {
   const { passport } = await fixture();
-  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const group = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
-  // A two-share signature under a group key this verifier knows is 2-of-3, with the passport claiming
-  // 5-of-5. The claim is bearer-controlled, so the disagreement is a failure and not a note.
-  const signed = frostSigned(passport, group, 2, { k: 5, n: 5 });
+  // A signature under a group key this verifier knows is 3-of-3, with the passport claiming 5-of-5. The claim
+  // is bearer-controlled, so the disagreement is a failure and not a note.
+  const signed = frostSigned(passport, group, 3, { k: 5, n: 5 });
   const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     ...OPTIONS,
     trustedCards: passport.issuers,
     trustedCardSource: "own-list",
-    quorumGroups: { [groupKey]: { k: 2, n: 3 } },
+    quorumGroups: { [groupKey]: { k: 3, n: 3 } },
   });
   assert.equal(result.quorum?.met, false);
   assert.match(result.quorum?.problems.join(" ") ?? "", /declares a 5-of-5 quorum/);
@@ -546,9 +550,9 @@ test("a passport that declares a different threshold than the accepted key fails
 
 test("a group key configured without a threshold is refused rather than counted as a quorum of zero", async () => {
   const { passport } = await fixture();
-  const group = dealQuorumGroup({ k: 2, n: 3, participants: GROUP_ROSTER });
+  const group = dealQuorumGroup({ k: 3, n: 3, participants: GROUP_ROSTER });
   const groupKey = publicKeyToMultibase(group.groupPublicKey, "verification");
-  const signed = frostSigned(passport, group, 2);
+  const signed = frostSigned(passport, group, 3);
   const result = await verifyPassport(signed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     ...OPTIONS,
     trustedCards: passport.issuers,
