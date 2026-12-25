@@ -26,6 +26,7 @@
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import type { RevocationAuthority } from "./revocation-record.js";
 import { issueSuspensionRegister } from "./suspension-register.js";
+import { PupRegister } from "./pup.js";
 import { checkMtpReport, transparencyObligation } from "./transparency.js";
 import { recoveryUse, type RecoveryUse } from "./recovery.js";
 import { authorizeRequest, consumePersistedNonce, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
@@ -2287,6 +2288,20 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     return { ok: true, problems: [] };
   };
 
+  /**
+   * The registry's PUP register, rebuilt from its own records.
+   *
+   * The register is a sorted tree over the commitments this registry has admitted, so it is derived from the
+   * store rather than kept as a second copy of it: a register kept beside the records is a register that can
+   * disagree with them.
+   */
+  const pupRegister = (): PupRegister => {
+    const register = new PupRegister();
+    for (const entry of store.pupCommitments()) register.add(entry.commitment, new Date(entry.added_at));
+    for (const entry of store.pupNullifiers()) register.addNullifier(entry.value, new Date(entry.added_at));
+    return register;
+  };
+
   const callerOf = async (
     route: string,
     request: IncomingMessage,
@@ -3083,6 +3098,35 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           const record = store.get(did);
           if (!record) return json(response, { status: 404, body: { error: "notFound", did } });
           return json(response, { status: 200, body: { did, c1_credential: record.c1_credential } });
+        }
+
+        // --- the PUP register (R-063) -------------------------------------------------------------------
+        // Two read routes and no write route: a commitment is added by a registration that proved it absent,
+        // which is the one path that has something to add.
+        if (method === "GET" && path === "/pup/root") {
+          const register = pupRegister();
+          return json(response, { status: 200, body: { root: register.root(), size: register.size(), leaf_version: register.leafVersion() } });
+        }
+        if (method === "GET" && path === "/pup/proof") {
+          const commitment = url.searchParams.get("commitment") ?? "";
+          if (!/^[0-9a-f]{64}$/.test(commitment)) {
+            return json(response, {
+              status: 400,
+              body: { error: "commitment is a 32-byte field element in lowercase hex", got: commitment },
+            });
+          }
+          const register = pupRegister();
+          if (register.has(commitment)) {
+            return json(response, {
+              status: 409,
+              body: {
+                error: `${commitment} is in this register, so there is no absence to prove`,
+                root: register.root(),
+                size: register.size(),
+              },
+            });
+          }
+          return json(response, { status: 200, body: register.absenceProof(commitment) });
         }
 
         if (method === "GET" && path === "/card") {
