@@ -19,6 +19,7 @@ import {
   HttpDidSource,
   SeshatResolver,
   RegistryClient,
+  PUP_EMPTY_ROOT,
   SAMPLE_SCRIBE,
   sampleC1,
   sampleC2,
@@ -104,6 +105,48 @@ test("an agent registers, and its DID document resolves over HTTPS", async () =>
     assert.equal(resolved.didDocument?.id, identity.did);
     assert.equal(resolved.didDocument?.verificationMethod.length, 3);
   });
+});
+
+test("the first registration on an empty register is logged with the root and the commitment it admitted", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "seshat-registry-"));
+  const records: Record<string, unknown>[] = [];
+  const registry = await startRegistryServer({
+    dir,
+    port: 0,
+    now: () => NOW,
+    logger: (record: Record<string, unknown>) => records.push(record),
+  });
+  try {
+    const client = new RegistryClient(registry.url);
+    const identity = generateAgentIdentity();
+    const { passport } = await passportFor(registry, identity);
+    const document = await didDocumentForRegistration(passport, identity, NOW);
+    const registered = await client.register({ passport, didDocument: document, identity, now: NOW });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+
+    // The acceptance rested on this registry having admitted nobody, and the record says what the register
+    // looked like: the empty-tree root, and the commitment it took.
+    const logged = records.filter((record) => record.msg === "pup-empty-register");
+    assert.equal(logged.length, 1, JSON.stringify(records.map((record) => record.msg)));
+    const entry = logged[0] as { root: string; commitment: string; subject: string; registry_did: string };
+    assert.equal(entry.root, PUP_EMPTY_ROOT);
+    assert.equal(entry.subject, identity.did);
+    assert.equal(entry.registry_did, registry.registryDid);
+    assert.match(String(entry.commitment), /^[0-9a-f]{64}$/);
+
+    // A second registration is not the empty case, so it writes no such record.
+    const other = generateAgentIdentity();
+    const second = await passportFor(registry, other);
+    const secondDocument = await didDocumentForRegistration(second.passport, other, NOW);
+    assert.equal(
+      (await client.register({ passport: second.passport, didDocument: secondDocument, identity: other, now: NOW })).status,
+      201,
+    );
+    assert.equal(records.filter((record) => record.msg === "pup-empty-register").length, 1);
+  } finally {
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a passport that does not verify is refused at registration", async () => {
