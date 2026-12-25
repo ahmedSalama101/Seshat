@@ -78,18 +78,13 @@ jobs:
             (cd "$circuit" && nargo compile --package "$(basename "$circuit")")
           done
 
-      # The committed artifact has to be the one this toolchain produces, or the tests below prove against
-      # bytecode the source no longer describes.
-      - name: The committed artifacts are what the circuits compile to
-        run: |
-          status=0
-          for name in no_p0 tasks_gt_n pup_absence; do
-            if ! cmp -s "zk/circuits/$name/target/$name.json" "zk/artifacts/$name.json"; then
-              echo "::error::zk/artifacts/$name.json is not what zk/circuits/$name compiles to: run nargo compile and zk/scripts/build-artifacts.mjs, and commit both"
-              status=1
-            fi
-          done
-          exit $status
+      # The artifact the tests below use is rebuilt here from the source that is in the tree, rather than the
+      # one committed beside it. The compile is not byte-reproducible across machines (the ACIR carries debug
+      # and file-map data), so a byte comparison fails on a working tree and passes on a stale one; rebuilding
+      # means the tests prove against what the source says, and a committed artifact that drifted cannot hide a
+      # constraint from this job.
+      - name: Rebuild the artifacts from the circuits that were just compiled
+        run: node zk/scripts/build-artifacts.mjs
 
       # The forgeries the review found, at the constraint level: a padding slot as a neighbour, and a
       # one-sided proof whose neighbour is not the last leaf. Each has to be refused by an assertion, and the
