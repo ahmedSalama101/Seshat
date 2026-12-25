@@ -3309,6 +3309,19 @@ names, because a register is a statement about somebody's sanction and a verifie
 anybody can be told anything about anyone. A replica serves the register out of its checkpoint rather than
 re-signing it, and a checkpoint that predates it answers that it has none rather than a stale one.
 
+**A register is a statement about now, so it is read at one.** `verifySuspensionRegister` takes the verifier's
+instant and refuses a register signed more than a day before it, or dated more than five minutes after it.
+The signature proves who wrote it and says nothing about when it stopped being true, and the registry mints a
+fresh register on every read, so an old one names suspensions that have since been lifted. The window is this
+build's, not the paper's: a day is long enough for a verifier that caches a register and short enough that a
+lift is seen.
+
+**The register and the bit must agree, and the bit wins when they do not.** A verifier that holds a register
+naming a suspension for a DID whose status list bit is clear fails the check and says so. The two disagree
+because the register it holds is older than the list it read, and the registry's own current state is the list:
+reporting a lifted suspension as a live one would be the same mistake as inventing a meaning for the bit,
+made in the other direction.
+
 **Two honest answers, and no third.** A verifier given the register and the registry's key names the
 suspension and what it rests on: `suspended under a sanction, not revoked: <reason> by <authority> since
 <instant>`, and the status-lists check that refuses the passport says the same thing so a reader sees why.

@@ -76,7 +76,16 @@ export interface SuspensionRegisterVerdict {
  */
 export async function verifySuspensionRegister(
   register: string,
-  options: { registryCardKeyJwk: Record<string, unknown>; trustedRegistries: string[] },
+  options: {
+    registryCardKeyJwk: Record<string, unknown>;
+    trustedRegistries: string[];
+    /** The verifier's instant. A register is a statement about now, so it is read at one. */
+    now: Date;
+    /** How old a register may be and still be acted on. A day by default. */
+    maxAgeMs?: number;
+    /** How far ahead of the verifier's clock a register's instant may sit. Clock skew, not a schedule. */
+    skewMs?: number;
+  },
 ): Promise<SuspensionRegisterVerdict> {
   const checks: SuspensionRegisterVerdict["checks"] = [];
   const refuse = (): SuspensionRegisterVerdict => ({ valid: false, claims: null, checks });
@@ -111,6 +120,35 @@ export async function verifySuspensionRegister(
     checks.push({ id: "shape", status: "fail", detail: "the register carries no suspension list" });
     return refuse();
   }
+  // A register is the registry's statement about who is suspended now, and the registry mints a fresh one on
+  // every read. A verifier acting on an old one says "suspended" about an agent whose suspension has since been
+  // lifted, and nothing in the signature can tell it that: the signature proves who wrote it, not when it
+  // stopped being true.
+  const issued = Date.parse(claims.iat);
+  const maxAge = options.maxAgeMs ?? 24 * 60 * 60 * 1000;
+  const skew = options.skewMs ?? 5 * 60 * 1000;
+  if (!Number.isFinite(issued)) {
+    checks.push({ id: "freshness", status: "fail", detail: `the register's instant is ${JSON.stringify(claims.iat)}, which is not a time` });
+    return refuse();
+  }
+  const age = options.now.getTime() - issued;
+  if (age > maxAge) {
+    checks.push({
+      id: "freshness",
+      status: "fail",
+      detail: `the register was signed at ${claims.iat}, ${Math.floor(age / 3_600_000)} hour(s) before this verifier read it, and a register older than ${Math.floor(maxAge / 3_600_000)} hour(s) is a statement about then: a suspension lifted since would still read as live`,
+    });
+    return refuse();
+  }
+  if (age < -skew) {
+    checks.push({
+      id: "freshness",
+      status: "fail",
+      detail: `the register is dated ${claims.iat}, ${Math.floor(-age / 60_000)} minute(s) after this verifier's clock: a statement from the future is not one this verifier can check`,
+    });
+    return refuse();
+  }
+  checks.push({ id: "freshness", status: "pass", detail: `signed at ${claims.iat}, within ${Math.floor(maxAge / 3_600_000)} hour(s) of this verifier's instant` });
   return { valid: true, claims, checks };
 }
 
