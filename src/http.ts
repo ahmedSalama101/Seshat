@@ -99,7 +99,21 @@ export interface HttpTransport {
   maxRedirects?: number;
 }
 
+/**
+ * How long a request may take when the caller names no deadline.
+ *
+ * Five seconds is a policy for a client reaching a registry across the internet, and it stays the default. It is
+ * not a deadline a test that starts a server on loopback should be measured against: on a loaded runner a healthy
+ * local server can take longer than any fixed number, and a suite that fails there is measuring the machine rather
+ * than the claim. So the environment may state its own ceiling, and the suite states its own - one number per
+ * caller, read when the request is made rather than when this module loaded.
+ */
 const DEFAULT_TIMEOUT_MS = 5000;
+
+export function defaultTimeoutMs(): number {
+  const configured = Number(process.env.SESHAT_HTTP_TIMEOUT_MS);
+  return Number.isFinite(configured) && configured >= 1 ? Math.floor(configured) : DEFAULT_TIMEOUT_MS;
+}
 const DEFAULT_MAX_REDIRECTS = 5;
 
 function single(url: string, options: HttpRequestOptions): Promise<HttpResponse> {
@@ -161,8 +175,9 @@ function single(url: string, options: HttpRequestOptions): Promise<HttpResponse>
         response.on("error", (error: Error) => reject(new HttpError(`${url}: ${error.message}`)));
       },
     );
-    request.setTimeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, () => {
-      request.destroy(new HttpError(`${url} did not answer within ${options.timeoutMs ?? DEFAULT_TIMEOUT_MS}ms`));
+    const deadline = options.timeoutMs ?? defaultTimeoutMs();
+    request.setTimeout(deadline, () => {
+      request.destroy(new HttpError(`${url} did not answer within ${deadline}ms`));
     });
     request.on("error", (error: Error) => {
       // A certificate that does not verify arrives here, with Node's own reason kept: the
