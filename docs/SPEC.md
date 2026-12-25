@@ -3178,6 +3178,39 @@ beliefs do not hash to its digest. The migration gate names the observers it can
 network whose export it just verified, and any agent whose card it holds. Its admission record then carries the
 count, the subjects, and the dropped list, so "converted" means a number rather than a word.
 
+### 12.56 The base model, disclosed or withheld for a reason a reader can check (R-015)
+
+KRS-006 §4.1 gives C2 two answers and no third: `disclosed`, or `confidential-justified`. This build had one
+field, `base_model: string`, and a string can say anything - so `"confidential-justified"` passed as a model
+name, and a refusal with no reason behind it was indistinguishable from a disclosure of a model nobody had
+heard of. A MUST that a verifier cannot tell from a silence is not being enforced.
+
+**A refusal is a record.** `base_model_disclosure.disclosure` is either `{ kind: "disclosed", model }` or
+`{ kind: "confidential-justified", justification }`, and a justification names a `basis` from a closed set -
+trade secret, safety, contract, law - gives the reason in at least 40 characters, names the party standing
+behind it, points at evidence by hash, and sets the date the refusal is reviewed. The verifier reads all six
+and refuses a refusal that is missing any of them. The bases are closed because "we would rather not say" is
+not a basis, and each of the four is one a counterparty can argue with.
+
+**The reason has to be the issuer's.** `asserted_by` must be the C2 credential's own `iss`: a reason
+attributed to a party that did not sign the credential is not that party's reason, and a build that accepted
+one would let the subject write its own excuse.
+
+**The old field is read strictly.** A `base_model` holding a refusal word - `confidential`,
+`confidential-justified`, `undisclosed`, `withheld`, `disclosed`, and the rest - is a refusal with no reason
+behind it, and fails. Any other string is read as a disclosed model, so every passport written before this
+rule still verifies and still means what it meant. The issuer's schema requires the block, so a C2 without
+one cannot be issued here at all; the verifier's branch for an absent block is for a passport written by
+something else.
+
+**A presentation may keep it back.** A presentation can withhold `base_model_disclosure` as it can withhold
+any claim, and the verifier reports the check `skipped` rather than failing: a claim that was not shown is
+not a refusal. A passport, which must carry every disclosure of a layer it presents, cannot.
+
+**An overdue review still verifies.** A refusal past its `review_by` passes, and the check says it is
+overdue. The paper gives no consequence for a review that did not happen, and a verifier that refused one
+would be inventing a rule; saying so is what a reader needs.
+
 ### 12.44 A science record whose rates are computed from its own contributions (R-081)
 
 KRS-008 §9.4 prints the C6 block: per contribution a type (literature-review, hypothesis, experiment,

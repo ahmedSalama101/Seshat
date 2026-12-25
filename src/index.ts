@@ -1014,6 +1014,14 @@ export {
 } from "./suspension.js";
 export type { IssueSuspensionOptions, SuspensionClaims, SuspensionVerdict } from "./suspension.js";
 export {
+  baseModelDisclosureProblems,
+  inspectBaseModelDisclosure,
+  MIN_JUSTIFICATION_LENGTH,
+  MODEL_WITHHOLDING_BASES,
+  REFUSAL_KEYWORDS,
+} from "./base-model.js";
+export type { BaseModelDisclosure, BaseModelReading, ModelWithholdingBasis, ModelWithholdingJustification } from "./base-model.js";
+export {
   BELIEF_BUNDLE_TYP,
   BeliefStore,
   CONTRADICTION_SIGMAS,

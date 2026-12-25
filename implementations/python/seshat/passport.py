@@ -34,6 +34,9 @@ VC_TYPE = ["VerifiableCredential", "SeshatLayerCredential"]
 VC_CONTEXT = ["https://www.w3.org/2018/credentials/v1"]
 SCHEMA = "urn:seshat:schema:passport:v1.0"
 MISSING = object()
+WITHHOLDING_BASES = ("trade-secret", "safety", "contractual", "legal")
+REFUSAL_WORDS = ("confidential", "confidential-justified", "disclosed", "undisclosed", "withheld", "redacted",
+                 "not-disclosed", "not disclosed", "private", "secret")
 
 
 def layer_hash(payload):
@@ -97,6 +100,42 @@ def verify_card_signature(token, did, *, check_key_time=False):
 def _plain_name(value):
     return isinstance(value, str) and bool(value) and not re.search(
         r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", value)
+
+
+def _base_model(c2):
+    """R-015: pass, or fail with the reason, reading the same disclosure the reference implementation reads."""
+    if c2 is None:
+        return "skipped"
+    holder = (c2.get("layer") or {}).get("base_model_disclosure")
+    if not isinstance(holder, dict):
+        raise WireError("base-model", "the C2 layer carries no base_model_disclosure block")
+    disclosure = holder.get("disclosure")
+    if disclosure is None:
+        legacy = holder.get("base_model")
+        legacy = legacy.strip().lower() if isinstance(legacy, str) else ""
+        if not legacy:
+            raise WireError("base-model", "base_model_disclosure carries neither a model nor a disclosure block")
+        if legacy in REFUSAL_WORDS:
+            raise WireError("base-model", "base_model is a refusal word and no justification is recorded")
+        return "pass"
+    require(isinstance(disclosure, dict), "base-model", "the disclosure is not an object")
+    kind = disclosure.get("kind")
+    if kind == "disclosed":
+        model = disclosure.get("model")
+        model = model.strip() if isinstance(model, str) else ""
+        if not model or model.lower() in REFUSAL_WORDS:
+            raise WireError("base-model", "the disclosure names no model")
+        return "pass"
+    require(kind == "confidential-justified", "base-model", "the disclosure's kind is neither of the two")
+    justification = disclosure.get("justification")
+    require(isinstance(justification, dict), "base-model", "the refusal carries no justification")
+    require(justification.get("basis") in WITHHOLDING_BASES, "base-model", "the justification's basis is not one of the four")
+    summary = justification.get("summary")
+    require(isinstance(summary, str) and len(summary.strip()) >= 40, "base-model", "the justification's summary is too short")
+    require(justification.get("asserted_by") == c2.get("iss"), "base-model", "the justification is asserted by another party")
+    require(is_hash(justification.get("evidence_hash")), "base-model", "the justification's evidence_hash is not a hash")
+    instant(justification.get("review_by"))
+    return "pass"
 
 
 def _shape(layer, kind):
@@ -361,6 +400,10 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
                 card = verify_card_signature(providers[body["iss"]], body["iss"], check_key_time=True)
                 verify(carried["jws"], archive_key(card, hdr["kid"], at=body["verified_at"]), check="owner-identity")
                 result.checks["owner-identity"] = "pass"
+        # R-015 / §12.56: C2 discloses the base model, or records a justified refusal. The same rule the
+        # reference implementation applies, including the strict reading of the legacy `base_model` field:
+        # a refusal word in it is a refusal with no reason, which is what the requirement refuses.
+        result.checks["base-model"] = _base_model(bodies.get(C2))
         # §12.13: a role is a claim unless the verifier names an authority that accredits it. This
         # implementation reports the claim; it does not verify accreditations yet, and says so rather
         # than staying silent.
