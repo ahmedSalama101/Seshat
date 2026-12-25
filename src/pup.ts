@@ -486,6 +486,15 @@ export function verifyAbsence(proof: AbsenceProof, options: { root: string; size
   }
   for (const side of [proof.left, proof.right]) {
     if (side === null) continue;
+    // A slot at or past the register's size is padding: the tree is filled with zeros above the last leaf, and a
+    // zero leaf has a path to the root like any other. Accepting one as a neighbour is how a commitment that is
+    // in the register gets shown absent, because the padding sorts below everything.
+    if (!Number.isInteger(side.index) || side.index < 0 || side.index >= options.size) {
+      return {
+        valid: false,
+        detail: `the ${side === proof.left ? "left" : "right"} neighbour is at index ${side.index}, and the register holds ${options.size} commitments: a slot past the last leaf is padding, not a neighbour`,
+      };
+    }
     const included = rootFromPath2(hexToField(side.commitment), side.index, side.path.map(hexToField));
     if (fieldToHex(included) !== options.root) {
       return { valid: false, detail: `the ${side === proof.left ? "left" : "right"} neighbour ${side.commitment} is not in the tree at index ${side.index}` };
@@ -499,11 +508,31 @@ export function verifyAbsence(proof: AbsenceProof, options: { root: string; size
       return { valid: false, detail: "the commitment does not sort between its neighbours" };
     }
   }
-  if (proof.left === null && proof.right !== null && !(proof.commitment < proof.right.commitment)) {
-    return { valid: false, detail: "the commitment does not sort before the first leaf" };
+  if (proof.left === null && proof.right !== null) {
+    // One-sided means the commitment sorts outside the register's range, and that is only true of a value below
+    // the first leaf or above the last one. Ordering alone is not enough: a commitment that is in the register
+    // sorts above some earlier leaf too, so without this rule any leaf with a lower-indexed sibling could be
+    // handed over as the left neighbour and the value it brackets called absent.
+    if (proof.right.index !== 0) {
+      return {
+        valid: false,
+        detail: `the proof has no left neighbour and its right neighbour is at index ${proof.right.index}: a commitment below the register sorts before the first leaf, which is index 0`,
+      };
+    }
+    if (!(proof.commitment < proof.right.commitment)) {
+      return { valid: false, detail: "the commitment does not sort before the first leaf" };
+    }
   }
-  if (proof.right === null && proof.left !== null && !(proof.commitment > proof.left.commitment)) {
-    return { valid: false, detail: "the commitment does not sort after the last leaf" };
+  if (proof.right === null && proof.left !== null) {
+    if (proof.left.index !== options.size - 1) {
+      return {
+        valid: false,
+        detail: `the proof has no right neighbour and its left neighbour is at index ${proof.left.index}, not ${options.size - 1}: a commitment above the register sorts after the last leaf, and anything less is a leaf with something above it`,
+      };
+    }
+    if (!(proof.commitment > proof.left.commitment)) {
+      return { valid: false, detail: "the commitment does not sort after the last leaf" };
+    }
   }
   return { valid: true, detail: `the commitment is absent from a register of ${options.size} commitments at root ${options.root}` };
 }
