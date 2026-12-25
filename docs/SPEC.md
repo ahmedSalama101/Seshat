@@ -3255,7 +3255,11 @@ listing, in the register at `GET /suspensions`, and in the log, which records `s
 **A suspension stops what the agent may do now, not what it did.** The status list bit is set while the
 sanction holds, so a verifier consulting it treats the passport as not valid; nothing about the sanction
 touches the layers, the history or the identifier, and every credential the agent signed before it remains
-verifiable.
+verifiable. Both halves are held by a test rather than by this sentence: an agent's passport verifies, then it
+is suspended, then a delegation grant it signed before the sanction still verifies against its own key while the
+passport does not verify against the published list, and the lift makes the passport verify again
+(`test/registry-suspension.test.ts`). A test that only checked the refusal would leave "and not what it did"
+as prose.
 
 **The lift is recorded.** `POST /suspend/lift` writes who lifted it, when, and on what basis - a filing or an
 authority's decision - and a second lift is refused because there is nothing to lift. A state that flips back
