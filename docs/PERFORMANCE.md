@@ -89,3 +89,42 @@ between routes and between commits measured on one machine; do not carry these a
   number that would decide how large a registry can be.
 - Behaviour under a write-heavy load. These runs are read-heavy by design: registration is a
   one-off per DID, and verification is the thing that happens constantly.
+
+## Proving and verifying under load: a data point, not a pass
+
+R-047 is a bound over the device a claim is meant to be proved on. The numbers below are from a
+server-class box under concurrency, which is a different question, so they are recorded here as a data point
+and the row stays partial.
+
+```bash
+cd zk && node scripts/measure-load.mjs --seconds 12 --concurrency 1
+cd zk && node scripts/measure-load.mjs --seconds 12 --concurrency 4
+```
+
+The machine, read from `/proc/cpuinfo` rather than assumed:
+
+```
+model name : Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz
+nproc      : 1          (one vCPU exposed)
+node       : v22.24.0
+```
+
+Each run proves and then verifies `claim:no-P0-incident` in a closed loop, after one warm-up proof so the
+reference string and the wasm are not charged to the loop. The reference string is 4.2 MB on disk.
+
+| concurrency | proves | prove p50 | prove p95 | verify p50 | verify p95 | verify max |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 24 in 12 s | 459 ms | 486 ms | 42 ms | 51 ms | 51 ms |
+| 4 | 28 in 12 s | 1,697 ms | 1,878 ms | 125 ms | 222 ms | 232 ms |
+
+**What these say.** One at a time, on this box, proving is 459 ms and verification 42 ms, inside the paper's
+800 ms and 100 ms. Four in flight on one core multiplies both by about four: proving 1.7 s and verification
+125 ms at the median, 222 ms at the 95th, past the verification bound. Throughput does not improve - 2.0
+proofs a second at concurrency 1 and 2.3 at concurrency 4 - because there is one core and the work is CPU
+bound, so the four workers share it rather than overlapping. A deployment that verifies claims needs cores
+per concurrent verifier, not a queue.
+
+**What they do not say.** Nothing about the device the requirement is about. The Chrome measurement in
+SPEC §12.52 already shows the generation bound missed where a claim would actually be proved - 1,041 ms of
+proof inside 4,481 ms from page load to a verified proof - and no measurement here changes that. R-047 stays
+partial until a proof is timed on phone-class hardware.

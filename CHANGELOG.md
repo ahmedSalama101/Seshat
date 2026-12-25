@@ -9,6 +9,21 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Added: proving and verification measured under load, and what that number is not
+
+R-047 is a timing bound over the device a claim is meant to be proved on. The repository had one proof at a
+time and a Chrome measurement, and no number for what happens when claims overlap. `zk/scripts/measure-load.mjs`
+runs a closed loop at a stated concurrency and reports the distribution, the same way `scripts/loadtest.mjs`
+does for the registry's routes.
+
+On this box one at a time, proving is 459 ms and verification 42 ms, inside the paper's 800 ms and 100 ms.
+Four in flight on one core make them 1,697 ms and 125 ms at the median, 222 ms at the 95th, past the
+verification bound, and throughput does not improve because there is one core and the work is CPU bound. The
+numbers are in docs/PERFORMANCE.md under a heading that says what they are: a data point, not a pass. R-047
+stays partial, because the bound is about phone-class hardware and the Chrome measurement already shows the
+generation bound missed there.
+
+
 ### Changed: C2 discloses its base model, or records a justified refusal the verifier can read
 
 KRS-006 §4.1 gives C2 two answers, `disclosed` or `confidential-justified`, and this build had one field:
