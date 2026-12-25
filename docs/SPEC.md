@@ -3395,6 +3395,14 @@ suite rebuilds that register from the same seeds and compares every field of the
 leaf, the node, the depth or the sort order on either side fails a test rather than producing a proof about a
 root nobody publishes.
 
+**Nothing consults the register yet, and that is a fact about this build rather than about the proof.** The
+register, the circuit and the join between them are built and tested; `POST /register` does not ask for an
+absence proof and no route reads the register, so an agent that reuses a source registers like any other. The
+paper's "creating a passport requires a PUP" is therefore a mechanism this repository builds and does not apply.
+R-063's row is PARTIAL for that reason and says so, and R-066's row says the measured catch rate is a property
+of the simulation rather than of what a registry enforces. Closing it changes the registration contract, which
+every caller would have to carry, so it is a decision rather than a patch.
+
 **What the claim is, and what it is not.** "Not in this register" - never "never used anywhere". An agent
 registered at a second registry, or before this one existed, is absent from this root and the proof is true
 about a set that does not contain it. This is the paper's own limitation rather than this build's: the proof is

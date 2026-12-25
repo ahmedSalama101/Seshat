@@ -113,4 +113,15 @@ fn main(
     if left_present & right_present {
         assert(right_index == left_index + 1, "the neighbours are not adjacent, so something could sit between them");
     }
+    // One-sided means the commitment sorts outside the register's range: below the first leaf, or above the last.
+    // Ordering alone is not enough. A commitment that is in the register sorts above some earlier leaf too, so
+    // without these two rules any leaf with a lower-indexed sibling could be handed over as the left neighbour and
+    // the value it brackets called absent - which is the forgery `verifyAbsence` in the protocol package refuses
+    // with the same two rules (adversarial review F1).
+    if left_present & !right_present {
+        assert(left_index == size - 1, "a commitment above the register sorts after the last leaf, not after some leaf");
+    }
+    if right_present & !left_present {
+        assert(right_index == 0, "a commitment below the register sorts before the first leaf, not before some leaf");
+    }
 }
