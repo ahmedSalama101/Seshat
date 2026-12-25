@@ -9,6 +9,29 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Breaking: a registration carries a proof of unique possession, and a registry refuses one that does not
+
+R-063 makes a PUP a condition of creating a passport, and until now this build had the mechanism and never asked
+for it: `POST /register` accepted an agent that had proved nothing about its entropy source. The route now takes
+`pup: { statement, proof, binding }` and refuses a first registration without it, fail-closed. The binding is
+checked first against the verification key in the passport's C1, then the absence proof against the register this
+registry holds, then the join that makes the statement and the proof one claim; each refusal names which of the
+three failed. A registration that replaces a record the registry already holds is not a creation and is not gated:
+asking it to prove its own source absent would refuse every rotation the holder is entitled to make.
+
+The empty register is the one case with no neighbours to bracket with, and it is accepted only as itself: the
+registry's size is zero, its root is exactly the empty-tree root this build publishes, and the proof states zero
+leaves with no neighbours. The case never applies to a register that holds a leaf, and every acceptance that rests
+on it is written to the service log with the root, the subject and the commitment.
+
+**Migration line.** `POST /migrate/admit` takes the same `pup`, because an admission is a first registration at the
+destination; a package that carries none is refused there. This is a breaking wire change on two routes: a client
+that sends a registration or an admission without `pup` is refused with 422 and an error naming what to send.
+`RegistryClient.register` and `RegistryClient.admitMigration` build the proof from the agent's identity, so callers
+that pass `identity` need no change; `GET /pup/root` and `GET /pup/proof?commitment=<hex>` are what any other
+client builds it from. The registration schema gains `pup`; the CLI passes the identity it already loads.
+SPEC §12.60, R-063.
+
 ### Added: a creator on record cannot be dropped at renewal
 
 KRS-000 FR-009.4 asks for the creating professional's signature at every 90-day renewal; the paper also calls the

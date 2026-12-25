@@ -3454,13 +3454,35 @@ suite rebuilds that register from the same seeds and compares every field of the
 leaf, the node, the depth or the sort order on either side fails a test rather than producing a proof about a
 root nobody publishes.
 
-**Nothing consults the register yet, and that is a fact about this build rather than about the proof.** The
-register, the circuit and the join between them are built and tested; `POST /register` does not ask for an
-absence proof and no route reads the register, so an agent that reuses a source registers like any other. The
-paper's "creating a passport requires a PUP" is therefore a mechanism this repository builds and does not apply.
-R-063's row is PARTIAL for that reason and says so, and R-066's row says the measured catch rate is a property
-of the simulation rather than of what a registry enforces. Closing it changes the registration contract, which
-every caller would have to carry, so it is a decision rather than a patch.
+**A registration carries the proof, and a registry refuses one that does not.** `POST /register` takes
+`pup: { statement, proof, binding }` and refuses a passport without it: the proof is checked against the register
+the registry itself holds, not against one the caller names. The order is binding first (the device binding has to
+name this DID and be signed by the verification key in the C1 the passport presents), then absence against this
+registry's own root and size, then the join that makes the statement and the proof one claim. Each refusal names
+which of the three failed. `POST /migrate/admit` takes the same `pup` for the same reason: an admission is a first
+registration at the destination, and a migration that carried no proof would be the way round the gate.
+
+**The empty register is the one case where a proof has no neighbours, and it is accepted only as itself.** A
+registry that has admitted nobody publishes the empty tree's root, and a proof against it states zero leaves and
+carries no neighbour. All three have to hold together: the register's size is zero, its root is exactly the
+empty-tree root this build publishes, and the proof states zero leaves with no neighbours. A proof that brackets
+something is a claim about a register with something in it and is refused whatever the verifier's size says, and
+the case never applies to a register that holds a leaf, even when the proof carries the empty root - the root no
+longer matches and the refusal says the claim is about another register. Every acceptance that rests on the empty
+case is written to the service log with the root it was accepted against, the subject and the commitment it
+admitted, so an audit can say which registrations were the first ones and what the register looked like then.
+
+**Replacing a record is not a creation.** The gate applies to a first registration, which is the one that creates
+the passport. A registration that replaces a record this registry already holds is not a creation: the DID is in
+the register already, and asking it to prove its own source absent would refuse every rotation of credentials it
+is entitled to make. So the proof is required when there is no previous record and not when there is, and the
+possession rule above still decides who may replace.
+
+**What the gate does and does not buy.** It makes a registry refuse an agent whose source is in its own register,
+which is what R-063 asks and what closes the squatting finding in `docs/SECURITY-REVIEW-ECONOMIC.md`: a squatter
+cannot make a proof over entropy it does not hold, so its registration is refused and the DID it targeted is still
+free for its holder. It does not make two registries agree: an agent registered at another registry is absent from
+this one, and the proof is true about a set that does not contain it, as the paragraph below says.
 
 **What the claim is, and what it is not.** "Not in this register" - never "never used anywhere". An agent
 registered at a second registry, or before this one existed, is absent from this root and the proof is true
@@ -3645,7 +3667,8 @@ anyway has them ignored, and the test sends one to say so.
 
 Then the four phases run as §12.28 describes, with this registry's own key signing the admission and the
 destination's cards filling in the passport check. When they hold, the agent's passport is registered through the
-same path a first registration takes - shape, subject, document, proof of possession, one home, a status bit -
+same path a first registration takes - shape, subject, document, proof of possession, a proof of unique
+possession against this destination's register, one home, a status bit -
 because a migrated record is a record this registry has to be able to speak for, and a second path with weaker
 checks would be a second kind of record. The passport the destination registers is the one the source exported,
 re-homed: `home_registry` and the status entry are the destination's, and `passport_hash` is unchanged, which is
@@ -4293,7 +4316,7 @@ the tier credential when the verifier must not learn which client vouched.
 | `GET /log/head` | the signed tree head alone: `tree_size`, `root`, and the JWS over them |
 | `GET /log/entry/<i>` | one entry with the audit path that proves it is in the tree the head covers |
 | `GET /registry`, `GET /registry/<did>` | the records, without the credential material |
-| `POST /register` | register an agent or an issuer: a passport plus a DID document signed by the agent |
+| `POST /register` | register an agent or an issuer: a passport, a DID document signed by the agent, and `pup: { statement, proof, binding }` (§12.60) |
 | `POST /verify` | verify a passport online (§14.3), optionally with equivocation evidence (§16.4) |
 | `POST /revoke` | revoke a DID; accepts a signed request from the subject for itself, a configured operator or guard, or the admin token by default |
 | `POST /revoke/self` | revoke the subject's own DID; accepts only the subject's signed request, not the admin token |
@@ -4777,7 +4800,7 @@ contacts. Walking down, the only registries contacted are the ones a trusted reg
 | Surface | Behaviour |
 | --- | --- |
 | `seshat issue --home-registry <did>`, or a `--status` file written by `seshat registry status-entry` (which carries the registry DID) | puts `seshat.home_registry` in C1 and `passport_meta.issuing_registry` in the passport |
-| `POST /register` | refuses a passport naming another registry as its home (409), a passport whose metadata and C1 disagree, and a document whose home differs from the passport's (422) |
+| `POST /register` | refuses a passport naming another registry as its home (409), a passport whose metadata and C1 disagree, and a document whose home differs from the passport's (422); refuses a first registration that carries no proof of unique possession, one whose device binding does not verify, one whose proof does not hold against this registry's register, and one whose statement and proof are not one claim (422, §12.60) |
 | `GET /trustlist` | the registry's signed trust list; a new `serial` on every republication, persisted so a restart cannot reset it |
 | `seshat registry trustlist --url <u>` | prints a registry's trust list, verified against its own card |
 | `seshat verify <passport> --registry <did@url>[,…] [--max-chain-depth N] [--seen-serials <file>]` | federated verification: locate the home through the anchors, then check it |
