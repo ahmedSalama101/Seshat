@@ -36,7 +36,7 @@ async function registered(home: RunningRegistry): Promise<string> {
       issuerDid: identity.did, issuerRole: "agent", issuerKey: identity.keys.verification,
       credentialStatus: statusEntry(home.listId, Number(reserve.body.status_list_index)) }] });
   const didDocument = await didDocumentForRegistration(passport, identity, now);
-  const registration = await client.register({ passport, didDocument });
+  const registration = await client.register({ passport, didDocument, identity });
   assert.equal(registration.status, 201, JSON.stringify(registration.body));
   return identity.did;
 }

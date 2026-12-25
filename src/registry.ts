@@ -5127,9 +5127,13 @@ export class RegistryClient {
         "register needs a proof of possession: pass identity (the DID's keys) so one can be signed, use didDocumentForRegistration, or pass possession",
       );
     }
+    // The binding is signed at the passport's own instant unless the caller names one: a registration is about a
+    // passport, and the passport says when it was built. A caller on a frozen clock (a test's registry) and one on
+    // the wall clock both get a binding that is dated with the object it accompanies.
+    const at = input.now ?? new Date(input.passport.passport_meta.last_updated);
     const pup =
       input.pup ??
-      (input.identity === undefined ? undefined : await this.pupProof(input.identity, input.kind ?? "agent", input.now ?? new Date()));
+      (input.identity === undefined ? undefined : await this.pupProof(input.identity, input.kind ?? "agent", at));
     if (pup === undefined && input.pup === undefined && input.identity === undefined) {
       throw new PassportError(
         "register needs a PUP proof (R-063): pass identity so one can be built, or pass pup with a statement, a proof and a device binding",

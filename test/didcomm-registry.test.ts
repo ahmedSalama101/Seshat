@@ -156,7 +156,7 @@ test("a registered agent's authcrypt message is answered with an authcrypt reply
       ],
     });
     const document = await didDocumentForRegistration(passport, agent, NOW);
-    const registered = await client.register({ passport, didDocument: document });
+    const registered = await client.register({ passport, didDocument: document, identity: agent });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
     const card = await registryCard(registry);

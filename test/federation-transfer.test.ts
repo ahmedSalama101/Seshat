@@ -69,7 +69,7 @@ test("two registries with separate stores: the destination verifies the export a
         },
       ],
     });
-    const registered = await clientA.register({ passport, didDocument: await didDocumentForRegistration(passport, agent, NOW) });
+    const registered = await clientA.register({ passport, didDocument: await didDocumentForRegistration(passport, agent, NOW), identity: agent });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
 
     // The destination has never seen this agent, and says so.
