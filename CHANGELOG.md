@@ -294,7 +294,7 @@ each a refusal. The two routes are exclusive in one event.
 One limit is in the spec rather than in a comment: §2.2's behavioural distance is never defined, so the layer
 takes drift readings and computes the network index with the paper's own mean instead of inventing a metric.
 R-089 moves to met on the requirement's own words - the passport is revoked on an Exclusion Event from the
-layer - and docs/PAPER-GAPS.md says what each route rests on.
+layer - and the spec says what each route rests on.
 
 
 ### Changed: a credential the agent signed for a guild's, a guard's or a registry's layer is refused
@@ -344,8 +344,8 @@ after its chain verifies, the score is calibrated, and MIZAN's beliefs are repor
 there is no store in this repository to convert from.
 
 Nothing here invents data or claims a market. The seeded demo takes the same code path a live feed
-would - every object is verified on the way in - and `docs/PAPER-GAPS.md` records that a distribution
-over a seeded population proves the mechanism, not that two platforms exist. `npm run demo:oracle`
+would - every object is verified on the way in - and the spec records that a distribution over a
+seeded population proves the mechanism, not that two platforms exist. `npm run demo:oracle`
 runs it end to end.
 
 ### Changed: a stale live layer fails by default, because it is not live

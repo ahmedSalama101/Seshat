@@ -1994,7 +1994,7 @@ producing a card that looks complete.
 
 **What this does not do, and the gap is recorded.** The papers' Agent Card is a 47-field document
 (KRS-004 §5). The materials this repository was built from name the requirement and not the list, so this
-registry covers the fields the passport can supply and `docs/PAPER-GAPS.md` says so. Inventing the other
+registry covers the fields the passport can supply, and this section says so. Inventing the other
 fields would have been worse than naming the gap: a field nobody can define is a field nobody can check.
 Adding one is a wire change: an entry here, the passport member it projects, and the spec text that says
 what it means.
@@ -2074,8 +2074,7 @@ is a suspension nobody can lift safely, and the safe reading of that is to leave
 **Nothing here refuses a passport.** This section is additive by construction: reading a state changes
 no verdict, and a passport that verified before this existed verifies now. A caller that wants a
 stricter reading - refuse anything not `ACTIVE`, say - asks for it explicitly, and the decision to make
-that the default is a separate one with its own migration cost, recorded in `docs/PAPER-GAPS.md` rather
-than taken here.
+that the default is a separate one with its own migration cost, and it is not taken here.
 
 **What it does not do.** It does not store a state, so a registry does not need to agree on one to agree
 on a passport. It does not implement `MIGRATING`'s protocol (R-059's four phases): the state can be read
@@ -2189,7 +2188,7 @@ check says so; it is `skipped` either way, because **it is a label and not a pol
 
 **Nothing is refused over it.** The papers do not say a domain-backed party is unacceptable, and a
 verifier that wants to refuse one has the label to do it with. Making it a refusal is a policy decision
-for an operator, recorded in `docs/PAPER-GAPS.md` as such rather than taken here.
+for an operator, and it is left as one rather than taken here.
 
 ### 12.25 The verification log: the fact and the outcome, not the asker
 
@@ -2367,7 +2366,7 @@ that has seen nothing worth counting does not know.
   population. The cards an oracle holds are its trust decisions, and they are visible in its store.
 * It does not prove a market. A distribution over a seeded platform is a mechanism that runs, not
   evidence that two platforms exist, that agents would move between them, or that an operator would
-  publish honestly. `docs/PAPER-GAPS.md` says so where the scoreboard is read.
+  publish honestly. This section says so.
 * It does not fetch anything. Ingestion is a feed an operator controls; the HTTP surface is read-only
   on purpose, because a second unaudited way in is how a record the oracle cannot verify becomes a
   number somebody quotes.
@@ -2445,7 +2444,7 @@ is only a registration if a destination registry performs it: this build provide
 the record it keeps. Phase 2's L3 is a ledger with the right shape, not a network. And R-060 - the
 post-transfer convergence of the score through the paper's Bayesian update - is not built at all: it
 describes a score moving over the thirty tasks after a migration, which needs a destination that
-receives thirty tasks from a real population. `docs/PAPER-GAPS.md` carries all three as named gaps.
+receives thirty tasks from a real population. They are named here rather than implied by a green test.
 **A backup carries all three.** The registry's backup is the store file with a digest per file, so the
 anchors and the snapshots travel with the records they belong to; `test/l3-backup.test.ts` anchors a
 credential and stores a snapshot, backs the registry up, restores it into an empty directory and reads
@@ -2889,8 +2888,8 @@ age and the bound in the reason. A degraded verdict never reads like a complete 
 property, and it is what the tests hold.
 
 **The operator's half stays a departure.** Who keeps the service up, and what a P0 commitment means in
-an incident, is not something a library can state about itself. `docs/PAPER-GAPS.md` keeps R-097 partial
-on that, while the crisis mode and the offline guarantee are built.
+an incident, is not something a library can state about itself. The crisis mode and the offline guarantee are
+built; the operator's half is an operator's.
 ### 12.38 The launch gate: who verified the human, and how hard (R-100)
 
 R-100 asks three things before an agent may launch: human verification of the creating professional's
@@ -3511,8 +3510,8 @@ does not run. The row says both, and stays PARTIAL on the second reading rather 
 ### 12.67 A creator on record is not dropped at renewal (R-094)
 
 KRS-000 FR-009.4 asks that the passport be renewed every 90 days with a signature from the creating professional.
-The paper also says, elsewhere, that the agent is self-sovereign (the contradiction is recorded as C-04 in
-`docs/PAPER-GAPS.md`), and this build reads the second sentence as the one that decides what an agent can do
+The paper also says, elsewhere, that the agent is self-sovereign (the two sentences contradict each other),
+and this build reads the second sentence as the one that decides what an agent can do
 alone: a renewal that depends on a party the agent may not control makes a passport lapse for reasons outside the
 agent's hands, which is the opposite of what a 90-day renewal is for.
 
@@ -4017,7 +4016,7 @@ prior one, and a hardware binding. Both are built, and they are joined by one va
 fourth lane (§12.60). A verifier recomputes the hash from the key in the credential, refuses a credential that
 states another one, and refuses a proof whose public device key hash is not the credential's. What a passkey
 still cannot do is prove a negative about the history of the world; that is what the register and the circuit
-are for, and `docs/PAPER-GAPS.md` carries what the join does not cover.
+are for, and neither of them covers the history of the world.
 
 A binding is a credential signed by the DID's own verification key, naming the authenticator's
 credential id, its public key as a JWK, its AAGUID and its transports - what a WebAuthn registration

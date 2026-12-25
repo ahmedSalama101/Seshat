@@ -291,8 +291,8 @@ export async function runOracleDemo(): Promise<number> {
     process.stdout.write(
       "A distribution over a seeded population is a mechanism, not a market. The numbers above are the\n" +
         "records' numbers, and a stranger can recompute every one of them - but two generated identities are\n" +
-        "not two platforms, and nothing here shows that an operator would publish honestly. That is stated in\n" +
-        "docs/PAPER-GAPS.md, where it belongs.\n",
+        "not two platforms, and nothing here shows that an operator would publish honestly. That is stated\n" +
+        "where it belongs.\n",
     );
     return admission.admitted ? 0 : 1;
   } finally {

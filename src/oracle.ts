@@ -32,8 +32,7 @@
  *
  * What it is not: an operator. It recomputes from records somebody else signed, it does not decide who
  * may join a platform, and it does not make the distribution honest - a population the operator
- * chooses is a distribution over that population. Those limits are stated in §12.27 and in
- * docs/PAPER-GAPS.md, where they belong, rather than implied by a green test.
+ * chooses is a distribution over that population. Those limits are stated in §12.27, where they belong, rather than implied by a green test.
  */
 
 import { CompactSign, compactVerify } from "jose";

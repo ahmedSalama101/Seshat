@@ -14,7 +14,7 @@
  * `--check`, which is what CI runs - fails when the file and the suite disagree.
  *
  * This is a docs check, not part of the protocol surface, and is deliberately not exported from
- * `src/index.ts`, exactly like `src/scoreboard.ts`.
+ * `src/index.ts`.
  */
 
 /** The sentence in README.md that carries the number, matched so it can be replaced exactly. */

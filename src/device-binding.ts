@@ -6,7 +6,7 @@
  *
  * R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for
  * a prior one, and a hardware binding. **The hardware binding is here. The proof is not**, and the
- * reason is in `docs/PAPER-GAPS.md` rather than left to a reader to notice: proving "this entropy was
+ * reason is stated rather than left to a reader to notice: proving "this entropy was
  * never used before" is a statement about the whole history of the world, and a device can attest
  * only that it holds a key. A passkey proves a specific authenticator is bound to the DID and can
  * answer a challenge; it cannot prove the agent's entropy was never seen before, and calling that

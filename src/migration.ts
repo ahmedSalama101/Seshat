@@ -24,8 +24,8 @@
  *   - **Phase 4, the registration** is the destination's act, and the code here is the gate it runs:
  *     `admitMigration` refuses a package with any phase missing or wrong, checks R-061 (a valid
  *     passport) itself, and returns the record the destination writes. Two real platforms are what
- *     make the four phases a migration rather than a rehearsal, and that is stated in the spec and in
- *     docs/PAPER-GAPS.md rather than simulated here.
+ *     make the four phases a migration rather than a rehearsal, and that is stated in the spec rather than
+ *     simulated here.
  *
  * R-062's three preservations are handled where the code can reach them: the historical record is
  * imported only after its chain verifies, the score is calibrated, and MIZAN's beliefs have no store
