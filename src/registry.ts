@@ -52,6 +52,20 @@ import {
   type DidDocument,
 } from "./didresolver.js";
 import { hashOf } from "./canonical.js";
+import type { ActionEntry } from "./action-log.js";
+import type { BeliefBundle } from "./beliefs.js";
+import type { SnapshotClaims } from "./oracle.js";
+import type { NetworkParametersClaim } from "./porting.js";
+import {
+  admitMigration,
+  FileMigrationLedger,
+  readIntent,
+  readReceipt,
+  verifyExportCredential,
+  verifyMigrationIntent,
+  type MigrationIntentClaims,
+  type Signer,
+} from "./migration.js";
 import { hasCredentialHeaders, httpRequest, isLoopbackAddress } from "./http.js";
 import {
   auditPath,
@@ -977,6 +991,12 @@ export interface RegistryServerOptions {
   /** Base URL the registry publishes in its identifiers. Derived from the port when omitted. */
   publicBaseUrl?: string;
   /**
+   * How long `POST /migrate/admit` waits on the source registry it fetches the card and the ledger's receipt
+   * from. A destination that hangs on an unreachable source is a destination that has stopped answering, so
+   * the deadline is here rather than in the caller.
+   */
+  migrationSourceTimeoutMs?: number;
+  /**
    * Where a structured record of each request goes. One object per request, with the request id,
    * the route, the status and how long it took: the shape a log pipeline can index without
    * parsing prose. Omitted means no request logging, which is what the tests want.
@@ -1487,7 +1507,7 @@ function enrichWithKnownCards(
  * a store. That is deliberate — the point of this phase is that the service runs, not that a
  * framework was chosen.
  */
-const ADMIN_PATHS = new Set(["/revoke", "/deactivate", "/status/release", "/vouch/anchor"]);
+const ADMIN_PATHS = new Set(["/revoke", "/deactivate", "/status/release", "/vouch/anchor", "/migrate/admit"]);
 
 /** The verification key a card carries, as a JWK, for checking a sender's signature. */
 function verificationKeyFromCard(card: string): Record<string, unknown> | null {
@@ -1522,6 +1542,324 @@ function agreementKeyFromDocument(document: DidDocument, did: string): Recipient
     return { kid, publicKeyJwk: jwk };
   }
   return null;
+}
+
+/**
+ * Everything a registration needs from the server it runs in: the store, the registry's own card, its status
+ * list, and the clock.
+ *
+ * Extracted so that a migration's admission can register an agent through the same path a first registration
+ * takes, rather than a second copy of these checks that would drift from this one the first time either
+ * changed. `/register` and `/migrate/admit` both end here, and the rules are the ones `/register` always had.
+ */
+export interface RegistrationContext {
+  store: RegistryBackend;
+  registryCard: string | undefined;
+  listId: () => string;
+  clock: () => Date;
+  publicBaseUrl: string;
+  fetcher: StatusListFetcher;
+  trustedRegistries: RegistryEndpoint[];
+  recordContest: (did: string, reason: string) => void;
+}
+
+/** The body `POST /migrate/admit` reads: the four phases' objects, and the registration they authorise. */
+export interface MigrationAdmitRequest {
+  subject?: unknown;
+  passport?: unknown;
+  did_document?: unknown;
+  possession?: unknown;
+  kind?: unknown;
+  issuer_role?: unknown;
+  export_credential?: unknown;
+  intent?: unknown;
+  calibration?: unknown;
+  oracle_card?: unknown;
+  source_url?: unknown;
+  source_parameters?: unknown;
+  destination_parameters?: unknown;
+  source_snapshot?: unknown;
+  destination_network?: unknown;
+  history?: unknown;
+  beliefs?: unknown;
+  cards?: unknown;
+}
+
+/** The body `/register` reads, and the shape `/migrate/admit` hands this function. */
+export interface RegistrationRequest {
+  passport?: PassportEnvelope;
+  did_document?: DidDocument;
+  kind?: RegistryKind;
+  issuer_role?: IssuerRole;
+  possession?: unknown;
+}
+
+/**
+ * Register a passport: shape, subject, document, possession, home, status entry, and the passport itself, in
+ * that order, then the write.
+ *
+ * Returns the status and body the route sends. The checks are not restated here - they are the ones the
+ * registration route has always applied, moved so that two callers share one implementation.
+ */
+export async function registerPassport(
+  context: RegistrationContext,
+  body: RegistrationRequest | null,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const respond = (result: { status: number; body: Record<string, unknown> }): { status: number; body: Record<string, unknown> } => result;
+  if (!body?.passport || !body.did_document) {
+    return respond({ status: 400, body: { error: "passport and did_document are required" } });
+  }
+  // Shape first: this route is unauthenticated, and indexing into a body nobody has checked
+  // is how a missing field became a 500 carrying an internal exception (SECURITY-REVIEW-FUZZ 6).
+  const shape = validateEnvelopeShell(body.passport);
+  if (!shape.ok) {
+    return respond({
+      status: 422,
+      body: { error: "the passport is not shaped like a passport", issues: shape.issues.slice(0, 10) },
+    });
+  }
+  const kind: RegistryKind = body.kind === "issuer" ? "issuer" : "agent";
+  const c1 = body.passport.credentials.C1_core_identity;
+  if (typeof c1 !== "string") {
+    return respond({ status: 422, body: { error: "passport has no C1_core_identity" } });
+  }
+  let c1Payload: C1CoreIdentity;
+  let declaredStatus: CredentialStatus | null = null;
+  let signedHome: string | null = null;
+  try {
+    const decoded = decodeLayerCredential(c1);
+    c1Payload = decoded.layer as C1CoreIdentity;
+    const home = (decoded.seshat as { home_registry?: unknown }).home_registry;
+    signedHome = typeof home === "string" ? home : null;
+    // The status entry sits beside `layer` in the credential, not inside it: it is a
+    // property of the credential, not of the claims the layer makes.
+    declaredStatus = (decoded.credentialStatus as CredentialStatus | undefined) ?? null;
+  } catch (error) {
+    return respond({
+      status: 422,
+      body: { error: `C1 is not readable: ${error instanceof Error ? error.message : "?"}` },
+    });
+  }
+  const subject = c1Payload.did;
+  if (typeof subject !== "string" || !isDidSeshat(subject)) {
+    return respond({ status: 422, body: { error: "C1 does not name a did:seshat subject" } });
+  }
+  if (body.did_document.id !== subject) {
+    return respond({
+      status: 422,
+      body: { error: `the DID document is for ${body.did_document.id}, not ${subject}` },
+    });
+  }
+  const documentVerdict = await verifyDidDocument(body.did_document);
+  if (!documentVerdict.valid) {
+    return respond({
+      status: 422,
+      body: { error: "DID document does not verify", errors: documentVerdict.errors },
+    });
+  }
+  const previous = context.store.get(subject);
+  if (previous?.deactivated) {
+    return respond({
+      status: 409,
+      body: {
+        error: `${subject} is deactivated: deactivation is final, so this DID cannot register again`,
+      },
+    });
+  }
+
+  // A registration has to be authorised by a key. Self-consistency is not authorisation:
+  // anyone can build a passport that verifies about someone else's DID, which is how a
+  // record could be taken over (SECURITY-REVIEW §2). A first registration is signed by
+  // the key in the C1 it presents; replacing a record is signed by a key in the card
+  // that record already holds, so only the holder can rotate its own registration.
+  if (typeof body.possession !== "string" || body.possession === "") {
+    return respond({
+      status: 422,
+      body: {
+        error:
+          "registration needs a proof of possession: sign the registration with the DID's verification key and send it as `possession` (`seshat registry register` and RegistryClient.register do this from the identity's key file)",
+      },
+    });
+  }
+  const possession = await verifyRegistrationPossession({
+    possession: body.possession,
+    did: subject,
+    passport: body.passport,
+    authorizingCard: previous?.c1_credential ?? c1,
+    presentedCard: c1,
+    didDocument: body.did_document,
+    kind,
+    issuerRole: body.issuer_role ?? null,
+    now: context.clock(),
+  });
+  if (!possession.valid) {
+    if (previous) {
+      // A DID is public, so somebody else can arrive first with a passport of their own.
+      // The record stays, and the competing claim is written into the log where it can be
+      // seen: a contested DID is a fact about the record, not a quiet 409 (SECURITY-REVIEW-2 5).
+      context.recordContest(
+        subject,
+        `a registration was refused because it was not signed by a key in the card this DID is registered under: ${possession.errors.join("; ")}`,
+      );
+      return respond({
+        status: 409,
+        body: {
+          error: `${subject} is already registered, and only a key in the card it is registered under can replace that record: ${possession.errors.join("; ")}`,
+          possession: possession.errors,
+          contested: true,
+          note: "this claim has been recorded in the registry's log as a contest: the DID now reads as contested, and a verifier that checks this registry is told so",
+        },
+      });
+    }
+    return respond({
+      status: 403,
+      body: {
+        error: `the proof of possession does not authorise this registration: ${possession.errors.join("; ")}`,
+        possession: possession.errors,
+      },
+    });
+  }
+
+  // The proof has to be signed for this registry. A statement naming another home is a
+  // claim about a home this registry is not, and storing it would put a record in the log
+  // the DID never authorised here - the raw material for the copy attack the verifier now
+  // refuses, refused at the door instead (eleventh pass).
+  if (possession.homeRegistry !== null && possession.homeRegistry !== context.store.registryDid) {
+    return respond({
+      status: 409,
+      body: {
+        error: `the proof of possession was signed for ${possession.homeRegistry}, not for this registry (${context.store.registryDid}): a registration here is authorised by a statement naming this registry as its home`,
+        possession_home: possession.homeRegistry,
+        registry: context.store.registryDid,
+      },
+    });
+  }
+
+  // One home per DID. Accepting a passport that names another registry as its home
+  // would create exactly the disagreement federation exists to prevent, and accepting
+  // one whose metadata and C1 disagree would host a passport no verifier will take.
+  const declaredHome = body.passport.passport_meta?.issuing_registry ?? null;
+  if (declaredHome !== signedHome) {
+    return respond({
+      status: 422,
+      body: {
+        error: `passport_meta names ${declaredHome ?? "no registry"} as the home registry, but the passport's own C1 credential names ${signedHome ?? "none"}`,
+      },
+    });
+  }
+  if (declaredHome !== null && declaredHome !== context.store.registryDid) {
+    return respond({
+      status: 409,
+      body: {
+        error: `${subject} names ${declaredHome} as its home registry, but this registry is ${context.store.registryDid}: a DID has one home, and this one is not here`,
+      },
+    });
+  }
+  const documentHome = body.did_document.seshat?.home_registry ?? null;
+  if (documentHome !== declaredHome) {
+    return respond({
+      status: 422,
+      body: {
+        error: `the DID document names ${documentHome ?? "no home registry"}, but the passport names ${declaredHome ?? "none"}: the two have to agree, or the document would let a verifier resolve this DID somewhere else`,
+      },
+    });
+  }
+
+  // A passport this registry accepts must say where its status lives, and it must be
+  // here: a status entry pointing somewhere else leaves this registry unable to take
+  // the DID out of circulation, which is the whole point of the entry.
+  const index = context.store.reservedIndex(subject);
+  if (index === null) {
+    return respond({
+      status: 422,
+      body: {
+        error: `${subject} has no reserved status entry: reserve its bit first (POST /status/reserve), then issue the passport with that entry`,
+      },
+    });
+  }
+  const declared = declaredStatus;
+  if (!declared) {
+    return respond({
+      status: 422,
+      body: {
+        error:
+          "the passport declares no status entry: a credential this registry accepts must say where its status can be checked, or it can never be revoked",
+      },
+    });
+  }
+  if (declared.statusListCredential !== context.listId()) {
+    return respond({
+      status: 422,
+      body: {
+        error: `the passport's status entry names ${declared.statusListCredential}, but this registry publishes ${context.listId()}`,
+      },
+    });
+  }
+  if (declared.statusListIndex !== String(index)) {
+    return respond({
+      status: 422,
+      body: {
+        error: `the passport's status entry names index ${declared.statusListIndex}, but this DID's bit is ${index}`,
+      },
+    });
+  }
+
+  // The passport must verify, with the registry's own cards filled in and its own
+  // list checked: a passport whose bit is already set does not get to register.
+  const { enriched } = enrichWithKnownCards(context.store, body.passport, context.registryCard);
+  const verdict = await verifyPassport(enriched, {
+    statusLists: context.fetcher,
+    now: context.clock(),
+    // This registry's own list, and the registries on its trust list, are lists a verifier
+    // here can check a home-less passport against (SECURITY-REVIEW-CRYPTO-STATE 8).
+    knownRegistries: [context.store.registryDid, ...context.trustedRegistries.map((entry) => entry.did)],
+  });
+  if (!verdict.valid) {
+    return respond({
+      status: 422,
+      body: { error: "passport does not verify", errors: verdict.errors },
+    });
+  }
+  if (verdict.subject?.did !== subject) {
+    return respond({
+      status: 422,
+      body: { error: `the passport verifies as ${verdict.subject?.did ?? "nothing"}, not ${subject}` },
+    });
+  }
+
+  let record: RegistryRecord;
+  try {
+    record = context.store.register({
+    expectedPrevious: previous?.credentials_hash ?? null,
+    did: subject,
+    kind,
+    issuerRole: body.issuer_role ?? null,
+    passportHash: body.passport.passport_meta.passport_hash,
+    credentialsHash: credentialsHash(body.passport),
+    c1Credential: c1,
+    didDocument: body.did_document,
+    layers: LAYER_KEYS.filter((layer) => typeof body.passport?.credentials[layer] === "string"),
+    possession: body.possession,
+    now: context.clock(),
+    });
+  } catch (error) {
+    if (error instanceof RegistrationConflict) {
+      return respond({ status: 409, body: { error: error.message } });
+    }
+    throw error;
+  }
+  return respond({
+    status: 201,
+    body: {
+      registered: true,
+      did: record.did,
+      kind: record.kind,
+      status_list_index: record.status_list_index,
+      status_entry: statusEntry(context.listId(), record.status_list_index),
+      credentials_hash: record.credentials_hash,
+      document_url: `${context.publicBaseUrl}/did/seshat/${record.did.slice("did:seshat:".length)}`,
+    },
+  });
 }
 
 export async function startRegistryServer(options: RegistryServerOptions): Promise<RunningRegistry> {
@@ -1623,6 +1961,31 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
       throw new PassportError("this replica has no checkpoint yet, so it has no registry card to publish");
     }
     return registryCard;
+  };
+
+  /**
+   * The network's L3 for migrations: an append-only chain over the intents this registry has recorded, in
+   * `<dir>/migration-ledger`, signed with the registry's own key.
+   *
+   * R-059's phase two says the intent is recorded on L3 before anything else happens. The reference ledger
+   * is a file with a hash chain and a signed receipt; a deployment points the same interface at its
+   * registry's own log. A replica holds no key and no ledger: intents are recorded by the primary.
+   */
+  let migrationLedgerCache: FileMigrationLedger | null = null;
+  const migrationLedger = (): FileMigrationLedger => {
+    if (migrationLedgerCache === null) {
+      const identity = signingIdentity();
+      migrationLedgerCache = FileMigrationLedger.open(
+        join(options.dir, "migration-ledger"),
+        {
+          did: identity.did,
+          keyId: `${identity.did}#${identity.keys.verification.keyId}`,
+          privateKeyJwk: identity.keys.verification.privateKeyJwk as Record<string, unknown>,
+        },
+        registryCardFor(),
+      );
+    }
+    return migrationLedgerCache;
   };
 
   // The list is re-signed when its contents change or when the copy in hand is older than
@@ -2132,6 +2495,18 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     const respond = async () => {
       try {
         const registryCard = cardFromView();
+        // One context for every caller that registers a passport: the registration route, and a migration's
+        // admission, which registers through the same checks rather than a second copy of them.
+        const registrationContext: RegistrationContext = {
+          store,
+          registryCard,
+          listId,
+          clock,
+          publicBaseUrl,
+          fetcher,
+          trustedRegistries,
+          recordContest,
+        };
         const url = new URL(request.url ?? "/", publicBaseUrl || "http://localhost");
         const path = url.pathname;
         const method = request.method ?? "GET";
@@ -2714,265 +3089,328 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         }
 
         if (method === "POST" && path === "/register") {
-          const body = (await readBody(request)) as {
-            passport?: PassportEnvelope;
-            did_document?: DidDocument;
-            kind?: RegistryKind;
-            issuer_role?: IssuerRole;
-            possession?: unknown;
-          } | null;
-          if (!body?.passport || !body.did_document) {
-            return json(response, { status: 400, body: { error: "passport and did_document are required" } });
-          }
-          // Shape first: this route is unauthenticated, and indexing into a body nobody has checked
-          // is how a missing field became a 500 carrying an internal exception (SECURITY-REVIEW-FUZZ 6).
-          const shape = validateEnvelopeShell(body.passport);
-          if (!shape.ok) {
+          const body = (await readBody(request)) as RegistrationRequest | null;
+          return json(response, await registerPassport(registrationContext, body));
+        }
+
+        // R-059, phase two over the wire: the agent's intent, recorded by the network it is leaving.
+        //
+        // The agent signs the intent; what this route adds is the checks a network can make and the record it
+        // keeps - that the export the intent names is one this registry signed, that the intent is about the
+        // network that export came from, and that the agent is one this registry holds. What comes back is the
+        // ledger's receipt, which is the evidence a destination needs, not this registry's word that it
+        // recorded something.
+        if (method === "POST" && path === "/migrate/intent") {
+          const body = (await readBody(request)) as { intent?: unknown; export_credential?: unknown } | null;
+          if (typeof body?.intent !== "string" || typeof body.export_credential !== "string") {
             return json(response, {
-              status: 422,
-              body: { error: "the passport is not shaped like a passport", issues: shape.issues.slice(0, 10) },
+              status: 400,
+              body: {
+                error: "intent and export_credential are required: the intent as the agent signed it, and the export it names",
+              },
             });
           }
-          const kind: RegistryKind = body.kind === "issuer" ? "issuer" : "agent";
-          const c1 = body.passport.credentials.C1_core_identity;
-          if (typeof c1 !== "string") {
-            return json(response, { status: 422, body: { error: "passport has no C1_core_identity" } });
-          }
-          let c1Payload: C1CoreIdentity;
-          let declaredStatus: CredentialStatus | null = null;
-          let signedHome: string | null = null;
+          let intentClaims: MigrationIntentClaims;
           try {
-            const decoded = decodeLayerCredential(c1);
-            c1Payload = decoded.layer as C1CoreIdentity;
-            const home = (decoded.seshat as { home_registry?: unknown }).home_registry;
-            signedHome = typeof home === "string" ? home : null;
-            // The status entry sits beside `layer` in the credential, not inside it: it is a
-            // property of the credential, not of the claims the layer makes.
-            declaredStatus = (decoded.credentialStatus as CredentialStatus | undefined) ?? null;
+            intentClaims = readIntent(body.intent);
           } catch (error) {
             return json(response, {
               status: 422,
-              body: { error: `C1 is not readable: ${error instanceof Error ? error.message : "?"}` },
+              body: { error: `the intent is not a compact JWS: ${error instanceof Error ? error.message : "?"}` },
             });
           }
-          const subject = c1Payload.did;
-          if (typeof subject !== "string" || !isDidSeshat(subject)) {
-            return json(response, { status: 422, body: { error: "C1 does not name a did:seshat subject" } });
-          }
-          if (body.did_document.id !== subject) {
-            return json(response, {
-              status: 422,
-              body: { error: `the DID document is for ${body.did_document.id}, not ${subject}` },
-            });
-          }
-          const documentVerdict = await verifyDidDocument(body.did_document);
-          if (!documentVerdict.valid) {
-            return json(response, {
-              status: 422,
-              body: { error: "DID document does not verify", errors: documentVerdict.errors },
-            });
-          }
-          const previous = store.get(subject);
-          if (previous?.deactivated) {
-            return json(response, {
-              status: 409,
-              body: {
-                error: `${subject} is deactivated: deactivation is final, so this DID cannot register again`,
-              },
-            });
-          }
-
-          // A registration has to be authorised by a key. Self-consistency is not authorisation:
-          // anyone can build a passport that verifies about someone else's DID, which is how a
-          // record could be taken over (SECURITY-REVIEW §2). A first registration is signed by
-          // the key in the C1 it presents; replacing a record is signed by a key in the card
-          // that record already holds, so only the holder can rotate its own registration.
-          if (typeof body.possession !== "string" || body.possession === "") {
-            return json(response, {
-              status: 422,
-              body: {
-                error:
-                  "registration needs a proof of possession: sign the registration with the DID's verification key and send it as `possession` (`seshat registry register` and RegistryClient.register do this from the identity's key file)",
-              },
-            });
-          }
-          const possession = await verifyRegistrationPossession({
-            possession: body.possession,
-            did: subject,
-            passport: body.passport,
-            authorizingCard: previous?.c1_credential ?? c1,
-            presentedCard: c1,
-            didDocument: body.did_document,
-            kind,
-            issuerRole: body.issuer_role ?? null,
-            now: clock(),
+          // The export is checked against this registry's own card, not against a card the caller shipped:
+          // an intent naming an export somebody else signed is an intent about a transfer this network never
+          // agreed to.
+          const exported = await verifyExportCredential({
+            credential: body.export_credential,
+            registryCard: registryCardFor(),
+            subject: intentClaims.sub,
           });
-          if (!possession.valid) {
-            if (previous) {
-              // A DID is public, so somebody else can arrive first with a passport of their own.
-              // The record stays, and the competing claim is written into the log where it can be
-              // seen: a contested DID is a fact about the record, not a quiet 409 (SECURITY-REVIEW-2 5).
-              recordContest(
-                subject,
-                `a registration was refused because it was not signed by a key in the card this DID is registered under: ${possession.errors.join("; ")}`,
-              );
-              return json(response, {
-                status: 409,
-                body: {
-                  error: `${subject} is already registered, and only a key in the card it is registered under can replace that record: ${possession.errors.join("; ")}`,
-                  possession: possession.errors,
-                  contested: true,
-                  note: "this claim has been recorded in the registry's log as a contest: the DID now reads as contested, and a verifier that checks this registry is told so",
-                },
-              });
-            }
+          if (!exported.valid || exported.claim === null) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: "the export does not verify against this registry's own card",
+                checks: exported.checks,
+                errors: exported.errors,
+              },
+            });
+          }
+          if (exported.claim.iss !== store.registryDid) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: `the export was signed by ${exported.claim.iss}, and this registry is ${store.registryDid}: an intent is recorded by the network the agent is leaving`,
+              },
+            });
+          }
+          const held = store.get(intentClaims.sub);
+          if (held === null) {
+            return json(response, {
+              status: 404,
+              body: {
+                error: `${intentClaims.sub} is not registered here: an intent to leave is recorded by the registry that holds the agent`,
+              },
+            });
+          }
+          const intent = await verifyMigrationIntent({
+            intent: body.intent,
+            agentCard: held.c1_credential,
+            exportCredential: body.export_credential,
+            from: { did: intentClaims.from.did },
+            to: { did: intentClaims.to.did },
+          });
+          if (!intent.valid) {
+            return json(response, {
+              status: 422,
+              body: { error: "the intent does not hold", checks: intent.checks, errors: intent.errors },
+            });
+          }
+          if (intentClaims.from.did !== exported.claim.source_network.did) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: `the intent says the agent is leaving ${intentClaims.from.did}, and the export names ${exported.claim.source_network.did}`,
+              },
+            });
+          }
+          const ledger = migrationLedger();
+          // The same intent twice is one record. An append-only chain that grew a second entry for a retried
+          // request would say two migrations were asked for, which is a fact about the caller's network, not
+          // about the agent.
+          const already = await ledger.receipt(hashOf(body.intent));
+          const receipt = already ?? (await ledger.recordIntent(body.intent));
+          const claims = readReceipt(receipt);
+          return json(response, {
+            status: already === null ? 201 : 200,
+            body: { recorded: true, receipt, ledger: ledger.did, seq: claims.seq, head: claims.head },
+          });
+        }
+
+        // The receipt for an intent this registry recorded, so a destination takes it from the source rather
+        // than from whoever asked for the transfer.
+        if (method === "GET" && path.startsWith("/migrate/record/")) {
+          if (replicaStore !== null) {
             return json(response, {
               status: 403,
+              body: { error: "a replica keeps no migration ledger: intents are recorded, and receipts served, by the primary" },
+            });
+          }
+          let wanted: string;
+          try {
+            wanted = decodeURIComponent(path.slice("/migrate/record/".length));
+          } catch {
+            return json(response, { status: 400, body: { error: "the intent hash in the path is not valid percent-encoding" } });
+          }
+          const ledger = migrationLedger();
+          const receipt = await ledger.receipt(wanted);
+          if (receipt === null) return json(response, { status: 404, body: { error: `no intent ${wanted} was recorded here` } });
+          return json(response, {
+            status: 200,
+            body: { record: receipt, ledger_card: ledger.card(), ledger: ledger.did },
+          });
+        }
+
+        // R-059, the destination's act: the four phases, then the registration they authorise.
+        //
+        // Operator authority, because admitting an agent makes this registry the home that speaks for it: its
+        // status list carries the bit, and this registry's word is what a verifier will read about the DID.
+        // The evidence is fetched, not taken from the caller: the source's card and the ledger's receipt come
+        // from the source over the wire, so a caller cannot hand the destination its own proof.
+        if (method === "POST" && path === "/migrate/admit") {
+          if (!isAdmin(store, request)) {
+            return json(response, { status: 401, body: { error: "the registry admin token is required" } });
+          }
+          const body = (await readBody(request)) as MigrationAdmitRequest | null;
+          if (body === null) return json(response, { status: 400, body: { error: "a migration package is required" } });
+          const required = [
+            "subject",
+            "passport",
+            "did_document",
+            "possession",
+            "export_credential",
+            "intent",
+            "calibration",
+            "oracle_card",
+            "source_url",
+            "source_parameters",
+            "destination_parameters",
+            "destination_network",
+          ] as const;
+          const missing = required.filter((key) => body?.[key] === undefined || body[key] === null || body[key] === "");
+          if (missing.length > 0) {
+            return json(response, {
+              status: 400,
               body: {
-                error: `the proof of possession does not authorise this registration: ${possession.errors.join("; ")}`,
-                possession: possession.errors,
+                error: `the package is incomplete: ${missing.join(", ")}`,
+                note: "a migration is the four phases and the passport they are about: the export, the intent, the calibration and the admission, with the passport, its document and the proof of possession the destination registers",
               },
             });
           }
-
-          // The proof has to be signed for this registry. A statement naming another home is a
-          // claim about a home this registry is not, and storing it would put a record in the log
-          // the DID never authorised here - the raw material for the copy attack the verifier now
-          // refuses, refused at the door instead (eleventh pass).
-          if (possession.homeRegistry !== null && possession.homeRegistry !== store.registryDid) {
+          const subject = body.subject as string;
+          if (store.get(subject) !== null) {
             return json(response, {
               status: 409,
               body: {
-                error: `the proof of possession was signed for ${possession.homeRegistry}, not for this registry (${store.registryDid}): a registration here is authorised by a statement naming this registry as its home`,
-                possession_home: possession.homeRegistry,
-                registry: store.registryDid,
+                error: `${subject} is already registered at this registry: a migration is for an agent this registry does not hold`,
               },
             });
           }
-
-          // One home per DID. Accepting a passport that names another registry as its home
-          // would create exactly the disagreement federation exists to prevent, and accepting
-          // one whose metadata and C1 disagree would host a passport no verifier will take.
-          const declaredHome = body.passport.passport_meta?.issuing_registry ?? null;
-          if (declaredHome !== signedHome) {
+          const destinationNetwork = body.destination_network as { did?: unknown; name?: unknown };
+          if (typeof destinationNetwork.did !== "string" || typeof destinationNetwork.name !== "string") {
             return json(response, {
-              status: 422,
-              body: {
-                error: `passport_meta names ${declaredHome ?? "no registry"} as the home registry, but the passport's own C1 credential names ${signedHome ?? "none"}`,
-              },
-            });
-          }
-          if (declaredHome !== null && declaredHome !== store.registryDid) {
-            return json(response, {
-              status: 409,
-              body: {
-                error: `${subject} names ${declaredHome} as its home registry, but this registry is ${store.registryDid}: a DID has one home, and this one is not here`,
-              },
-            });
-          }
-          const documentHome = body.did_document.seshat?.home_registry ?? null;
-          if (documentHome !== declaredHome) {
-            return json(response, {
-              status: 422,
-              body: {
-                error: `the DID document names ${documentHome ?? "no home registry"}, but the passport names ${declaredHome ?? "none"}: the two have to agree, or the document would let a verifier resolve this DID somewhere else`,
-              },
-            });
-          }
-
-          // A passport this registry accepts must say where its status lives, and it must be
-          // here: a status entry pointing somewhere else leaves this registry unable to take
-          // the DID out of circulation, which is the whole point of the entry.
-          const index = store.reservedIndex(subject);
-          if (index === null) {
-            return json(response, {
-              status: 422,
-              body: {
-                error: `${subject} has no reserved status entry: reserve its bit first (POST /status/reserve), then issue the passport with that entry`,
-              },
-            });
-          }
-          const declared = declaredStatus;
-          if (!declared) {
-            return json(response, {
-              status: 422,
+              status: 400,
               body: {
                 error:
-                  "the passport declares no status entry: a credential this registry accepts must say where its status can be checked, or it can never be revoked",
+                  "destination_network must be {did, name}: the network this registry is admitting the agent into. The intent and the calibration are both checked against it",
               },
             });
           }
-          if (declared.statusListCredential !== listId()) {
-            return json(response, {
-              status: 422,
-              body: {
-                error: `the passport's status entry names ${declared.statusListCredential}, but this registry publishes ${listId()}`,
-              },
-            });
-          }
-          if (declared.statusListIndex !== String(index)) {
-            return json(response, {
-              status: 422,
-              body: {
-                error: `the passport's status entry names index ${declared.statusListIndex}, but this DID's bit is ${index}`,
-              },
-            });
-          }
-
-          // The passport must verify, with the registry's own cards filled in and its own
-          // list checked: a passport whose bit is already set does not get to register.
-          const { enriched } = enrichWithKnownCards(store, body.passport, registryCard);
-          const verdict = await verifyPassport(enriched, {
-            statusLists: fetcher,
-            now: clock(),
-            // This registry's own list, and the registries on its trust list, are lists a verifier
-            // here can check a home-less passport against (SECURITY-REVIEW-CRYPTO-STATE 8).
-            knownRegistries: [store.registryDid, ...(options.trust ?? []).map((entry) => entry.did)],
-          });
-          if (!verdict.valid) {
-            return json(response, {
-              status: 422,
-              body: { error: "passport does not verify", errors: verdict.errors },
-            });
-          }
-          if (verdict.subject?.did !== subject) {
-            return json(response, {
-              status: 422,
-              body: { error: `the passport verifies as ${verdict.subject?.did ?? "nothing"}, not ${subject}` },
-            });
-          }
-
-          let record: RegistryRecord;
+          let passport: PassportEnvelope;
           try {
-            record = store.register({
-            expectedPrevious: previous?.credentials_hash ?? null,
-            did: subject,
-            kind,
-            issuerRole: body.issuer_role ?? null,
-            passportHash: body.passport.passport_meta.passport_hash,
-            credentialsHash: credentialsHash(body.passport),
-            c1Credential: c1,
-            didDocument: body.did_document,
-            layers: LAYER_KEYS.filter((layer) => typeof body.passport?.credentials[layer] === "string"),
-            possession: body.possession,
-            now: clock(),
-            });
-          } catch (error) {
-            if (error instanceof RegistrationConflict) {
-              return json(response, { status: 409, body: { error: error.message } });
-            }
-            throw error;
+            passport = (typeof body.passport === "string" ? JSON.parse(body.passport) : body.passport) as PassportEnvelope;
+          } catch {
+            return json(response, { status: 400, body: { error: "the passport is not JSON" } });
           }
+          const sourceBase = String(body.source_url).replace(/\/+$/, "");
+          const deadline = options.migrationSourceTimeoutMs ?? 10_000;
+          const asked = async (what: string, url: string): Promise<{ status: number; body: string } | { failure: string }> => {
+            try {
+              const answer = await httpRequest(url, { timeoutMs: deadline, accept: "application/json" });
+              return { status: answer.status, body: answer.body };
+            } catch (error) {
+              return { failure: `the source registry could not be asked for ${what}: ${error instanceof Error ? error.message : "?"}` };
+            }
+          };
+          const cardAnswer = await asked("its card", `${sourceBase}/card`);
+          if ("failure" in cardAnswer) return json(response, { status: 502, body: { error: cardAnswer.failure } });
+          if (cardAnswer.status !== 200) {
+            return json(response, {
+              status: 502,
+              body: { error: `the source answered ${cardAnswer.status} for its card, so the export cannot be checked against the party that signed it` },
+            });
+          }
+          let sourceCard: { did?: unknown; c1_credential?: unknown };
+          try {
+            sourceCard = JSON.parse(cardAnswer.body) as { did?: unknown; c1_credential?: unknown };
+          } catch {
+            return json(response, { status: 502, body: { error: "the source's card is not JSON" } });
+          }
+          if (typeof sourceCard.did !== "string" || typeof sourceCard.c1_credential !== "string") {
+            return json(response, { status: 502, body: { error: "the source's card names no DID or carries no credential" } });
+          }
+          const intentHash = hashOf(body.intent as string);
+          const recordAnswer = await asked("the record of this intent", `${sourceBase}/migrate/record/${intentHash}`);
+          if ("failure" in recordAnswer) return json(response, { status: 502, body: { error: recordAnswer.failure } });
+          if (recordAnswer.status === 404) {
+            return json(response, {
+              status: 422,
+              body: { error: `the source has no record of this intent (${intentHash}): phase two did not happen there, so there is nothing to admit` },
+            });
+          }
+          if (recordAnswer.status !== 200) {
+            return json(response, { status: 502, body: { error: `the source answered ${recordAnswer.status} for the record of this intent` } });
+          }
+          let recorded: { record?: unknown; ledger_card?: unknown; ledger?: unknown };
+          try {
+            recorded = JSON.parse(recordAnswer.body) as { record?: unknown; ledger_card?: unknown; ledger?: unknown };
+          } catch {
+            return json(response, { status: 502, body: { error: "the source's record answer is not JSON" } });
+          }
+          if (typeof recorded.record !== "string" || typeof recorded.ledger_card !== "string") {
+            return json(response, { status: 502, body: { error: "the source's record answer carries no receipt or no ledger card" } });
+          }
+          // The receipt has to be signed by the registry whose export this is. A source that answers with a
+          // receipt from some other ledger is answering for a record this destination cannot place.
+          if (typeof recorded.ledger === "string" && recorded.ledger !== sourceCard.did) {
+            return json(response, {
+              status: 422,
+              body: {
+                error: `the receipt was signed by ${recorded.ledger}, and the export by ${sourceCard.did}: the ledger that recorded the intent is not the registry that exported the agent`,
+              },
+            });
+          }
+          const identity = signingIdentity();
+          const destinationSigner: Signer = {
+            did: identity.did,
+            keyId: `${identity.did}#${identity.keys.verification.keyId}`,
+            privateKeyJwk: identity.keys.verification.privateKeyJwk as Record<string, unknown>,
+          };
+          const heldCards: Record<string, string> = {};
+          for (const heldRecord of store.all()) heldCards[heldRecord.did] = heldRecord.c1_credential;
+          heldCards[store.registryDid] = registryCardFor();
+          const suppliedCards =
+            typeof body.cards === "object" && body.cards !== null ? (body.cards as Record<string, string>) : {};
+          const agentCard = suppliedCards[subject] ?? (passport.credentials.C1_core_identity as string);
+          const outcome = await admitMigration({
+            subject,
+            passport,
+            exportCredential: body.export_credential as string,
+            registryCard: sourceCard.c1_credential,
+            intent: body.intent as string,
+            agentCard,
+            record: recorded.record,
+            ledgerCard: recorded.ledger_card,
+            calibration: body.calibration as string,
+            oracleCard: body.oracle_card as string,
+            sourceParameters: body.source_parameters as NetworkParametersClaim,
+            destinationParameters: body.destination_parameters as NetworkParametersClaim,
+            sourceSnapshot: (body.source_snapshot ?? null) as SnapshotClaims | null,
+            history: (body.history ?? null) as { entries: readonly ActionEntry[] } | null,
+            beliefs: (body.beliefs ?? null) as BeliefBundle | null,
+            cards: { ...heldCards, ...suppliedCards, [subject]: agentCard },
+            destination: destinationSigner,
+            destinationNetwork: { did: destinationNetwork.did, name: destinationNetwork.name },
+            now: clock(),
+            passportOptions: { statusLists: fetcher, now: clock() },
+          });
+          if (!outcome.admitted || outcome.admission === null) {
+            return json(response, { status: 422, body: { admitted: false, registered: false, verdict: outcome.verdict } });
+          }
+          // The four phases held. The registration is the last of them, and it is the one the papers name:
+          // the new passport registered in the destination platform. It goes through the same checks a first
+          // registration takes, because a migrated record is a record this registry has to be able to speak
+          // for - revoke it, list it, resolve it - and a second path with weaker checks would be a second kind
+          // of record.
+          // The document a client builds carries the proof it signed inside it; the proof is about the document
+          // without that field, so it is lifted out here the way `RegistryClient.register` lifts it.
+          const carriedDocument = body.did_document as DidDocument & { seshat_possession?: string };
+          const { seshat_possession: carriedProof, ...document } = carriedDocument;
+          const registered = await registerPassport(registrationContext, {
+            passport,
+            did_document: document as DidDocument,
+            kind: body.kind === "issuer" ? "issuer" : "agent",
+            issuer_role: (body.issuer_role ?? null) as IssuerRole,
+            possession: body.possession ?? carriedProof,
+          });
+          if (registered.status !== 201) {
+            return json(response, {
+              status: registered.status,
+              body: {
+                ...registered.body,
+                admitted: false,
+                registered: false,
+                verdict: outcome.verdict,
+                note: "the four phases held and the registration did not, so nothing was admitted here: this registry signs an admission only for a record it then holds",
+              },
+            });
+          }
+          // The admission is the destination's signed statement that it took the agent in. It is anchored, so
+          // this registry keeps the object a reader would ask for rather than a summary of one.
+          const anchor = store.putAnchor(anchorCredential({ credential: outcome.admission, anchoredAt: clock() }));
           return json(response, {
             status: 201,
             body: {
+              admitted: true,
               registered: true,
-              did: record.did,
-              kind: record.kind,
-              status_list_index: record.status_list_index,
-              status_entry: statusEntry(listId(), record.status_list_index),
-              credentials_hash: record.credentials_hash,
-              document_url: `${publicBaseUrl}/did/seshat/${record.did.slice("did:seshat:".length)}`,
+              subject,
+              did: registered.body.did,
+              status_list_index: registered.body.status_list_index,
+              status_entry: registered.body.status_entry,
+              admission: outcome.admission,
+              admission_anchor: anchor,
+              verdict: outcome.verdict,
             },
           });
         }
@@ -4468,6 +4906,40 @@ export class RegistryClient {
     });
     const result = await this.call("POST", "/status/reserve", body, authorization);
     return { status: result.status, body: result.body as Record<string, unknown> };
+  }
+
+  /**
+   * R-059 phase two: ask the network the agent is leaving to record its intent.
+   *
+   * The intent is signed by the agent, so no token is needed: the source's answer is the ledger's receipt.
+   */
+  async recordMigrationIntent(input: { intent: string; exportCredential: string }): Promise<{ status: number; body: Record<string, unknown> }> {
+    return (await this.call("POST", "/migrate/intent", {
+      intent: input.intent,
+      export_credential: input.exportCredential,
+    })) as { status: number; body: Record<string, unknown> };
+  }
+
+  /** The receipt this registry recorded for an intent, with the card that signed it. */
+  async migrationRecord(intentHash: string): Promise<{ status: number; body: Record<string, unknown> }> {
+    return (await this.call("GET", `/migrate/record/${encodeURIComponent(intentHash)}`)) as {
+      status: number;
+      body: Record<string, unknown>;
+    };
+  }
+
+  /**
+   * R-059's last phase: hand a destination the package and let it run the four phases and register the agent.
+   * Admin token: admitting an agent makes this registry the home that speaks for it.
+   */
+  async admitMigration(
+    input: Omit<MigrationAdmitRequest, "source_url"> & { sourceUrl: string; token: string },
+  ): Promise<{ status: number; body: Record<string, unknown> }> {
+    const { sourceUrl, token, ...rest } = input;
+    return (await this.call("POST", "/migrate/admit", { ...rest, source_url: sourceUrl }, token)) as {
+      status: number;
+      body: Record<string, unknown>;
+    };
   }
 
   /** Clear a reservation that never became a record. Admin token. */
