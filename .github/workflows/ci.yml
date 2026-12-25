@@ -60,6 +60,47 @@ jobs:
       - name: Install the package
         run: npm ci --prefix zk
 
+      # The circuit is compiled here rather than trusted as a committed artifact. An artifact that is only
+      # ever committed is an artifact nobody rebuilds, and a constraint added to `main.nr` then sits in the
+      # source while the bytecode a verifier actually runs keeps the old rules - which is how the absence
+      # circuit carried a hole through a green job (adversarial review F1).
+      - name: Install the Noir toolchain
+        run: |
+          mkdir -p "$HOME/noir"
+          curl -sSL -o "$RUNNER_TEMP/noir.tgz" https://github.com/noir-lang/noir/releases/download/v1.1.0/noir-x86_64-unknown-linux-gnu.tar.gz
+          tar xzf "$RUNNER_TEMP/noir.tgz" -C "$HOME/noir"
+          "$HOME/noir/nargo" --version
+          echo "$HOME/noir" >> "$GITHUB_PATH"
+
+      - name: Compile every circuit
+        run: |
+          for circuit in zk/circuits/*/; do
+            (cd "$circuit" && nargo compile --package "$(basename "$circuit")")
+          done
+
+      # The artifact the tests below use is rebuilt here from the source that is in the tree, rather than the
+      # one committed beside it. The compile is not byte-reproducible across machines (the ACIR carries debug
+      # and file-map data), so a byte comparison fails on a working tree and passes on a stale one; rebuilding
+      # means the tests prove against what the source says, and a committed artifact that drifted cannot hide a
+      # constraint from this job.
+      - name: Rebuild the artifacts from the circuits that were just compiled
+        run: node zk/scripts/build-artifacts.mjs
+
+      # The forgeries the review found, at the constraint level: a padding slot as a neighbour, a one-sided
+      # proof whose neighbour is not the last leaf, and a leaf that is in the register with its own preimage.
+      # Each has to be refused by an assertion, and the honest witness has to keep solving.
+      #
+      # The script builds its registers with the protocol package's own Poseidon2, so that package is built
+      # here. This job's separation is that the core suite runs with `zk/` absent, not that this one runs
+      # without the core.
+      - name: Build the protocol package the refusal witnesses are built from
+        run: |
+          npm ci
+          npm run build
+
+      - name: The circuit refuses the forged witnesses
+        run: node zk/scripts/check-circuit-refusals.mjs
+
       # No network for the reference string: the bytes are in the tree and their hashes are pinned.
       # A changed byte is a red job rather than a quiet re-download.
       - name: The vendored reference string matches its pins

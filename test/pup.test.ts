@@ -10,6 +10,7 @@
  */
 
 import assert from "node:assert/strict";
+import { nodeOf } from "../src/poseidon2.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -21,6 +22,7 @@ import {
   deviceNullifier,
   fieldOfBytes,
   hexToField,
+  fieldToHex,
   legacySha3Commitment,
   PUP_COMMITMENT_TAG,
   PUP_LEAF_VERSION,
@@ -301,4 +303,87 @@ test("one device key registers one DID, which is the other half of the pair", ()
   assert.throws(() => register.addDeviceNullifier(nullifier), /a second DID on one device is the duplicate/);
   assert.equal(register.deviceNullifierCount(), 1);
   assert.equal(register.deviceNullifierAddedAt(deviceNullifier(deviceKeyHash({ kty: "OKP", crv: "Ed25519", x: "fresh" }))), null);
+});
+
+/**
+ * The two forgeries the one-sided cases used to allow (the adversarial review's F1).
+ *
+ * `absenceProof` refuses to prove a commitment that is in the register, so the old test could not reach these:
+ * it pointed at the helper rather than at the verifier. These build the proof by hand, the way an attacker would,
+ * and point at `verifyAbsence` itself.
+ */
+test("a commitment that is in the register cannot be shown absent by handing over a lower-indexed sibling", () => {
+  const register = new PupRegister();
+  for (const seed of ["a", "b", "c", "d", "e", "f", "g"]) register.add(commit(entropy(seed)));
+  const leaves = register.sorted();
+  const present = leaves[4] as string;
+  assert.equal(register.has(present), true);
+
+  // The forgery: a leaf that really is below it, with no right neighbour at all. Every check the verifier made
+  // before this fix passes - the neighbour is in the tree, and the commitment sorts above it - and the claim is
+  // about a commitment the register holds.
+  const forged = {
+    commitment: present,
+    root: register.root(),
+    size: register.size(),
+    left: register.neighbourAt(2),
+    right: null,
+  };
+  const verdict = verifyAbsence(forged, { root: register.root(), size: register.size() });
+  assert.equal(verdict.valid, false, "a commitment the register holds was shown absent");
+  assert.match(verdict.detail, /last leaf/);
+});
+
+test("the zero padding above the last leaf cannot stand in as a neighbour", () => {
+  const register = new PupRegister();
+  for (const seed of ["a", "b", "c"]) register.add(commit(entropy(seed)));
+  const leaves = register.sorted().map(hexToField);
+  const size = register.size();
+  // The padding is a zero leaf with a real path to the root: `merkleRoot2` fills the tree with zeros, so a proof
+  // that hands one over as the left neighbour has an included leaf below any commitment at all.
+  // `auditPath2` refuses a slot past the leaves, which is why the padding has no path of its own in the register:
+  // the path is built here from the padded tree the root is actually computed over.
+  const paddingIndex = 200;
+  const padded = Array.from({ length: 2 ** 8 }, (_, i) => leaves[i] ?? 0n);
+  const path: bigint[] = [];
+  let level = padded;
+  let position = paddingIndex;
+  for (let d = 0; d < 8; d += 1) {
+    path.push(level[position % 2 === 0 ? position + 1 : position - 1] as bigint);
+    const next: bigint[] = [];
+    for (let i = 0; i < level.length; i += 2) next.push(nodeOf(level[i] as bigint, level[i + 1] as bigint));
+    level = next;
+    position = Math.floor(position / 2);
+  }
+  const forged = {
+    commitment: "0".repeat(63) + "1",
+    root: register.root(),
+    size,
+    left: { commitment: fieldToHex(0n), index: paddingIndex, path: path.map(fieldToHex) },
+    right: null,
+  };
+  const verdict = verifyAbsence(forged, { root: register.root(), size });
+  assert.equal(verdict.valid, false, "a padding slot past the last leaf was accepted as a neighbour");
+  assert.match(verdict.detail, /padding/);
+});
+
+test("a commitment below the first leaf needs the first leaf as its neighbour, not any leaf above it", () => {
+  const register = new PupRegister();
+  for (const seed of ["a", "b", "c", "d"]) register.add(commit(entropy(seed)));
+  const below = "0".repeat(64);
+  const forged = {
+    commitment: below,
+    root: register.root(),
+    size: register.size(),
+    left: null,
+    right: register.neighbourAt(2),
+  };
+  const verdict = verifyAbsence(forged, { root: register.root(), size: register.size() });
+  assert.equal(verdict.valid, false, "a leaf above the first was accepted as the only neighbour of a value below the register");
+  assert.match(verdict.detail, /index 0/);
+
+  // And the honest one still verifies, so the refusal is about the forgery rather than about one-sided proofs.
+  const honest = register.absenceProof(below);
+  const accepted = verifyAbsence(honest, { root: register.root(), size: register.size() });
+  assert.equal(accepted.valid, true, accepted.detail);
 });
