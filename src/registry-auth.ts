@@ -249,7 +249,9 @@ export type RouteRule =
   /** The caller must be the DID the request names as the voucher. */
   | "voucher"
   /** The generic authority check allows the request; the route can require its own proof. */
-  | "anyone";
+  | "anyone"
+  /** An operator or a guard, and never the DID the request is about: a sanction is an authority's act. */
+  | "authority";
 
 export const AUTHORITY: Record<string, { rule: RouteRule; description: string }> = {
   "POST /register": { rule: "anyone", description: "the subject's possession proof is the authority; a signature, when present, must be the subject's" },
@@ -264,6 +266,19 @@ export const AUTHORITY: Record<string, { rule: RouteRule; description: string }>
   "POST /deactivate": { rule: "operator", description: "deactivation is final, so only the operator" },
   "POST /vouch": { rule: "voucher", description: "a vouch is the voucher's own statement" },
   "POST /vouch/anchor": { rule: "operator", description: "anchoring a vouch is the operator's act" },
+  "POST /suspend": {
+    rule: "authority",
+    description: "a sanction is an authority's act - an operator or a guard - and never the DID it suspends",
+  },
+  "POST /suspend/lift": {
+    rule: "authority",
+    description: "lifting a sanction is an authority's act too: a subject cannot lift its own suspension",
+  },
+  "POST /mtp": {
+    rule: "subject-or-authority",
+    description: "the subject files its own quarterly report, or the operator files it on the agent's behalf",
+  },
+  "POST /mtp/sweep": { rule: "operator", description: "the sweep acts on every record at once, so it is the operator's alone" },
 };
 
 export interface AuthorizeOptions {
@@ -310,6 +325,15 @@ export function authorizeRequest(options: AuthorizeOptions): { ok: boolean; prob
       return {
         ok: false,
         problems: [`${caller ?? "an unsigned caller"} may not act on ${target ?? "this DID"}: neither the subject, nor an operator, nor a guard`],
+      };
+    case "authority":
+      if (caller !== null && target !== null && caller === target) {
+        return { ok: false, problems: [`${caller} is the DID this request is about, and ${options.route} is an authority's act`] };
+      }
+      if (isOperator || isGuard) return { ok: true, problems: [] };
+      return {
+        ok: false,
+        problems: [`${caller ?? "an unsigned caller"} may not call ${options.route} on ${target ?? "this DID"}: neither an operator nor a guard`],
       };
     case "voucher":
       if (caller !== null && target !== null && caller === target) return { ok: true, problems: [] };
