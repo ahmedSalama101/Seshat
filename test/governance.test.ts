@@ -32,7 +32,12 @@ function signerOf(identity: ReturnType<typeof generateAgentIdentity>) {
     privateKeyJwk: identity.keys.verification.privateKeyJwk as Record<string, unknown>,
   };
 }
-const POPULATION: Population = { did: `did:seshat:${"d".repeat(64)}`, name: "the schema stewards", size: 10 };
+const STEWARDS = Array.from({ length: 10 }, () => generateAgentIdentity());
+const POPULATION: Population = {
+  did: `did:seshat:${"d".repeat(64)}`,
+  name: "the schema stewards",
+  members: STEWARDS.map((identity) => identity.did),
+};
 
 function change(overrides: Partial<SchemaChange> = {}): SchemaChange {
   return {
@@ -47,10 +52,11 @@ function change(overrides: Partial<SchemaChange> = {}): SchemaChange {
 }
 
 async function members(count: number) {
-  const identities = Array.from({ length: count }, () => generateAgentIdentity());
-  const keys = new Map(identities.map((identity) => [identity.did, identity.keys.verification.publicKeyJwk as Record<string, unknown>]));
+  const identities = STEWARDS.slice(0, count);
+  const keys = new Map(STEWARDS.map((identity) => [identity.did, identity.keys.verification.publicKeyJwk as Record<string, unknown>]));
   return {
     identities,
+    keys,
     resolveKey: (approver: string) => keys.get(approver) ?? null,
   };
 }
@@ -94,7 +100,7 @@ test("an attestation about another change, or for another population, is refused
     approver: signerOf(identities[0]!),
     now: NOW,
   });
-  const wrongSize = await attestSchemaChange({ change: base, population: { ...POPULATION, size: 3 }, approver: signerOf(identities[0]!), now: NOW });
+  const wrongSize = await attestSchemaChange({ change: base, population: { ...POPULATION, members: POPULATION.members.slice(0, 3) }, approver: signerOf(identities[0]!), now: NOW });
 
   const verdict = await countAttestations({ change: { ...base, approvals: [aboutAnother, forAnother, wrongSize] }, population: POPULATION, resolveKey });
   assert.equal(verdict.count, 0);
@@ -131,6 +137,33 @@ test("an attestation whose signature does not verify is refused, and so is one f
   assert.match(unknown.refused[0]?.reason ?? "", /no key is held for/);
 });
 
+/** The same stewards plus two the change's approvals were not signed for, for the "chosen after the vote" test. */
+const twelveMembers = [...POPULATION.members, generateAgentIdentity().did, generateAgentIdentity().did];
+
+test("an approval from outside the population is refused by name, however well it verifies", async () => {
+  const { identities, keys } = await members(1);
+  const base = change();
+  // A stranger signs the right change for the right population size, with a key the verifier holds. A count
+  // that takes a size rather than a membership list counts it, and one stranger is one vote towards a
+  // supermajority of a body they do not belong to.
+  const stranger = generateAgentIdentity();
+  keys.set(stranger.did, stranger.keys.verification.publicKeyJwk as Record<string, unknown>);
+  const outsider = await attestSchemaChange({ change: base, population: POPULATION, approver: signerOf(stranger), now: NOW });
+  const member = await attestSchemaChange({ change: base, population: POPULATION, approver: signerOf(identities[0]!), now: NOW });
+
+  const verdict = await countAttestations({
+    change: { ...base, approvals: [outsider, member] },
+    population: POPULATION,
+    resolveKey: (approver: string) => keys.get(approver) ?? null,
+  });
+  assert.equal(verdict.count, 1);
+  assert.deepEqual(verdict.approvers, [identities[0]!.did]);
+  assert.ok(
+    verdict.refused.some((entry) => entry.reason === `${stranger.did} is not a member of ${POPULATION.did}, so its approval is not a member's`),
+    verdict.refused.map((entry) => entry.reason).join("; "),
+  );
+});
+
 test("a change that carries its approvals verifies against the population the verifier names, and says which failed", async () => {
   const { identities, resolveKey } = await members(8);
   const base = change({ proposer: identities[0]!.did });
@@ -147,13 +180,13 @@ test("a change that carries its approvals verifies against the population the ve
 
   // The same change against a population of twelve counts none of those attestations: each was signed for a
   // population of ten, and a change cannot be approved by an electorate chosen after the vote.
-  const larger = await verifySchemaChange({ jws: signed, population: { ...POPULATION, size: 12 }, resolveKey });
+  const larger = await verifySchemaChange({ jws: signed, population: { ...POPULATION, members: twelveMembers }, resolveKey });
   assert.equal(larger.valid, false);
   assert.match(larger.errors[0] ?? "", /0 of 12 approved it, and 9 are needed/);
   assert.equal(larger.count?.refused.length, 8);
 
   // Attested afresh by eight of twelve, the same change is short of the rule, and the verdict carries the numbers.
-  const twelve: Population = { ...POPULATION, size: 12 };
+  const twelve: Population = { ...POPULATION, members: twelveMembers };
   const fresh = await Promise.all(
     identities.map((identity) => attestSchemaChange({ change: base, population: twelve, approver: signerOf(identity), now: NOW })),
   );

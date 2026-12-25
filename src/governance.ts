@@ -12,11 +12,12 @@
  * it can choose the tally.
  *
  * **What is checked, and what is not.** Each attestation is a JWS by the approver's own key over the change's
- * hash, the population's DID and the population's size. The verifier supplies the population it recognises, its
- * size and the key resolver, and refuses an attestation about another change, for another population, or with a
- * size that does not match the population it was given. What it cannot check is that the population's membership
- * is the right one, or that the size it was told is the size that exists: that is the DAO's record, and the row
- * says so.
+ * hash, the population's DID and the population's size. The verifier supplies the population it recognises - the
+ * membership list, not a number - and the key resolver, and refuses an attestation about another change, for
+ * another population, with a size that does not match the list it was given, or from a DID the list does not
+ * name. A count that takes a size and not a list is a count anybody outside the electorate can join: the size is
+ * read from the list here, so a stranger's signature cannot stand in for a member's. What it still cannot check
+ * is that the list is the right one: that is the DAO's record, and the row says so.
  *
  * **Why the change is hashed rather than quoted.** An attestation that carried the whole schema would be an
  * attestation about a document that could be edited afterwards in a way no signature covers. The hash is over
@@ -73,8 +74,9 @@ export interface Population {
   did: string;
   /** Its name, for a report a person reads. */
   name: string;
-  /** How many members it has. The verifier's number, not the proposer's. */
-  size: number;
+  /** The members' DIDs, as the verifier recognises them. Its size is this list's length, and nobody outside it
+   *  is counted: a population named by a number alone cannot tell a member from a stranger. */
+  members: string[];
 }
 
 /** What an attestation states. */
@@ -98,7 +100,7 @@ export async function attestSchemaChange(options: AttestOptions): Promise<string
   const claims: SchemaAttestationClaims = {
     iss: options.approver.did,
     change: schemaChangeHash(options.change),
-    population: { did: options.population.did, size: options.population.size },
+    population: { did: options.population.did, size: options.population.members.length },
     iat: options.now.toISOString(),
   };
   return await new CompactSign(new TextEncoder().encode(canonicalize(claims)))
@@ -136,15 +138,20 @@ export interface CountVerdict {
  *
  * One member, one vote: a second attestation from an approver already counted is refused rather than added, so
  * a proposer cannot reach a supermajority by signing the same approval twice. An attestation about another
- * change, for another population, or with another population size is refused for that reason and named as such.
+ * change, for another population, with another population size, or by a DID the population does not name is
+ * refused for that reason and named as such.
  */
 export async function countAttestations(options: CountOptions): Promise<CountVerdict> {
   const threshold = options.threshold ?? SUPERMAJORITY;
   if (!(threshold > 0 && threshold <= 1)) {
     throw new PassportError(`a threshold is a share in (0, 1], got ${JSON.stringify(threshold)}`);
   }
-  if (!Number.isInteger(options.population.size) || options.population.size <= 0) {
-    throw new PassportError(`a population has a whole size above zero, got ${JSON.stringify(options.population.size)}`);
+  const size = options.population.members.length;
+  if (size <= 0) {
+    throw new PassportError(`a population has at least one member, got ${JSON.stringify(options.population.members)}`);
+  }
+  if (new Set(options.population.members).size !== size) {
+    throw new PassportError(`a population names each of its members once, and ${JSON.stringify(options.population.members)} repeats one`);
   }
   const wanted = schemaChangeHash(options.change);
   const counted = new Map<string, string>();
@@ -197,10 +204,17 @@ export async function countAttestations(options: CountOptions): Promise<CountVer
       refused.push({ attestation, reason: `it names population ${claims.population.did}, and this verifier counts ${options.population.did}` });
       continue;
     }
-    if (claims.population.size !== options.population.size) {
+    if (claims.population.size !== size) {
       refused.push({
         attestation,
-        reason: `it was signed for a population of ${claims.population.size}, and this verifier names ${options.population.size}: a change cannot be approved by an electorate chosen after the vote`,
+        reason: `it was signed for a population of ${claims.population.size}, and this verifier names ${size}: a change cannot be approved by an electorate chosen after the vote`,
+      });
+      continue;
+    }
+    if (!options.population.members.includes(claims.iss)) {
+      refused.push({
+        attestation,
+        reason: `${claims.iss} is not a member of ${options.population.did}, so its approval is not a member's`,
       });
       continue;
     }
@@ -212,11 +226,11 @@ export async function countAttestations(options: CountOptions): Promise<CountVer
   }
 
   const count = counted.size;
-  const needed = Math.ceil(options.population.size * threshold);
+  const needed = Math.ceil(size * threshold);
   return {
     met: count >= needed,
     count,
-    population_size: options.population.size,
+    population_size: size,
     needed,
     threshold,
     approvers: [...counted.keys()].sort(),
