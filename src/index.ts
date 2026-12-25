@@ -1189,8 +1189,9 @@ export {
   DETECTION_MECHANISMS,
   DETECTION_PARAMETERS,
   DETECTION_TARGET,
+  runAdversary,
 } from "./sybil.js";
-export type { DetectionResult } from "./sybil.js";
+export type { AdversaryOptions, AdversaryReport, DetectionResult } from "./sybil.js";
 
 export { readFeedForVerification, type FeedConsultation, type FeedReading } from "./revocation-feed.js";
 
