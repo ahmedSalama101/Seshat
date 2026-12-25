@@ -1038,6 +1038,13 @@ export {
 export type { AbsenceNeighbour, AbsenceProof, PupStatement } from "./pup.js";
 export { FIELD_MODULUS, fieldOfBytes, fieldToHex, hexToField, poseidon2 } from "./poseidon2.js";
 export {
+  ACTION_LOG_ANCHOR_TYP,
+  anchorCommitment,
+  issueActionLogAnchor,
+  verifyActionLogAnchor,
+} from "./onchain-anchor.js";
+export type { ActionLogAnchorClaims, ActionLogAnchorVerdict } from "./onchain-anchor.js";
+export {
   attestSchemaChange,
   countAttestations,
   issueSchemaChange,
