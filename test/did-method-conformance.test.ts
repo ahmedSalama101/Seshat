@@ -31,7 +31,20 @@ async function adapter(): Promise<DidMethodUnderTest> {
     assertionKey: identity.keys.assertion,
     now: NOW,
   });
-  const source = new MemoryDidSource({ [identity.did]: document });
+  // A source that publishes metadata beside the document, because that is how a registry-side deactivation
+  // reaches a resolver: only the subject can sign a document that says it is deactivated, so the registry says
+  // it in the metadata it publishes beside the document instead.
+  let deactivated = false;
+  const source = {
+    name: "memory",
+    async get(did: string): Promise<unknown | null> {
+      return did === identity.did ? document : null;
+    },
+    async getResolution(did: string): Promise<{ document: unknown; metadata: { deactivated?: boolean } } | null> {
+      if (did !== identity.did) return null;
+      return { document, metadata: deactivated ? { deactivated: true } : {} };
+    },
+  };
   const resolver = new SeshatResolver({ sources: [source] });
   return {
     methodName: "seshat",
@@ -39,6 +52,14 @@ async function adapter(): Promise<DidMethodUnderTest> {
     unknown: () => `did:seshat:${"0".repeat(64)}`,
     malformed: () => "did:seshat:NOT-HEX",
     resolve: (did) => resolver.resolve(did) as never,
+    deactivate: async () => {
+      deactivated = true;
+      // The resolver caches answers (R-052), so it would hand back the document it resolved a moment ago. A caller
+      // that has just deactivated a DID has reason to doubt what it was told, which is what `clearCache` is for.
+      // The window this closes is real and is stated in SPEC §12.63: an unrefreshed cache keeps answering for a
+      // deactivated DID until its TTL runs out.
+      resolver.clearCache();
+    },
   };
 }
 
@@ -46,8 +67,9 @@ test("this build's method passes the suite, and the report says what it passed",
   const report = await runDidMethodConformance(await adapter());
   const failures = report.checks.filter((check) => check.status === "fail").map((check) => `${check.id}: ${check.detail}`);
   assert.equal(report.conforms, true, failures.join("; "));
-  assert.ok(report.passed >= 9, `only ${report.passed} checks ran`);
-  assert.equal(report.skipped, 1, "deactivation is the one check this method does not offer");
+  assert.ok(report.passed >= 10, `only ${report.passed} checks passed`);
+  assert.equal(report.skipped, 0, "every check the suite has now runs against this method");
+  assert.equal(report.passed, report.checks.length, "a check that did not pass is one the report has to name");
 });
 
 test("a method that answers with somebody else's document fails, and the report names the check", async () => {
