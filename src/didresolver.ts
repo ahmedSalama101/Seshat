@@ -647,6 +647,15 @@ export interface ResolverOptions {
    * wants every resolution to reach the source asks for that.
    */
   cache?: ResolverCacheOptions | false;
+  /**
+   * Sources for other DID methods, by method name (R-051): `{ ion: new DidIonSource({...}) }`.
+   *
+   * A resolver that can only answer `did:seshat` is a resolver that only works inside one network, and
+   * R-051 asks for `did:web` and `did:ion` beside it. Routing is explicit rather than a search through
+   * every source: a method a caller has not configured gets `methodNotSupported`, which is a different
+   * answer from "no such DID" and is the one a caller can act on.
+   */
+  otherMethods?: Record<string, DidSource>;
 }
 
 /** What the resolver remembers about one DID. */
@@ -692,11 +701,15 @@ export class SeshatResolver {
   private readonly cacheTtlMs: number;
   private readonly cacheNow: () => number;
 
+  /** Sources for methods this resolver answers beside `did:seshat`, by method name. */
+  private readonly otherMethods: Record<string, DidSource>;
+
   constructor(options: ResolverOptions) {
     if (!options.sources || options.sources.length === 0) {
       throw new PassportError("a resolver needs at least one document source");
     }
     this.sources = [...options.sources];
+    this.otherMethods = { ...(options.otherMethods ?? {}) };
     const cache: ResolverCacheOptions = options.cache === false || options.cache === undefined ? {} : options.cache;
     this.cache = options.cache === false ? null : new Map();
     this.cacheMax = Math.max(1, Math.trunc(cache.maxEntries ?? DEFAULT_CACHE_ENTRIES));
@@ -748,15 +761,62 @@ export class SeshatResolver {
       };
     }
     if (!did.startsWith(`did:${DID_METHOD}:`)) {
-      return {
-        didResolutionMetadata: {
-          contentType: CONTENT_TYPE,
-          error: "methodNotSupported",
-          errorMessage: `this resolver only resolves did:${DID_METHOD}`,
-        },
-        didDocument: null,
-        didDocumentMetadata: {},
-      };
+      // Another method, when the caller configured a source for it (R-051). The document is checked for
+      // the one thing this resolver can check about a foreign method - that it is the document for the
+      // DID that was asked for - and nothing is claimed about how that method's own trust works.
+      const method = did.split(":")[1] ?? "";
+      const source = this.otherMethods[method];
+      if (source === undefined) {
+        return {
+          didResolutionMetadata: {
+            contentType: CONTENT_TYPE,
+            error: "methodNotSupported",
+            errorMessage: `this resolver resolves did:${DID_METHOD}${Object.keys(this.otherMethods).length > 0 ? ` and ${Object.keys(this.otherMethods).join(", ")}` : ""}`,
+          },
+          didDocument: null,
+          didDocumentMetadata: {},
+        };
+      }
+      try {
+        const resolution =
+          source.getResolution === undefined
+            ? { document: await source.get(did), metadata: {} }
+            : await source.getResolution(did);
+        if (resolution === null || resolution.document === null) {
+          return {
+            didResolutionMetadata: { contentType: CONTENT_TYPE, error: "notFound", errorMessage: `${source.name} has no document for this DID` },
+            didDocument: null,
+            didDocumentMetadata: {},
+          };
+        }
+        const named = (resolution.document as { id?: unknown }).id;
+        if (named !== did) {
+          return {
+            didResolutionMetadata: {
+              contentType: CONTENT_TYPE,
+              error: "invalidDocument",
+              errorMessage: `the document from ${source.name} is about ${JSON.stringify(named)}, and ${did} was asked for`,
+            },
+            didDocument: null,
+            didDocumentMetadata: {},
+          };
+        }
+        return {
+          didResolutionMetadata: { contentType: CONTENT_TYPE },
+          didDocument: resolution.document as DidDocument,
+          didDocumentMetadata: resolution.metadata ?? {},
+        };
+      } catch (error) {
+        return {
+          didResolutionMetadata: {
+            contentType: CONTENT_TYPE,
+            error: "sourceUnavailable",
+            errorMessage: error instanceof Error ? error.message : `the ${method} source failed`,
+          },
+          didDocument: null,
+          didDocumentMetadata: {},
+        };
+      }
     }
     if (!isDidSeshat(did)) {
       return {
