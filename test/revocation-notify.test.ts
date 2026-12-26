@@ -172,11 +172,22 @@ test("the CLI's watch prints the change and exits when asked for one", async () 
     });
     let stdout = "";
     let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    // Wait for the child's own banner before revoking, not a fixed delay: the change has to land after the watcher
+    // has read the list, or it watches from the serial that already includes it and `--once` never fires. Four
+    // hundred milliseconds was enough on a quiet machine and not on a loaded runner, where starting node took
+    // longer than the delay (CI, node 20: "test child close timed out after 30000ms").
+    let sawBanner: () => void = () => undefined;
+    const watching = new Promise<void>((resolve) => {
+      sawBanner = resolve;
+    });
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+      if (/watching http:\/\/127\.0\.0\.1:\d+\/statuslist from serial \d+/.test(stdout)) sawBanner();
+    });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
     const exited = waitForChildForTest(child, "close");
 
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await watching;
     const revoked = await admin(registry, dir, "/revoke", { did, reason: "cli" });
     assert.equal(revoked.status, 200);
 
