@@ -391,8 +391,10 @@ test("the log answers in bounded work and bounded pages, whatever its size", asy
 
   const one = await timed("/log/head");
 
-  // One DID, re-registering itself: each re-registration appends a log entry.
-  const entries = 300;
+  // One DID, re-registering itself: each re-registration appends a log entry. Just past one page, because that is
+  // what the paging assertions below need and every entry costs a registration through a store that rewrites its
+  // file: at 300 this test sat at 42 seconds on a loaded runner, which is a setup cost being mistaken for a hang.
+  const entries = 210;
   for (let i = 0; i < entries; i += 1) {
     offsetSeconds = i + 1;
     const document = await didDocumentForRegistration(passport, identity, new Date(NOW.getTime() + offsetSeconds * 1000));
@@ -407,7 +409,7 @@ test("the log answers in bounded work and bounded pages, whatever its size", asy
   // The property: the head after N appends hashes the N new leaves, not all N+1, and a head with
   // nothing new hashes nothing at all. Before the cache this was N+1 per request, and the wall-clock
   // assertion below caught it only when the machine happened to be quiet.
-  // Each append hashed its own leaf when it arrived, so the head over a 301-entry log hashes none:
+  // Each append hashed its own leaf when it arrived, so the head over a 211-entry log hashes none:
   // the work a reader costs is nothing, not "the whole log again". Without the cache this was 301
   // per request, which is what the old wall-clock assertion was trying to see.
   assert.equal(many.leafHashes, 0, `answering the head over ${entries + 1} entries hashed ${many.leafHashes} leaves, and a cached reader hashes none`);
@@ -424,9 +426,9 @@ test("the log answers in bounded work and bounded pages, whatever its size", asy
   assert.equal(page.more, true);
   assert.ok(first.bytes < 400_000, `the first page is ${(first.bytes / 1024).toFixed(0)} KiB, not the whole log`);
 
-  const slice = JSON.parse((await timed(`/log?from=250&count=100`)).body) as { entries: { index: number }[]; more: boolean };
-  assert.equal(slice.entries.length, 51, "the last page is what is left");
-  assert.equal(slice.entries[0]?.index, 250);
+  const slice = JSON.parse((await timed(`/log?from=200&count=100`)).body) as { entries: { index: number }[]; more: boolean };
+  assert.equal(slice.entries.length, 11, "the last page is what is left");
+  assert.equal(slice.entries[0]?.index, 200);
   assert.equal(slice.more, false);
 
   // And the monitor reads it a page at a time, refusing a log past its own limit by name instead
