@@ -2445,6 +2445,15 @@ async function cmdRegistryVerify(args: Args): Promise<number> {
       errors: string[];
     } | null;
   };
+  if (body.offline === undefined) {
+    // A registry that could not produce a verdict answers with an error body. Printing a stack trace here hides the
+    // registry's own words, which is the only thing that says why (F1: a refused endpoint reaches this path).
+    const reason = (body as unknown as { error?: unknown; reason?: unknown }).error;
+    process.stderr.write(
+      `error: the registry answered without a verdict: ${typeof reason === "string" ? reason : JSON.stringify(body)}\n`,
+    );
+    return 1;
+  }
   process.stdout.write(`VERDICT   ${body.valid ? "VALID online" : "NOT VALID online"}\n`);
   process.stdout.write(`offline   ${body.offline.headline} (${body.offline.status})\n`);
   process.stdout.write(

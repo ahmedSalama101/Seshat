@@ -39,6 +39,7 @@ import {
   sampleC2,
   sampleC3,
   sampleC4,
+  setAllowLocalRegistries,
   signWorkAgreement,
   startRegistryServer,
   verifyCompletionAttestation,
@@ -116,6 +117,9 @@ function passportView(label: string, owner: string, result: VerifyResult): Passp
 }
 
 export async function runTwoOwnersDemo(): Promise<number> {
+  // This demo stands up its own registry on a loopback port and throws it away when it ends, so it opens the door
+  // a registry address at loopback needs (F1): a refusal here would make every check fail for the wrong reason.
+  setAllowLocalRegistries(true);
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });
   const now = new Date();

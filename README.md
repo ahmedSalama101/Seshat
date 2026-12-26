@@ -70,7 +70,8 @@ It comes first because a passport has to say where its revocation bit lives, and
 node dist/src/cli.js \
   registry serve \
   --dir reg \
-  --port 8080
+  --port 8080 \
+  --allow-local-registries
 ```
 
 ```
@@ -79,6 +80,10 @@ registry listening on
 registry did
   did:seshat:31d22e42…ee6176
 ```
+
+`--allow-local-registries` is there because this registry publishes itself at a loopback address, and a registry that
+judges a passport fetches its own card and trust list from the address it publishes. Without the flag it refuses its
+own address and every verdict comes back as an error. It is refused outright when `NODE_ENV` is `production`.
 
 It then prints the status-list URL, the store, the rate limit, the trust list, and every route it serves; the [Registry API](#registry-api) table lists the routes.
 
@@ -200,13 +205,15 @@ node dist/src/cli.js \
   --keys qs/agent.keys.json \
   --url \
   http://127.0.0.1:8080 \
-  --passport qs/passport.json
+  --passport qs/passport.json \
+  --allow-local-registries
 
 node dist/src/cli.js \
   registry verify \
   --url \
   http://127.0.0.1:8080 \
-  --passport qs/passport.json
+  --passport qs/passport.json \
+  --allow-local-registries
 ```
 
 ```
@@ -214,6 +221,8 @@ VERDICT   VALID online
 subject   registered=true
           revoked=false
 ```
+
+Both registry commands pass `--allow-local-registries` for the reason above: the registry they talk to is on this machine.
 
 `registry verify` also prints the offline verdict, that the passport presented is the one registered, the issuer's record, and the home registry. `registry register` prints the record it stored: the DID, the kind, the status bit it holds, the hash over the exact credential bytes it received, and the URL its DID document is served at.
 
