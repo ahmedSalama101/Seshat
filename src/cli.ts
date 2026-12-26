@@ -1779,10 +1779,19 @@ async function cmdCapability(args: Args): Promise<number> {
   }
   process.stdout.write(`CAPABILITY ${capability}\n`);
   process.stdout.write(`passport   ${verdict.status}, capability list ${verdict.capabilities.present ? "present" : "absent"} (${verdict.capabilities.layerTrust ?? "no trust level"})\n`);
-  process.stdout.write(`answer     ${decision.allowed ? "allowed" : "refused"} (${decision.reason})\n`);
-  process.stdout.write(`reason     ${decision.detail}\n`);
-  if (!answered) {
-    process.stdout.write("note       the passport did not verify, so these limits are a claim by nobody: the answer is not one, and the exit code says so\n");
+  // The first line a reader takes is the answer, so it says "not answerable" when it is not one: a passport that
+  // did not verify carries a list nobody stands behind, and printing "allowed" above the note that says so is how
+  // a skimming reader ends up with a permission the passport never granted.
+  process.stdout.write(
+    `answer     ${answered ? `${decision.allowed ? "allowed" : "refused"} (${decision.reason})` : "not answerable"}\n`,
+  );
+  if (answered) {
+    process.stdout.write(`reason     ${decision.detail}\n`);
+  } else {
+    process.stdout.write(
+      `decision   ${decision.allowed ? "allowed" : "refused"} (${decision.reason}), and it is not an answer: the passport did not verify, so these limits are a claim by nobody\n`,
+    );
+    process.stdout.write(`reason     ${decision.detail}\n`);
   }
   return answered && decision.allowed ? 0 : 1;
 }

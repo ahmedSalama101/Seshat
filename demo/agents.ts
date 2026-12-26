@@ -145,7 +145,7 @@ export async function runDemo(): Promise<number> {
 
   // Up two from the compiled file (dist/demo) is the repository root, where package.json is.
   const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url).pathname, "utf8")) as { version: string };
-  rule(`Seshat ${version} — seven layers, seven issuers, one offline verdict`);
+  rule(`Seshat ${version} — seven layers, four issuers, one offline verdict`);
 
   // ---- Identities -----------------------------------------------------------
   out();
@@ -299,16 +299,22 @@ export async function runDemo(): Promise<number> {
   // its signature checks out. Two things lift the same passport to "strong": the issuers' cards from
   // a source the verifier chose, and a registry's word that those issuers are parties somebody
   // vouched for. Cards alone give "role-attested" - the parties signed, but nobody said they stand.
+  // The three parties this verifier accepts as able to accredit a role, written out here. They are not read from
+  // the passport: a list taken from the passport would be the passport vouching for itself, and `strong` would mean
+  // nothing. This is a verifier's configuration, which is where the rule says it belongs.
+  const TRUSTED_ATTESTERS = [guild.did, guard.did, registry.did];
   const withCards = await verifyPassport(cartographerPassport, {
     revocations: list,
     allowSelfIssuedLayers: [...SELF_ISSUED],
     trustedCards: cartographerPassport.issuers ?? {},
     trustedCardSource: "own-list",
-    attestedIssuers: new Set(Object.keys(cartographerPassport.issuers ?? {})),
+    attestedIssuers: new Set(TRUSTED_ATTESTERS),
   });
   out();
   out();
-  out("Scribe <- the same passport, with the issuers' cards and a registry's vouches supplied out of band:");
+  out("Scribe <- the same passport, with the issuers' cards and this verifier's own list of accepted attesters:");
+  out("   the list is the verifier's configuration, set in the demo beside this call, not read from the passport:");
+  for (const did of TRUSTED_ATTESTERS) out(`     ${did}`);
   out();
   out(formatVerifyReport(withCards));
 
@@ -417,7 +423,7 @@ export async function runDemo(): Promise<number> {
       scribeSees.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust === "peer-attested",
     ],
     [
-      "with the issuers' cards from a source the verifier chose, Cartographer's passport is strong",
+      "with the issuers' cards and the verifier's own list of accepted attesters, Cartographer's passport is strong",
       withCards.strength === "strong",
     ],
     ["Scribe's passport is valid but weak", cartographerSees.status !== "invalid" && cartographerSees.strength === "weak"],

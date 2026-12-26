@@ -379,7 +379,17 @@ reason     the passport's stated limit for payments.refund covers 5000 EUR
 list is refused, because a list the verifier cannot reach is not a clean passport. `--allow-self-issued`
 is what lets a self-signed C2 through at all: a verifier refuses one by default (R-034), and then the
 capability list belongs to a passport that did not verify and the answer is nobody's. Ask for 9000 and
-the same command answers `refused (amount-exceeds-limit)` with exit code 1.
+the same command answers `refused (amount-exceeds-limit)` with exit code 1:
+
+```bash
+node dist/src/cli.js \
+  capability \
+  --passport qs/passport-capabilities.json \
+  --capability payments.refund \
+  --amount 9000 \
+  --currency EUR \
+  --allow-self-issued C2_technical_qualifications
+```
 
 The trust of the list is the trust of the C2 layer that stated it, so a capability in a self-issued C2 is the agent's own declaration, which is why the answer above says `self-asserted`.
 
@@ -603,7 +613,7 @@ signer-side, not verification properties: quorum-frost-duplicate-share
 
 The one it skips is signer-side, not verifier-side: reusing a nonce pair produces a valid signature that leaks the signing share, so a verifier sees nothing to refuse and cannot check it. The vector carries a `signerOnly` marker naming the TypeScript test that does prove it, and the runner prints that reason on every run, so a green build never reads as "checked twice". The other FROST property a verifier does owe - that a two-share signature verifies under a 3-of-3 key, and that nothing in the bytes says how many shares stood behind it - is a vector this implementation runs, verified from the bytes with plain Ed25519.
 
-**The test suite** is 1401 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
+**The test suite** is 1408 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
 
 ```bash
 npm test

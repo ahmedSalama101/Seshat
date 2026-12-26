@@ -23,12 +23,22 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { commandsMissingFromReadme } from "../dist/src/readme-guard.js";
 
 const repo = resolve(new URL("..", import.meta.url).pathname);
 const verbose = process.argv.includes("--verbose");
 const cli = join(repo, "dist", "src", "cli.js");
 const failures = [];
 const ran = [];
+/**
+ * The commands this guard typed on the page's behalf. Every one of them has to be in README.md as written: a guard
+ * that runs its own argv proves nothing about the page (see `src/readme-guard.ts`).
+ *
+ * The registry start is the one exception, and it is one on purpose: the page says `--dir reg --port 8080`, and the
+ * guard runs it on a temporary directory and a free port so it can run beside anything else on a machine. Its shape -
+ * `registry serve --dir <d> --port <p>` - is the page's; only the two values differ.
+ */
+const documented = [];
 
 function say(line) {
   process.stdout.write(`${line}\n`);
@@ -63,6 +73,7 @@ function run(args, options = {}) {
 /** A command the README prints, with what its output has to contain. */
 function expect(label, args, checks, options = {}) {
   const { status, output } = run(args, options);
+  if (options.documented !== false) documented.push(args);
   const problems = [];
   for (const [what, matcher] of Object.entries(checks)) {
     if (what === "status") {
@@ -111,6 +122,7 @@ async function main() {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const work = mkdtempSync(join(tmpdir(), "seshat-readme-"));
+  // The page's `registry serve --dir reg --port 8080`, on a temporary directory and a free port.
   const registry = spawn(process.execPath, [cli, "registry", "serve", "--dir", join(work, "reg"), "--port", String(port)], {
     cwd: work,
     stdio: ["ignore", "pipe", "pipe"],
@@ -234,6 +246,22 @@ async function main() {
     await new Promise((done) => setTimeout(done, 300));
     registry.kill("SIGKILL");
     rmSync(work, { recursive: true, force: true });
+  }
+
+  // The page has to be the page these commands came from.
+  const readme = readFileSync(join(repo, "README.md"), "utf8");
+  const missing = commandsMissingFromReadme(readme, documented, repo, { [base]: "http://127.0.0.1:8080" });
+  if (missing.length > 0) {
+    failures.push({
+      label: "the README prints every command this guard ran",
+      args: [],
+      problems: missing.map((argv) => `README.md does not contain: ${argv.join(" ")}`),
+      output: "",
+    });
+    say("FAIL  the README prints every command this guard ran");
+    for (const argv of missing) say(`      not in README.md: ${argv.join(" ")}`);
+  } else {
+    say(`ok    the README prints all ${documented.length} commands this guard ran`);
   }
 
   say("");
