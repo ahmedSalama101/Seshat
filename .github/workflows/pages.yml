@@ -9,10 +9,10 @@
 
 name: pages
 
+# Publishing is a decision, not a side effect of merging: Pages is off until it is turned on, so a push trigger
+# would put a red job on main for a deployment that is deliberately closed. The workflow runs when someone asks
+# for it, after Pages is enabled in Settings -> Pages -> Source: GitHub Actions.
 on:
-  push:
-    branches: [main]
-    paths: ["docs/phone-proof/**", "scripts/prepare-phone-proof.mjs", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
