@@ -37,10 +37,19 @@ if (orphans.length > 0) {
   process.exit(1);
 }
 
+// The suite this counts has to be the suite `npm test` runs, switches included: those switches put the stand-in
+// prover and verifier in place, and a run without them is a different suite - one where every registration that has
+// no real prover is a 500 - so its count is a different number. The assignments are read from the script rather than
+// repeated here, so the two cannot drift.
+const env = { ...process.env };
+for (const [, key, value] of JSON.parse(readFileSync("package.json", "utf8")).scripts.test.matchAll(/([A-Z0-9_]+)=(\S+)/g)) {
+  env[key] = value;
+}
+
 const run = spawnSync(
   process.execPath,
   ["--test", "--test-reporter=tap", "--test-timeout", "45000", ...files],
-  { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, shell: false, stdio: ["ignore", "pipe", "inherit"] },
+  { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, shell: false, env, stdio: ["ignore", "pipe", "inherit"] },
 );
 if (run.error) {
   process.stderr.write(`scripts/test-count.mjs: could not run the suite: ${run.error.message}\n`);
