@@ -100,7 +100,7 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
   assert.match(clientSigns.stdout, /parties 2\/2 signed/);
 
   const attest = seshat(
-    ["work", "attest", "--agreement", agreement, "--keys", join(dir, "client.keys.json"), "--out", attestation],
+    ["work", "attest", "--agreement", agreement, "--keys", join(dir, "client.keys.json"), "--passport", join(dir, "client.passport.json"), "--out", attestation],
     dir,
   );
   assert.equal(attest.status, 0, attest.stderr);
@@ -134,7 +134,7 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
 
   // The worker's own key cannot produce a valid attestation, and the CLI says so.
   const selfAttest = seshat(
-    ["work", "attest", "--agreement", agreement, "--keys", join(dir, "worker.keys.json"), "--out", join(dir, "bad.jws")],
+    ["work", "attest", "--agreement", agreement, "--keys", join(dir, "worker.keys.json"), "--passport", join(dir, "worker.passport.json"), "--out", join(dir, "bad.jws")],
     dir,
   );
   assert.equal(selfAttest.status, 1);
@@ -191,6 +191,7 @@ test("a payment is settled against an x402 rail the verifier was configured with
       "work", "pay",
       "--agreement", join(dir, "agreement.json"),
       "--keys", join(dir, "client.keys.json"),
+      "--passport", join(dir, "client.passport.json"),
       "--rail", "x402:eip155:8453:usdc",
       "--external-ref", tx,
       "--paid-at", now.toISOString(),
@@ -358,6 +359,7 @@ test("a payment is recorded and read back through the CLI", async () => {
       "work", "pay",
       "--agreement", join(dir, "agreement.json"),
       "--keys", join(dir, "client.keys.json"),
+      "--passport", join(dir, "client.passport.json"),
       "--rail", "card",
       "--external-ref", "pi_cli_1",
       "--paid-at", now.toISOString(),
@@ -459,4 +461,85 @@ test("work agree refuses a key that was not current when the terms were made, an
   assert.equal(noPassport.status, 1);
   assert.match(noPassport.stderr, /missing required flag --passport/);
   assert.equal(existsSync(agreement), false);
+});
+
+test("work pay refuses a key that was not current at paid_at, and writes no receipt", async () => {
+  const dir = workspace();
+  const client = generateAgentIdentity();
+  const worker = generateAgentIdentity();
+  const createdAt = new Date("2026-12-14T10:00:00.000Z");
+  const rotatedAt = new Date("2026-12-20T10:00:00.000Z");
+  writeFileSync(join(dir, "worker.keys.json"), JSON.stringify(keyFileFromIdentity(worker)));
+
+  const rotated = rotateKey({ c1: sampleC1(client, SAMPLE_SCRIBE, createdAt), role: "assertion", assertionKey: client.keys.assertion, now: rotatedAt });
+  writeFileSync(
+    join(dir, "client.keys.json"),
+    JSON.stringify(keyFileFromIdentity({ ...client, keys: { ...client.keys, assertion: rotated.newKey } })),
+  );
+  const passport = await assemblePassport({
+    subjectDid: client.did,
+    now: rotatedAt,
+    layers: [{ layer: "C1_core_identity", payload: rotated.c1, issuerDid: client.did, issuerRole: "agent", issuerKey: client.keys.verification }],
+  });
+  writeFileSync(join(dir, "client.passport.json"), JSON.stringify(passport, null, 2));
+
+  let agreement = createWorkAgreement({
+    client_did: client.did,
+    worker_did: worker.did,
+    task: { task_id: "task-cli-3", title: "Check a lease", description: "Find the liability clauses." },
+    acceptance_criteria: ["Every clause is quoted"],
+    price: { amount: "900.00", currency: "EUR" },
+    deadline: new Date(createdAt.getTime() + 7 * 86400 * 1000).toISOString(),
+    created_at: createdAt.toISOString(),
+  });
+  agreement = await signWorkAgreement({ agreement, did: worker.did, key: worker.keys.assertion });
+  agreement = await signWorkAgreement({ agreement, did: client.did, key: client.keys.assertion });
+  writeFileSync(join(dir, "agreement.json"), JSON.stringify(agreement, null, 2));
+
+  const receipt = join(dir, "receipt.json");
+  const refused = seshat(
+    [
+      "work", "pay",
+      "--agreement", join(dir, "agreement.json"),
+      "--keys", join(dir, "client.keys.json"),
+      "--passport", join(dir, "client.passport.json"),
+      "--rail", "card",
+      "--external-ref", "pi_cli_refused",
+      "--paid-at", createdAt.toISOString(),
+      "--out", receipt,
+    ],
+    dir,
+  );
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /assertion-2 was not current for .* at 2026-12-14T10:00:00\.000Z/);
+  assert.equal(existsSync(receipt), false);
+});
+
+test("a flag the command does not read is an error, not a no-op", () => {
+  const dir = workspace();
+  const client = generateAgentIdentity();
+  writeFileSync(join(dir, "client.keys.json"), JSON.stringify(keyFileFromIdentity(client)));
+
+  // `--passport` was the case that started this: known to the CLI because other commands read it, accepted here and
+  // never read, so the receipt came out with no key check and exit 0. `--client` is the same shape.
+  const pay = seshat(
+    ["work", "pay", "--agreement", join(dir, "a.json"), "--keys", join(dir, "client.keys.json"), "--client", join(dir, "c.json"), "--rail", "card", "--external-ref", "x", "--out", join(dir, "r.json")],
+    dir,
+  );
+  assert.equal(pay.status, 1, pay.stderr);
+  assert.match(pay.stderr, /work pay does not take --client/);
+  assert.equal(existsSync(join(dir, "r.json")), false);
+
+  const attest = seshat(
+    ["work", "attest", "--agreement", join(dir, "a.json"), "--keys", join(dir, "client.keys.json"), "--amount", "1", "--out", join(dir, "att.jws")],
+    dir,
+  );
+  assert.equal(attest.status, 1, attest.stderr);
+  assert.match(attest.stderr, /work attest does not take --amount/);
+  assert.equal(existsSync(join(dir, "att.jws")), false);
+
+  // A flag no command reads is still refused by the global check, with its own exit code.
+  const nonsense = seshat(["work", "pay", "--bogus-flag", "1"], dir);
+  assert.equal(nonsense.status, 2);
+  assert.match(nonsense.stderr, /unknown flag --bogus-flag/);
 });
