@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seshat proof, measured on this phone</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 20px; max-width: 42rem; }
+  h1 { font-size: 1.2rem; margin: 0 0 .25rem; }
+  p.lead { margin: 0 0 1.25rem; color: #555; font-size: .95rem; }
+  button { font: inherit; font-size: 1.15rem; padding: .9rem 1.4rem; border-radius: .6rem; border: 1px solid #888; background: #111; color: #fff; width: 100%; }
+  button:disabled { opacity: .5; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #f4f4f4; color: #111; padding: .9rem; border-radius: .6rem; margin-top: 1.1rem; font-size: .9rem; }
+  @media (prefers-color-scheme: dark) { pre { background: #1b1b1b; color: #eee; } p.lead { color: #aaa; } }
+</style>
+</head>
+<body>
+<h1>Seshat proof, measured on this phone</h1>
+<p class="lead">One button. The page fetches the circuit, proves one claim, verifies the proof, and prints the times on the screen. Nothing about you is stored and nothing is uploaded: no analytics, no account, no logging. The proof system caches its own reference string in this browser's IndexedDB, which is the only thing written.</p>
+<button id="run" type="button">Run the measurement</button>
+<pre id="result">starting</pre>
+<script type="importmap">
+{
+  "imports": {
+    "@aztec/bb.js": "./vendor/@aztec/bb.js/index.js",
+    "@noir-lang/noir_js": "./vendor/@noir-lang/noir_js/index.mjs",
+    "@noir-lang/acvm_js": "./vendor/@noir-lang/acvm_js/acvm_js.js",
+    "@noir-lang/noirc_abi": "./vendor/@noir-lang/noirc_abi/noirc_abi_wasm.js",
+    "idb-keyval": "./vendor/idb-keyval/index.js",
+    "pako": "./vendor/pako/pako.esm.mjs",
+    "comlink": "./vendor/comlink/comlink.mjs",
+    "msgpackr": "./vendor/msgpackr/index.js"
+  }
+}
+</script>
+<script type="module">
+  // The proof system's wasm needs shared memory, which a browser only gives a cross-origin isolated page, and a
+  // static host cannot send the two headers that make a page isolated. The worker in `coi-serviceworker.js` adds
+  // them; this bootstrap registers it and reloads once.
+  import { ensureIsolated } from "./coi.js";
+  ensureIsolated().then((isolated) => {
+    if (isolated) {
+      import("./page.js");
+    } else {
+      document.getElementById("result").textContent =
+        "This browser did not turn on the isolation the proof system needs (it needs a service worker and a reload). " +
+        "Open the page again in Chrome.";
+    }
+  });
+</script>
+</body>
+</html>

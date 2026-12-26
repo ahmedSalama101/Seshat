@@ -9,3 +9,8 @@ __pycache__/
 build/
 demo-out/
 studio-out/
+
+# Assembled by scripts/prepare-phone-proof.mjs at deploy time, not committed.
+docs/phone-proof/vendor/
+docs/phone-proof/crs/
+docs/phone-proof/artifacts/
