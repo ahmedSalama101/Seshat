@@ -183,3 +183,20 @@ test("a signature made with a key that was not current when the object says it w
   assert.equal(verdict.valid, false, "a key that did not exist at created_at must not verify a signature dated then");
   assert.match(verdict.errors.join("; "), /assertion/);
 });
+
+test("a signer holding its own archive refuses to sign with a key that was not current then", async () => {
+  // The failure moves to the signer. The signature is never made, so the other party is not the one who discovers it.
+  const client = generateAgentIdentity();
+  const worker = generateAgentIdentity();
+  const rotated = rotateKey({ c1: sampleC1(client, SAMPLE_SCRIBE, SIGNED_AT), role: "assertion", assertionKey: client.keys.assertion, now: ROTATED_AT });
+  const withNewKey: AgentIdentity = { ...client, keys: { ...client.keys, assertion: rotated.newKey } };
+  const agreement = createWorkAgreement(terms(withNewKey, worker));
+
+  await assert.rejects(
+    () => signWorkAgreement({ agreement, did: withNewKey.did, key: withNewKey.keys.assertion, card: rotated.c1 }),
+    /was not current for .* at 2026-12-19T10:00:00\.000Z/,
+  );
+  // The key that was current then signs it, and is not refused.
+  const signed = await signWorkAgreement({ agreement, did: client.did, key: client.keys.assertion, card: rotated.c1 });
+  assert.equal(signed.signatures.length, 1);
+});

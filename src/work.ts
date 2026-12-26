@@ -360,6 +360,15 @@ export interface SignAgreementOptions {
   did: string;
   /** The party's assertion key: an agreement is a commitment, not a credential claim. */
   key: AgentKeyPair;
+  /**
+   * The signer's own C1, when it has one to hand.
+   *
+   * A key pair carries no validity window: `assertion-2` says which generation it is, not when it became current.
+   * So the check that the key was current at `terms.created_at` needs the archive, and a caller that supplies it
+   * gets the refusal here, before the signature exists, instead of from the other party's verifier later. Without
+   * it the signature is made and the verifier decides, which is the behaviour every caller had before this option.
+   */
+  card?: C1CoreIdentity;
 }
 
 /**
@@ -386,6 +395,19 @@ export async function signWorkAgreement(options: SignAgreementOptions): Promise<
     throw new PassportError(
       "the agreement's terms do not match its terms_hash: they were modified after it was drafted",
     );
+  }
+
+  // A signature has to be judged at the instant the agreement says it was made, and a key that was not current then
+  // signs nothing that verifies. Refusing here means the signer learns it at the moment of signing rather than the
+  // counter-party learning it when it verifies (work review, follow-on from the wall-clock bug).
+  if (options.card !== undefined) {
+    const at = new Date(Date.parse(agreement.terms.created_at));
+    const record = findKey(options.card, options.key.keyId, { at });
+    if (record === null || record.public_key_multibase !== options.key.publicKeyMultibase) {
+      throw new PassportError(
+        `${options.key.keyId} was not current for ${options.did} at ${agreement.terms.created_at}, the instant these terms say they were made: a key signs only what it was current for, so this signature would verify against nothing`,
+      );
+    }
   }
 
   const key = await signingKey(options.key);

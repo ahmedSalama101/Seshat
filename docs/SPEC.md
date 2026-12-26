@@ -533,6 +533,7 @@ which side wins.
 | Registration proof of possession (`iat`) | The registration instant reported by the registry | Refused when the proof is more than 60 s in the future or more than 300 s old, measured at registration | Not applicable: it authorises a registration now |
 | Successor key named by a registration | `now` at the registry | The key must be current at registration, and the presented card may not un-retire or un-revoke a key the record holds closed | Not applicable |
 | Passport update proof | The proof's `iat` | The assertion key that signed it must have been current at `iat`, and the proof must not be past `exp + skew` as judged at `now`. A key retired after `iat` still signed it; a key retired at or before `iat` fails `update-proof`. A proof with no readable `iat` fails | No: a proof made before the key was retired stays valid while it is unexpired |
+| Work agreement signature, completion attestation, payment receipt | The object's own instant: `terms.created_at` for an agreement, `iat` for an attestation, `paid_at` for a receipt | The signing key must have been current at that instant, and the signer refuses to sign at all when it holds its own archive and the key was not. A key retired after the instant still signed it; a key that became current after it did not | No: an agreement, a completion and a payment made before a rotation keep verifying after it, which is the whole point of the archive |
 | DID document proof | `now` at the verifier | The proof key must be in `assertionMethod` and must not be retired as of `now` according to the archive the verifier trusts. With no trusted archive the retirement check is `skipped`, with its reason | Yes: a document signed by a key that has since been retired fails once the verifier holds that archive |
 | DID document ordering (`proof.created`) | The resolver's memory | A document whose `proof.created` is earlier than the newest one this resolver accepted for that DID is refused. This is a guard, not a proof: `proof.created` is outside the signed input (the proof covers the document with `proof` removed), so a subject that re-signs can date a document anywhere, equal instants are indistinguishable, and a fresh resolver has no memory. What orders a DID's documents is the signed key archive judged against a `trustedKeyArchive` the verifier holds (§11, check `key-retirement`); `proof.created` only catches an old document replayed by a source, which is worth catching and is not a rule anyone can rely on | Not applicable |
 
@@ -556,6 +557,17 @@ the new version and not the one it supersedes, and nothing in the file orders th
 a key that was legitimately active can still date a proof into that key's life; what the window
 bounds is how long the authorisation is worth, not when it was written. Ordering versions is §18.1's
 job, and a chain is the artifact that answers it.
+
+**Why the DID document is judged at `now` and nothing else is.** A DID document is a statement about the
+identity as it is now: which keys it holds today, where its registry is, whether it is deactivated. A document
+signed by a key the archive says has since been retired is a document about a past state, and serving it as the
+current one is the failure the check exists to catch. So the proof key is resolved at `now`, and a rotated key
+takes its documents out of service with it - which is deliberate, and is the one place in this table where a
+signature does not outlive the key that made it. Everything else that records an act - a credential, an update
+proof, an agreement, a completion, a payment - is judged at its own instant and survives the rotation. Reading
+this row as the same bug as a credential judged at the wall clock is reading it backwards: there the wall clock
+was wrong, here it is the rule. `did-discovery.ts` applies it to the document a registry publishes for a
+discovered DID (§16.7), and a subject that rotates a key re-signs its document.
 
 **Revocation is not retrospective for signatures, and it is for credentials.** Those two sentences
 are not in tension: a signature is judged at the instant it was made, so revoking a key does not
@@ -5187,6 +5199,11 @@ an acceptance or status-list verdict. A claim without a valid possession stateme
 A past registration's possession statement is checked against the published card at the time of
 signing. If the published archive cannot verify the signing key at that time, the claim stays
 unconfirmed.
+
+The DID document a registry publishes is checked against its `proof` at the verifier's own instant, not at the
+document's: a document signed by a key the archive says has been retired is refused, because a DID document
+describes the identity as it is now (§8.1). A subject that rotates a key re-signs its document; one that does not
+has a document no verifier accepts.
 
 **Trust limit.** When a verifier starts with only a subject DID, a discovery result can report a registration
 within its configured registry trust scope. A verified path binds a registry's DID to a configured
