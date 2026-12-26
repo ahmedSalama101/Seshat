@@ -232,7 +232,13 @@ why it is weak            C2 and C4 are the worker's own account of itself, acce
 
 Two identities sign one agreement. The demo also shows an agreement refused while only one side has signed, and the worker refused when it tries to attest its own work. The attestation lands in the worker's passport as `peer-attested`: the client's key signed a statement that the work was done, which is not the same as a third party confirming it.
 
-`seshat demo` runs the same idea across a full seven-layer passport. Both write throwaway keys and passports into `examples/`, which is gitignored; nothing in it should be reused.
+`seshat demo` runs the same idea across a full seven-layer passport:
+
+```bash
+node dist/src/cli.js demo
+```
+
+Both write throwaway keys and passports into `examples/`, which is gitignored; nothing in it should be reused.
 
 ### 6. Two owners, two agents, one agreement, and a stranger who checks it
 
@@ -613,7 +619,7 @@ signer-side, not verification properties: quorum-frost-duplicate-share
 
 The one it skips is signer-side, not verifier-side: reusing a nonce pair produces a valid signature that leaks the signing share, so a verifier sees nothing to refuse and cannot check it. The vector carries a `signerOnly` marker naming the TypeScript test that does prove it, and the runner prints that reason on every run, so a green build never reads as "checked twice". The other FROST property a verifier does owe - that a two-share signature verifies under a 3-of-3 key, and that nothing in the bytes says how many shares stood behind it - is a vector this implementation runs, verified from the bytes with plain Ed25519.
 
-**The test suite** is 1408 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
+**The test suite** is 1411 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
 
 ```bash
 npm test
