@@ -70,7 +70,8 @@ It comes first because a passport has to say where its revocation bit lives, and
 node dist/src/cli.js \
   registry serve \
   --dir reg \
-  --port 8080
+  --port 8080 \
+  --allow-local-registries
 ```
 
 ```
@@ -79,6 +80,10 @@ registry listening on
 registry did
   did:seshat:31d22e42…ee6176
 ```
+
+`--allow-local-registries` is there because this registry publishes itself at a loopback address, and a registry that
+judges a passport fetches its own card and trust list from the address it publishes. Without the flag it refuses its
+own address and every verdict comes back as an error. It is refused outright when `NODE_ENV` is `production`.
 
 It then prints the status-list URL, the store, the rate limit, the trust list, and every route it serves; the [Registry API](#registry-api) table lists the routes.
 
@@ -129,8 +134,11 @@ The draft is [`quickstart/passport.draft.json`](quickstart/passport.draft.json):
 node dist/src/cli.js \
   verify qs/passport.json \
   --status-list-url \
-  http://127.0.0.1:8080
+  http://127.0.0.1:8080 \
+  --allow-local-registries
 ```
+
+`--allow-local-registries` is there because the registry is on this machine: a status list URL arrives inside the passport, and a verifier refuses a loopback, link-local or private address unless the operator says otherwise, because a credential must not be able to aim it at its own host or at a cloud metadata service. The same flag is refused outright when `NODE_ENV` is `production`.
 
 ```
 VERDICT  VALID — weak identity: nothing outside the agent vouches for it
@@ -197,13 +205,15 @@ node dist/src/cli.js \
   --keys qs/agent.keys.json \
   --url \
   http://127.0.0.1:8080 \
-  --passport qs/passport.json
+  --passport qs/passport.json \
+  --allow-local-registries
 
 node dist/src/cli.js \
   registry verify \
   --url \
   http://127.0.0.1:8080 \
-  --passport qs/passport.json
+  --passport qs/passport.json \
+  --allow-local-registries
 ```
 
 ```
@@ -211,6 +221,8 @@ VERDICT   VALID online
 subject   registered=true
           revoked=false
 ```
+
+Both registry commands pass `--allow-local-registries` for the reason above: the registry they talk to is on this machine.
 
 `registry verify` also prints the offline verdict, that the passport presented is the one registered, the issuer's record, and the home registry. `registry register` prints the record it stored: the DID, the kind, the status bit it holds, the hash over the exact credential bytes it received, and the URL its DID document is served at.
 
@@ -621,7 +633,7 @@ signer-side, not verification properties: quorum-frost-duplicate-share
 
 The one it skips is signer-side, not verifier-side: reusing a nonce pair produces a valid signature that leaks the signing share, so a verifier sees nothing to refuse and cannot check it. The vector carries a `signerOnly` marker naming the TypeScript test that does prove it, and the runner prints that reason on every run, so a green build never reads as "checked twice". The other FROST property a verifier does owe - that a two-share signature verifies under a 3-of-3 key, and that nothing in the bytes says how many shares stood behind it - is a vector this implementation runs, verified from the bytes with plain Ed25519.
 
-**The test suite** is 1421 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
+**The test suite** is 1429 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
 
 ```bash
 npm test

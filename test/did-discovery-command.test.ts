@@ -4,8 +4,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectDiscoveryReads, parseDiscoveryCommand, type DiscoveryReader } from "../src/discovery-command.js";
-import { RegistryDirectory, registryEndpoint } from "../src/federation.js";
+import { RegistryDirectory, registryEndpoint, setAllowLocalRegistries } from "../src/federation.js";
 import { assemblePassport, generateAgentIdentity, sampleC1, SAMPLE_SCRIBE } from "../src/index.js";
+
+// The registries these tests describe listen on 127.0.0.1, and a local endpoint is refused by default (F1: a trust
+// list must not aim a verifier at this machine). This is the same door `--allow-local-registries` opens, and
+// `test/ssrf.test.ts` holds the refusal with the door shut.
+setAllowLocalRegistries(true);
 
 const NOW = new Date("2026-12-17T12:00:00Z");
 

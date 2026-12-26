@@ -15,6 +15,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { startStudioServer } from "../studio/server.js";
+import { setAllowLocalRegistries } from "../src/federation.js";
+
+// The studio verifies against a registry on 127.0.0.1, and a credential-supplied URL to a local address is refused
+// by default (F1/G2). This process is a developer's, so it opens the same door `--allow-local-registries` opens.
+setAllowLocalRegistries(true);
 import type { JsonRpcCall } from "../src/index.js";
 
 const RAIL = "x402:eip155:84532:usdc";

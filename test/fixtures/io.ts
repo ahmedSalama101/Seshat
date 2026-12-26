@@ -5,6 +5,12 @@ import { spawn, spawnSync, type ChildProcess, type SpawnOptions, type SpawnSyncO
 import { once } from "node:events";
 import type { Server, Socket } from "node:net";
 import { setPupProver, startRegistryServer, type RegistryServerOptions, type RunningRegistry } from "../../src/registry.js";
+import { setAllowLocalRegistries } from "../../src/federation.js";
+
+// Every registry the suite starts listens on 127.0.0.1, and a local endpoint is refused by default (F1: a trust list
+// must not be able to point a verifier at this machine). The suite opts in once, here, which is the same door the
+// command line's --allow-local-registries opens; `test/ssrf.test.ts` holds the refusal itself, with the door shut.
+setAllowLocalRegistries(true);
 import { PUP_PROOF_PUBLIC_INPUTS, type PupProofVerifier } from "../../src/pup-proof.js";
 
 export const NETWORK_TIMEOUT_MS = 10_000;

@@ -4852,6 +4852,26 @@ it trusts directly, with their URLs — and walks the lists from them, breadth f
 configured depth. A registry that no list on the chain names is not acceptable, and the refusal
 names the registry and says why.
 
+**What a registry's answers are worth, and what they are not.** The trust list is signed. The rest of what a
+verifier reads from a registry is not: `/health`, `/registry/<did>` and the log are responses, and `/card` is a C1
+credential signed by the key its holder publishes, which binds the card to that key and not to the registry that
+served it. What binds any of it to the registry the verifier meant to talk to is the transport: TLS to the URL the
+signed trust list named, on the connection the verifier opened itself. So a verdict says "the registry this
+verifier named, reached over TLS, says so", and never "the registry signed this record". A record a registry
+asserts about itself is a claim by that registry; the signature that makes a passport trustworthy is the subject's
+own and its attesters', never the registry's.
+
+**An endpoint is fetched, so its address is part of the policy.** Every URL a trust list names is a request the
+verifier will make, and a credential that can name `http://127.0.0.1:9200` or `http://169.254.169.254/latest` turns
+a verifier into a request forger against its own host or its cloud metadata service. A verifier MUST refuse an
+endpoint whose host is loopback (`127.0.0.0/8`, `::1`, `localhost`), link-local (`169.254.0.0/16`, `fe80::/10`,
+where metadata services answer), a private range (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`) or the unspecified
+address (`0.0.0.0`, `::`), including an IPv4 address written in its IPv6-mapped form. The refusal MUST name the class
+it found, so an operator can see what was refused rather than "invalid URL". The single exception is explicit and
+local: `--allow-local-registries` (`setAllowLocalRegistries`) for development, refused outright when `NODE_ENV` is
+`production`. A trust-chain walk speaks TLS by default, and the only case that may speak plain HTTP is an endpoint
+that is both local and explicitly allowed.
+
 **No propagation of revocation.** A credential declares where its status lives (§9.1); with a
 home in the picture that list is the home registry's own, and a verifier checks that it is
 (`status-home`, §16.3) rather than trusting the declaration. A revocation therefore needs to

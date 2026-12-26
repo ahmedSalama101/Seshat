@@ -123,7 +123,7 @@ async function main() {
   const base = `http://127.0.0.1:${port}`;
   const work = mkdtempSync(join(tmpdir(), "seshat-readme-"));
   // The page's `registry serve --dir reg --port 8080`, on a temporary directory and a free port.
-  const registry = spawn(process.execPath, [cli, "registry", "serve", "--dir", join(work, "reg"), "--port", String(port)], {
+  const registry = spawn(process.execPath, [cli, "registry", "serve", "--dir", join(work, "reg"), "--port", String(port), "--allow-local-registries"], {
     cwd: work,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -161,7 +161,7 @@ async function main() {
     // 3. verify against the list it points at
     const verify = expect(
       "quick start 3: verify",
-      ["verify", "qs/passport.json", "--status-list-url", base],
+      ["verify", "qs/passport.json", "--status-list-url", base, "--allow-local-registries"],
       { "the verdict": /VERDICT\s+VALID/, "the usable window": /USABLE\s+until/, status: 0 },
       { cwd: work },
     );
@@ -176,13 +176,13 @@ async function main() {
     // 4. register it, then let the registry answer
     expect(
       "quick start 4a: registry register",
-      ["registry", "register", "--keys", "qs/agent.keys.json", "--url", base, "--passport", "qs/passport.json"],
+      ["registry", "register", "--keys", "qs/agent.keys.json", "--url", base, "--passport", "qs/passport.json", "--allow-local-registries"],
       { "the record": /"registered":\s*true/, status: 0 },
       { cwd: work },
     );
     expect(
       "quick start 4b: registry verify",
-      ["registry", "verify", "--url", base, "--passport", "qs/passport.json"],
+      ["registry", "verify", "--url", base, "--passport", "qs/passport.json", "--allow-local-registries"],
       { "the online verdict": /VERDICT\s+VALID online/, "the record": /registered=true/, status: 0 },
       { cwd: work },
     );

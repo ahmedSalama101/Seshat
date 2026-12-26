@@ -919,12 +919,16 @@ test("a refused federated run does not open with a valid headline", async () => 
     // The anchor is a registry the passport does not name, so the walk fails and the run is refused.
     const run = spawnSync(
       process.execPath,
-      [join(process.cwd(), "dist", "src", "cli.js"), "verify", file, "--registry", `${a.registryDid}@${a.url}`],
+      [join(process.cwd(), "dist", "src", "cli.js"), "verify", file, "--registry", `${a.registryDid}@${a.url}`, "--allow-local-registries"],
       { encoding: "utf8", timeout: 20000 },
     );
     assert.equal(run.status, 1, run.stdout + run.stderr);
     const lines = run.stdout.split("\n").filter((line) => line.trim() !== "");
-    assert.match(lines[0] ?? "", /FEDERATION\s+refused/, `the first line must be the verdict: ${lines[0]}`);
+    assert.match(
+      lines[0] ?? "",
+      /FEDERATION\s+refused/,
+      `the first line must be the verdict: ${lines[0]}; stderr was: ${run.stderr}`,
+    );
     assert.equal(
       lines.slice(0, 3).some((line) => /VERDICT\s+VALID/.test(line)),
       false,
@@ -1758,7 +1762,9 @@ test("a registry's own card without a DID is refused, and so is a card for someb
     const directory = new RegistryDirectory({ anchors: [endpoint], now: () => NOW });
     await assert.rejects(
       () => directory.card(endpoint),
-      /belongs to undefined, not/,
+      // The message names the endpoint and the DID it was asked for, and never the value the response carried:
+      // echoing an unauthenticated body is how a verifier relays whatever an internal service answered (F1).
+      /names a different DID than/,
       "a registry card with no `did` field is refused instead of bound by whoever reads it",
     );
     mode = "wrong-card";
@@ -1952,7 +1958,7 @@ test("the federated report a person reads says where each card came from", async
           child.kill("SIGKILL");
           reject(new Error("the CLI did not exit within 60s"));
         }, 60_000);
-        const child = spawn(process.execPath, [CLI, "verify", path, "--registry", `${a.registryDid}@${a.url}`], {
+        const child = spawn(process.execPath, [CLI, "verify", path, "--registry", `${a.registryDid}@${a.url}`, "--allow-local-registries"], {
           stdio: ["ignore", "pipe", "pipe"],
         });
         let stdout = "";
