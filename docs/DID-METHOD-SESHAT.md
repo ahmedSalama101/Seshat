@@ -396,8 +396,10 @@ that.
 Conformance is tested rather than claimed. The document uses DID Core 1.0 member names, and
 `runDidMethodConformance` (SPEC §12.63) holds this method to the ten checks a generic resolver can apply from
 outside - identifier syntax, resolution shape and media type, document id and context, absolute verification
-method and service ids, determinism, `notFound` against `invalidDid`, and deactivation when a method offers it.
-This method passes nine and skips the deactivation check, because it has no deactivation.
+method and service ids, determinism, `notFound` against `invalidDid`, and deactivation. This method passes all
+ten: it offers deactivation, so the suite's deactivation check runs instead of being skipped, and
+`test/did-method-conformance.test.ts` asserts that nothing is skipped and that the count of passing checks is the
+count of checks.
 
 What is still missing is not conformance but a resolution path a conforming consumer can reach: the method has
 none until the registry entry is merged, which is the world's decision rather than this repository's.
