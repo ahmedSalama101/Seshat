@@ -223,7 +223,7 @@ export async function verifyKeyBindingJwt(options: VerifyKeyBindingOptions): Pro
   const key = await importJWK(options.holderKey, "EdDSA");
   let payload: Record<string, unknown> | null = null;
   try {
-    const verified = await compactVerify(options.keyBindingJwt, key);
+    const verified = await compactVerify(options.keyBindingJwt, key, { algorithms: ["EdDSA"] });
     const typ = verified.protectedHeader.typ;
     if (typ !== "kb+jwt") problems.push(`the key binding is typed ${JSON.stringify(typ)} rather than "kb+jwt"`);
     const parsed = JSON.parse(new TextDecoder().decode(verified.payload)) as unknown;

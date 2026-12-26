@@ -651,7 +651,7 @@ export async function verifyPaymentReceipt(options: VerifyPaymentOptions): Promi
         continue;
       }
       try {
-        await compactVerify(signature.jws, publicJwkFromMultibase(record.public_key_multibase));
+        await compactVerify(signature.jws, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
       } catch {
         fail(`signature:${label}`, `the signature does not verify against ${fragment}`);
         continue;

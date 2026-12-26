@@ -233,7 +233,7 @@ export async function verifyRevocationRecord(
 
   let payload: Uint8Array;
   try {
-    ({ payload } = await compactVerify(jws, key as never));
+    ({ payload } = await compactVerify(jws, key as never, { algorithms: ["EdDSA"] }));
   } catch (error) {
     fail("record-signature", `the signature does not check out: ${(error as Error).message}`);
     return { valid: false, claims: null, checks, errors };
@@ -423,7 +423,7 @@ export async function verifyAppeal(jws: string, options: VerifyAppealOptions): P
   if (key === null) return { valid: false, claims: null, errors: [`no key is held for ${keyId}`] };
   let payload: Uint8Array;
   try {
-    ({ payload } = await compactVerify(jws, key as never));
+    ({ payload } = await compactVerify(jws, key as never, { algorithms: ["EdDSA"] }));
   } catch (error) {
     return { valid: false, claims: null, errors: [`the appeal does not verify: ${(error as Error).message}`] };
   }

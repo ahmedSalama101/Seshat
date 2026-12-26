@@ -150,7 +150,10 @@ test("the DID is sha3-256 of entropy, not of a key", () => {
   assert.match(did, /^did:seshat:[0-9a-f]{64}$/);
   assert.equal(did, didFromEntropy(entropy), "same entropy, same DID");
   assert.notEqual(did, didFromEntropy(new Uint8Array(32).fill(8)));
-  assert.throws(() => didFromEntropy(new Uint8Array(31)), /at least 32 bytes/);
+  // Exactly 32, not at least: the Python implementation refuses anything else, and two implementations that
+  // disagree about which entropy makes an identifier is a divergence, not a rounding difference.
+  assert.throws(() => didFromEntropy(new Uint8Array(31)), /exactly 32 bytes/);
+  assert.throws(() => didFromEntropy(new Uint8Array(33)), /exactly 32 bytes/);
 
   const identity = generateAgentIdentity();
   assert.match(identity.did, /^did:seshat:[0-9a-f]{64}$/);

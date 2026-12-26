@@ -109,7 +109,7 @@ export async function verifySuspension(
 
   let claims: SuspensionClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(record, options.authorityKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(record, options.authorityKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== SUSPENSION_TYP) {
       checks.push({
         id: "type",

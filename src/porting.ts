@@ -342,7 +342,7 @@ export async function verifyPorting(options: VerifyPortingOptions): Promise<Port
       return null;
     }
     try {
-      await compactVerify(jws, publicJwkFromMultibase(key.public_key_multibase));
+      await compactVerify(jws, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
     } catch {
       checks.push({ id: "porting-parameters", status: "fail", detail: `${side}: the parameters do not verify against the publisher's key` });
       errors.push(`porting-parameters: ${side} signature`);

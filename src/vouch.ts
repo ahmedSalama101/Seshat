@@ -141,7 +141,7 @@ export async function verifyIssuerVouch(options: {
       errors.push(`key ${fragment} was not a live key of the voucher when it signed`);
       return verdict;
     }
-    await compactVerify(options.vouch, publicJwkFromMultibase(record.public_key_multibase));
+    await compactVerify(options.vouch, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
     verdict.valid = true;
   } catch (error) {
     errors.push(`the vouch could not be read (${error instanceof Error ? error.name : "error"})`);

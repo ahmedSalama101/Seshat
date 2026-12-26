@@ -91,7 +91,7 @@ export async function verifySuspensionRegister(
   const refuse = (): SuspensionRegisterVerdict => ({ valid: false, claims: null, checks });
   let claims: SuspensionRegisterClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(register, options.registryCardKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(register, options.registryCardKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== SUSPENSION_REGISTER_TYP) {
       checks.push({ id: "type", status: "fail", detail: `the register's type is ${JSON.stringify(protectedHeader.typ)}, not ${SUSPENSION_REGISTER_TYP}` });
       return refuse();

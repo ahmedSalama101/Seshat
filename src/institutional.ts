@@ -214,7 +214,7 @@ export async function verifyInstitutionalPassport(
   const checks: InstitutionalVerdict["checks"] = [];
   let claims: InstitutionalPassportClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(passport, options.publicKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(passport, options.publicKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== INSTITUTIONAL_PASSPORT_TYP) {
       return {
         valid: false,

@@ -134,7 +134,7 @@ async function checkSigned(jws: string, card: string, expectedDid: string, at: s
   const key = findKey(payload, parsed.fragment, { at: new Date(at) });
   if (!key) return { ok: false, reason: `${parsed.fragment} is not a key ${expectedDid} held at ${at}` };
   try {
-    await compactVerify(jws, publicJwkFromMultibase(key.public_key_multibase));
+    await compactVerify(jws, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
   } catch {
     return { ok: false, reason: "the signature does not verify against the signer's key" };
   }

@@ -231,7 +231,7 @@ export async function verifyExclusionEvent(
 
   let claims: ExclusionEventClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(event, options.authorityKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(event, options.authorityKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== EXCLUSION_EVENT_TYP) {
       checks.push({ id: "type", status: "fail", detail: `the event's type is ${JSON.stringify(protectedHeader.typ)}, not ${EXCLUSION_EVENT_TYP}` });
       return refuse();
@@ -469,7 +469,7 @@ export async function reissueAllowed(options: {
   }
   let claims: RehabilitationClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(options.rehabilitation, options.authorityKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(options.rehabilitation, options.authorityKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== REHABILITATION_TYP) {
       checks.push({ id: "type", status: "fail", detail: `the record's type is ${JSON.stringify(protectedHeader.typ)}, not ${REHABILITATION_TYP}` });
       return { allowed: false, checks };

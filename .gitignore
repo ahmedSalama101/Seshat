@@ -9,3 +9,8 @@ __pycache__/
 build/
 demo-out/
 studio-out/
+
+# The measurement page lives in its own repository; a leftover copy here is not source.
+docs/phone-proof/vendor/
+docs/phone-proof/crs/
+docs/phone-proof/artifacts/

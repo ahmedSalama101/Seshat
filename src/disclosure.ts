@@ -520,7 +520,7 @@ async function verifyTierCredentialUnguarded(options: VerifyTierCredentialOption
       fail("authority-key", `key ${fragment} is not in ${payload.iss}'s archive`);
       return verdict;
     }
-    await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase));
+    await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
     pass("signature", `signed by the authority ${payload.iss}#${fragment}`);
   } catch (error) {
     fail("signature", `tier credential does not verify: ${error instanceof Error ? error.message : "?"}`);

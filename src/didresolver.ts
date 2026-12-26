@@ -454,7 +454,7 @@ async function verifyDidDocumentUnguarded(
         errors.push("the document does not match the bytes its proof signed");
       } else {
         try {
-          await compactVerify(document.proof.jws, publicJwkFromMultibase(named.publicKeyMultibase));
+          await compactVerify(document.proof.jws, publicJwkFromMultibase(named.publicKeyMultibase), { algorithms: ["EdDSA"] });
         } catch {
           errors.push("the document's proof does not verify against the key it names");
         }

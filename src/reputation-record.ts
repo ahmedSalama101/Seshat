@@ -197,7 +197,7 @@ export async function verifyReputationRecord(options: VerifyReputationRecordOpti
     return verdict;
   }
   try {
-    await compactVerify(options.record, publicJwkFromMultibase(key.public_key_multibase));
+    await compactVerify(options.record, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
     pass("record-signature", `signed by ${parsed.did}, and it has not been edited since`);
   } catch {
     fail("record-signature", "the record does not verify against the key its kid names");

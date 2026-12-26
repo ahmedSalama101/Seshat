@@ -294,7 +294,7 @@ async function verifyCarriedCredential(
     return verdict;
   }
   try {
-    await compactVerify(credential, publicJwkFromMultibase(key.public_key_multibase));
+    await compactVerify(credential, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
   } catch {
     fail("identity-provider", `the credential does not verify against ${fragment}`);
     return verdict;

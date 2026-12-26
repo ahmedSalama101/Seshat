@@ -78,7 +78,7 @@ export async function verifyRegistryCard(
             : describeKeyRefusal(fragment, refusal, payload.iss),
         );
       } else {
-        await compactVerify(credential, publicJwkFromMultibase(record.public_key_multibase));
+        await compactVerify(credential, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
       }
     } catch (error) {
       errors.push(`card signature does not verify: ${error instanceof Error ? error.message : "?"}`);

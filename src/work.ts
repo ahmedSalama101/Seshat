@@ -650,7 +650,7 @@ export async function verifyWorkAgreement(
       continue;
     }
     try {
-      await compactVerify(signature.jws, publicJwkFromMultibase(record.public_key_multibase));
+      await compactVerify(signature.jws, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
       pass(`signature:${role}`, `${role} ${did} signed with assertion key ${fragment}`);
     } catch {
       fail(`signature:${role}`, `the ${role}'s signature does not verify against ${fragment}`);
@@ -972,7 +972,7 @@ export async function verifyCompletionAttestation(
     return verdict;
   }
   try {
-    await compactVerify(options.attestation, publicJwkFromMultibase(resolved.publicKeyMultibase));
+    await compactVerify(options.attestation, publicJwkFromMultibase(resolved.publicKeyMultibase), { algorithms: ["EdDSA"] });
     pass("signature", `signed by ${payload.iss}#${resolved.keyId}`);
   } catch {
     fail("signature", "the attestation's signature does not verify against the key named by kid");

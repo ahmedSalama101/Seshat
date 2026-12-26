@@ -91,7 +91,7 @@ export async function verifyRetirementIntent(
   const checks: RetirementVerdict["checks"] = [];
   let claims: RetirementIntentClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(intent, options.publicKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(intent, options.publicKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== RETIREMENT_INTENT_TYP) {
       return { valid: false, claims: null, checks: [{ id: "type", status: "fail", detail: `the intent's type is ${JSON.stringify(protectedHeader.typ)}, not ${RETIREMENT_INTENT_TYP}` }] };
     }
@@ -244,7 +244,7 @@ export async function verifySuccessionCredential(
   const checks: SuccessionCredentialVerdict["checks"] = [];
   let claims: SuccessionCredentialClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(credential, options.publicKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(credential, options.publicKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== SUCCESSION_CREDENTIAL_TYP) {
       return { valid: false, claims: null, checks: [{ id: "type", status: "fail", detail: `the credential's type is ${JSON.stringify(protectedHeader.typ)}, not ${SUCCESSION_CREDENTIAL_TYP}` }] };
     }

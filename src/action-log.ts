@@ -302,7 +302,7 @@ export async function verifyActionLog(options: VerifyActionLogOptions): Promise<
       return;
     }
     try {
-      await compactVerify(entry.witness_sig, publicJwkFromMultibase(key.public_key_multibase));
+      await compactVerify(entry.witness_sig, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
     } catch {
       fail("witness-signature", `${where} does not verify against ${kid}`);
       broken = true;

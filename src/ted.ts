@@ -186,7 +186,7 @@ export async function verifyTedAttestation(
   const checks: TedVerdict["checks"] = [];
   let claims: TedAttestationClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(attestation, options.publicKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(attestation, options.publicKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== TED_ATTESTATION_TYP) {
       return {
         valid: false,
