@@ -569,8 +569,9 @@ const selfIssuedLayers = (a: Args): LayerKey[] => {
  *
  * `main` refuses a flag no command knows, and that is not enough here: `--passport` is known because other commands
  * read it, so `work pay --passport x` passed the global check, was never read by the command, and issued a receipt
- * with no key check and exit 0. A caller cannot tell that from the check having run, so on the commands that sign an
- * unread flag is an error, whether or not some other command reads it.
+ * with no key check and exit 0. A caller cannot tell that from the check having run, so on the work commands that
+ * sign an unread flag is an error, whether or not some other command reads it. \`issue\` and \`renew\` sign too and are
+ * not behind this guard; they are named here so the narrower scope is a decision a reader can see.
  */
 function refuseUnknownFlags(a: Args, command: string, allowed: readonly string[]): void {
   const unknown = [...a.flags.keys()].filter((name) => !allowed.includes(name));

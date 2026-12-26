@@ -257,7 +257,7 @@ export async function issuePaymentReceipt(options: IssuePaymentReceiptOptions): 
       key: options.key,
       did: options.did,
       at: paidAt,
-      when: "the instant this receipt says the payment was made",
+      when: state === "reversed" ? "the instant this receipt records" : "the instant this receipt says the payment was made",
     });
   }
   const statement: PaymentStatement = {

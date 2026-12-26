@@ -603,5 +603,7 @@ test("work reverse refuses a key that was not current at the reversal's instant,
   );
   assert.equal(refused.status, 1, refused.stdout);
   assert.match(refused.stderr, /assertion-2 was not current for .* at 2026-12-14T10:00:00\.000Z/);
+  // A reversal's instant is when the money went back, not when the payment was made, and the message says which.
+  assert.match(refused.stderr, /the instant this receipt records/);
   assert.equal(existsSync(reversal), false);
 });
