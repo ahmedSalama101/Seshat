@@ -3649,9 +3649,13 @@ approved, so the approval outlives the process that checked it.
 
 **The baseline is generated, and the build checks it.** The documents already in this tree were published before
 this rule existed, and a rule cannot retroactively approve them. `docs/schemas/GOVERNANCE-BASELINE.json` is the
-list of them: one entry per digest, with the `$id` and the instant the rule took effect, written by
+list of them: one entry per digest, with the `$id`, an `origin` and the instant the rule took effect, written by
 `scripts/schema-baseline.mjs` from the tree rather than by hand, and carrying an existing entry's date forward so
-regenerating it changes nothing. `verifySchemaTree` treats a document as covered when a change record approves its
+regenerating it changes nothing. `origin` is `pre-rule` for a document that was published before the rule and
+`approved` for one whose bytes a change record carries, and the two are never written as each other: **the thirteen
+documents that predate this rule were accepted as they stand by the maintainer of this tree on the date the rule took
+effect, and that acceptance is not a signature by anyone over them.** An entry that says `approved` with no change
+record behind it is drift, not a claim this build lets stand. `verifySchemaTree` treats a document as covered when a change record approves its
 digest or the baseline names it, and names every document it cannot account for; `baselineDrift` adds the other
 direction, so a baseline entry that no longer matches a document, or that names an `$id` the document does not,
 is drift too. The build runs `node scripts/schema-baseline.mjs --check`, so a schema edited by hand without a

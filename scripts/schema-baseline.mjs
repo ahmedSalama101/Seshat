@@ -46,6 +46,9 @@ if (check) {
     for (const entry of drift.mismatched) {
       process.stderr.write(`  the baseline calls ${entry.document} ${entry.baseline_id}, and the document says ${entry.document_id ?? "nothing"}\n`);
     }
+    for (const entry of drift.unbacked) {
+      process.stderr.write(`  the baseline says ${entry.id} (${entry.document}) was approved, and no change record approves it\n`);
+    }
     process.stderr.write(
       'A document that predates the rule goes in the baseline ("node scripts/schema-baseline.mjs"); a change to a published schema goes through a change record that carries the 75% share (SPEC §12.65).\n',
     );
@@ -56,7 +59,7 @@ if (check) {
 }
 
 const existing = read();
-const documents = baselineFor(root, { governedFrom: new Date().toISOString(), existing });
+const documents = baselineFor(root, { since: new Date().toISOString(), existing });
 writeFileSync(path, `${JSON.stringify({ documents }, null, 2)}\n`);
 process.stdout.write(`${path}: ${documents.length} documents\n`);
-for (const entry of documents) process.stdout.write(`  ${entry.id} ${entry.document}\n`);
+for (const entry of documents) process.stdout.write(`  ${entry.origin.padEnd(8)} ${entry.id} ${entry.document}\n`);

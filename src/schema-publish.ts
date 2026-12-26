@@ -86,10 +86,19 @@ export interface PublishSuccess {
 export interface BaselineEntry {
   /** The document's `$id`. */
   id: string;
-  /** The sha3-256 of the bytes that were published before the rule. */
+  /** The sha3-256 of the document's bytes. */
   document: string;
-  /** When the rule took effect, RFC 3339. */
-  governed_from: string;
+  /**
+   * How this document came to be in the tree, which is the one thing the baseline must not overstate.
+   *
+   * `pre-rule`: it was published before this rule existed. The maintainer accepted it as it stands on the date the
+   * rule took effect; that is an act of acceptance and **not a signature by anyone over the document**, and the
+   * baseline says so rather than dressing thirteen unapproved documents as thirteen approved ones.
+   * `approved`: a change record in `CHANGES/` carries the approvals for exactly these bytes.
+   */
+  origin: "pre-rule" | "approved";
+  /** When the rule took effect, RFC 3339. For a `pre-rule` entry that is also the date it was accepted as it stands. */
+  since: string;
 }
 
 /** Where the baseline lives, relative to the tree's root. */
@@ -298,7 +307,9 @@ export function verifySchemaTree(options: { root: string; baseline?: BaselineEnt
       continue;
     }
     const base = baseline.find((entry) => entry.document === document);
-    if (base !== undefined) {
+    // An entry that says `approved` covers nothing on its own: the approval is the record, and a record that is not
+    // there is the drift `baselineDrift` names.
+    if (base !== undefined && base.origin === "pre-rule") {
       pre.push({ path, document, id: base.id });
       continue;
     }
@@ -318,29 +329,32 @@ export interface BaselineDrift {
   stale: BaselineEntry[];
   /** Baseline entries whose `id` is not the `$id` of the document they name. */
   mismatched: { document: string; baseline_id: string; document_id: string | null }[];
+  /** Entries that claim an approval and have no change record behind it. */
+  unbacked: { document: string; id: string }[];
 }
 
 /**
  * The baseline this tree would be given now: every document that no change record approves, keyed by its digest.
  *
- * `governed_from` is carried over from the entry already recorded for that digest, so regenerating the file is a
- * no-op for documents it already covers: a date that moves every time the file is written is a date that means
- * nothing. A document this build has never seen gets the instant it was first written into the baseline, which the
- * caller supplies so the function stays pure.
+ * `since` is carried over from the entry already recorded for that digest, so regenerating the file is a no-op for
+ * documents it already covers: a date that moves every time the file is written is a date that means nothing. A
+ * document this build has never seen gets the instant it was first written into the baseline, which the caller
+ * supplies so the function stays pure. `origin` is decided from the tree, not carried over: a document whose bytes a
+ * change record approves is `approved`, and every other one is `pre-rule`.
  */
-export function baselineFor(root: string, options: { governedFrom: string; existing?: BaselineEntry[] }): BaselineEntry[] {
+export function baselineFor(root: string, options: { since: string; existing?: BaselineEntry[] }): BaselineEntry[] {
   const records = changeRecords(root);
   const existing = options.existing ?? readBaseline(root);
   const entries: BaselineEntry[] = [];
   for (const path of schemaDocuments(root)) {
     const document = sha3_256Hex(readFileSync(join(root, path), "utf8"));
-    if (records.some((record) => record.document === document)) continue;
     const already = existing.find((entry) => entry.document === document);
     const id = documentId(readFileSync(join(root, path), "utf8"));
     entries.push({
       id: already?.id ?? id ?? path,
       document,
-      governed_from: already?.governed_from ?? options.governedFrom,
+      origin: records.some((record) => record.document === document) ? "approved" : "pre-rule",
+      since: already?.since ?? options.since,
     });
   }
   return entries.sort((a, b) => a.document.localeCompare(b.document));
@@ -369,10 +383,20 @@ export function baselineDrift(options: { root: string; baseline?: BaselineEntry[
     const id = documentId(readFileSync(join(options.root, path), "utf8"));
     if (id !== entry.id) mismatched.push({ document, baseline_id: entry.id, document_id: id });
   }
+  const unbacked = baseline
+    .filter((entry) => entry.origin === "approved")
+    .filter((entry) => !changeRecords(options.root).some((record) => record.document === entry.document))
+    .map((entry) => ({ document: entry.document, id: entry.id }));
   return {
-    ok: tree.unapproved.length === 0 && tree.orphaned.length === 0 && stale.length === 0 && mismatched.length === 0,
+    ok:
+      tree.unapproved.length === 0 &&
+      tree.orphaned.length === 0 &&
+      stale.length === 0 &&
+      mismatched.length === 0 &&
+      unbacked.length === 0,
     uncovered: tree.unapproved,
     stale,
     mismatched,
+    unbacked,
   };
 }
