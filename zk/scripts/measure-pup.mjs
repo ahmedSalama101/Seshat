@@ -16,15 +16,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
 import { Noir } from "@noir-lang/noir_js";
-import {
-  PUP_TREE_DEPTH,
-  deviceKeyHash,
-  entropyCommitment,
-  entropyNullifier,
-  fieldOfBytes,
-  hexToField,
-  PupRegister,
-} from "../../dist/src/index.js";
+import { deviceKeyHash, entropyCommitment, PupRegister } from "../../dist/src/index.js";
+import { artifactParameters, pupWitnessInputs } from "../dist/src/pup-witness-inputs.js";
 
 const root = new URL("..", import.meta.url).pathname;
 const artifact = JSON.parse(readFileSync(join(root, "artifacts", "pup_absence.json"), "utf8"));
@@ -34,29 +27,16 @@ const register = new PupRegister();
 for (const seed of ["seshat-witness-a", "seshat-witness-b", "seshat-witness-c", "seshat-witness-d", "seshat-witness-e"]) {
   register.add(entropyCommitment(new TextEncoder().encode(seed), new Uint8Array(), deviceKey));
 }
-const entropy = new TextEncoder().encode("seshat-witness-absent");
-const salt = new TextEncoder().encode("witness-salt");
-const proof = register.absenceProof(entropyCommitment(entropy, salt, deviceKey));
-const f = (hex) => hexToField(hex).toString();
-const pad = (side) =>
-  Array.from({ length: PUP_TREE_DEPTH }, (_, i) => (side ? f(side.path[i]) : "0"));
-
-const inputs = {
-  entropy: fieldOfBytes(entropy).toString(),
-  salt: fieldOfBytes(salt).toString(),
-  left: proof.left ? f(proof.left.commitment) : "0",
-  left_index: String(proof.left ? proof.left.index : 0),
-  left_path: pad(proof.left),
-  left_present: proof.left !== null,
-  right: proof.right ? f(proof.right.commitment) : "0",
-  right_index: String(proof.right ? proof.right.index : 0),
-  right_path: pad(proof.right),
-  right_present: proof.right !== null,
-  root: register.rootField().toString(),
-  size: String(register.size()),
-  nullifier: hexToField(entropyNullifier(entropy)).toString(),
-  device_key_hash: hexToField(deviceKey).toString(),
-};
+// A thirty-two byte source, because that is the source this circuit signs: the DID is sha3-256 of exactly these bytes.
+const entropy = new Uint8Array(
+  await crypto.subtle.digest("SHA-256", new TextEncoder().encode("seshat-witness-absent")),
+);
+const inputs = pupWitnessInputs({ entropy, salt: new TextEncoder().encode("witness-salt"), deviceKey, register });
+// The builder and the circuit are held together here as well as in the test: a parameter the artifact declares and
+// this witness does not carry fails before anything is proved.
+const declared = artifactParameters(artifact);
+const missing = declared.filter((name) => !(name in inputs));
+if (missing.length > 0) throw new Error(`the witness is missing ${missing.join(", ")}, which the artifact declares`);
 
 const api = await Barretenberg.new({ skipSrsInit: true });
 try {
@@ -88,7 +68,11 @@ try {
       {
         circuit: "pup_absence",
         gates: stats?.numGates ?? null,
-        acir_opcodes: 3257,
+        // Read from the artifact rather than typed: the numbers here are the size of the circuit that is committed, and
+        // a hard-coded one stops being true the moment the circuit changes. The opcode count is not derivable from
+        // the artifact - `nargo info --package pup_absence` prints it - so this script does not claim one.
+        artifact_bytes: readFileSync(join(root, "artifacts", "pup_absence.json")).length,
+        artifact_bytecode_bytes: artifact.bytecode ? artifact.bytecode.length / 2 : null,
         leaves: register.size(),
         proof_bytes: bytes,
         prove_ms: proveMs,
@@ -97,6 +81,11 @@ try {
         tampered_root_refused: tampered,
         tampered_device_key_refused: await noir
           .execute({ ...inputs, device_key_hash: (BigInt(inputs.device_key_hash) + 1n).toString() })
+          .then(() => false, () => true),
+        // The DID binding, measured the same way: a witness whose first half is not the hash of the entropy does not
+        // solve, which is the assertion that closes the squatting finding.
+        tampered_did_half_refused: await noir
+          .execute({ ...inputs, did_hi: (BigInt(inputs.did_hi) + 1n).toString() })
           .then(() => false, () => true),
       },
       null,
