@@ -213,19 +213,23 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    sign the work agreement as one party; the signing key is checked
                                                    against the party's own archive at the instant the terms say
                                                    they were made, and refused if it was not current then
-  seshat work attest --agreement <f> --keys <client> [--outcome completed|partial]
+  seshat work attest --agreement <f> --keys <client> --passport <p> [--outcome completed|partial]
                   [--quality 0.9] --out <attestation.jws>
-                                                   the client attests the work was done
+                                                   the client attests the work was done; the verification key is
+                                                   checked against the client's own archive at the instant the
+                                                   attestation records, and refused if it was not current then
   seshat work attach --passport <p> --attestation <f> [--client <client passport>]
                   --out <p2>                       put the attestation into the passport
   seshat work verify --attestation <f> [--worker <p>] [--client <p>]
                                                    verify one attestation, offline
-  seshat work pay    --agreement <f> --keys <party> --rail <token> --external-ref <ref>
+  seshat work pay    --agreement <f> --keys <party> --passport <p> --rail <token> --external-ref <ref>
                   [--amount <a>] [--paid-at <t>] --out <receipt.json>
-                                                   record a payment as one party (work 0.2)
-  seshat work reverse --receipt <f> --keys <party> --external-ref <ref>
+                                                   record a payment as one party (work 0.2); the assertion key is
+                                                   checked against the party's own archive at paid_at
+  seshat work reverse --receipt <f> --keys <party> --passport <p> --external-ref <ref>
                   [--amount <a>] [--paid-at <t>] --out <reversal.json>
-                                                   record a reversal of a payment
+                                                   record a reversal of a payment; the assertion key is checked
+                                                   against the party's own archive at the reversal's instant
   seshat work payment --receipt <f> [--worker <p>] [--client <p>] [--rail <p>]
                   [--rails <config.json>] [--json]
                                                    verify a payment receipt, offline; with --rails, read the chain
@@ -560,6 +564,23 @@ const selfIssuedLayers = (a: Args): LayerKey[] => {
   }
   return layers as LayerKey[];
 };
+/**
+ * Refuse a flag this command does not read.
+ *
+ * `main` refuses a flag no command knows, and that is not enough here: `--passport` is known because other commands
+ * read it, so `work pay --passport x` passed the global check, was never read by the command, and issued a receipt
+ * with no key check and exit 0. A caller cannot tell that from the check having run, so on the commands that sign an
+ * unread flag is an error, whether or not some other command reads it.
+ */
+function refuseUnknownFlags(a: Args, command: string, allowed: readonly string[]): void {
+  const unknown = [...a.flags.keys()].filter((name) => !allowed.includes(name));
+  if (unknown.length > 0) {
+    throw new Error(
+      `${command} does not take ${unknown.map((name) => `--${name}`).join(", ")}: it reads ${allowed.map((name) => `--${name}`).join(", ")}`,
+    );
+  }
+}
+
 const requireFlag = (a: Args, n: string): string => {
   const v = flagString(a, n);
   if (v === null) throw new Error(`missing required flag --${n}`);
@@ -1532,6 +1553,7 @@ function readAgreement(path: string): WorkAgreement {
 }
 
 async function cmdWorkAgree(args: Args): Promise<number> {
+  refuseUnknownFlags(args, "work agree", ["terms", "keys", "passport", "out"]);
   const keysPath = requireFlag(args, "keys");
   const outPath = requireFlag(args, "out");
   const termsPath = flagString(args, "terms");
@@ -1565,6 +1587,7 @@ async function cmdWorkAgree(args: Args): Promise<number> {
 }
 
 async function cmdWorkAttest(args: Args): Promise<number> {
+  refuseUnknownFlags(args, "work attest", ["agreement", "keys", "passport", "out", "outcome", "quality", "worker"]);
   const agreementPath = requireFlag(args, "agreement");
   const keysPath = requireFlag(args, "keys");
   const outPath = requireFlag(args, "out");
@@ -1577,6 +1600,7 @@ async function cmdWorkAttest(args: Args): Promise<number> {
     agreement,
     clientDid: identity.did,
     clientKey: identity.keys.verification,
+    card: c1FromPassport(readPassport(requireFlag(args, "passport"))),
     ...(flagString(args, "worker") ? { workerDid: flagString(args, "worker") as string } : {}),
     outcome,
     ...(quality !== null ? { qualityScore: Number(quality) } : {}),
@@ -1637,6 +1661,7 @@ function readReceipt(path: string): PaymentReceipt {
 }
 
 async function cmdWorkPay(args: Args): Promise<number> {
+  refuseUnknownFlags(args, "work pay", ["agreement", "keys", "passport", "out", "rail", "external-ref", "amount", "paid-at"]);
   const agreementPath = requireFlag(args, "agreement");
   const keysPath = requireFlag(args, "keys");
   const outPath = requireFlag(args, "out");
@@ -1648,6 +1673,7 @@ async function cmdWorkPay(args: Args): Promise<number> {
     agreement,
     did: identity.did,
     key: identity.keys.assertion,
+    card: c1FromPassport(readPassport(requireFlag(args, "passport"))),
     rail: requireFlag(args, "rail"),
     externalRef: requireFlag(args, "external-ref"),
     ...(amount !== null ? { amount } : {}),
@@ -1662,6 +1688,7 @@ async function cmdWorkPay(args: Args): Promise<number> {
 }
 
 async function cmdWorkReverse(args: Args): Promise<number> {
+  refuseUnknownFlags(args, "work reverse", ["receipt", "keys", "passport", "out", "amount", "paid-at", "rail", "external-ref"]);
   const receiptPath = requireFlag(args, "receipt");
   const keysPath = requireFlag(args, "keys");
   const outPath = requireFlag(args, "out");
@@ -1673,6 +1700,7 @@ async function cmdWorkReverse(args: Args): Promise<number> {
     agreement: original.agreement,
     did: identity.did,
     key: identity.keys.assertion,
+    card: c1FromPassport(readPassport(requireFlag(args, "passport"))),
     rail: flagString(args, "rail") ?? original.statement.rail,
     externalRef: requireFlag(args, "external-ref"),
     ...(amount !== null ? { amount } : {}),
