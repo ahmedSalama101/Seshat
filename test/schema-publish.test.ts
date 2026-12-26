@@ -12,6 +12,7 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,7 @@ import {
   attestSchemaChange,
   baselineDrift,
   baselineFor,
+  writeBaseline,
   generateAgentIdentity,
   issueSchemaChange,
   publishSchemaDocument,
@@ -248,14 +250,14 @@ test("the tree check names a document nobody approved, and accounts for the ones
     const baseline: BaselineEntry[] = [
       { id: "urn:seshat:schema:registry:v1.0:registry-record", document: sha3_256Hex(legacy), origin: "pre-rule", since: NOW.toISOString() },
     ];
-    const covered = verifySchemaTree({ root: f.root, baseline });
+    const covered = await verifySchemaTree({ root: f.root, baseline, resolveKey: f.resolveKey });
     assert.equal(covered.ok, true, JSON.stringify(covered));
     assert.equal(covered.approved.length, 1);
     assert.equal(covered.pre_governance.length, 1);
 
     // And one that is neither: the tree check is what makes a hand edit visible.
     writeFileSync(join(f.root, "registry/v1.1/inserted-by-hand.schema.json"), documentOf("urn:seshat:schema:registry:v1.1:inserted"));
-    const found = verifySchemaTree({ root: f.root, baseline });
+    const found = await verifySchemaTree({ root: f.root, baseline, resolveKey: f.resolveKey });
     assert.equal(found.ok, false);
     assert.deepEqual(
       found.unapproved.map((entry) => entry.path),
@@ -267,7 +269,7 @@ test("the tree check names a document nobody approved, and accounts for the ones
   }
 });
 
-test("the baseline is generated from the tree, and a hand edit to a schema is a drift the build can see", () => {
+test("the baseline is generated from the tree, and a hand edit to a schema is a drift the build can see", async () => {
   const root = tree();
   try {
     const path = join(root, "registry", "v1.1", "record.schema.json");
@@ -275,24 +277,25 @@ test("the baseline is generated from the tree, and a hand edit to a schema is a 
     writeFileSync(path, document);
     const digest = sha3_256Hex(document);
 
-    const generated = baselineFor(root, { since: NOW.toISOString() });
+    // A document is adopted by digest, never by the tool's own judgement: this one is named as genuinely pre-rule.
+    const generated = await baselineFor(root, { adopt: [digest] });
     assert.deepEqual(generated.map((entry) => entry.document), [digest]);
     assert.equal(generated[0]?.id, "urn:seshat:schema:registry:v1.1:record");
     writeFileSync(
       join(root, "GOVERNANCE-BASELINE.json"),
       `${JSON.stringify({ documents: generated }, null, 2)}\n`,
     );
-    assert.equal(baselineDrift({ root }).ok, true, "the tree it was generated from is accounted for");
+    assert.equal((await baselineDrift({ root })).ok, true, "the tree it was generated from is accounted for");
 
     // Regenerating keeps the date it already recorded: a date that moves on every write is a date that means nothing.
-    const again = baselineFor(root, { since: new Date("2027-01-01T00:00:00.000Z").toISOString() });
-    assert.equal(again[0]?.since, NOW.toISOString());
+    const again = await baselineFor(root);
+    assert.equal(again[0]?.since, "2026-12-26T00:00:00.000Z", "the date is the rule's, not the tool's");
     assert.equal(again[0]?.origin, "pre-rule", "nothing approves this document, so the baseline must not say anything does");
 
     // One byte appended to the document: the baseline no longer names it, and the tree holds a document nobody
     // approved. That is the hand edit this check exists to catch.
     writeFileSync(path, `${document}\n`);
-    const drift = baselineDrift({ root });
+    const drift = await baselineDrift({ root });
     assert.equal(drift.ok, false);
     assert.equal(drift.uncovered.length, 1);
     assert.equal(drift.stale.length, 1, "the entry for the bytes that were there is stale");
@@ -301,7 +304,7 @@ test("the baseline is generated from the tree, and a hand edit to a schema is a 
   }
 });
 
-test("a baseline entry that names the wrong id is drift, not a pass", () => {
+test("a baseline entry that names the wrong id is drift, not a pass", async () => {
   const root = tree();
   try {
     const path = join(root, "registry", "v1.1", "record.schema.json");
@@ -309,7 +312,7 @@ test("a baseline entry that names the wrong id is drift, not a pass", () => {
     writeFileSync(path, document);
     const digest = sha3_256Hex(document);
     const wrong: BaselineEntry[] = [{ id: "urn:seshat:schema:registry:v1.0:record", document: digest, origin: "pre-rule", since: NOW.toISOString() }];
-    const drift = baselineDrift({ root, baseline: wrong });
+    const drift = await baselineDrift({ root, baseline: wrong });
     assert.equal(drift.ok, false);
     assert.deepEqual(drift.mismatched, [
       { document: digest, baseline_id: "urn:seshat:schema:registry:v1.0:record", document_id: "urn:seshat:schema:registry:v1.1:record" },
@@ -319,10 +322,10 @@ test("a baseline entry that names the wrong id is drift, not a pass", () => {
   }
 });
 
-test("the shipped baseline accounts for the shipped tree, and every one of its entries says how it got there", () => {
+test("the shipped baseline accounts for the shipped tree, and every one of its entries says how it got there", async () => {
   // The tree in this repository, not a fixture: the file that ships has to describe the documents that ship with it.
   const shipped = join(process.cwd(), "docs", "schemas");
-  const drift = baselineDrift({ root: shipped });
+  const drift = await baselineDrift({ root: shipped });
   assert.equal(drift.ok, true, JSON.stringify(drift));
   const documents = JSON.parse(readFileSync(join(shipped, "GOVERNANCE-BASELINE.json"), "utf8")) as { documents: BaselineEntry[] };
   assert.equal(documents.documents.length > 0, true, "the shipped baseline is empty, so it accounts for nothing");
@@ -347,17 +350,133 @@ test("a document a change record approves is marked approved, and a baseline ent
       now: NOW,
     });
     assert.equal(result.published, true, JSON.stringify(result));
-    const entries = baselineFor(root, { since: NOW.toISOString() });
+    const entries = await baselineFor(root, { resolveKey: f.resolveKey });
     const entry = entries.find((candidate) => candidate.document === sha3_256Hex(f.document));
     assert.equal(entry?.origin, "approved", "the change record approves these bytes, so the baseline says so");
 
     // The record is the approval: an entry that says approved with no record behind it covers nothing.
     rmSync(join(root, "CHANGES"), { recursive: true, force: true });
     writeFileSync(join(root, "GOVERNANCE-BASELINE.json"), `${JSON.stringify({ documents: entries }, null, 2)}\n`);
-    const drift = baselineDrift({ root });
+    const drift = await baselineDrift({ root, resolveKey: f.resolveKey });
     assert.equal(drift.ok, false);
     assert.equal(drift.unbacked.length, 1);
     assert.equal(drift.uncovered.length, 1, "and the document is not covered by a claim with nothing behind it");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a record whose signature does not verify is not an approval, whatever it says about itself", async () => {
+  const root = tree();
+  try {
+    const document = JSON.stringify({ $id: "urn:seshat:schema:registry:v1.1:record" });
+    writeFileSync(join(root, "registry", "v1.1", "record.schema.json"), document);
+    const digest = sha3_256Hex(document);
+    mkdirSync(join(root, "CHANGES"), { recursive: true });
+    // Exactly the shape a record has, and a JWS nobody signed. Before this check it was read as an approval.
+    writeFileSync(
+      join(root, "CHANGES", `${digest}.json`),
+      `${JSON.stringify({ id: "urn:seshat:schema:registry:v1.1:record", document: digest, previous: null, jws: "not-a-jws-nobody-signed-this", published_at: NOW.toISOString() }, null, 2)}\n`,
+    );
+    const verdict = await verifySchemaTree({ root, resolveKey: () => null });
+    assert.equal(verdict.approved.length, 0, "a record that does not verify approves nothing");
+    assert.equal(verdict.unverified.length, 1);
+    assert.equal(verdict.unapproved.length, 1);
+    assert.equal(verdict.ok, false);
+
+    // And with no resolver at all it is not read as a pass either: an unchecked signature is not a checked one.
+    const unchecked = await verifySchemaTree({ root });
+    assert.equal(unchecked.approved.length, 0);
+    assert.match(unchecked.unverified[0]?.reason ?? "", /no key resolver was given/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the generator does not adopt a document it has not been told to, so running the tool cannot bless a new one", async () => {
+  const root = tree();
+  try {
+    const legacy = JSON.stringify({ $id: "urn:seshat:schema:registry:v1.0:registry-record" });
+    mkdirSync(join(root, "registry", "v1.0"), { recursive: true });
+    writeFileSync(join(root, "registry", "v1.0", "registry-record.schema.json"), legacy);
+    const first = await baselineFor(root, { adopt: [sha3_256Hex(legacy)] });
+    writeBaseline(root, first);
+    assert.equal((await baselineDrift({ root })).ok, true);
+
+    // A document that appears after the rule: not approved, and not in the baseline. The tool will not add it by
+    // itself, so the check keeps failing until somebody adopts it by digest or publishes it through a change record.
+    const fresh = JSON.stringify({ $id: "urn:seshat:schema:registry:v1.1:record" });
+    mkdirSync(join(root, "registry", "v1.1"), { recursive: true });
+    writeFileSync(join(root, "registry", "v1.1", "record.schema.json"), fresh);
+    const digest = sha3_256Hex(fresh);
+    assert.equal((await baselineFor(root)).some((entry) => entry.document === digest), false);
+    writeBaseline(root, await baselineFor(root));
+    const drift = await baselineDrift({ root });
+    assert.equal(drift.ok, false);
+    assert.equal(drift.uncovered.length, 1);
+
+    // Named explicitly, it is adopted, and then the tree is accounted for again.
+    const adopted = await baselineFor(root, { adopt: [digest] });
+    assert.equal(adopted.some((entry) => entry.document === digest), true);
+    writeBaseline(root, adopted);
+    assert.equal((await baselineDrift({ root })).ok, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the command publishes through the gate, and refuses a change short of the share", async () => {
+  const root = tree();
+  try {
+    const cli = join(process.cwd(), "dist", "src", "cli.js");
+    const keys = new Map(
+      [...STEWARDS, PROPOSER].map((identity) => [
+        `${identity.did}#${identity.keys.verification.keyId}`,
+        identity.keys.verification.publicKeyJwk as Record<string, unknown>,
+      ]),
+    );
+    const scratch = mkdtempSync(join(tmpdir(), "seshat-schema-cli-"));
+    writeFileSync(join(scratch, "keys.json"), JSON.stringify(Object.fromEntries(keys)));
+    writeFileSync(join(scratch, "population.json"), JSON.stringify(POPULATION));
+
+    const run = (options: { approvals: number; document: string; changeJws: string }) => {
+      writeFileSync(join(scratch, "document.json"), options.document);
+      writeFileSync(join(scratch, "change.jws"), options.changeJws);
+      const result = spawnSync(
+        process.execPath,
+        [
+          cli,
+          "schema",
+          "publish",
+          "--dir",
+          root,
+          "--path",
+          "registry/v1.1/register-request.schema.json",
+          "--document",
+          join(scratch, "document.json"),
+          "--change",
+          join(scratch, "change.jws"),
+          "--population",
+          join(scratch, "population.json"),
+          "--keys",
+          join(scratch, "keys.json"),
+        ],
+        { encoding: "utf8" },
+      );
+      return { status: result.status, out: `${result.stdout}${result.stderr}` };
+    };
+
+    const short = await fixture({ approvals: 5, root });
+    const refused = run({ approvals: 5, document: short.document, changeJws: short.changeJws });
+    assert.equal(refused.status, 1, refused.out);
+    assert.match(refused.out, /"published": false/);
+    assert.equal(existsSync(join(root, "registry", "v1.1", "register-request.schema.json")), false, "a refusal writes nothing");
+
+    const full = await fixture({ approvals: 8, root });
+    const published = run({ approvals: 8, document: full.document, changeJws: full.changeJws });
+    assert.equal(published.status, 0, published.out);
+    assert.match(published.out, /"published": true/);
+    assert.equal(readFileSync(join(root, "registry", "v1.1", "register-request.schema.json"), "utf8"), full.document);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

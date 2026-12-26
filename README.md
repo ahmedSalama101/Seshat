@@ -412,6 +412,7 @@ A trust list says who vouches for a registry; it does not make the registry hone
 - `work agree`, `attest`, `attach`, `verify` — the two-party work loop.
 - `work pay`, `reverse`, `payment` — payment receipts and their reversals.
 - `registry serve`, `register`, `verify`, `revoke`, `deactivate`, `status-entry`, `trustlist`, `backup`, `restore`, `promote` — run a registry, drive one, and promote a replica to primary. A registry admits nobody without a verifier for a proof of unique possession (R-063): it loads the one the zk package exports, checks its artifact and reference string against their pins at startup, and refuses to start if it cannot. There is no flag that turns that off, and a proof it cannot check is a refusal with a reason rather than a registration taken on trust.
+- `schema publish` — publish a schema document, if the change that carries it has the 75% share the charter asks for (R-073).
 - `monitor`, `gossip serve`, `gossip status`, `gossip publish` — compare registries' logs, and carry a proven conflict or an equivocation proof to a peer.
 - `oracle init`, `ingest`, `cycle`, `serve`, `show`, `verify` — run a reputation oracle: verify the records, publish the distribution, serve the parameters.
 - `demo`, `work demo`, `demo:two-owners`, `demo:oracle` — two agents end to end in one process, and two networks with a ported score and a migration; the two-owners one also writes a verification page.
@@ -531,7 +532,7 @@ properties:
 
 The one it skips is signer-side, not verifier-side: reusing a nonce pair produces a valid signature that leaks the signing share, so a verifier sees nothing to refuse and cannot check it. The vector carries a `signerOnly` marker naming the TypeScript test that does prove it, and the runner prints that reason on every run, so a green build never reads as "checked twice". The other FROST property a verifier does owe - that a two-share signature verifies under a 3-of-3 key, and that nothing in the bytes says how many shares stood behind it - is a vector this implementation runs, verified from the bytes with plain Ed25519.
 
-**The test suite** is 1394 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
+**The test suite** is 1397 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
 
 ```bash
 npm test
