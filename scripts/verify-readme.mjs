@@ -205,7 +205,7 @@ async function main() {
     expect("quick start 5: work demo", ["work", "demo"], { "the agreement": /agree/i, status: 0 }, { cwd: work });
 
     // The library demo the README names as `seshat demo`.
-    expect("the seven-layer demo", ["demo"], { "its own result line": /DEMO (OK|PASSED)/, status: 0 }, { cwd: work });
+    expect("the seven-layer demo", ["demo"], { "its own result line": /all \d+ expectations held/, status: 0 }, { cwd: work });
 
     // 6. two owners, two agents, one agreement, a stranger who checks it
     const twoOwners = spawnSync("npm", ["run", "--silent", "demo:two-owners"], {
