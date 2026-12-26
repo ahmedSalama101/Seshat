@@ -30,7 +30,7 @@ import { CURRENCY_RULE, isCurrency } from "./currency.js";
 import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, PassportError } from "./issue.js";
-import { findKey, instantOf } from "./identity.js";
+import { findKey } from "./identity.js";
 import type { RailTransfer } from "./rail.js";
 import type { CheckResult } from "./verify.js";
 import type { AgentKeyPair, IsoDateTime, Sha3Hash, TrustLevel } from "./types.js";
@@ -618,7 +618,10 @@ export async function verifyPaymentReceipt(options: VerifyPaymentOptions): Promi
         fail(`signature:${label}`, `no C1 credential for ${did}, so its signing key cannot be resolved offline`);
         continue;
       }
-      const record = findKey(card, fragment, { at: instantOf(Date.parse(statement.paid_at)) });
+      // `instantOf` reads seconds and multiplies by 1000; `Date.parse` already answered milliseconds, so the receipt
+      // was judged some 57,000 years from now and every signature on it was checked against a key long since retired
+      // (work review, MEDIUM).
+      const record = findKey(card, fragment, { at: new Date(Date.parse(statement.paid_at)) });
       if (!record) {
         fail(`signature:${label}`, `${fragment} is not a key ${did} held at ${statement.paid_at}`);
         continue;

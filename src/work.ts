@@ -589,15 +589,11 @@ export async function verifyWorkAgreement(
       fail(`signature:${role}`, `the ${role}'s signature header is unreadable: ${error instanceof Error ? error.message : "?"}`);
       continue;
     }
-    const agreementIat = (() => {
-      try {
-        const payload = JSON.parse(Buffer.from(signature.jws.split(".")[1] ?? "", "base64url").toString("utf8")) as { iat?: unknown };
-        return typeof payload.iat === "number" ? payload.iat : undefined;
-      } catch {
-        return undefined;
-      }
-    })();
-    const record = findKey(card, fragment, { at: instantOf(agreementIat) });
+    // The instant a signature has to be judged at is the instant the agreement says it was made. The JWS payload is
+    // the canonical terms, which carry no `iat`, so reading one there answered `undefined` and `instantOf` fell back
+    // to the wall clock: every agreement signed before a rotation was refused after it, and the comment above this
+    // function said the opposite (work review, HIGH).
+    const record = findKey(card, fragment, { at: new Date(Date.parse(agreement.terms.created_at)) });
     if (!record || record.role !== "assertion") {
       fail(`signature:${role}`, `${fragment} is not an assertion key of ${did}`);
       continue;
