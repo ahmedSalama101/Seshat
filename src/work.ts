@@ -354,6 +354,29 @@ export function createWorkAgreement(terms: WorkTerms): WorkAgreement {
   };
 }
 
+/**
+ * Refuse to sign with a key that was not current at the instant the object records.
+ *
+ * The archive is the only thing that can answer this: a key pair names a generation (`assertion-2`) and no window.
+ * So the refusal is available to a caller that holds its C1, and it is the same refusal in all three signing paths
+ * - an agreement, a completion and a payment - because they are judged at their own instant and a key that did not
+ * exist then signs nothing that verifies.
+ */
+export function requireKeyCurrentAt(options: {
+  card: C1CoreIdentity;
+  key: AgentKeyPair;
+  did: string;
+  at: Date;
+  when: string;
+}): void {
+  const record = findKey(options.card, options.key.keyId, { at: options.at });
+  if (record === null || record.public_key_multibase !== options.key.publicKeyMultibase) {
+    throw new PassportError(
+      `${options.key.keyId} was not current for ${options.did} at ${options.at.toISOString()}, ${options.when}: a key signs only what it was current for, so this signature would verify against nothing`,
+    );
+  }
+}
+
 export interface SignAgreementOptions {
   agreement: WorkAgreement;
   /** The signing party. Must be the client or the worker named in the terms. */
@@ -401,13 +424,13 @@ export async function signWorkAgreement(options: SignAgreementOptions): Promise<
   // signs nothing that verifies. Refusing here means the signer learns it at the moment of signing rather than the
   // counter-party learning it when it verifies (work review, follow-on from the wall-clock bug).
   if (options.card !== undefined) {
-    const at = new Date(Date.parse(agreement.terms.created_at));
-    const record = findKey(options.card, options.key.keyId, { at });
-    if (record === null || record.public_key_multibase !== options.key.publicKeyMultibase) {
-      throw new PassportError(
-        `${options.key.keyId} was not current for ${options.did} at ${agreement.terms.created_at}, the instant these terms say they were made: a key signs only what it was current for, so this signature would verify against nothing`,
-      );
-    }
+    requireKeyCurrentAt({
+      card: options.card,
+      key: options.key,
+      did: options.did,
+      at: new Date(Date.parse(agreement.terms.created_at)),
+      when: "the instant these terms say they were made",
+    });
   }
 
   const key = await signingKey(options.key);
@@ -676,6 +699,11 @@ export interface IssueCompletionOptions {
   clientKey: AgentKeyPair;
   /** The worker the attestation is about. Must be the worker in the terms. */
   workerDid?: string;
+  /**
+   * The client's own C1, when it has one to hand: with it, the verification key has to have been current at the
+   * attestation's own instant, and a key that was not is refused here rather than by whoever reads the credential.
+   */
+  card?: C1CoreIdentity;
   outcome?: CompletionOutcome;
   qualityScore?: number | null;
   now?: Date;
@@ -704,6 +732,16 @@ export async function issueCompletionAttestation(
   const termIssues = validateWorkTerms(agreement?.terms);
   if (termIssues.length > 0) {
     throw new PassportError("the agreement is malformed", termIssues);
+  }
+  // The attestation's own instant is the one it records, so that is where the key has to have been current.
+  if (options.card !== undefined) {
+    requireKeyCurrentAt({
+      card: options.card,
+      key: options.clientKey,
+      did: options.clientDid,
+      at: options.now ?? new Date(),
+      when: "the instant this attestation records",
+    });
   }
   const client = agreement.terms.client_did;
   const worker = agreement.terms.worker_did;

@@ -33,11 +33,12 @@ import { decodeCredentialHeader, PassportError } from "./issue.js";
 import { findKey } from "./identity.js";
 import type { RailTransfer } from "./rail.js";
 import type { CheckResult } from "./verify.js";
-import type { AgentKeyPair, IsoDateTime, Sha3Hash, TrustLevel } from "./types.js";
+import type { AgentKeyPair, C1CoreIdentity, IsoDateTime, Sha3Hash, TrustLevel } from "./types.js";
 import {
   centsToMoney,
   moneyToCents,
   priceBreakdown,
+  requireKeyCurrentAt,
   verifiedCardFor,
   verifyWorkAgreement,
   WORK_VERSIONS_READ,
@@ -208,6 +209,11 @@ export interface IssuePaymentReceiptOptions {
   state?: PaymentReceiptState;
   /** Required when `state` is `reversed`: the receipt this one reverses. */
   reverses?: PaymentReceipt;
+  /**
+   * The signing party's own C1, when it has one to hand: with it, the assertion key has to have been current at
+   * `paid_at`, and a key that was not is refused here rather than by whoever reads the receipt.
+   */
+  card?: C1CoreIdentity;
 }
 
 /**
@@ -243,6 +249,17 @@ export async function issuePaymentReceipt(options: IssuePaymentReceiptOptions): 
   const state = options.state ?? "paid";
   const amount = options.amount ?? agreement.terms.price.amount;
   const paidAt = options.paidAt ?? new Date();
+  // The receipt's own instant: `paid_at` is what a verifier judges the signature at, so the key has to have been
+  // current then, and the signer refuses here rather than leaving it to the reader.
+  if (options.card !== undefined) {
+    requireKeyCurrentAt({
+      card: options.card,
+      key: options.key,
+      did: options.did,
+      at: paidAt,
+      when: "the instant this receipt says the payment was made",
+    });
+  }
   const statement: PaymentStatement = {
     agreement_id: agreement.agreement_id,
     agreement_hash: agreement.terms_hash,
