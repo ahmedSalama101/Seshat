@@ -14,6 +14,7 @@
  * proof, because the key already holds the points.
  */
 
+import { createHash } from "node:crypto";
 import { copyFileSync, writeFileSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +32,11 @@ try {
     const hex = Buffer.from(vk).toString("hex");
     writeFileSync(join(root, "artifacts", `${name}.vk.json`), JSON.stringify({ key: hex }, null, 2) + "\n");
     const stats = await backend.getCircuitStats?.();
+    // The artifact's digest, because the protocol package pins it: `PUP_ARTIFACT_SHA256` in src/zk-loader.ts is
+    // the number a rebuilt artifact has to match, and a rebuild that prints it is a rebuild that can be pinned.
+    const digest = createHash("sha256").update(readFileSync(join(root, "artifacts", `${name}.json`))).digest("hex");
     process.stdout.write(`${name}: key ${hex.length / 2} bytes${stats ? `, gates ${stats.numGates}` : ""}\n`);
+    process.stdout.write(`${name}: artifact sha256 ${digest}\n`);
   }
 } finally {
   await api.destroy();

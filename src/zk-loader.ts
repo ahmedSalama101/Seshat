@@ -52,14 +52,26 @@ export function zkFilesFromEnvironment(environment: NodeJS.ProcessEnv = process.
   };
 }
 
+/**
+ * The circuit artifact's digest, pinned here rather than in a file beside the artifact (R-063, N9).
+ *
+ * A `SHA256SUMS` in the artifact's own directory would be replaced along with the artifact by anyone who can write
+ * there, and the artifact is what decides what a proof means: a circuit whose bytes moved accepts a different
+ * statement, so a registry that loaded one would verify proofs of the wrong thing. This constant is part of the code
+ * a reviewer read, and `zk/scripts/build-artifacts.mjs` prints the digest of what it wrote so a rebuilt artifact
+ * comes with the number to put here. `test/zk-loader.test.ts` holds both directions: the committed artifact matches
+ * this digest, and an artifact whose bytes differ is refused for its own reason.
+ */
+export const PUP_ARTIFACT_SHA256 = "a6de83e7b66e35be8ed0365a70d2df0d9a05a227aa18e3c396b6d024d22218f4";
+
 /** The digest of a file, as the pins are written. */
 function digestOf(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
 /**
- * Check the reference string against the `SHA256SUMS` committed beside it, and the artifact against the digest the
- * package records for it.
+ * Check the reference string against the `SHA256SUMS` committed beside it, and the artifact against
+ * `PUP_ARTIFACT_SHA256`.
  *
  * A reference string that does not match is not a slower verification, it is a different curve: a proof that
  * verifies against tampered points proves nothing. This is the check that makes "pinned" mean something at run time
@@ -69,6 +81,13 @@ export function checkZkFiles(files: ZkFiles): { ok: boolean; errors: string[] } 
   const errors: string[] = [];
   if (!existsSync(files.artifact)) {
     errors.push(`no circuit artifact at ${files.artifact}: a registry cannot verify a proof it has no circuit for`);
+  } else {
+    const actual = digestOf(files.artifact);
+    if (actual !== PUP_ARTIFACT_SHA256) {
+      errors.push(
+        `${files.artifact} hashes to ${actual}, and the pinned artifact digest is ${PUP_ARTIFACT_SHA256}: the circuit's bytes decide what a proof means, so an artifact that moved is a different statement`,
+      );
+    }
   }
   const sums = join(files.crs, "SHA256SUMS");
   if (!existsSync(sums)) {

@@ -62,9 +62,13 @@ A registry verifies a proof of unique possession on every first registration (R-
 needs the proving system. Two things follow, and both are deliberate.
 
 **The process refuses to start without it.** `registry serve` loads the `zk` package's verifier before it opens a
-port, checks the circuit artifact and every point of the reference string against the pins committed beside them, and
-exits with a message naming what is missing or what did not match. A reference string that does not match its pin is
-not a slower verification: it is a different curve, and a proof verified against tampered points proves nothing.
+port, checks the circuit artifact and every point of the reference string against their pins, and exits with a message
+naming what is missing or what did not match. The points are pinned in `zk/crs/SHA256SUMS`; the artifact is pinned as
+`PUP_ARTIFACT_SHA256` in `src/zk-loader.ts`, a constant in the code rather than a file beside the artifact, because a
+file in that directory would be replaced along with the artifact by whoever could write there. `node
+zk/scripts/build-artifacts.mjs` prints the digest of what it wrote, so a rebuilt circuit comes with the number to put
+there. Neither mismatch is a slower verification: a reference string that does not match its pin is a different curve,
+and an artifact whose bytes moved is a different statement, so a proof verified against either proves nothing.
 
 **The numbers, measured on this repository's box.** Proving a registration takes about 4.7 s in Node with one thread
 (witness 0.77 s, proving 4.7 s, verification 0.94 s); it happens once per identity, at the moment one is created, and

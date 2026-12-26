@@ -11,11 +11,11 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkZkFiles, loadClientPupProver, loadRegistryPupVerifier } from "../src/zk-loader.js";
+import { checkZkFiles, loadClientPupProver, loadRegistryPupVerifier, PUP_ARTIFACT_SHA256 } from "../src/zk-loader.js";
 
 const ZK = join(process.cwd(), "zk");
 
@@ -79,4 +79,31 @@ test("a client refuses to build a registration without a prover, and the real on
   assert.equal(typeof prover, "function");
   const verifier = await loadRegistryPupVerifier({ SESHAT_ZK_ROOT: ZK, SESHAT_CRS_DIR: join(ZK, "crs") });
   assert.equal(typeof verifier, "function");
+});
+
+test("an artifact whose bytes moved is refused for its own reason, with the reference string left alone", () => {
+  // The reference string here is the real one, pinned and untouched, so the only thing that can fail is the artifact:
+  // a check that reported the reference string would be pointing at the wrong file (R-063, N9).
+  const dir = scratch();
+  try {
+    mkdirSync(join(dir, "artifacts"), { recursive: true });
+    writeFileSync(join(dir, "artifacts", "pup_absence.json"), "{}\n");
+    const checked = checkZkFiles({
+      root: dir,
+      artifact: join(dir, "artifacts", "pup_absence.json"),
+      crs: join(ZK, "crs"),
+    });
+    assert.equal(checked.ok, false);
+    assert.equal(checked.errors.length, 1, checked.errors.join("; "));
+    assert.match(checked.errors[0] ?? "", /hashes to [0-9a-f]{64}, and the pinned artifact digest is [0-9a-f]{64}/);
+    assert.match(checked.errors[0] ?? "", /the circuit's bytes decide what a proof means/);
+    assert.doesNotMatch(checked.errors[0] ?? "", /reference string|SHA256SUMS/, "the artifact failed, not the points");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the committed artifact is the one the pin names", () => {
+  const digest = createHash("sha256").update(readFileSync(join(ZK, "artifacts", "pup_absence.json"))).digest("hex");
+  assert.equal(digest, PUP_ARTIFACT_SHA256, "the artifact in this tree is not the one src/zk-loader.ts pins: rebuild it and update the pin together");
 });
