@@ -104,7 +104,7 @@ test("verify reaches a status list over TLS with the CA it was given", async () 
     ]);
     assert.equal(issued.status, 0, issued.stdout + issued.stderr);
 
-    const verified = seshat(["verify", passportPath, "--status-list-url", url, "--ca", cert]);
+    const verified = seshat(["verify", passportPath, "--status-list-url", url, "--ca", cert, "--allow-local-registries"]);
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     assert.match(verified.stdout, /status-lists\s+1 credential\(s\) checked against 1 status list\(s\)/);
   } finally {

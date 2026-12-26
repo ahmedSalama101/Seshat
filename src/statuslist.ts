@@ -29,6 +29,7 @@ import { CompactSign } from "jose";
 import { isDidSeshat, keyIdFor, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { signingKey } from "./keys.js";
 import { decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
+import { addressClassWords, allowLocalRegistries, classifyRegistryAddress, isLocalAddress } from "./registry-address.js";
 import { findKey, instantOf } from "./identity.js";
 import { hashOf } from "./canonical.js";
 import { observationsForLegacySerials } from "./trust-list-memory.js";
@@ -579,10 +580,28 @@ export class HttpStatusListFetcher implements StatusListFetcher {
       onRequest?: () => void;
     } = {},
   ) {}
+  /**
+   * Refuse a list URL that points inside (federation review, G2).
+   *
+   * The URL comes out of the credential - `entry.statusListCredential` in a passport someone sent - so it is the
+   * cheapest form of the same attack as a trust list naming `127.0.0.1`: no key is broken, the verifier just fetches
+   * what the file told it to. The rule and the door are the same ones `registryEndpoint` uses, from the same module,
+   * so a local list is refused here for the same reason and allowed only by the same explicit flag.
+   */
+  private checkAddress(id: string): void {
+    const address = classifyRegistryAddress(id);
+    if (isLocalAddress(address) && !allowLocalRegistries()) {
+      throw new PassportError(
+        `status list ${id} names ${address.host}, which is ${addressClassWords(address)}: a status list URL arrives inside the credential being verified, so this verifier will not fetch it`,
+      );
+    }
+  }
+
   async fetch(id: string): Promise<string | null> {
     if (!/^https?:\/\//.test(id)) {
       throw new PassportError(`status list ${id} is not an HTTP(S) URL, so the HTTPS fetcher cannot read it`);
     }
+    this.checkAddress(id);
     if (this.options.allowOrigins) {
       let origin: string;
       try {
@@ -619,6 +638,7 @@ export class HttpStatusListFetcher implements StatusListFetcher {
     if (!/^https?:\/\//.test(id)) {
       throw new PassportError(`status list ${id} is not an HTTP(S) URL, so the HTTPS fetcher cannot read it`);
     }
+    this.checkAddress(id);
     if (this.options.allowOrigins) {
       let origin: string;
       try {

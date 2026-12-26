@@ -161,7 +161,7 @@ async function main() {
     // 3. verify against the list it points at
     const verify = expect(
       "quick start 3: verify",
-      ["verify", "qs/passport.json", "--status-list-url", base],
+      ["verify", "qs/passport.json", "--status-list-url", base, "--allow-local-registries"],
       { "the verdict": /VERDICT\s+VALID/, "the usable window": /USABLE\s+until/, status: 0 },
       { cwd: work },
     );

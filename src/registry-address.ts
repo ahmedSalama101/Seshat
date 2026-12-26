@@ -18,6 +18,28 @@
  * trusts a registry on `127.0.0.1` is a developer's verifier, and it has to say so.
  */
 
+/**
+ * Whether a local endpoint is allowed at all.
+ *
+ * Off by default: a URL that arrives inside a credential - a registry in a trust list, a status list in a passport -
+ * is a request the verifier will make, and one that can name `127.0.0.1` or `169.254.169.254` turns it into a
+ * request forger. `setAllowLocalRegistries(true)` is the development door, and it refuses to open in production.
+ */
+let localRegistriesAllowed = false;
+
+export function setAllowLocalRegistries(allowed: boolean): void {
+  if (allowed && typeof process !== "undefined" && process.env.NODE_ENV === "production") {
+    throw new Error(
+      "a local registry endpoint is a development affordance and this process is in production: a verifier that will fetch 127.0.0.1 or 169.254.169.254 because a credential named it is a request forger",
+    );
+  }
+  localRegistriesAllowed = allowed;
+}
+
+export function allowLocalRegistries(): boolean {
+  return localRegistriesAllowed;
+}
+
 /** What kind of address a registry URL names. */
 export type RegistryAddressClass = "public" | "loopback" | "link-local" | "private" | "unspecified" | "unparseable";
 
@@ -78,8 +100,9 @@ export function classifyRegistryAddress(url: string): RegistryAddress {
   } catch {
     return { host: "", class: "unparseable" };
   }
-  // URL keeps the brackets on an IPv6 host; strip them so the classifier sees `::1`.
-  const host = parsed.hostname.replace(/^\[/, "").replace(/\]$/, "").toLowerCase();
+  // URL keeps the brackets on an IPv6 host; strip them so the classifier sees `::1`. A single trailing dot is the
+  // same name - `http://localhost./` resolves to localhost - so it is removed before anything is compared.
+  const host = parsed.hostname.replace(/^\[/, "").replace(/\]$/, "").replace(/\.$/, "").toLowerCase();
   if (host === "") return { host, class: "unparseable" };
   if (LOCAL_NAMES.has(host) || host.endsWith(".localhost")) return { host, class: "loopback" };
   if (host.includes(":")) return { host, class: classifyIpv6(host) };

@@ -167,7 +167,9 @@ test("the CLI's watch prints the change and exits when asked for one", async () 
   await withRegistry(async (registry, dir) => {
     const { did } = await registered(registry);
     const cli = join(process.cwd(), "dist", "src", "cli.js");
-    const child = spawn(process.execPath, [cli, "statuslist", "watch", "--url", registry.url, "--once", "--wait", "10"], {
+    // The registry is on loopback, and a status list URL is refused by default (F1/G2): this is the developer's
+    // case, so it says so, the same way the README's quick start does.
+    const child = spawn(process.execPath, [cli, "statuslist", "watch", "--url", registry.url, "--once", "--wait", "10", "--allow-local-registries"], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";

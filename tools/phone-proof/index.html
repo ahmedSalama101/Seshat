@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seshat proof, measured on this phone</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 24px; max-width: 42rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
+  p.lead { margin: 0 0 1.5rem; color: #555; }
+  button { font-size: 1.25rem; padding: .9rem 1.4rem; border-radius: .6rem; border: 1px solid #888; background: #111; color: #fff; width: 100%; }
+  button:disabled { opacity: .5; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #f4f4f4; color: #111; padding: 1rem; border-radius: .6rem; margin-top: 1.25rem; font-size: 1rem; }
+  @media (prefers-color-scheme: dark) { pre { background: #1b1b1b; color: #eee; } p.lead { color: #aaa; } }
+</style>
+</head>
+<body>
+<h1>Seshat proof, measured on this phone</h1>
+<p class="lead">One button. It fetches the circuit, proves one claim, verifies the proof, and prints the times. Nothing is uploaded and nothing is stored.</p>
+<button id="run" type="button">Run the measurement</button>
+<pre id="result">ready</pre>
+<script type="importmap">
+{
+  "imports": {
+    "@aztec/bb.js": "/zk/node_modules/@aztec/bb.js/dest/browser/index.js",
+    "@noir-lang/noir_js": "/zk/node_modules/@noir-lang/noir_js/lib/index.mjs",
+    "@noir-lang/acvm_js": "/zk/node_modules/@noir-lang/acvm_js/web/acvm_js.js",
+    "idb-keyval": "/zk/node_modules/idb-keyval/dist/index.js",
+    "@noir-lang/noirc_abi": "/zk/node_modules/@noir-lang/noirc_abi/web/noirc_abi_wasm.js",
+    "pako": "/zk/node_modules/pako/dist/pako.esm.mjs",
+    "comlink": "/zk/node_modules/comlink/dist/esm/comlink.mjs",
+    "msgpackr": "/zk/node_modules/msgpackr/index.js"
+  }
+}
+</script>
+<script type="module" src="/page.js"></script>
+</body>
+</html>

@@ -72,7 +72,18 @@ import { httpRequest } from "./http.js";
 import { duplicateMemberName, hashOf } from "./canonical.js";
 import { observationsForLegacySerials, trustListObservationProblem, type TrustListObservation } from "./trust-list-memory.js";
 import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
-import { addressClassWords, classifyRegistryAddress, isLocalAddress } from "./registry-address.js";
+import {
+  addressClassWords,
+  allowLocalRegistries,
+  classifyRegistryAddress,
+  isLocalAddress,
+  setAllowLocalRegistries,
+} from "./registry-address.js";
+
+// Re-exported here because this is where callers reach for it: the CLI, the suite's fixture and the tests all name it
+// as part of the federation surface. The state itself lives in `registry-address.ts`, which the status-list fetcher
+// also reads, so one door covers every credential-supplied URL.
+export { allowLocalRegistries, setAllowLocalRegistries };
 import { checkEquivocationEvidence, type EquivocationProof } from "./log.js";
 import { credentialsHash, decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
@@ -106,29 +117,6 @@ export interface RegistryEndpoint {
   max_path_length?: number;
 }
 
-/**
- * Whether a local registry endpoint is allowed.
- *
- * Off by default, and it has to be turned on deliberately: a trust list is a credential, and a credential that can
- * point a verifier at `127.0.0.1` or at `169.254.169.254` turns the verifier into a request forger. The command line
- * reaches this through `--allow-local-registries`, and `setAllowLocalRegistries` refuses to turn it on when
- * `NODE_ENV` is `production`.
- */
-let localRegistriesAllowed = false;
-
-export function setAllowLocalRegistries(allowed: boolean): void {
-  if (allowed && process.env.NODE_ENV === "production") {
-    throw new PassportError(
-      "a local registry endpoint is a development affordance and this process is in production: a verifier that will fetch 127.0.0.1 or 169.254.169.254 because a credential named it is a request forger",
-    );
-  }
-  localRegistriesAllowed = allowed;
-}
-
-export function allowLocalRegistries(): boolean {
-  return localRegistriesAllowed;
-}
-
 /** Build a registry endpoint, refusing anything that is not a DID plus an HTTP(S) URL. */
 export function registryEndpoint(did: string, url: string, maxPathLength?: number): RegistryEndpoint {
   if (!isDidSeshat(did)) {
@@ -141,7 +129,7 @@ export function registryEndpoint(did: string, url: string, maxPathLength?: numbe
   // metadata), private ranges and the unspecified address are refused by name, and the refusal is the default:
   // only `setAllowLocalRegistries(true)` lets one through, and only outside production.
   const address = classifyRegistryAddress(url);
-  if (isLocalAddress(address) && !localRegistriesAllowed) {
+  if (isLocalAddress(address) && !allowLocalRegistries()) {
     throw new PassportError(
       `registry ${did} is published at ${url}, whose host ${address.host} is ${addressClassWords(address)}: a verifier follows the addresses a credential names, so this one is refused rather than fetched`,
     );
@@ -695,7 +683,7 @@ export class RegistryDirectory {
     // The exception is for the default rule, not for a caller that said `requireHttps: true` in so many words: that
     // caller gets the refusal it asked for, even on a local address.
     const localException =
-      !this.explicitRequireHttps && localRegistriesAllowed && isLocalAddress(classifyRegistryAddress(endpoint.url));
+      !this.explicitRequireHttps && allowLocalRegistries() && isLocalAddress(classifyRegistryAddress(endpoint.url));
     if (this.fetchOptions.requireHttps && !localException && !endpoint.url.startsWith("https://")) {
       throw new PassportError(
         `${endpoint.did} is published at ${endpoint.url}, which is not HTTPS, and this verifier only talks to registries over TLS`,

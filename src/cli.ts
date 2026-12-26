@@ -1209,7 +1209,14 @@ async function cmdVerify(args: Args): Promise<number> {
     ...(statusUrl
       // The CA reaches the status-list fetch too: a list the passport names over https, behind a
       // private authority, is the normal case for a verifier that was given one.
-      ? { statusLists: new HttpStatusListFetcher({ ...caFromFlags(args) }) }
+      ? {
+          statusLists: new HttpStatusListFetcher({
+            ...caFromFlags(args),
+            // The only origin this run may read a list from is the one the person named on the command line. A list
+            // URL arrives inside the passport, so without this the passport chooses what the verifier fetches (G2).
+            allowOrigins: new Set([new URL(statusUrl).origin]),
+          }),
+        }
       : statusDir
         ? { statusLists: new FileStatusListFetcher(statusDir) }
         : {}),

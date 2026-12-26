@@ -26,6 +26,8 @@ const REFUSED: [string, string][] = [
   ["http://127.1.2.3:8080", "loopback"],
   ["http://localhost:8080", "loopback"],
   ["http://app.localhost:8080", "loopback"],
+  ["http://localhost./", "loopback"],
+  ["http://app.localhost./:8080", "loopback"],
   ["http://[::1]:8080", "loopback"],
   ["http://169.254.169.254/latest/meta-data", "link-local"],
   ["http://[fe80::1]:8080", "link-local"],
@@ -91,6 +93,63 @@ test("a trust-chain walk refuses a plain-http registry by default", async () => 
     // walk, because the transport is the only thing binding a response to the registry the signed list named.
     const directory = new RegistryDirectory({ anchors: [registryEndpoint(DID, "http://203.0.113.10:8080")] });
     await assert.rejects(() => directory.health(registryEndpoint(DID, "http://203.0.113.10:8080")), /only talks to registries over TLS/);
+  } finally {
+    setAllowLocalRegistries(true);
+  }
+});
+
+test("a name with a trailing dot is the same name, and is refused too", () => {
+  // `new URL("http://localhost./").hostname` is "localhost." with the dot, so a check that compared the string
+  // exactly let `http://localhost./` through while refusing `http://localhost/` (federation review, G1).
+  setAllowLocalRegistries(false);
+  try {
+    for (const url of ["http://localhost./", "http://app.localhost./:8080", "http://127.0.0.1./:9200"]) {
+      const address = classifyRegistryAddress(url);
+      assert.notEqual(address.class, "public", `${url} must not classify as public`);
+      assert.throws(() => registryEndpoint(DID, url), /is refused rather than fetched/, `${url} must be refused`);
+    }
+  } finally {
+    setAllowLocalRegistries(true);
+  }
+});
+
+test("a status list URL inside a passport is refused with the door shut", async () => {
+  // G2: the list URL arrives inside the credential, so a passport someone sent could make the verifier fetch
+  // `http://127.0.0.1:<port>/status-list#0`. The fetcher refuses the address itself, before any request is made.
+  const { HttpStatusListFetcher } = await import("../src/index.js");
+  setAllowLocalRegistries(false);
+  try {
+    const fetcher = new HttpStatusListFetcher();
+    await assert.rejects(
+      () => fetcher.fetch("http://127.0.0.1:47811/status-list#0"),
+      /names 127\.0\.0\.1, which is a loopback address/,
+    );
+    await assert.rejects(
+      () => fetcher.fetch("http://169.254.169.254/latest/meta-data"),
+      /link-local address, which is where cloud metadata services answer/,
+    );
+    await assert.rejects(() => fetcher.fetchSince("http://10.0.0.5/list", 1, 1), /private address/);
+  } finally {
+    setAllowLocalRegistries(true);
+  }
+  // With the door open the address check passes, and the failure is the network's rather than the policy's.
+  const fetcher = new HttpStatusListFetcher({ timeoutMs: 200 });
+  await assert.rejects(() => fetcher.fetch("http://127.0.0.1:47811/status-list#0"), (error: Error) => !/refused|loopback address, which is/.test(error.message));
+});
+
+test("with the door shut, a walk cannot even be built on a local anchor", () => {
+  // The suite's fixture opens the door for every registry it starts, so this is the one integration path that runs
+  // with it closed: the directory's own constructor is where an anchor becomes a fetchable endpoint.
+  setAllowLocalRegistries(false);
+  try {
+    assert.throws(
+      () => new RegistryDirectory({ anchors: [{ did: DID, url: "http://127.0.0.1:8080" }] }),
+      /is refused rather than fetched/,
+    );
+    assert.throws(
+      () => new RegistryDirectory({ anchors: [{ did: DID, url: "http://169.254.169.254" }] }),
+      /link-local address/,
+    );
   } finally {
     setAllowLocalRegistries(true);
   }
