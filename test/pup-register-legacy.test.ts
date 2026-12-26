@@ -28,10 +28,21 @@ import {
   statusEntry,
   type AgentIdentity,
 } from "../src/index.js";
+import { createRequire } from "node:module";
 import { SqliteRegistryStore } from "../src/registry-db.js";
 import { fetchForTest as fetch, startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 
 const NOW = new Date("2026-12-26T06:00:00.000Z");
+
+/** The SQLite store needs `node:sqlite`, which ships with Node 22.5 and later. */
+const sqliteUnavailable = (() => {
+  try {
+    createRequire(import.meta.url)("node:sqlite");
+    return false;
+  } catch {
+    return "the sqlite backend needs node:sqlite, which ships with Node 22.5 and later";
+  }
+})();
 
 async function registerable(registry: { url: string; listId: string }, identity: AgentIdentity) {
   const client = new RegistryClient(registry.url);
@@ -63,7 +74,7 @@ function makeLegacySqliteStore(dir: string): void {
   db.exec("DELETE FROM pup_nullifiers");
 }
 
-test("a sqlite store with records and no register refuses to publish a root or admit anyone", async () => {
+test("a sqlite store with records and no register refuses to publish a root or admit anyone", { skip: sqliteUnavailable }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "seshat-legacy-sqlite-"));
   const first = await startRegistryServer({ dir, port: 0, now: () => NOW, store: new SqliteRegistryStore({ dir }) });
   let admitted: string;
@@ -107,7 +118,7 @@ test("a sqlite store with records and no register refuses to publish a root or a
   }
 });
 
-test("a fresh sqlite store is marked as keeping a register, so the empty case still answers", async () => {
+test("a fresh sqlite store is marked as keeping a register, so the empty case still answers", { skip: sqliteUnavailable }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "seshat-fresh-sqlite-"));
   const registry = await startRegistryServer({ dir, port: 0, now: () => NOW, store: new SqliteRegistryStore({ dir }) });
   try {

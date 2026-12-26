@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -66,6 +66,15 @@ test("a registry refuses to start without a verifier, and says what is missing",
 });
 
 test("a client refuses to build a registration without a prover, and the real one loads", async () => {
+  // The zk package is not a dependency of this one, so a job that has not built it is a job without a prover. That
+  // is the refusal below, and it is asserted rather than skipped: the load itself is what the ZK job runs.
+  if (!existsSync(join(ZK, "dist", "src", "registry-proof.js"))) {
+    await assert.rejects(
+      loadClientPupProver({ SESHAT_ZK_ROOT: ZK, SESHAT_CRS_DIR: join(ZK, "crs") }),
+      /the proving system is not installed|cannot build a proof of unique possession/,
+    );
+    return;
+  }
   const prover = await loadClientPupProver({ SESHAT_ZK_ROOT: ZK, SESHAT_CRS_DIR: join(ZK, "crs") });
   assert.equal(typeof prover, "function");
   const verifier = await loadRegistryPupVerifier({ SESHAT_ZK_ROOT: ZK, SESHAT_CRS_DIR: join(ZK, "crs") });

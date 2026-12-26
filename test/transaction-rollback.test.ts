@@ -14,7 +14,18 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createRequire } from "node:module";
 import { RegistryStore, SqliteRegistryStore } from "../src/index.js";
+
+/** The SQLite store needs `node:sqlite`, which ships with Node 22.5 and later. */
+const sqliteUnavailable = (() => {
+  try {
+    createRequire(import.meta.url)("node:sqlite");
+    return false;
+  } catch {
+    return "the sqlite backend needs node:sqlite, which ships with Node 22.5 and later";
+  }
+})();
 
 const DID = `did:seshat:${"a".repeat(64)}`;
 
@@ -29,11 +40,11 @@ function recordFor(store: RegistryStore | SqliteRegistryStore, did: string) {
   });
 }
 
-for (const [label, make] of [
-  ["the file store", (dir: string) => new RegistryStore({ dir })],
-  ["the sqlite store", (dir: string) => new SqliteRegistryStore({ dir })],
+for (const [label, make, skip] of [
+  ["the file store", (dir: string) => new RegistryStore({ dir }), false],
+  ["the sqlite store", (dir: string) => new SqliteRegistryStore({ dir }), sqliteUnavailable],
 ] as const) {
-  test(`${label} rolls a write back when the body throws`, () => {
+  test(`${label} rolls a write back when the body throws`, { skip }, () => {
     const dir = mkdtempSync(join(tmpdir(), "seshat-tx-"));
     try {
       const store = make(dir);
@@ -53,7 +64,7 @@ for (const [label, make] of [
     }
   });
 
-  test(`${label} keeps what a transaction that returns wrote`, () => {
+  test(`${label} keeps what a transaction that returns wrote`, { skip }, () => {
     const dir = mkdtempSync(join(tmpdir(), "seshat-tx-"));
     try {
       const store = make(dir);
