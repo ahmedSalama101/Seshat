@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ahmed Salama
+#
+# One server, one registry, automatic HTTPS.
+#
+# Two containers and no third thing: the registry, and Caddy in front of it. Caddy gets a certificate for
+# `<ip>.sslip.io` on its own - that name resolves to the address in it, so a deployment needs no domain and no DNS
+# record - and proxies to the registry, which is bound to loopback and reachable from nothing else.
+#
+#   REGISTRY_DOMAIN=203.0.113.10.sslip.io docker compose -f deploy/compose.yml up -d --build
+#
+# `deploy/cloud-init.yaml` writes that variable and runs this. Nothing here is meant to be typed on the server by hand.
+
+name: seshat-registry
+
+services:
+  registry:
+    build:
+      # The image is the repository's own Dockerfile, built from the repository root: it carries the proving system,
+      # the circuit artifact and the pinned reference string, which is what verifying a registration needs.
+      context: ..
+      dockerfile: Dockerfile
+    image: seshat-registry:local
+    restart: unless-stopped
+    # Host networking on purpose, for two reasons that are both about the same boundary.
+    #
+    # The registry refuses a request that carries credentials over plain HTTP unless it arrived on loopback: that is
+    # the rule that stops a token travelling in clear. Caddy terminates TLS, so the hop between Caddy and the registry
+    # is plain HTTP, and loopback is the one shape of it the registry accepts. With a bridge network that hop arrives
+    # from 172.x and every registration is refused.
+    #
+    # The second reason is the firewall: Docker writes its own iptables rules for published ports, which bypass ufw.
+    # A host-network container has no published port, so ufw's 80 and 443 are the only ways in.
+    network_mode: host
+    command:
+      - registry
+      - serve
+      - --dir
+      - /data
+      # sqlite: one file per store, with the log and counters in it, and the write lock is the database's own.
+      - --db
+      - sqlite
+      - --host
+      - 127.0.0.1
+      - --port
+      - "8082"
+      # The name Caddy serves. The registry publishes it in its card and its trust list, so it has to be the address
+      # a client actually reaches, not the loopback one.
+      - --public-url
+      - https://${REGISTRY_DOMAIN}
+      # Refuse anything that did not arrive through the proxy: the registry would otherwise answer plain HTTP on
+      # whatever else can reach loopback.
+      - --require-https
+      - --log-json
+    environment:
+      # The probe follows the server: /ready on the port and host this container actually uses. /health says the
+      # process is alive, /ready says it can take work, and a probe that passes while the registry is draining sends
+      # it traffic it will refuse.
+      SESHAT_HEALTHCHECK_URL: http://127.0.0.1:8082/ready
+    volumes:
+      # Records, log, counters, the admin token and the registry's own keys. This is the only thing that has to
+      # survive the container, and losing it loses the registry's DID.
+      - registry-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      registry:
+        condition: service_healthy
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+configs:
+  # The Caddyfile lives here rather than in a file of its own: one deployment, one file to read. Compose interpolates
+  # ${REGISTRY_DOMAIN} into it, so the site address is the literal name at deploy time and Caddy needs no environment
+  # of its own to find it.
+  caddyfile:
+    content: |
+      {
+      	# No admin API: nothing on this server is meant to reconfigure Caddy at run time.
+      	admin off
+      }
+
+      ${REGISTRY_DOMAIN} {
+      	encode zstd gzip
+      	# The registry trusts this header only because it refuses everything that did not arrive on loopback, which
+      	# is where this proxy connects from.
+      	reverse_proxy 127.0.0.1:8082 {
+      		header_up X-Forwarded-Proto https
+      	}
+      	log {
+      		output stdout
+      		format json
+      	}
+      }
+
+volumes:
+  registry-data:
+  caddy-data:
+  caddy-config:

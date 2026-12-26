@@ -14,3 +14,6 @@ studio-out/
 docs/phone-proof/vendor/
 docs/phone-proof/crs/
 docs/phone-proof/artifacts/
+
+# Written by deploy/cloud-init.yaml on the server: the address is a property of that machine.
+deploy/.env

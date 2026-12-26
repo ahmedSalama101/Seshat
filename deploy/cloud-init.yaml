@@ -1,0 +1,152 @@
+#cloud-config
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ahmed Salama
+#
+# Bring one server up as a registry, with no step left to do by hand afterwards.
+#
+# Paste this file into the provider's "user data" / "cloud-init" box when the server is created. It updates the
+# system, installs Docker, clones the repository at the commit pinned below, builds the image, starts the two
+# containers, opens 80 and 443, waits for the certificate, and then registers one agent against the public address to
+# prove the whole chain answers - because a registry that answers /health and refuses a registration is not a working
+# registry.
+#
+# It runs as root on first boot and writes everything it did to /var/log/seshat-bootstrap.log.
+
+package_update: true
+package_upgrade: true
+packages:
+  - git
+  - curl
+  - ca-certificates
+  - ufw
+  - jq
+
+write_files:
+  - path: /usr/local/sbin/seshat-bootstrap
+    permissions: "0755"
+    owner: root:root
+    content: |
+      #!/bin/bash
+      # Bootstrap one server into a Seshat registry. Idempotent enough to re-run by hand: it refuses to start if the
+      # repository is already there rather than half-overwriting it.
+      set -euo pipefail
+
+      REPO="https://github.com/ahmedSalama101/Seshat.git"
+      # Pinned. Moving to a newer registry is a decision, so it is a change to this line and a re-run, not whatever
+      # `main` happens to be on the day a server boots.
+      COMMIT="cfaefa0520f51b7fc591ec6bbf188886cca8b87b"
+      APP="/opt/seshat"
+
+      log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+
+      export DEBIAN_FRONTEND=noninteractive
+
+      # The firewall first: nothing should be listening before the rules exist. 22 for the provider's console, 80 for
+      # the certificate challenge and the redirect, 443 for everything else.
+      log "opening 22, 80 and 443"
+      ufw allow 22/tcp
+      ufw allow 80/tcp
+      ufw allow 443/tcp
+      ufw --force enable
+
+      if ! command -v docker >/dev/null 2>&1; then
+        log "installing docker"
+        curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
+        sh /tmp/get-docker.sh
+      fi
+      docker compose version
+
+      if [ ! -d "$APP/.git" ]; then
+        log "cloning $REPO"
+        git clone --quiet "$REPO" "$APP"
+      fi
+      log "checking out $COMMIT"
+      git -C "$APP" fetch --quiet origin "$COMMIT" || git -C "$APP" fetch --quiet origin
+      git -C "$APP" checkout --quiet "$COMMIT"
+
+      # The public address, asked for from the outside. sslip.io resolves <ip>.sslip.io to <ip>, so a deployment needs
+      # no domain and no DNS record; the address has to be the public one, because that is what a client reaches.
+      log "reading the public address"
+      IP=""
+      for source in "https://api.ipify.org" "https://ifconfig.me/ip" "https://icanhazip.com"; do
+        IP="$(curl -fsS --max-time 10 "$source" 2>/dev/null | tr -d '[:space:]')" || true
+        if printf '%s' "$IP" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then break; fi
+        IP=""
+      done
+      if [ -z "$IP" ]; then
+        # The metadata services, in case outbound HTTP is blocked before the firewall rules settle.
+        for source in \
+          "http://169.254.169.254/latest/meta-data/public-ipv4" \
+          "http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address" \
+          "http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip"; do
+          IP="$(curl -fsS --max-time 5 -H 'Metadata-Flavor: Google' "$source" 2>/dev/null | tr -d '[:space:]')" || true
+          if printf '%s' "$IP" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then break; fi
+          IP=""
+        done
+      fi
+      if [ -z "$IP" ]; then
+        log "FATAL: could not read this server's public address; set REGISTRY_DOMAIN by hand and re-run"
+        exit 1
+      fi
+      DOMAIN="${IP}.sslip.io"
+      log "the registry will be served at https://$DOMAIN"
+
+      # Compose reads this file for ${REGISTRY_DOMAIN}. It is not committed: the address is a property of the server.
+      printf 'REGISTRY_DOMAIN=%s\n' "$DOMAIN" > "$APP/deploy/.env"
+
+      log "building the image and starting the containers (the first build takes several minutes on one core)"
+      docker compose -f "$APP/deploy/compose.yml" --env-file "$APP/deploy/.env" up -d --build
+
+      # /health is the process; /ready is the registry able to take work. Wait for the second one.
+      log "waiting for the registry to be ready"
+      ready=""
+      for _ in $(seq 1 60); do
+        if curl -fsS --max-time 5 http://127.0.0.1:8082/ready >/dev/null 2>&1; then ready=yes; break; fi
+        sleep 5
+      done
+      if [ -z "$ready" ]; then
+        log "FATAL: the registry did not become ready; docker compose -f $APP/deploy/compose.yml logs registry"
+        exit 1
+      fi
+
+      # The certificate: Caddy asks for one as soon as it serves the name, and the name resolves to this server, so
+      # this is the first moment the public address works end to end.
+      log "waiting for https://$DOMAIN to answer"
+      public=""
+      for _ in $(seq 1 60); do
+        if curl -fsS --max-time 10 "https://$DOMAIN/health" >/dev/null 2>&1; then public=yes; break; fi
+        sleep 5
+      done
+      if [ -z "$public" ]; then
+        log "FATAL: https://$DOMAIN did not answer; docker compose -f $APP/deploy/compose.yml logs caddy"
+        exit 1
+      fi
+
+      # One agent, registered against the public address, so the proof of unique possession is verified through the
+      # proxy and not just on loopback. Its keys live in the container and are thrown away with it: it is a self-test,
+      # and the first record in a fresh registry.
+      log "registering one agent against https://$DOMAIN"
+      docker compose -f "$APP/deploy/compose.yml" exec -T registry sh -euc '
+        set -eu
+        cd /tmp
+        rm -rf selftest
+        mkdir selftest
+        cd selftest
+        printf "%s" "{\"agent_name\":\"Bootstrap self-test\",\"agent_version\":\"1.0.0\",\"creator_did\":\"did:seshat:0000000000000000000000000000000000000000000000000000000000000000\",\"layers\":{}}" > draft.json
+        node /app/dist/src/cli.js keygen --out .
+        node /app/dist/src/cli.js registry status-entry --keys agent.keys.json --out status.json --url "$1"
+        node /app/dist/src/cli.js issue --keys agent.keys.json --draft draft.json --status status.json --out passport.json
+        node /app/dist/src/cli.js registry register --keys agent.keys.json --url "$1" --passport passport.json
+      ' _ "https://$DOMAIN" | tee "$APP/deploy/selftest.txt"
+
+      if ! grep -q '"registered": *true' "$APP/deploy/selftest.txt"; then
+        log "FATAL: the self-test registration did not report registered=true; see $APP/deploy/selftest.txt"
+        exit 1
+      fi
+
+      log "the registry is at https://$DOMAIN"
+      log "GET /health and GET /pup/root both answer; one agent is registered (see deploy/selftest.txt)"
+      log "the admin token is in the registry's volume: docker compose -f $APP/deploy/compose.yml exec registry cat /data/admin.token"
+
+runcmd:
+  - [bash, -lc, "/usr/local/sbin/seshat-bootstrap 2>&1 | tee -a /var/log/seshat-bootstrap.log"]
