@@ -57,6 +57,7 @@ import {
   type WorkTerms,
 } from "../src/index.js";
 import { loadOrCreateRegistryIdentity } from "../src/registry.js";
+import { loadClientPupProver, loadRegistryPupVerifier } from "../src/zk-loader.js";
 import { renderPage, type PageModel, type PassportView, type RunView } from "./two-owners-page.js";
 
 const OUT = fileURLToPath(new URL("../../demo-out/", import.meta.url));
@@ -127,7 +128,15 @@ export async function runTwoOwnersDemo(): Promise<number> {
   // -------------------------------------------------------------------------
   rule("1. A registry of our own, started by this process");
   const registryDir = join(OUT, "registry");
-  const registry = await startRegistryServer({ dir: registryDir, port: 0, rateLimit: false });
+  // The registry verifies every proof of unique possession a registration carries, and it takes its verifier from
+  // the same loader the CLI uses: with none it refuses to start rather than admitting an agent on a proof nothing
+  // checked (R-063). Both sides therefore need the zk package built - `cd zk && npm ci && npm run build`.
+  const registry = await startRegistryServer({
+    dir: registryDir,
+    port: 0,
+    rateLimit: false,
+    pupProofVerifier: await loadRegistryPupVerifier(),
+  });
   const ledger = loadOrCreateRegistryIdentity(registryDir);
   say("registry", registry.url);
   say("registry did", short(registry.registryDid));
@@ -177,7 +186,11 @@ export async function runTwoOwnersDemo(): Promise<number> {
 
   // -------------------------------------------------------------------------
   rule("3. Each agent reserves one revocation bit and registers with the registry");
-  const client = new RegistryClient(registry.url);
+  // A registration carries a proof that this agent's secret is not already on the register, and only the proving
+  // system in `zk/` can make one. The client takes it from the same loader the CLI uses, which refuses to register
+  // with no prover rather than sending a registration the registry would refuse.
+  const prover = await loadClientPupProver();
+  const client = new RegistryClient(registry.url, { pupProver: prover });
   const reserve = async (identity: AgentIdentity): Promise<CredentialStatus> => {
     const answer = await client.reserve(identity.did, { identity });
     if (answer.status !== 200) {

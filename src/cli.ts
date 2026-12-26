@@ -202,7 +202,11 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    own account of itself, refused by default (R-034)
   seshat inspect <passport>                           print the claims, unverified
   seshat capability --passport <p> --capability <name> [--amount <a> --currency <C>]
-                  [--count <n>] [--json]           may this passport do this, within its own limits
+                  [--count <n>] [--allow-self-issued <layer>[,<layer>]]
+                  [--json]                         may this passport do this, within its own limits
+      The answer is read from the C2 the passport carries, and it is only an answer when the passport verifies:
+      a capability list in a passport that did not verify is a claim by nobody, and the exit code says so.
+      --allow-self-issued names a layer the agent signed for itself, which a verifier refuses by default (R-034).
   seshat revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
   seshat demo                                         run the two-agent demo
   seshat work agree  --terms <f> --keys <id> --out <agreement.json>
@@ -322,6 +326,15 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
   seshat registry deactivate --url <u> --dir <dir> --did <did> [--reason <text>]
                                                    take a DID out of circulation, for good
   seshat registry verify --url <u> --passport <p>     verify a passport against the registry
+  seshat registry backup --dir <dir> --out <f>     back up a registry directory: its keys, its records and its log
+  seshat registry restore --from <f> --dir <dir> [--force]
+                                                   restore a backup into a directory, refusing to overwrite one
+                                                   that already holds a registry unless --force
+  seshat registry promote --dir <dir>             make a replica directory a writable primary, in a new
+                                                   epoch; the old primary must be fenced or shut down first
+  seshat schema publish --dir <tree> --path <file> --document <file> --change <jws> --population <json>
+                                                   publish a schema document into a tree, if its change carries
+                                                   the share the tree's baseline requires (R-073)
   seshat oracle init --dir <dir> --network-name <name>  create an oracle and the network it speaks for
               [--role-attested <did,did>]          issuers whose word it weighs as role-attested
   seshat oracle ingest --dir <dir> --records <file>    verify signed attestations, vouches and logs,
@@ -1746,7 +1759,11 @@ async function cmdCapability(args: Args): Promise<number> {
     process.stderr.write("--currency is required with --amount: an amount in no currency is not an amount\n");
     return 1;
   }
-  const verdict = await verifyPassport(passport);
+  // The same allowance `verify` takes, for the same reason: a passport whose C2 the agent signed for itself is
+  // refused by default (R-034), and then the capability list belongs to a passport that did not verify, so the
+  // answer is nobody's. A caller that means to read a self-issued list names it, and the report says what it is worth.
+  const allowed = selfIssuedLayers(args);
+  const verdict = await verifyPassport(passport, { ...(allowed.length > 0 ? { allowSelfIssuedLayers: allowed } : {}) });
   const decision = evaluateCapability(verdict.capabilities.entries, {
     capability,
     ...(amount !== null ? { amount: { value: amount, currency: currency as string } } : {}),
@@ -1762,10 +1779,19 @@ async function cmdCapability(args: Args): Promise<number> {
   }
   process.stdout.write(`CAPABILITY ${capability}\n`);
   process.stdout.write(`passport   ${verdict.status}, capability list ${verdict.capabilities.present ? "present" : "absent"} (${verdict.capabilities.layerTrust ?? "no trust level"})\n`);
-  process.stdout.write(`answer     ${decision.allowed ? "allowed" : "refused"} (${decision.reason})\n`);
-  process.stdout.write(`reason     ${decision.detail}\n`);
-  if (!answered) {
-    process.stdout.write("note       the passport did not verify, so these limits are a claim by nobody: the answer is not one, and the exit code says so\n");
+  // The first line a reader takes is the answer, so it says "not answerable" when it is not one: a passport that
+  // did not verify carries a list nobody stands behind, and printing "allowed" above the note that says so is how
+  // a skimming reader ends up with a permission the passport never granted.
+  process.stdout.write(
+    `answer     ${answered ? `${decision.allowed ? "allowed" : "refused"} (${decision.reason})` : "not answerable"}\n`,
+  );
+  if (answered) {
+    process.stdout.write(`reason     ${decision.detail}\n`);
+  } else {
+    process.stdout.write(
+      `decision   ${decision.allowed ? "allowed" : "refused"} (${decision.reason}), and it is not an answer: the passport did not verify, so these limits are a claim by nobody\n`,
+    );
+    process.stdout.write(`reason     ${decision.detail}\n`);
   }
   return answered && decision.allowed ? 0 : 1;
 }

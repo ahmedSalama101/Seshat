@@ -143,7 +143,9 @@ export async function runDemo(): Promise<number> {
   rmSync(EXAMPLES, { recursive: true, force: true });
   mkdirSync(EXAMPLES, { recursive: true });
 
-  rule("Seshat v0.3 — seven layers, seven issuers, one offline verdict");
+  // Up two from the compiled file (dist/demo) is the repository root, where package.json is.
+  const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url).pathname, "utf8")) as { version: string };
+  rule(`Seshat ${version} — seven layers, four issuers, one offline verdict`);
 
   // ---- Identities -----------------------------------------------------------
   out();
@@ -257,16 +259,35 @@ export async function runDemo(): Promise<number> {
   writeFileSync(`${EXAMPLES}revocations.json`, `${JSON.stringify(revocationList, null, 2)}\n`);
   const list = parseRevocationList(JSON.parse(readFileSync(`${EXAMPLES}revocations.json`, "utf8")) as unknown);
 
+  /**
+   * The demo's agents issue their own layers, and it says so on every verdict.
+   *
+   * A verifier refuses a non-C1 layer the subject signed for itself (R-034): a credential an agent issues about its
+   * own qualifications is its own account of itself, not a third party's. That is the rule this demo is about, so it
+   * names every layer here and the reports keep saying what the layers are worth - "self-asserted (agent)" and a weak
+   * headline - rather than the demo being refused outright and showing nothing.
+   */
+  const SELF_ISSUED = [
+    "C2_technical_qualifications",
+    "C3_security_record",
+    "C4_economic_reputation",
+    "C5_affiliations",
+    "C6_scientific_record",
+    "C7_live_operational",
+  ] as const;
+
   // ---- Exchange -------------------------------------------------------------
   rule("4. Exchange: each agent verifies the other from the passport file, offline");
+  out("   Both agents issued their own layers here, and the verifier is told to accept that on purpose:");
+  out("   a self-issued C2 is the agent's own account of itself, which is why the headline stays weak.");
 
-  const scribeSees = await verifyPassport(cartographerPassport, { revocations: list });
+  const scribeSees = await verifyPassport(cartographerPassport, { revocations: list, allowSelfIssuedLayers: [...SELF_ISSUED] });
   out();
   out("Scribe ← Cartographer's passport");
   out();
   out(formatVerifyReport(scribeSees));
 
-  const cartographerSees = await verifyPassport(scribePassport, { revocations: list });
+  const cartographerSees = await verifyPassport(scribePassport, { revocations: list, allowSelfIssuedLayers: [...SELF_ISSUED] });
   out();
   out();
   out("Cartographer ← Scribe's passport");
@@ -275,22 +296,31 @@ export async function runDemo(): Promise<number> {
 
   // A card proves a key, not an identity: nothing binds a card to the DID it names except a source
   // the verifier trusts. From the file alone a third-party layer is worth "peer-attested" even when
-  // its signature checks out. The same passport, with the issuers' cards supplied out of band the
-  // way a registry's record would supply them, is what a "strong" verdict rests on.
+  // its signature checks out. Two things lift the same passport to "strong": the issuers' cards from
+  // a source the verifier chose, and a registry's word that those issuers are parties somebody
+  // vouched for. Cards alone give "role-attested" - the parties signed, but nobody said they stand.
+  // The three parties this verifier accepts as able to accredit a role, written out here. They are not read from
+  // the passport: a list taken from the passport would be the passport vouching for itself, and `strong` would mean
+  // nothing. This is a verifier's configuration, which is where the rule says it belongs.
+  const TRUSTED_ATTESTERS = [guild.did, guard.did, registry.did];
   const withCards = await verifyPassport(cartographerPassport, {
     revocations: list,
+    allowSelfIssuedLayers: [...SELF_ISSUED],
     trustedCards: cartographerPassport.issuers ?? {},
     trustedCardSource: "own-list",
+    attestedIssuers: new Set(TRUSTED_ATTESTERS),
   });
   out();
   out();
-  out("Scribe <- the same passport, with the issuers' cards supplied out of band:");
+  out("Scribe <- the same passport, with the issuers' cards and this verifier's own list of accepted attesters:");
+  out("   the list is the verifier's configuration, set in the demo beside this call, not read from the passport:");
+  for (const did of TRUSTED_ATTESTERS) out(`     ${did}`);
   out();
   out(formatVerifyReport(withCards));
 
   out();
   out("Same protocol, same seven layers, same verifier. What differs is who signed, and whether");
-  out("the verifier had a source for the card that says so:");
+  out("the verifier had a source for the card and a vouch for the party holding it:");
   out(`  Cartographer  ${scribeSees.headline}`);
   out(`  Scribe        ${cartographerSees.headline}`);
 
@@ -314,7 +344,7 @@ export async function runDemo(): Promise<number> {
     readFileSync(`${EXAMPLES}cartographer/passport.renewed.json`, "utf8"),
   ) as PassportEnvelope;
   const renewedC1 = decodeLayerCredential(renewed.credentials.C1_core_identity as string).layer as C1CoreIdentity;
-  const renewedResult = await verifyPassport(renewed, { revocations: list });
+  const renewedResult = await verifyPassport(renewed, { revocations: list, allowSelfIssuedLayers: [...SELF_ISSUED] });
 
   out();
   out("   CLI output:");
@@ -331,19 +361,19 @@ export async function runDemo(): Promise<number> {
   rule("6. The same verifier rejects what it should reject");
 
   const tampered = tamperLayer(cartographerPassport, "C2_technical_qualifications");
-  const tamperedResult = await verifyPassport(tampered, { revocations: list });
+  const tamperedResult = await verifyPassport(tampered, { revocations: list, allowSelfIssuedLayers: [...SELF_ISSUED] });
   out();
   out("Tampered copy: proficiency_score 0.88 -> 0.99 inside the C2 credential, signature untouched.");
   out(`  verdict ${tamperedResult.headline}`);
   out(`  failed  ${failingChecks(tamperedResult)}`);
 
-  const revokedResult = await verifyPassport(courierPassport, { revocations: list });
+  const revokedResult = await verifyPassport(courierPassport, { revocations: list, allowSelfIssuedLayers: [...SELF_ISSUED] });
   out();
   out("Courier's passport, intact and correctly signed, but on the revocation list:");
   out(`  verdict ${revokedResult.headline}`);
   out(`  failed  ${failingChecks(revokedResult)}`);
 
-  const noList = await verifyPassport(scribePassport);
+  const noList = await verifyPassport(scribePassport, { allowSelfIssuedLayers: [...SELF_ISSUED] });
   out();
   out("Scribe's passport with no revocation list supplied:");
   out(`  verdict ${noList.status.toUpperCase()} (signature and expiry pass, revocation unchecked)`);
@@ -354,7 +384,7 @@ export async function runDemo(): Promise<number> {
     now: new Date(Date.now() - 2 * 86400 * 1000),
     validForSeconds: 60,
   });
-  const expiredResult = await verifyPassport(expired, { revocations: list });
+  const expiredResult = await verifyPassport(expired, { revocations: list, allowSelfIssuedLayers: [...SELF_ISSUED] });
   out();
   out("Scribe's passport issued two days ago with a one-minute lifetime:");
   out(`  verdict ${expiredResult.headline}`);
@@ -381,7 +411,7 @@ export async function runDemo(): Promise<number> {
     ...cartographerPassport,
     credentials: { ...cartographerPassport.credentials, C2_technical_qualifications: resigndC2 },
   };
-  const launderedResult = await verifyPassport(laundered, { revocations: list });
+  const launderedResult = await verifyPassport(laundered, { revocations: list, allowSelfIssuedLayers: [...SELF_ISSUED] });
   out(`  verdict ${launderedResult.headline}`);
   out(`  failed  ${failingChecks(launderedResult)}`);
 
@@ -393,7 +423,7 @@ export async function runDemo(): Promise<number> {
       scribeSees.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust === "peer-attested",
     ],
     [
-      "with the issuers' cards from a source the verifier chose, Cartographer's passport is strong",
+      "with the issuers' cards and the verifier's own list of accepted attesters, Cartographer's passport is strong",
       withCards.strength === "strong",
     ],
     ["Scribe's passport is valid but weak", cartographerSees.status !== "invalid" && cartographerSees.strength === "weak"],

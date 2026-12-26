@@ -66,11 +66,16 @@ grep -q "\"request_id\":\"$rid\"" "$WORK/serve.log" || { echo "the log has no re
 echo "   request id $rid is in the log"
 
 echo "== 6. reserve a bit, so there is state that has to survive"
-reserved="$(curl -sS --cacert "$TLS/fullchain.pem" -X POST "https://127.0.0.1:$PORT/status/reserve" \
-  -H 'content-type: application/json' \
-  -d '{"did":"did:seshat:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')"
-echo "$reserved" | grep -q '"status_list_index": 0' || { echo "reserve did not answer: $reserved"; exit 1; }
-echo "   reserved index 0"
+# The reservation route takes a self-signed C1 that binds the request to a key: an unsigned POST is refused, and
+# rightly, because a bit anyone could reserve for any DID would let one party fill the list. So the client signs it,
+# through the same command the README uses.
+node dist/src/cli.js keygen --out "$WORK/agent" > /dev/null
+node dist/src/cli.js registry status-entry \
+  --url "https://127.0.0.1:$PORT" --keys "$WORK/agent/agent.keys.json" \
+  --ca "$TLS/fullchain.pem" --out "$WORK/status.json" > "$WORK/status.log"
+grep -q "^index    0$" "$WORK/status.log" || { echo "status-entry did not reserve index 0:"; cat "$WORK/status.log"; exit 1; }
+AGENT_DID="$(awk '$1 == "did" {print $2}' "$WORK/status.log")"
+echo "   reserved index 0 for $AGENT_DID"
 
 echo "== 7. restart: same directory, same DID, same data"
 kill -TERM "$PID"
@@ -87,10 +92,13 @@ for _ in $(seq 1 60); do
 done
 DID_SECOND="$(grep "registry did" "$WORK/serve2.log" | awk '{print $3}')"
 [ "$DID_FIRST" = "$DID_SECOND" ] || { echo "the DID changed across the restart: $DID_FIRST -> $DID_SECOND"; exit 1; }
-again="$(curl -sS --cacert "$TLS/fullchain.pem" -X POST "https://127.0.0.1:$PORT/status/reserve" \
-  -H 'content-type: application/json' \
-  -d '{"did":"did:seshat:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')"
-echo "$again" | grep -q '"status_list_index": 0' || { echo "the reservation did not survive: $again"; exit 1; }
+# The same key asks again: a reservation is one bit per DID, so the answer is the index it already holds. A
+# registry that lost its state would hand out a different one, or refuse the DID it no longer knows.
+node dist/src/cli.js registry status-entry \
+  --url "https://127.0.0.1:$PORT" --keys "$WORK/agent/agent.keys.json" \
+  --ca "$TLS/fullchain.pem" > "$WORK/status2.log"
+grep -q "^index    0$" "$WORK/status2.log" || { echo "the reservation did not survive:"; cat "$WORK/status2.log"; exit 1; }
+grep -q "^did      $AGENT_DID$" "$WORK/status2.log" || { echo "the registry answers for a different DID after the restart"; exit 1; }
 echo "   same DID $DID_SECOND, reservation intact"
 
 echo "== 8. backup, wipe, restore: the registry comes back as itself"
@@ -115,4 +123,5 @@ echo "   restored registry is $DID_THIRD"
 echo
 echo "proved: TLS from files, a persistent directory, /health and /ready, a request id in the log,"
 echo "a clean drain, the same DID and the same data across a restart, and a backup restored."
-echo "not proved: the container. docker-compose.yml has never been built."
+echo "not proved: docker compose up. CI builds the image and runs it with and without TLS, and waits"
+echo "for its healthcheck, but nothing runs the compose file itself."

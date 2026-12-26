@@ -1,0 +1,75 @@
+{
+  "agent_name": "Quickstart Agent",
+  "agent_version": "1.0.0",
+  "creator_did": "did:seshat:0000000000000000000000000000000000000000000000000000000000000000",
+  "layers": {
+    "C2_technical_qualifications": {
+      "issuer_role": "guild",
+      "issuer_name": "Quickstart Agent (its own C2)",
+      "payload": {
+        "credentials": [
+          {
+            "vc_id": "vc-scribe-bench",
+            "issuer_did": "did:seshat:0000000000000000000000000000000000000000000000000000000000000000",
+            "domain": "law",
+            "subdomain": "contract-law-arabic",
+            "proficiency_score": 0.88,
+            "verified_tasks_count": 412,
+            "benchmark_version": "AgentBench-v4",
+            "assessment_date": "2026-06-10T00:00:00.000Z",
+            "expiry": "2027-01-20T00:00:00.000Z"
+          }
+        ],
+        "declared_capabilities": {
+          "supported_languages": [
+            "ar",
+            "en"
+          ],
+          "max_context_tokens": 200000,
+          "tool_access": {
+            "shell": false,
+            "network": false,
+            "filesystem": "read-only"
+          },
+          "output_types": [
+            "text/markdown",
+            "application/json"
+          ]
+        },
+        "declared_limitations": {
+          "not_suitable_for": [
+            "court filings",
+            "medical advice"
+          ],
+          "known_biases": [
+            "trained mostly on English and Arabic legal text"
+          ],
+          "training_cutoff": "2025-06-30T00:00:00Z"
+        },
+        "base_model_disclosure": {
+          "base_model": "seshat-reference-8b",
+          "fine_tuning_domains": [
+            "law"
+          ],
+          "disclosure": {
+            "kind": "disclosed",
+            "model": "seshat-reference-8b"
+          }
+        },
+        "capabilities": [
+          {
+            "capability": "payments.refund",
+            "limits": [
+              {
+                "kind": "amount",
+                "max": "5000",
+                "currency": "EUR"
+              }
+            ],
+            "attested_note": "checked against a refund run of 200 tickets"
+          }
+        ]
+      }
+    }
+  }
+}

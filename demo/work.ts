@@ -97,6 +97,12 @@ async function clientPassportFor(identity: AgentIdentity): Promise<PassportEnvel
 }
 
 export async function runWorkDemo(): Promise<number> {
+  // What this run has to hold, checked as it goes. A demo that prints and exits 0 whatever happened is a demo
+  // nothing can guard: `scripts/verify-readme.mjs` ran it and had only the word "agree" to look for.
+  const expectations: [string, boolean][] = [];
+  const expect = (label: string, ok: boolean): void => {
+    expectations.push([label, ok]);
+  };
   const scratch = fileURLToPath(new URL("../../dist/.work-demo/", import.meta.url));
   mkdirSync(scratch, { recursive: true });
 
@@ -111,9 +117,17 @@ export async function runWorkDemo(): Promise<number> {
     const workerPassport = await selfIssuedPassport(worker, "Scribe");
     const cards = cardsFromPassports(clientPassport, workerPassport);
 
-    const before = await verifyPassport(workerPassport, { now: NOW });
+    // The worker signs its own C2 and C4 here, which is what makes this demo a demo: nobody in it is a guild or a
+    // registry. A verifier refuses those by default (R-034), so the demo names them and lets the verdict say what
+    // they are worth - a weak identity - rather than being refused outright and showing nothing.
+    const selfIssued = ["C2_technical_qualifications", "C4_economic_reputation"] as const;
+    const before = await verifyPassport(workerPassport, { now: NOW, allowSelfIssuedLayers: [...selfIssued] });
+    expect("the worker's passport verifies, with revocation unchecked", before.status === "valid-unchecked");
+    expect("its identity is weak, because it signed its own layers", before.strength === "weak");
+    expect("it carries no completion yet", before.work.present === 0);
     say("worker passport", `${before.headline} (${before.status})`);
     say("identity strength", `${before.strength}: layers are self-issued`);
+    say("why it is weak", "C2 and C4 are the worker's own account of itself, accepted here only because this run names them");
 
     rule("2. The client posts a task");
     const terms: WorkTerms = {
@@ -140,6 +154,7 @@ export async function runWorkDemo(): Promise<number> {
     agreement = await signWorkAgreement({ agreement, did: worker.did, key: worker.keys.assertion });
     const halfSigned = await verifyWorkAgreement(agreement, { cards });
     say("after the worker signs", halfSigned.valid ? "valid (wrong)" : "not valid yet");
+    expect("one signature is not an agreement", !halfSigned.valid);
     for (const check of halfSigned.checks.filter((c) => c.status === "fail")) {
       say("  refused because", check.detail);
     }
@@ -147,6 +162,7 @@ export async function runWorkDemo(): Promise<number> {
     agreement = await signWorkAgreement({ agreement, did: client.did, key: client.keys.assertion });
     const signed = await verifyWorkAgreement(agreement, { cards });
     say("after both sign", signed.valid ? "valid, both signatures check out" : "INVALID (wrong)");
+    expect("both signatures on the agreement verify", signed.valid);
     say("signed by", signed.signedBy.join(", "));
 
     rule("4. The worker tries to attest its own work");
@@ -158,9 +174,10 @@ export async function runWorkDemo(): Promise<number> {
         now: NOW,
       });
       say("self-attestation", "ACCEPTED (this is a bug)");
-      return 1;
+      expect("the worker cannot attest its own work", false);
     } catch (error) {
       say("refused", error instanceof PassportError ? error.message : String(error));
+      expect("the worker cannot attest its own work", true);
     }
 
     rule("5. The client attests completion");
@@ -178,6 +195,7 @@ export async function runWorkDemo(): Promise<number> {
       now: new Date(NOW.getTime() + 3 * DAY),
     });
     say("attestation", attestationVerdict.valid ? "valid" : "INVALID");
+    expect("the client's attestation verifies", attestationVerdict.valid);
     say("issued by", `${attestationVerdict.issuer} (the client)`);
     say("about", `${attestationVerdict.subject} (the worker)`);
     say("trust", `${attestationVerdict.trust} — the registry the paper wants does not exist yet`);
@@ -186,8 +204,14 @@ export async function runWorkDemo(): Promise<number> {
     const updated = attachAttestation(workerPassport, attestation, {
       cards: cardsFromPassports(clientPassport),
     });
-    const after = await verifyPassport(updated, { now: new Date(NOW.getTime() + 3 * DAY) });
+    const after = await verifyPassport(updated, {
+      now: new Date(NOW.getTime() + 3 * DAY),
+      allowSelfIssuedLayers: [...selfIssued],
+    });
     say("passport", `${after.headline} (${after.status})`);
+    expect("the passport still verifies with the attestation in it", after.status !== "invalid");
+    expect("the work record holds one verified completion", after.work.valid === 1 && after.work.present === 1);
+    expect("and it is worth peer-attested, not more", after.work.bestTrust === "peer-attested");
     say("identity strength", `${after.strength} (unchanged: the layers are still self-issued)`);
     say("work record", `${after.work.valid}/${after.work.present} verified, trust ${after.work.bestTrust}`);
     for (const line of after.work.explanation) say("", line);
@@ -203,7 +227,11 @@ export async function runWorkDemo(): Promise<number> {
     say("work record", `${after.work.valid} verified completion(s), ${after.work.bestTrust}`);
     say("offline", "no network call, no registry, no issuer callback");
     say("not proven", "that the client is a real company, or that anyone paid");
-    return 0;
+    rule("Expectations");
+    for (const [label, ok] of expectations) process.stdout.write(`  ${ok ? "ok  " : "FAIL"}  ${label}\n`);
+    const allGood = expectations.every(([, ok]) => ok);
+    process.stdout.write(allGood ? `\n  all ${expectations.length} expectations held\n` : "\n  DEMO FAILED\n");
+    return allGood ? 0 : 1;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
