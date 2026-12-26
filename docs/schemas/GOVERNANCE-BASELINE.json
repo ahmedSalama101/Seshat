@@ -1,0 +1,69 @@
+{
+  "documents": [
+    {
+      "id": "urn:seshat:schema:layer-payload:v1.0:C5_affiliations",
+      "document": "06454893bf4b008c2946cff04af5921d4bb4760ea465c39e74a2ea6bbcad2065",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:status-list:v1.0:credential",
+      "document": "0edde752310455f40b95772a35e01641dbc1361a023d915b63930db3fa9b7291",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:registry:v1.0:record",
+      "document": "1b03bee6731c3010d1f3a955113533f0e420c339314352f83a5f942b2a015d02",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:layer-payload:v1.0:C3_security_record",
+      "document": "2befabc950851f371abae63e0d257c49eb35d4216b9da60243df06e789dbf455",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:layer-payload:v1.0:C4_economic_reputation",
+      "document": "2c0026d9db70980d4fda1791bcf4e4de84ae08712d6662ce62f1db1d54f2b529",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:layer-payload:v1.0:C1_core_identity",
+      "document": "50ac6c76fd1d9a9a6f93035e870dcf442d7200d84d8ab85210023adb4f169258",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:layer-payload:v1.0:C2_technical_qualifications",
+      "document": "663a607f3dc9f2f5af69f5fe36a111a4d6320731c1792419eb20d2dc8c24ba9c",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:status-list:v1.0:entry",
+      "document": "6985505f8d1b7065e12aeb8ca1342cf19e370e918c11c3ecc5c2751d9b979266",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:registry:v1.0:register-response",
+      "document": "6bee892f28d52689267b65c80a292ecf6e44fbea81df8c5dc2c1e1ebef6181eb",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:registry:v1.0:register-request",
+      "document": "7db86d3dfc57d40ddef14d778c2b374cfa2ff409ce0bb0713582dcad2a337610",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:layer-payload:v1.0:C6_scientific_record",
+      "document": "9b7ac3cd72afabd3b8dc02533a43801e357a30c57689c6c8a3c9618d7e788b14",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:layer-payload:v1.0:C7_live_operational",
+      "document": "bc61f23e945403e527f6927113c87541ca9aca13f34d06733eb77b427d80dfc6",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    },
+    {
+      "id": "urn:seshat:schema:trust-list:v1.0:credential",
+      "document": "be22b3d67f2ea872a7e1c5f0fdb9d8fd60e6c7fd6f87d1d71442dfc00f5af116",
+      "governed_from": "2026-12-26T01:50:33.218Z"
+    }
+  ]
+}

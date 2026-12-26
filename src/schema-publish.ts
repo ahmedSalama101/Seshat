@@ -309,3 +309,70 @@ export function verifySchemaTree(options: { root: string; baseline?: BaselineEnt
     .map((record) => ({ record: join(SCHEMA_CHANGES_DIR, `${record.document}.json`), document: record.document }));
   return { ok: unapproved.length === 0 && orphaned.length === 0, approved, pre_governance: pre, unapproved, orphaned };
 }
+
+export interface BaselineDrift {
+  ok: boolean;
+  /** Documents the tree holds that neither a change record nor the baseline accounts for. */
+  uncovered: { path: string; document: string }[];
+  /** Baseline entries whose document is no longer anywhere in the tree. */
+  stale: BaselineEntry[];
+  /** Baseline entries whose `id` is not the `$id` of the document they name. */
+  mismatched: { document: string; baseline_id: string; document_id: string | null }[];
+}
+
+/**
+ * The baseline this tree would be given now: every document that no change record approves, keyed by its digest.
+ *
+ * `governed_from` is carried over from the entry already recorded for that digest, so regenerating the file is a
+ * no-op for documents it already covers: a date that moves every time the file is written is a date that means
+ * nothing. A document this build has never seen gets the instant it was first written into the baseline, which the
+ * caller supplies so the function stays pure.
+ */
+export function baselineFor(root: string, options: { governedFrom: string; existing?: BaselineEntry[] }): BaselineEntry[] {
+  const records = changeRecords(root);
+  const existing = options.existing ?? readBaseline(root);
+  const entries: BaselineEntry[] = [];
+  for (const path of schemaDocuments(root)) {
+    const document = sha3_256Hex(readFileSync(join(root, path), "utf8"));
+    if (records.some((record) => record.document === document)) continue;
+    const already = existing.find((entry) => entry.document === document);
+    const id = documentId(readFileSync(join(root, path), "utf8"));
+    entries.push({
+      id: already?.id ?? id ?? path,
+      document,
+      governed_from: already?.governed_from ?? options.governedFrom,
+    });
+  }
+  return entries.sort((a, b) => a.document.localeCompare(b.document));
+}
+
+/**
+ * What has drifted between the tree and its baseline: a document nobody approved and the baseline does not cover, an
+ * entry that no longer names anything in the tree, or an entry whose id is not the document's own.
+ *
+ * This is the check a build runs, and it is deliberately not the same question as `verifySchemaTree`: that one asks
+ * whether the tree is accounted for, this one asks whether the file on disk is still the file that accounting
+ * describes, so a hand edit to a schema is caught by the build rather than by a reader.
+ */
+export function baselineDrift(options: { root: string; baseline?: BaselineEntry[] }): BaselineDrift {
+  const baseline = options.baseline ?? readBaseline(options.root);
+  const tree = verifySchemaTree({ root: options.root, baseline });
+  const documents = new Set(
+    schemaDocuments(options.root).map((path) => sha3_256Hex(readFileSync(join(options.root, path), "utf8"))),
+  );
+  const stale = baseline.filter((entry) => !documents.has(entry.document));
+  const mismatched: BaselineDrift["mismatched"] = [];
+  for (const path of schemaDocuments(options.root)) {
+    const document = sha3_256Hex(readFileSync(join(options.root, path), "utf8"));
+    const entry = baseline.find((candidate) => candidate.document === document);
+    if (entry === undefined) continue;
+    const id = documentId(readFileSync(join(options.root, path), "utf8"));
+    if (id !== entry.id) mismatched.push({ document, baseline_id: entry.id, document_id: id });
+  }
+  return {
+    ok: tree.unapproved.length === 0 && tree.orphaned.length === 0 && stale.length === 0 && mismatched.length === 0,
+    uncovered: tree.unapproved,
+    stale,
+    mismatched,
+  };
+}

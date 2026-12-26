@@ -39,6 +39,12 @@ jobs:
         if: matrix.node == 20
         run: node scripts/test-count.mjs --check
 
+      # R-073: a schema document is published only with the share that approved it, and the documents that predate
+      # that rule are the baseline. This is what makes a hand edit to a schema a red build instead of a quiet change.
+      - name: The schema tree is accounted for by a change record or the baseline
+        if: matrix.node == 20
+        run: node scripts/schema-baseline.mjs --check
+
       - name: Conformance vectors
         run: npm run conformance
 

@@ -18,6 +18,8 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   attestSchemaChange,
+  baselineDrift,
+  baselineFor,
   generateAgentIdentity,
   issueSchemaChange,
   publishSchemaDocument,
@@ -262,5 +264,69 @@ test("the tree check names a document nobody approved, and accounts for the ones
     assert.equal(readFileSync(approvedPath, "utf8"), f.document);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("the baseline is generated from the tree, and a hand edit to a schema is a drift the build can see", () => {
+  const root = tree();
+  try {
+    const path = join(root, "registry", "v1.1", "record.schema.json");
+    const document = JSON.stringify({ $id: "urn:seshat:schema:registry:v1.1:record", type: "object" }, null, 2);
+    writeFileSync(path, document);
+    const digest = sha3_256Hex(document);
+
+    const generated = baselineFor(root, { governedFrom: NOW.toISOString() });
+    assert.deepEqual(generated.map((entry) => entry.document), [digest]);
+    assert.equal(generated[0]?.id, "urn:seshat:schema:registry:v1.1:record");
+    writeFileSync(
+      join(root, "GOVERNANCE-BASELINE.json"),
+      `${JSON.stringify({ documents: generated }, null, 2)}\n`,
+    );
+    assert.equal(baselineDrift({ root }).ok, true, "the tree it was generated from is accounted for");
+
+    // Regenerating keeps the date it already recorded: a date that moves on every write is a date that means nothing.
+    const again = baselineFor(root, { governedFrom: new Date("2027-01-01T00:00:00.000Z").toISOString() });
+    assert.equal(again[0]?.governed_from, NOW.toISOString());
+
+    // One byte appended to the document: the baseline no longer names it, and the tree holds a document nobody
+    // approved. That is the hand edit this check exists to catch.
+    writeFileSync(path, `${document}\n`);
+    const drift = baselineDrift({ root });
+    assert.equal(drift.ok, false);
+    assert.equal(drift.uncovered.length, 1);
+    assert.equal(drift.stale.length, 1, "the entry for the bytes that were there is stale");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a baseline entry that names the wrong id is drift, not a pass", () => {
+  const root = tree();
+  try {
+    const path = join(root, "registry", "v1.1", "record.schema.json");
+    const document = JSON.stringify({ $id: "urn:seshat:schema:registry:v1.1:record" });
+    writeFileSync(path, document);
+    const digest = sha3_256Hex(document);
+    const wrong: BaselineEntry[] = [{ id: "urn:seshat:schema:registry:v1.0:record", document: digest, governed_from: NOW.toISOString() }];
+    const drift = baselineDrift({ root, baseline: wrong });
+    assert.equal(drift.ok, false);
+    assert.deepEqual(drift.mismatched, [
+      { document: digest, baseline_id: "urn:seshat:schema:registry:v1.0:record", document_id: "urn:seshat:schema:registry:v1.1:record" },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a document a change record approves is not put in the baseline, and the real tree's baseline accounts for all of it", () => {
+  // The tree in this repository, not a fixture: the file that ships has to describe the documents that ship with it.
+  const shipped = join(process.cwd(), "docs", "schemas");
+  const drift = baselineDrift({ root: shipped });
+  assert.equal(drift.ok, true, JSON.stringify(drift));
+  const documents = JSON.parse(readFileSync(join(shipped, "GOVERNANCE-BASELINE.json"), "utf8")) as { documents: BaselineEntry[] };
+  assert.equal(documents.documents.length > 0, true, "the shipped baseline is empty, so it accounts for nothing");
+  for (const entry of documents.documents) {
+    assert.match(entry.document, /^[0-9a-f]{64}$/);
+    assert.match(entry.governed_from, /^\d{4}-\d{2}-\d{2}T/);
   }
 });

@@ -3640,11 +3640,27 @@ it), and whether it carries the share (the count). A change that is properly sig
 change that was proposed and not approved, which is a different thing from a forged one, and the verdict says
 which.
 
+**The gate is on the publishing path, not beside it.** `publishSchemaDocument` is how a document is published:
+the change verifies and carries the share, the digest it approves is the digest of the bytes that are written, the
+`$id` it names is the `$id` in the document, and the version it replaces is the version on disk. Nothing is written
+until all four hold, and a change that fails any of them writes neither the document nor a change record. Each
+published document leaves a record under `CHANGES/<digest>.json`, carrying the signed change and the digest it
+approved, so the approval outlives the process that checked it.
+
+**The baseline is generated, and the build checks it.** The documents already in this tree were published before
+this rule existed, and a rule cannot retroactively approve them. `docs/schemas/GOVERNANCE-BASELINE.json` is the
+list of them: one entry per digest, with the `$id` and the instant the rule took effect, written by
+`scripts/schema-baseline.mjs` from the tree rather than by hand, and carrying an existing entry's date forward so
+regenerating it changes nothing. `verifySchemaTree` treats a document as covered when a change record approves its
+digest or the baseline names it, and names every document it cannot account for; `baselineDrift` adds the other
+direction, so a baseline entry that no longer matches a document, or that names an `$id` the document does not,
+is drift too. The build runs `node scripts/schema-baseline.mjs --check`, so a schema edited by hand without a
+change record is a red build rather than a quiet change.
+
 **What this does not do.** It does not know whether the list it was handed is the right one - that is the DAO's
-record - or whether the body that voted is the body the charter means. It also does not require anything at the
-point a schema is published: the repository's schemas are published by the maintainer of this tree, and a rule
-that a change must carry a supermajority is enforced by whoever publishes, which is not a function in this
-package. The row says both.
+record - or whether the body that voted is the body the charter means. Who governs changes to these schemas is
+therefore a question about this project rather than about the protocol: the gate makes an unapproved change
+visible and refusable, and it cannot make the electorate the right one. The row says both.
 
 ### 12.64 Two registries, and what the wire between them proves (R-059)
 
