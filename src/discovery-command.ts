@@ -39,7 +39,8 @@ export function parseDiscoveryCommand(args: DiscoveryArguments, shouldStop?: () 
   }
   const checkpoint = () => checkDiscoveryDeadline(shouldStop);
   checkpoint();
-  const allowed = new Set(["registry", "allow-local", "max-chain-depth", "ca", "json"]);
+  // `allow-local-registries` is the door a local endpoint needs (F1: a registry address is refused by default).
+  const allowed = new Set(["registry", "allow-local", "allow-local-registries", "max-chain-depth", "ca", "json"]);
   for (const name of args.flags.keys()) {
     checkpoint();
     if (!allowed.has(name)) throw new PassportError(`did discover does not accept --${name}`);

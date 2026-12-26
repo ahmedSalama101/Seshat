@@ -64,7 +64,7 @@ test("explicit live discovery separates a scoped hit, a completed miss, and an u
 
   const cli = join(process.cwd(), "dist", "src", "cli.js");
   const child = spawnForTest(process.execPath, [cli, "did", "discover", did, "--registry", `${home.registryDid}@${home.url}`,
-    "--allow-local", home.url, "--max-chain-depth", "0", "--json"], { stdio: ["ignore", "pipe", "pipe"] });
+    "--allow-local", home.url, "--allow-local-registries", "--max-chain-depth", "0", "--json"], { stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8").on("data", (text: string) => { stdout += text; });

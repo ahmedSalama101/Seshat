@@ -876,6 +876,8 @@ export {
   issueTrustListCredential,
   parseRegistryEndpoint,
   parseRegistryEndpoints,
+  setAllowLocalRegistries,
+  allowLocalRegistries,
   pathLengthAllowance,
   RegistryDirectory,
   registryEndpoint,

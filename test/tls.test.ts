@@ -199,9 +199,22 @@ test("requireHttps refuses a plain-http registry by name, so no-plaintext can be
     assert.equal(chain.status, "fail");
     assert.match(chain.detail, /not HTTPS/);
 
-    // Without the rule the same passport passes, which is what makes it a rule and not a bug.
+    // TLS is the default for a trust-chain walk now (F1): a caller that does not mention it gets TLS, and a caller
+    // that asks for it in so many words gets the refusal even on a loopback address the suite has allowed for local
+    // development. `test/ssrf.test.ts` holds the same default refusal against a public http endpoint.
+    const byDefault = await verifyFederatedPassport(passport, {
+      anchors: [registryEndpoint(plain.registryDid, plain.url)],
+      requireHttps: true,
+      now: NOW,
+    });
+    assert.equal(byDefault.valid, false);
+    assert.match(byDefault.checks.find((check) => check.id === "registry-chain")?.detail ?? "", /not HTTPS/);
+
+    // And the rule is a rule rather than a bug: a caller that turns it off explicitly may walk plain http, which is
+    // what the local development path does.
     const allowed = await verifyFederatedPassport(passport, {
       anchors: [registryEndpoint(plain.registryDid, plain.url)],
+      requireHttps: false,
       now: NOW,
     });
     assert.equal(allowed.valid, true, allowed.errors.join("; "));

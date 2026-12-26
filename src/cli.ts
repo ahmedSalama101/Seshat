@@ -36,6 +36,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  setAllowLocalRegistries,
   addRevocation,
   assemblePassport,
   monitorRegistries,
@@ -319,6 +320,9 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    print a registry's trust list, verified
                                                    against the registry's own card
   (every seshat registry command and seshat verify accept --ca <pem> for a private TLS authority)
+  (a registry endpoint at loopback, link-local, a private range or 0.0.0.0 is refused unless --allow-local-registries
+   is given, and that flag is refused when NODE_ENV is production: a trust list must not point a verifier at this
+   machine or at a cloud metadata service)
   seshat registry status-entry --url <u> (--did <did> | --keys <key file>) [--out <f>]
                                                    reserve this DID's bit, and print the status
                                                    entry a passport must declare
@@ -390,6 +394,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "authorised-by",
   "accept-voucher",
   "allow-local",
+  "allow-local-registries",
   "allow-stale-live",
   "allow-no-challenge",
   "admin-port",
@@ -3080,6 +3085,10 @@ async function cmdDemo(): Promise<number> {
 async function main(argv: string[]): Promise<number> {
   const command = argv[0];
   const args = parseArgs(argv.slice(1));
+  // A local registry endpoint is refused by default, because a trust list is a credential and a credential that can
+  // point this verifier at 127.0.0.1 or at a cloud metadata address turns it into a request forger. The flag is the
+  // only way to accept one, and `setAllowLocalRegistries` refuses it outright when NODE_ENV is production.
+  if (args.flags.has("allow-local-registries")) setAllowLocalRegistries(true);
   // An unknown flag is a typo, and a typo in a security flag is worse than a refusal: it used to
   // start the process with the flag ignored. Refuse instead, and name the flag.
   const known = new Set([...KNOWN_FLAGS, ...GLOBAL_FLAGS]);

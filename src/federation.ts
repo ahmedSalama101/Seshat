@@ -72,6 +72,7 @@ import { httpRequest } from "./http.js";
 import { duplicateMemberName, hashOf } from "./canonical.js";
 import { observationsForLegacySerials, trustListObservationProblem, type TrustListObservation } from "./trust-list-memory.js";
 import { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
+import { addressClassWords, classifyRegistryAddress, isLocalAddress } from "./registry-address.js";
 import { checkEquivocationEvidence, type EquivocationProof } from "./log.js";
 import { credentialsHash, decodeCredentialHeader, decodeLayerCredential, PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
@@ -105,6 +106,29 @@ export interface RegistryEndpoint {
   max_path_length?: number;
 }
 
+/**
+ * Whether a local registry endpoint is allowed.
+ *
+ * Off by default, and it has to be turned on deliberately: a trust list is a credential, and a credential that can
+ * point a verifier at `127.0.0.1` or at `169.254.169.254` turns the verifier into a request forger. The command line
+ * reaches this through `--allow-local-registries`, and `setAllowLocalRegistries` refuses to turn it on when
+ * `NODE_ENV` is `production`.
+ */
+let localRegistriesAllowed = false;
+
+export function setAllowLocalRegistries(allowed: boolean): void {
+  if (allowed && process.env.NODE_ENV === "production") {
+    throw new PassportError(
+      "a local registry endpoint is a development affordance and this process is in production: a verifier that will fetch 127.0.0.1 or 169.254.169.254 because a credential named it is a request forger",
+    );
+  }
+  localRegistriesAllowed = allowed;
+}
+
+export function allowLocalRegistries(): boolean {
+  return localRegistriesAllowed;
+}
+
 /** Build a registry endpoint, refusing anything that is not a DID plus an HTTP(S) URL. */
 export function registryEndpoint(did: string, url: string, maxPathLength?: number): RegistryEndpoint {
   if (!isDidSeshat(did)) {
@@ -112,6 +136,15 @@ export function registryEndpoint(did: string, url: string, maxPathLength?: numbe
   }
   if (typeof url !== "string" || !/^https?:\/\//.test(url)) {
     throw new PassportError(`registry ${did} needs an http(s) URL, got ${JSON.stringify(url)}`);
+  }
+  // F1: an endpoint is fetched, so the address decides what the verifier reaches. Loopback, link-local (cloud
+  // metadata), private ranges and the unspecified address are refused by name, and the refusal is the default:
+  // only `setAllowLocalRegistries(true)` lets one through, and only outside production.
+  const address = classifyRegistryAddress(url);
+  if (isLocalAddress(address) && !localRegistriesAllowed) {
+    throw new PassportError(
+      `registry ${did} is published at ${url}, whose host ${address.host} is ${addressClassWords(address)}: a verifier follows the addresses a credential names, so this one is refused rather than fetched`,
+    );
   }
   const endpoint: RegistryEndpoint = { did, url: url.replace(/\/+$/, "") };
   if (maxPathLength !== undefined) {
@@ -543,7 +576,9 @@ async function readRegistryCard(endpoint: RegistryEndpoint, text: string, strict
   // The field has to be there and be this registry's DID. Accepting a card with no `did` left the
   // binding to whichever caller happened to re-check it, which is not a guard (fifth pass).
   if (typeof body.did !== "string" || body.did !== endpoint.did) {
-    throw new PassportError(`${endpoint.url}/card belongs to ${String(body.did)}, not ${endpoint.did}`);
+    // The body's own value is not echoed: it is an unauthenticated response, and a message that prints it is how a
+    // verifier ends up relaying whatever an internal service answered (F1, second half).
+    throw new PassportError(`${endpoint.url}/card names a different DID than ${endpoint.did}, so it is not this registry's card`);
   }
   const verdict = await verifyRegistryCard(body.c1_credential, endpoint.did);
   if (!verdict.valid || !verdict.card) {
@@ -620,10 +655,14 @@ export class RegistryDirectory {
     if (!Number.isInteger(this.maxChainDepth) || this.maxChainDepth < 0) {
       throw new PassportError("maxChainDepth must be a non-negative integer");
     }
+    // TLS is the default for a trust-chain walk, not an opt-in (F1): the only thing binding a response to the
+    // registry that the signed trust list named is the transport, so a plain-http hop is refused unless the caller
+    // says otherwise *and* the endpoint is local and explicitly allowed.
+    this.explicitRequireHttps = options.requireHttps === true;
     this.fetchOptions = {
       ...(options.ca !== undefined ? { ca: options.ca } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-      ...(options.requireHttps ? { requireHttps: true } : {}),
+      requireHttps: options.requireHttps !== false,
     };
     this.now = options.now ?? (() => new Date());
     this.seenSerials = options.seenSerials ?? null;
@@ -632,6 +671,9 @@ export class RegistryDirectory {
   }
 
   private readonly onRequest: ((purpose: RegistryRequestPurpose) => void) | null;
+
+  /** Whether the caller asked for TLS in so many words, which wins over the local exception. */
+  private readonly explicitRequireHttps: boolean = false;
 
   /**
    * The only place this directory talks to a registry, so the only place a request can be missed.
@@ -648,7 +690,13 @@ export class RegistryDirectory {
 
   /** Refuse a plain-http registry when this verifier requires TLS. */
   private checkTransport(endpoint: RegistryEndpoint): void {
-    if (this.fetchOptions.requireHttps && !endpoint.url.startsWith("https://")) {
+    // A local endpoint that the operator explicitly allowed may speak plain http: it never leaves the machine, and
+    // requiring TLS from it would make the development path need a certificate for 127.0.0.1.
+    // The exception is for the default rule, not for a caller that said `requireHttps: true` in so many words: that
+    // caller gets the refusal it asked for, even on a local address.
+    const localException =
+      !this.explicitRequireHttps && localRegistriesAllowed && isLocalAddress(classifyRegistryAddress(endpoint.url));
+    if (this.fetchOptions.requireHttps && !localException && !endpoint.url.startsWith("https://")) {
       throw new PassportError(
         `${endpoint.did} is published at ${endpoint.url}, which is not HTTPS, and this verifier only talks to registries over TLS`,
       );
