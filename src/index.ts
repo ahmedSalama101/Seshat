@@ -1067,6 +1067,8 @@ export { didHalves, pupPublicInputs, readPupProof, PUP_PROOF_PUBLIC_INPUTS } fro
 export type { PupProof, PupProofStatement, PupProofVerifier } from "./pup-proof.js";
 export { setPupProver } from "./registry.js";
 export type { PupProver, PupProverInput } from "./registry.js";
+export { baselineDrift, baselineFor, atomicWrite, changeRecordVerdicts, changeRecords, writeBaseline, SCHEMA_RULE_EFFECTIVE_AT, publishSchemaDocument, schemaDocuments, verifySchemaTree, SCHEMA_BASELINE_FILE, SCHEMA_CHANGES_DIR } from "./schema-publish.js";
+export type { BaselineDrift, BaselineEntry, RecordVerdict, PublishOptions, PublishRefusal, PublishSuccess, SchemaChangeRecord, TreeVerdict } from "./schema-publish.js";
 export { runDidMethodConformance } from "./did-method-conformance.js";
 export type { ConformanceCheck, ConformanceReport, DidMethodUnderTest, DidResolution } from "./did-method-conformance.js";
 export { runPupAdversary } from "./sybil-pup.js";

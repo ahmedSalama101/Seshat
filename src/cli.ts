@@ -17,6 +17,8 @@
  *   seshat statuslist create|revoke|show            revocation status lists
  *   seshat tier issue|verify                        selective disclosure of a client tier
  *   seshat registry serve|register|revoke|verify    the running registry
+  seshat schema publish --dir <tree> --path <file> --document <file> --change <jws> --population <json> [--keys <json>]
+                                                   publish a schema document, if its change carries the share
  *   seshat oracle init|ingest|cycle|serve|show     the reference reputation oracle (SPEC 12.27)
   seshat registry backup --dir <dir> --out <f>     back up a registry directory (keys, records, log)
   seshat registry restore --from <f> --dir <dir> [--force]
@@ -134,6 +136,8 @@ import {
 } from "./index.js";
 import { hashOf } from "./canonical.js";
 import { loadClientPupProver, loadRegistryPupVerifier } from "./zk-loader.js";
+import { publishSchemaDocument } from "./schema-publish.js";
+import type { Population } from "./governance.js";
 
 /**
  * The version the command line reports, read from package.json so it cannot drift from the release
@@ -350,6 +354,12 @@ Exit codes for verify: 0 valid, 2 valid but revocation not checked, 1 invalid or
  * listed, so this table cannot drift.
  */
 export const KNOWN_FLAGS: readonly string[] = [
+  // `seshat schema publish`: the tree, the document's path inside it, the document, the signed change that carries
+  // its approvals, the population the verifier names, and the keys that resolve an approver's kid.
+  "path",
+  "document",
+  "change",
+  "population",
   "records",
   "cards",
   "snapshot",
@@ -2396,6 +2406,61 @@ async function cmdRegistryVerify(args: Args): Promise<number> {
   return body.valid ? 0 : 1;
 }
 
+/**
+ * `seshat schema publish` - the one way a schema document is published (R-073, SPEC §12.65).
+ *
+ * The gate is `publishSchemaDocument`, and this is the command that calls it: the document, the signed change that
+ * carries its approvals, and the population the *verifier* names - never one read out of the change. A document that
+ * was not approved by the share the charter asks for is refused with the count and the reasons, and nothing is
+ * written.
+ */
+async function cmdSchema(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  if (sub !== "publish") {
+    process.stderr.write(`unknown schema command ${JSON.stringify(sub ?? "")}\n\n  seshat schema publish --dir <tree> --path <file> --document <file> --change <jws> --population <json> [--keys <json>]\n`);
+    return 1;
+  }
+  const dir = requireFlag(rest, "dir");
+  const path = requireFlag(rest, "path");
+  const documentPath = requireFlag(rest, "document");
+  const changePath = requireFlag(rest, "change");
+  const populationPath = requireFlag(rest, "population");
+  const keysPath = flagString(rest, "keys");
+  const document = readFileSync(resolve(documentPath), "utf8");
+  const changeJws = readFileSync(resolve(changePath), "utf8").trim();
+  const population = JSON.parse(readFileSync(resolve(populationPath), "utf8")) as Population;
+  if (typeof population.did !== "string" || !Array.isArray(population.members)) {
+    throw new Error("the population file names a population: { did, name, members: [did, ...] }");
+  }
+  const keys = keysPath === null ? new Map<string, Record<string, unknown>>() : keysByKid(resolve(keysPath));
+  const resolveKey = (approver: string, keyId: string): Record<string, unknown> | null => keys.get(keyId) ?? null;
+  const result = await publishSchemaDocument({
+    root: resolve(dir),
+    path,
+    document,
+    changeJws,
+    population,
+    resolveKey,
+  });
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  return result.published ? 0 : 1;
+}
+
+/** `{ "<kid>": jwk }` or `[{ kid, jwk }]`, whichever the keys file holds. */
+function keysByKid(path: string): Map<string, Record<string, unknown>> {
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  const keys = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(parsed)) {
+    for (const entry of parsed as { kid?: unknown; jwk?: unknown }[]) {
+      if (typeof entry.kid === "string" && entry.jwk !== undefined) keys.set(entry.kid, entry.jwk as Record<string, unknown>);
+    }
+    return keys;
+  }
+  for (const [kid, jwk] of Object.entries(parsed as Record<string, unknown>)) keys.set(kid, jwk as Record<string, unknown>);
+  return keys;
+}
+
 async function cmdRegistry(args: Args): Promise<number> {
   const sub = args.positional[0];
   const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
@@ -2993,6 +3058,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdTier(args);
     case "registry":
       return await cmdRegistry(args);
+    case "schema":
+      return await cmdSchema(args);
     case "oracle":
       return await cmdOracle(args);
     case "help":

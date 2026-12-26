@@ -260,27 +260,46 @@ export async function issueSchemaChange(options: {
  * The two are separate answers and the verdict says which failed: a change that is properly signed and does not
  * carry the share is a change that was proposed and not approved, which is a different thing from a forged one.
  */
+/**
+ * The proposer's signature over the change, and nothing about the count.
+ *
+ * The split matters: a tree can check that a record's signature is real without holding the electorate, and it must,
+ * because a record whose signature does not verify is not an approval of anything. The share is a separate question
+ * and the publish path asks it with the population the verifier names.
+ */
+export async function verifySchemaChangeSignature(options: {
+  jws: string;
+  resolveKey: (approver: string, keyId: string) => Record<string, unknown> | null;
+}): Promise<{ valid: boolean; change: SchemaChange | null; errors: string[] }> {
+  const parts = options.jws.split(".");
+  if (parts.length !== 3) return { valid: false, change: null, errors: ["the change is not a compact JWS"] };
+  const header = JSON.parse(Buffer.from(parts[0] as string, "base64url").toString("utf8")) as { typ?: unknown; kid?: unknown };
+  if (header.typ !== SCHEMA_CHANGE_TYP) {
+    return { valid: false, change: null, errors: [`the header says ${JSON.stringify(header.typ)}, not ${SCHEMA_CHANGE_TYP}`] };
+  }
+  const change = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8")) as SchemaChange;
+  const key = typeof header.kid === "string" ? options.resolveKey(change.proposer, header.kid) : null;
+  if (key === null) {
+    return { valid: false, change, errors: [`no key is held for ${change.proposer}`] };
+  }
+  try {
+    await compactVerify(options.jws, key as never);
+  } catch {
+    return { valid: false, change, errors: [`the change does not verify against ${change.proposer}'s key`] };
+  }
+  return { valid: true, change, errors: [] };
+}
+
 export async function verifySchemaChange(options: {
   jws: string;
   population: Population;
   resolveKey: (approver: string, keyId: string) => Record<string, unknown> | null;
   threshold?: number;
 }): Promise<{ valid: boolean; change: SchemaChange | null; count: CountVerdict | null; errors: string[] }> {
-  const parts = options.jws.split(".");
-  if (parts.length !== 3) return { valid: false, change: null, count: null, errors: ["the change is not a compact JWS"] };
-  const header = JSON.parse(Buffer.from(parts[0] as string, "base64url").toString("utf8")) as { typ?: unknown; kid?: unknown };
-  if (header.typ !== SCHEMA_CHANGE_TYP) {
-    return { valid: false, change: null, count: null, errors: [`the header says ${JSON.stringify(header.typ)}, not ${SCHEMA_CHANGE_TYP}`] };
-  }
-  const change = JSON.parse(Buffer.from(parts[1] as string, "base64url").toString("utf8")) as SchemaChange;
-  const key = typeof header.kid === "string" ? options.resolveKey(change.proposer, header.kid) : null;
-  if (key === null) {
-    return { valid: false, change, count: null, errors: [`no key is held for ${change.proposer}`] };
-  }
-  try {
-    await compactVerify(options.jws, key as never);
-  } catch {
-    return { valid: false, change, count: null, errors: [`the change does not verify against ${change.proposer}'s key`] };
+  const signature = await verifySchemaChangeSignature({ jws: options.jws, resolveKey: options.resolveKey });
+  const change = signature.change;
+  if (!signature.valid || change === null) {
+    return { valid: false, change, count: null, errors: signature.errors };
   }
   const count = await countAttestations({ change, population: options.population, resolveKey: options.resolveKey, ...(options.threshold === undefined ? {} : { threshold: options.threshold }) });
   const errors = count.met ? [] : [`${count.count} of ${count.population_size} approved it, and ${count.needed} are needed`];
