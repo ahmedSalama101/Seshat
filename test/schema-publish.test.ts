@@ -24,6 +24,7 @@ import {
   writeBaseline,
   generateAgentIdentity,
   issueSchemaChange,
+  changeRecords,
   publishSchemaDocument,
   sha3_256Hex,
   verifySchemaTree,
@@ -477,6 +478,72 @@ test("the command publishes through the gate, and refuses a change short of the 
     assert.equal(published.status, 0, published.out);
     assert.match(published.out, /"published": true/);
     assert.equal(readFileSync(join(root, "registry", "v1.1", "register-request.schema.json"), "utf8"), full.document);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a published document, its record and the approvers' keys make the check pass", async () => {
+  // The workflow SPEC describes, end to end: publish, then record the baseline with the keys, then check. A publish
+  // that left the check red with no reason a reader could act on is the thing this holds (review N1).
+  const root = tree();
+  try {
+    const f = await fixture({ approvals: 8, root });
+    const published = await publishSchemaDocument({
+      root,
+      path: "registry/v1.1/register-request.schema.json",
+      document: f.document,
+      changeJws: f.changeJws,
+      population: POPULATION,
+      resolveKey: f.resolveKey,
+      now: NOW,
+    });
+    assert.equal(published.published, true, JSON.stringify(published));
+
+    // Without the keys the record cannot be checked, and the check says so rather than passing it.
+    writeBaseline(root, await baselineFor(root));
+    const blind = await baselineDrift({ root });
+    assert.equal(blind.ok, false);
+    assert.match(blind.unverified[0]?.reason ?? "", /no key resolver was given/);
+
+    // With the keys published beside the records, the same tree is accounted for.
+    const keys = Object.fromEntries(
+      [...STEWARDS, PROPOSER].map((identity) => [
+        `${identity.did}#${identity.keys.verification.keyId}`,
+        identity.keys.verification.publicKeyJwk,
+      ]),
+    );
+    writeFileSync(join(root, "CHANGES", "KEYS.json"), JSON.stringify(keys, null, 2));
+    writeBaseline(root, await baselineFor(root, { resolveKey: f.resolveKey }));
+    const verdict = await baselineDrift({ root, resolveKey: f.resolveKey });
+    assert.equal(verdict.ok, true, JSON.stringify(verdict));
+    assert.equal(verdict.unverified.length, 0);
+    const entry = JSON.parse(readFileSync(join(root, "GOVERNANCE-BASELINE.json"), "utf8")) as { documents: BaselineEntry[] };
+    assert.equal(entry.documents.find((candidate) => candidate.document === sha3_256Hex(f.document))?.origin, "approved");
+    // The keys file is not a record, so it approves nothing and is not reported as an approval that approves nothing.
+    assert.equal(changeRecords(root).some((record) => record.document === "KEYS.json"), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a digest a change record names cannot be adopted as pre-rule", async () => {
+  const root = tree();
+  try {
+    const f = await fixture({ approvals: 8, root });
+    await publishSchemaDocument({
+      root,
+      path: "registry/v1.1/register-request.schema.json",
+      document: f.document,
+      changeJws: f.changeJws,
+      population: POPULATION,
+      resolveKey: f.resolveKey,
+      now: NOW,
+    });
+    await assert.rejects(
+      () => baselineFor(root, { adopt: [sha3_256Hex(f.document)] }),
+      /named by a change record, so it was published under the rule and cannot be adopted as pre-rule/,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
