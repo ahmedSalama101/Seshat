@@ -295,7 +295,7 @@ async function verifyUnguarded(options: {
     ]);
   }
   try {
-    await compactVerify(options.checkpoint, publicJwkFromMultibase(key.public_key_multibase));
+    await compactVerify(options.checkpoint, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
   } catch (error) {
     return refusal([...errors, `the checkpoint signature does not verify: ${error instanceof Error ? error.message : "?"}`]);
   }

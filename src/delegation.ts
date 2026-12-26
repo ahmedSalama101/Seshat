@@ -129,7 +129,7 @@ export async function verifyDelegationGrant(
   const checks: GrantVerdict["checks"] = [];
   let claims: DelegationGrantClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(compact, options.principalKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(compact, options.principalKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== DELEGATION_GRANT_TYP) {
       return {
         valid: false,
@@ -236,7 +236,7 @@ export async function verifyDelegatedAction(options: {
 
   let claims: DelegatedActionClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(options.action, options.delegateKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(options.action, options.delegateKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== DELEGATED_ACTION_TYP) {
       checks.push({ id: "type", status: "fail", detail: `the action's type is ${JSON.stringify(protectedHeader.typ)}, not ${DELEGATED_ACTION_TYP}` });
       return fail();

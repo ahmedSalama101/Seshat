@@ -129,7 +129,7 @@ export async function verifyActionLogAnchor(options: {
   const key = typeof header.kid === "string" ? options.resolveKey(claims.did, header.kid) : null;
   if (key === null) return { valid: false, claims, commitment: null, errors: [`no key is held for ${claims.did}`] };
   try {
-    await compactVerify(options.anchor, key as never);
+    await compactVerify(options.anchor, key as never, { algorithms: ["EdDSA"] });
   } catch {
     return { valid: false, claims, commitment: null, errors: [`the anchor does not verify against ${claims.did}'s key`] };
   }

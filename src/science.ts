@@ -214,7 +214,7 @@ export async function verifyScienceRecord(
   const checks: ScienceRecordVerdict["checks"] = [];
   let claims: ScienceRecordClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(record, options.publicKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(record, options.publicKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== SCIENCE_RECORD_TYP) {
       return {
         valid: false,

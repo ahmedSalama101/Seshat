@@ -583,7 +583,7 @@ async function verifySuspensionLift(
   }
   let payload: Uint8Array;
   try {
-    ({ payload } = await compactVerify(lift.attestation, key as never));
+    ({ payload } = await compactVerify(lift.attestation, key as never, { algorithms: ["EdDSA"] }));
   } catch (error) {
     throw new PassportError(`the suspension-lift attestation does not verify: ${(error as Error).message}`);
   }

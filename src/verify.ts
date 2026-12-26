@@ -778,7 +778,7 @@ async function verifyLayerCredential(
   pass("issuer-key", `signed by ${payload.iss}#${resolved.keyId}`);
 
   try {
-    await compactVerify(materialized.signed, publicJwkFromMultibase(resolved.publicKeyMultibase));
+    await compactVerify(materialized.signed, publicJwkFromMultibase(resolved.publicKeyMultibase), { algorithms: ["EdDSA"] });
     pass("signature", "signature verifies against the archived key");
   } catch {
     fail("signature", "signature does not verify against the key named by kid");
@@ -1426,7 +1426,7 @@ async function verifyPassportUnguarded(
             if (!record) {
               fail("creator-binding", "creator attestation names a key that is not in the creator's archive");
             } else {
-              await compactVerify(doc.creator_attestation, publicJwkFromMultibase(record.public_key_multibase));
+              await compactVerify(doc.creator_attestation, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
               pass("creator-binding", `creator ${subjectC1.creator_did} attests this agent`);
             }
           }
@@ -1768,7 +1768,7 @@ async function verifyPassportUnguarded(
         } else if (record.role !== "assertion") {
           fail("update-proof", `update proof was signed by ${fragment}, which is not an assertion key`);
         } else {
-          await compactVerify(doc.update_proof, publicJwkFromMultibase(record.public_key_multibase));
+          await compactVerify(doc.update_proof, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
           pass("update-proof", `authenticated with assertion key ${fragment}`);
         }
       }

@@ -248,7 +248,7 @@ export async function verifyRoleAccreditation(options: VerifyRoleAccreditationOp
       continue;
     }
     try {
-      await compactVerify(credential, publicJwkFromMultibase(key.public_key_multibase));
+      await compactVerify(credential, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
     } catch {
       problems.push(`the accreditation does not verify against ${claim.iss}'s key`);
       continue;

@@ -341,7 +341,7 @@ async function verifyTreeHeadUnguarded(options: {
         if (!record) {
           errors.push(`key ${fragment} is not in ${issuer}'s archive`);
         } else {
-          await compactVerify(options.head, publicJwkFromMultibase(record.public_key_multibase));
+          await compactVerify(options.head, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
         }
       }
     } catch (error) {
@@ -497,7 +497,7 @@ async function possessionAuthorisesDID(options: {
   const key = findKey(card.card.payload, fragment, { at });
   if (key === null) return false;
   try {
-    await compactVerify(options.possession, publicJwkFromMultibase(key.public_key_multibase));
+    await compactVerify(options.possession, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
     return true;
   } catch {
     return false;

@@ -9,6 +9,14 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Breaking: entropy is exactly 32 bytes, in both implementations
+
+`didFromEntropy` accepted 32 bytes or more and the Python implementation (`implementations/python/seshat/did.py`)
+refused anything but 32. A 33-byte value therefore produced a DID one implementation could derive and the other could
+not, which is a divergence about which identifiers exist rather than a difference in style. TypeScript now requires
+exactly 32 bytes and says so. Nothing in this repository generated anything else, so no stored identifier changes; a
+caller that passed more was writing an identifier the other implementation would not recognise.
+
 ### Breaking: a registration carries a zero-knowledge proof of unique possession, and a registry verifies it
 
 R-063 makes a PUP a condition of creating a passport. The gate that landed first checked a textual absence proof and

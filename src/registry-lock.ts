@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { PassportError } from "./issue.js";
@@ -127,6 +127,21 @@ export interface RegistryServeLock {
 }
 
 /** Serving, latching, and promotion take the same exclusive lifetime lock. */
+/**
+ * Compare two lock tokens without leaking where they differ.
+ *
+ * A lock token is a capability: whoever holds it may serve, write and promote in this directory. Comparing with `===`
+ * returns as soon as two bytes differ, which is a timing signal on a value that decides who owns the registry. Hashing
+ * first is what makes the comparison fixed-length, because `timingSafeEqual` refuses buffers of different lengths and
+ * the length of a token is not the secret - the same shape the admin token uses.
+ */
+function sameToken(presented: string, expected: string): boolean {
+  return timingSafeEqual(
+    createHash("sha256").update(presented).digest(),
+    createHash("sha256").update(expected).digest(),
+  );
+}
+
 export function acquireRegistryServeLock(dir: string): RegistryServeLock {
   const path = join(dir, REGISTRY_SERVE_LOCK);
   const directory = resolve(dir);
@@ -142,7 +157,7 @@ export function acquireRegistryServeLock(dir: string): RegistryServeLock {
     writeFileSync(path, token, { mode: 0o600, flag: "wx" });
   }, 0);
   const owns = (): boolean => {
-    try { return readFileSync(path, "utf8") === token; } catch { return false; }
+    try { return sameToken(readFileSync(path, "utf8"), token); } catch { return false; }
   };
   return {
     assertHeld(dir) {

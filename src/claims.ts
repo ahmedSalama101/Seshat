@@ -328,7 +328,7 @@ export async function answerClaim(options: AnswerClaimOptions): Promise<ClaimAns
       continue;
     }
     try {
-      await compactVerify(presented, publicJwkFromMultibase(key.public_key_multibase));
+      await compactVerify(presented, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
     } catch {
       reasons.push(`the claim does not verify against ${claim.iss}'s key`);
       continue;

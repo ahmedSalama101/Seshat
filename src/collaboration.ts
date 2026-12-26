@@ -131,7 +131,7 @@ export async function verifyEdge(options: {
 
   let claims: EdgeClaims;
   try {
-    const first = await compactVerify(options.initiatorHalf, options.initiatorKeyJwk);
+    const first = await compactVerify(options.initiatorHalf, options.initiatorKeyJwk, { algorithms: ["EdDSA"] });
     if (first.protectedHeader.typ !== COLLABORATION_EDGE_TYP) {
       checks.push({ id: "type", status: "fail", detail: `the edge's type is ${JSON.stringify(first.protectedHeader.typ)}, not ${COLLABORATION_EDGE_TYP}` });
       return refuse();
@@ -145,7 +145,7 @@ export async function verifyEdge(options: {
   }
 
   try {
-    const second = await compactVerify(options.counterpartyHalf, options.counterpartyKeyJwk);
+    const second = await compactVerify(options.counterpartyHalf, options.counterpartyKeyJwk, { algorithms: ["EdDSA"] });
     const countersigned = JSON.parse(new TextDecoder().decode(second.payload)) as EdgeClaims;
     signatures.counterparty = true;
     const same = canonicalize(countersigned) === canonicalize(claims);

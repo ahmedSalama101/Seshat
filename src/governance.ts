@@ -191,7 +191,7 @@ export async function countAttestations(options: CountOptions): Promise<CountVer
       continue;
     }
     try {
-      await compactVerify(attestation, key as never);
+      await compactVerify(attestation, key as never, { algorithms: ["EdDSA"] });
     } catch {
       refused.push({ attestation, reason: `the attestation does not verify against ${claims.iss}'s key` });
       continue;
@@ -283,7 +283,7 @@ export async function verifySchemaChangeSignature(options: {
     return { valid: false, change, errors: [`no key is held for ${change.proposer}`] };
   }
   try {
-    await compactVerify(options.jws, key as never);
+    await compactVerify(options.jws, key as never, { algorithms: ["EdDSA"] });
   } catch {
     return { valid: false, change, errors: [`the change does not verify against ${change.proposer}'s key`] };
   }

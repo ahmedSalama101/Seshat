@@ -124,7 +124,7 @@ export async function verifySourceStatus(
   const checks: SourceStatusVerdict["checks"] = [];
   let claims: SourceStatusClaims;
   try {
-    const { payload, protectedHeader } = await compactVerify(record, options.publicKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(record, options.publicKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== SOURCE_STATUS_TYP) {
       return {
         valid: false,

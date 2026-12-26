@@ -152,10 +152,16 @@ export function publicJwkFromMultibase(multibase: string): Jwk {
   };
 }
 
-/** `did:seshat:<sha3-256(entropy)>` from 32 bytes of agent entropy. */
+/**
+ * `did:seshat:<sha3-256(entropy)>` from exactly 32 bytes of agent entropy.
+ *
+ * Exactly, not at least: the second implementation (`implementations/python/seshat/did.py`) refuses anything but 32,
+ * so a longer value accepted here would produce a DID that one implementation can derive and the other cannot - the
+ * two would disagree about which identifiers exist. 32 bytes is what the schema says the commitment is over.
+ */
 export function didFromEntropy(entropy: Uint8Array): string {
-  if (entropy.length < 32) {
-    throw new Error(`did:seshat: entropy must be at least 32 bytes, got ${entropy.length}`);
+  if (entropy.length !== 32) {
+    throw new Error(`did:seshat: entropy must be exactly 32 bytes, got ${entropy.length}`);
   }
   return DID_PREFIX + createHash("sha3-256").update(entropy).digest("hex");
 }

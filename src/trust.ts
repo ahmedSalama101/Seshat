@@ -251,7 +251,7 @@ export async function verifyTrustCertificate(options: VerifyTrustCertificateOpti
     return reading;
   }
   try {
-    await compactVerify(jws, publicJwkFromMultibase(key.public_key_multibase));
+    await compactVerify(jws, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
   } catch {
     fail(`the certificate does not verify against ${claim.iss}'s key`);
     return reading;

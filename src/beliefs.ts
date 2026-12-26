@@ -471,7 +471,7 @@ export async function verifyBeliefBundle(
   const refuse = (): BeliefBundleVerdict => ({ valid: false, bundle: null, issuer: null, checks });
   let claims: BeliefBundle & { iss: string };
   try {
-    const { payload, protectedHeader } = await compactVerify(signed, options.networkKeyJwk);
+    const { payload, protectedHeader } = await compactVerify(signed, options.networkKeyJwk, { algorithms: ["EdDSA"] });
     if (protectedHeader.typ !== BELIEF_BUNDLE_TYP) {
       checks.push({ id: "type", status: "fail", detail: `the bundle's type is ${JSON.stringify(protectedHeader.typ)}, not ${BELIEF_BUNDLE_TYP}` });
       return refuse();

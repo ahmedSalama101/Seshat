@@ -714,7 +714,7 @@ export async function verifySnapshotAuthenticity(options: { snapshot: string; or
     return { valid: false, claims, checks, errors };
   }
   try {
-    await compactVerify(options.snapshot, publicJwkFromMultibase(key.public_key_multibase));
+    await compactVerify(options.snapshot, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
   } catch {
     fail("snapshot-signature", "the snapshot does not verify against the oracle's key");
     return { valid: false, claims, checks, errors };
@@ -980,7 +980,7 @@ export async function verifyParametersAgainstSnapshot(options: VerifyParametersO
     return { valid: false, checks, errors };
   }
   try {
-    await compactVerify(options.parameters, publicJwkFromMultibase(key.public_key_multibase));
+    await compactVerify(options.parameters, publicJwkFromMultibase(key.public_key_multibase), { algorithms: ["EdDSA"] });
   } catch {
     fail("parameters-signature", "the parameters do not verify against the network's key");
     return { valid: false, checks, errors };

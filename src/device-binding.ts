@@ -184,7 +184,7 @@ export async function verifyDeviceBinding(jws: string, options: VerifyDeviceBind
   if (key === null) return { valid: false, claims: null, errors: [`no key is held for ${header.kid}`] };
   let payload: Uint8Array;
   try {
-    ({ payload } = await compactVerify(jws, key as never));
+    ({ payload } = await compactVerify(jws, key as never, { algorithms: ["EdDSA"] }));
   } catch (error) {
     return { valid: false, claims: null, errors: [`the binding does not verify: ${(error as Error).message}`] };
   }
@@ -269,7 +269,9 @@ export async function verifyDeviceAssertion(jws: string, options: VerifyDeviceAs
     // The key is the authenticator's own, from the binding: a signature by the DID's key is exactly
     // what a copied credential would produce, so it is not accepted here.
     ({ payload } = await compactVerify(jws, options.binding.authenticator.public_key_jwk as never, {
-      ...(header.alg === "ES256" ? {} : {}),
+      // A WebAuthn authenticator signs with EdDSA or ES256, and nothing else: the algorithm is pinned to the two
+      // this codebase can produce, so a header cannot talk the verifier into a different one.
+      algorithms: ["EdDSA", "ES256"],
     } as never));
   } catch (error) {
     return { valid: false, claims: null, errors: [`the assertion does not verify against the bound device's key: ${(error as Error).message}`] };

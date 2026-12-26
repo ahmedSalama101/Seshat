@@ -381,7 +381,7 @@ async function verifyStatusListCredentialUnguarded(options: {
             // key speaks for the issuer, exactly as the issuer API and the trust-list verifier say.
             errors.push(`the status list is signed by ${fragment}, which is not a verification key`);
           } else {
-            await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase));
+            await compactVerify(options.credential, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
           }
         }
       } catch (error) {

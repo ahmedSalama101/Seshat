@@ -5752,7 +5752,9 @@ export class RegistryClient {
       body,
       registry: await this.registryDid(),
       iat: Math.floor(now.getTime() / 1000),
-      nonce: `reserve-${now.getTime()}-${Math.random().toString(36).slice(2)}`,
+      // A nonce is a protocol value, so it comes from the CSPRNG, not from `Math.random`: two reservations in the
+      // same millisecond must not be able to collide, and a predictable nonce is one an attacker can pre-compute.
+      nonce: `reserve-${now.getTime()}-${randomBytes(16).toString("hex")}`,
       signerDid: binding.identity.did,
       key: binding.identity.keys.verification,
     });

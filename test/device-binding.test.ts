@@ -139,6 +139,44 @@ test("the device answers a challenge with its own key, and a copied DID key does
   assert.match(copiedVerdict.errors.join("; "), /does not verify against the bound device's key/);
 });
 
+test("a P-256 authenticator signs an ES256 assertion, and it verifies", async () => {
+  // P-256 is an accepted authenticator key (issueDeviceBinding accepts Ed25519 and P-256), so an assertion signed
+  // ES256 is legitimate. This is the test that fails if somebody narrows the verifier's allowed algorithms to EdDSA
+  // alone: the binding and the assertion would both be refused, and a real phone's authenticator with it.
+  const identity = generateAgentIdentity();
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const device = {
+    credential_id: "cred-" + "e".repeat(32),
+    public_key_jwk: publicKey.export({ format: "jwk" }) as Record<string, unknown>,
+    privateKeyJwk: privateKey.export({ format: "jwk" }) as Record<string, unknown>,
+    keyId: "device-p256",
+  };
+  const binding = await issueDeviceBinding({
+    did: identity.did,
+    authenticator: { credential_id: device.credential_id, public_key_jwk: device.public_key_jwk },
+    signer: signerOf(identity),
+    now: NOW,
+  });
+  const claims = (await verifyDeviceBinding(binding, {
+    did: identity.did,
+    resolveKey: () => identity.keys.verification.publicKeyJwk as Record<string, unknown>,
+    now: NOW,
+  })).claims!;
+
+  const challenge = "challenge-" + "f".repeat(24);
+  const assertion = await answerDeviceChallenge({
+    binding: claims,
+    challenge,
+    authenticatorKey: { keyId: device.keyId, privateKeyJwk: device.privateKeyJwk, alg: "ES256" },
+    now: LATER,
+  });
+  // The header is checked first, so this test cannot pass by signing EdDSA and calling it ES256.
+  const header = JSON.parse(Buffer.from(assertion.split(".")[0] as string, "base64url").toString("utf8")) as { alg?: string };
+  assert.equal(header.alg, "ES256");
+  const verdict = await verifyDeviceAssertion(assertion, { binding: claims, challenge, now: LATER });
+  assert.equal(verdict.valid, true, verdict.errors.join("; "));
+});
+
 test("an assertion for another challenge, or from another credential, is refused", async () => {
   const identity = generateAgentIdentity();
   const device = authenticator();

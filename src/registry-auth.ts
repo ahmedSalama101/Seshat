@@ -183,7 +183,7 @@ export async function verifyRequestSignature(options: VerifyRequestOptions): Pro
     if (multibase === null) {
       return { ok: false, did: null, problems: [`no verification key ${kid} at the signed instant`] };
     }
-    const verified = await compactVerify(jws, publicJwkFromMultibase(multibase));
+    const verified = await compactVerify(jws, publicJwkFromMultibase(multibase), { algorithms: ["EdDSA"] });
     const covered = new TextDecoder().decode(verified.payload);
     const claimed = JSON.parse(covered) as Partial<SignedRequestFields>;
     if (typeof claimed.iat !== "number" || !Number.isSafeInteger(claimed.iat) ||

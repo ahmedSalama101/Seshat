@@ -249,7 +249,7 @@ export async function verifyRegistrationPossession(
   const record = findKey(current, fragment, { at: options.now ?? new Date() });
   if (record) {
     try {
-      await compactVerify(options.possession, publicJwkFromMultibase(record.public_key_multibase));
+      await compactVerify(options.possession, publicJwkFromMultibase(record.public_key_multibase), { algorithms: ["EdDSA"] });
     } catch {
       errors.push("the proof of possession does not verify against the key it names");
       return verdict;

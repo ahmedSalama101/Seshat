@@ -193,7 +193,7 @@ async function verifySigned(
   }
   let payload: Uint8Array;
   try {
-    ({ payload } = await compactVerify(jws, key as never));
+    ({ payload } = await compactVerify(jws, key as never, { algorithms: ["EdDSA"] }));
   } catch (error) {
     return { claims: null, signer: null, problem: `the ${label} does not verify: ${(error as Error).message}` };
   }
