@@ -55,7 +55,13 @@ const existing = (() => {
 })();
 
 if (write) {
-  const documents = await baselineFor(root, { existing, adopt, ...(resolveKey ? { resolveKey } : {}) });
+  let documents;
+try {
+  documents = await baselineFor(root, { existing, adopt, ...(resolveKey ? { resolveKey } : {}) });
+} catch (error) {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+}
   writeBaseline(root, documents);
   process.stdout.write(`${path}: ${documents.length} documents\n`);
   for (const entry of documents) process.stdout.write(`  ${entry.origin.padEnd(8)} ${entry.id} ${entry.document}\n`);
@@ -63,7 +69,11 @@ if (write) {
 }
 
 const drift = await baselineDrift({ root, ...(resolveKey ? { resolveKey } : {}) });
-const regenerated = `${JSON.stringify({ documents: await baselineFor(root, { existing, adopt, ...(resolveKey ? { resolveKey } : {}) }) }, null, 2)}\n`;
+const regeneratedEntries = await baselineFor(root, { existing, adopt, ...(resolveKey ? { resolveKey } : {}) }).catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+});
+const regenerated = `${JSON.stringify({ documents: regeneratedEntries }, null, 2)}\n`;
 const shipped = (() => {
   try {
     return readFileSync(path, "utf8");

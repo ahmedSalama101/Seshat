@@ -43,7 +43,7 @@ jobs:
       # that rule are the baseline. This is what makes a hand edit to a schema a red build instead of a quiet change,
       # and it runs on every Node version the suite runs on rather than one.
       - name: The schema tree is accounted for by a change record or the baseline
-        run: node scripts/schema-baseline.mjs
+        run: node scripts/schema-baseline.mjs --keys docs/schemas/CHANGES/KEYS.json
 
       - name: Conformance vectors
         run: npm run conformance

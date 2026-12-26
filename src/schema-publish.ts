@@ -110,6 +110,15 @@ export const SCHEMA_BASELINE_FILE = "GOVERNANCE-BASELINE.json";
 export const SCHEMA_CHANGES_DIR = "CHANGES";
 
 /**
+ * Where the approvers' public keys live, relative to the change records.
+ *
+ * A record's signature cannot be checked without a key, and a check that cannot check a signature is a check that
+ * reports every record as unverified - which is what made a legitimate publish go red with no reason a reader could
+ * act on. The keys are public, so they are committed beside the records they verify, and both are published together.
+ */
+export const SCHEMA_KEYS_FILE = "KEYS.json";
+
+/**
  * The instant this rule took effect, as a constant in the code rather than a date a tool writes (R-073, review P3).
  *
  * A `pre-rule` entry says a document was accepted as it stood on the day the rule began. If the tool that writes the
@@ -287,6 +296,9 @@ export function changeRecords(root: string): SchemaChangeRecord[] {
   const records: SchemaChangeRecord[] = [];
   for (const name of readdirSync(dir).sort()) {
     if (!name.endsWith(".json")) continue;
+    // The keys file is not a record: it carries no document and no change, and reading it as one would report a
+    // record that approves nothing on every run.
+    if (name === SCHEMA_KEYS_FILE) continue;
     try {
       const parsed = JSON.parse(readFileSync(join(dir, name), "utf8")) as SchemaChangeRecord;
       if (typeof parsed.document === "string" && typeof parsed.jws === "string") records.push(parsed);
@@ -462,6 +474,7 @@ export async function baselineFor(
 ): Promise<BaselineEntry[]> {
   const verdicts = await changeRecordVerdicts({ root, ...(options.resolveKey ? { resolveKey: options.resolveKey } : {}) });
   const approved = new Set(verdicts.filter((verdict) => verdict.verified).map((verdict) => verdict.record.document));
+  const named = new Set(changeRecords(root).map((record) => record.document));
   const existing = options.existing ?? readBaseline(root);
   const entries: BaselineEntry[] = [];
   for (const path of schemaDocuments(root)) {
@@ -473,6 +486,14 @@ export async function baselineFor(
     // running the tool would be enough to declare any new document pre-rule, which is the self-approval the constant
     // and the explicit `--write` exist to stop (review P3).
     if (already === undefined && !approved.has(document) && !(options.adopt ?? []).includes(document)) continue;
+    // And a digest some change record names is never adopted as pre-rule, whatever the caller says: a document that
+    // was published under the rule has an approval to check, and calling it pre-rule would be the same self-approval
+    // by another road (review N3).
+    if (already === undefined && (options.adopt ?? []).includes(document) && named.has(document)) {
+      throw new Error(
+        `${document} is named by a change record, so it was published under the rule and cannot be adopted as pre-rule: check the record's signature instead (--keys)`,
+      );
+    }
     entries.push({
       id: already?.id ?? id ?? path,
       document,

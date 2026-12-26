@@ -3672,13 +3672,22 @@ The generator adds a document the baseline does not already hold only when the o
 `scripts/schema-baseline.mjs` is the check, and the check regenerates the baseline and compares it with the file on
 disk byte for byte; writing is `--write`, explicitly.
 
+**A record's signature needs a key, and the keys are published with the records.** `CHANGES/KEYS.json` maps a `kid` to
+the approver's public JWK, and both the check and the publish path resolve keys from it; the CI step passes it
+(`node scripts/schema-baseline.mjs --keys docs/schemas/CHANGES/KEYS.json`). Publishing a document is therefore two
+steps and two files: `seshat schema publish` writes the document and `CHANGES/<digest>.json`, and then
+`node scripts/schema-baseline.mjs --write --keys docs/schemas/CHANGES/KEYS.json` re-records the baseline, after which
+the document, the record and `KEYS.json` are all committed together. Without the keys the check reports the record as
+unverified rather than passing it, which is the refusal a reader can act on.
+
 **The Python implementation reads neither the baseline nor the change records.** Its schema tree is a copy of the
 documents, and the CI step that compares the two trees excludes `GOVERNANCE-BASELINE.json` and `CHANGES/` for that
 reason: the rule governs publication in this repository, and a second implementation that carried a copy of the
 baseline would be asserting an approval it never checked. `verifySchemaTree` treats a document as covered when a change record approves its
 digest or the baseline names it, and names every document it cannot account for; `baselineDrift` adds the other
 direction, so a baseline entry that no longer matches a document, or that names an `$id` the document does not,
-is drift too. The build runs `node scripts/schema-baseline.mjs --check`, so a schema edited by hand without a
+is drift too. The build runs `node scripts/schema-baseline.mjs`, which is the check (there is no `--check` flag: the
+default is the check and `--write` is the other mode), so a schema edited by hand without a
 change record is a red build rather than a quiet change.
 
 **What this does not do.** It does not know whether the list it was handed is the right one - that is the DAO's
