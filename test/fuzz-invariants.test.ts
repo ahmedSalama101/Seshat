@@ -14,10 +14,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runStatefulFuzz } from "../src/fuzz/stateful.js";
+// The fixture installs the stand-in prover the registration path needs (R-063), so a fuzz run registers agents the
+// way every other test does.
+import { fixturePupVerifier } from "./fixtures/io.js";
 
 test("a seeded sequence of registry operations breaks none of the four invariants", async () => {
   for (const seed of [1, 2, 3]) {
-    const result = await runStatefulFuzz({ seed, steps: 30 });
+    const result = await runStatefulFuzz({ seed, steps: 30, pupProofVerifier: fixturePupVerifier, allowFixturePupVerifier: true });
     assert.equal(
       result.failures.length,
       0,
@@ -35,7 +38,7 @@ test("a restore that does not apply the backup is caught after the registry come
   // restart is the backup's, and a run whose restore does not apply it fails with the DID the
   // backup never held. Detection was proved by making `restoreRegistryBackup` skip the store: seed
   // 1 fails at its restore step with "the registry holds <did>, which the backup did not".
-  const result = await runStatefulFuzz({ seed: 4, steps: 40 });
+  const result = await runStatefulFuzz({ seed: 4, steps: 40, pupProofVerifier: fixturePupVerifier, allowFixturePupVerifier: true });
   assert.equal(
     result.failures.length,
     0,
@@ -52,7 +55,7 @@ test("a status list that loses a revocation bit is caught on the next step", asy
   // set for a revoked DID is never cleared. Detection was proved by making `revokedIndexes` drop the
   // first revoked index once a second one exists: every seed 1-8 then fails with "bit N was set and
   // is now clear", which is the transition a constant mutation would never produce.
-  const result = await runStatefulFuzz({ seed: 3, steps: 40 });
+  const result = await runStatefulFuzz({ seed: 3, steps: 40, pupProofVerifier: fixturePupVerifier, allowFixturePupVerifier: true });
   assert.equal(
     result.failures.length,
     0,
@@ -69,7 +72,7 @@ test("a restore attempted while the registry is serving is refused, and the fuzz
   // restore step first tries the restore the runbook forbids, with the server still up, and records
   // the refusal. Detection was proved by making the guard unreachable (`serveLock.pid === -1`):
   // seeds 1-3 then fail with "a restore over a live registry is refused ... did not refuse it".
-  const result = await runStatefulFuzz({ seed: 1, steps: 30 });
+  const result = await runStatefulFuzz({ seed: 1, steps: 30, pupProofVerifier: fixturePupVerifier, allowFixturePupVerifier: true });
   assert.equal(
     result.failures.length,
     0,

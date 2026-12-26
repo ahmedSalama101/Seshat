@@ -133,6 +133,7 @@ import {
   startOracleServer,
 } from "./index.js";
 import { hashOf } from "./canonical.js";
+import { loadClientPupProver, loadRegistryPupVerifier } from "./zk-loader.js";
 
 /**
  * The version the command line reports, read from package.json so it cannot drift from the release
@@ -2009,8 +2010,14 @@ async function cmdRegistryServe(args: Args): Promise<number> {
         ? { token: replicationToken }
         : undefined;
 
+  // The registry verifies a proof of unique possession on every first registration (R-063), so it starts with the
+  // zk package's verifier loaded and its artifact and reference string checked against their pins. A registry that
+  // cannot load one refuses to start: an open registry that cannot verify a proof admits nobody, and one that
+  // pretends to verify is worse.
+  const pupProofVerifier = await loadRegistryPupVerifier();
   const registry = await startRegistryServer({
     dir,
+    ...(pupProofVerifier === undefined ? {} : { pupProofVerifier }),
     ...(replication !== undefined ? { replication } : {}),
     ...(logger ? { logger } : {}),
     ...(useSqlite ? { store: new SqliteRegistryStore({ dir }) } : {}),
@@ -2167,7 +2174,11 @@ async function cmdRegistryRegister(args: Args): Promise<number> {
   const passport = readPassport(passportPath);
   const document = await didDocumentForRegistration(passport, identity);
   const role = flagString(args, "role");
-  const result = await new RegistryClient(url, caFromFlags(args)).register({
+  // The registration carries a proof of unique possession, which this process proves itself: the proving system is
+  // loaded from the zk package and its artifact and reference string are checked against their pins first. It costs
+  // a few seconds per registration, which is why it happens once, at the moment an identity is created (R-063).
+  const prover = await loadClientPupProver();
+  const result = await new RegistryClient(url, { ...caFromFlags(args), pupProver: prover }).register({
     passport,
     didDocument: document,
     kind: flagString(args, "kind") === "issuer" ? "issuer" : "agent",

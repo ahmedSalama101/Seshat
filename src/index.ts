@@ -678,6 +678,8 @@ export {
   importHistory,
   issueCalibrationCredential,
   issueExportCredential,
+  issueMigrationApproval,
+  verifyMigrationApproval,
   issueMigrationIntent,
   readParameters,
   verifyAdmission,
@@ -1061,6 +1063,10 @@ export {
   verifySchemaChange,
 } from "./governance.js";
 export type { CountVerdict, Population, SchemaAttestationClaims, SchemaChange } from "./governance.js";
+export { didHalves, pupPublicInputs, readPupProof, PUP_PROOF_PUBLIC_INPUTS } from "./pup-proof.js";
+export type { PupProof, PupProofStatement, PupProofVerifier } from "./pup-proof.js";
+export { setPupProver } from "./registry.js";
+export type { PupProver, PupProverInput } from "./registry.js";
 export { runDidMethodConformance } from "./did-method-conformance.js";
 export type { ConformanceCheck, ConformanceReport, DidMethodUnderTest, DidResolution } from "./did-method-conformance.js";
 export { runPupAdversary } from "./sybil-pup.js";

@@ -4,9 +4,30 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions, type SpawnSyncOptions } from "node:child_process";
 import { once } from "node:events";
 import type { Server, Socket } from "node:net";
-import { startRegistryServer, type RegistryServerOptions, type RunningRegistry } from "../../src/registry.js";
+import { setPupProver, startRegistryServer, type RegistryServerOptions, type RunningRegistry } from "../../src/registry.js";
+import { PUP_PROOF_PUBLIC_INPUTS, type PupProofVerifier } from "../../src/pup-proof.js";
 
 export const NETWORK_TIMEOUT_MS = 10_000;
+
+/**
+ * The prover and the verifier this suite uses unless a test asks for the real ones (R-063).
+ *
+ * A real proof costs about five seconds of proving and needs the proving system, which is in the `zk` package; a
+ * suite that registered every fixture agent that way would run for hours. So the fixture installs a stand-in that
+ * carries the right shape - the commitment and the nullifier are computed for real, the proof bytes are not a proof -
+ * and a verifier that accepts exactly that shape. What this does not do is test the gate: `test/registry-pup.test.ts`
+ * and `zk/test/pup-registration.test.ts` run the real prover and the real verifier against a real register, and they
+ * are where the binding is checked. A test that wants the real thing passes `pupProofVerifier` itself.
+ */
+export const FIXTURE_PUP_PROOF = "fixture-proof";
+export const fixturePupProver = async (): Promise<{ proof: string }> => ({
+  proof: Buffer.from(FIXTURE_PUP_PROOF).toString("base64"),
+});
+export const fixturePupVerifier: PupProofVerifier = async ({ proof, publicInputs }) => {
+  if (publicInputs.length !== PUP_PROOF_PUBLIC_INPUTS.length) return false;
+  return Buffer.from(proof).toString("utf8") === FIXTURE_PUP_PROOF;
+};
+setPupProver(fixturePupProver, { fixture: true });
 
 /**
  * The ceiling a request in this suite is measured against, stated by the suite rather than inherited.
@@ -135,7 +156,14 @@ export function closeServerForTest(server: TestServer): Promise<void> {
 }
 
 export async function startRegistryForTest(options: RegistryServerOptions): Promise<RunningRegistry> {
-  const starting = startRegistryServer(options);
+  const starting = startRegistryServer({
+    pupProofVerifier: fixturePupVerifier,
+    allowFixturePupVerifier: true,
+    // The suite drives many registrations through one DID on purpose, and the bound is measured by its own tests
+    // (`test/proof-gate.test.ts`), which pass their own numbers and win over this default.
+    proofGate: { perKeyMax: 1_000, maxInFlight: 8 },
+    ...options,
+  });
   let registry: RunningRegistry;
   try {
     registry = await withinTestDeadline("test registry start", starting);

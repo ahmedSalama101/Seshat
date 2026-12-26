@@ -364,10 +364,7 @@ test("poc: the origin set the registry fills in bounds where a list comes from, 
 // ---------------------------------------------------------------------------
 
 test("the log answers in bounded work and bounded pages, whatever its size", async () => {
-  // The registry's clock moves with the re-registrations, because a proof of possession is only
-  // good for five minutes either side of it.
-  let offsetSeconds = 0;
-  const home = await registry({ clock: () => new Date(NOW.getTime() + offsetSeconds * 1000) });
+  const home = await registry();
   const identity = generateAgentIdentity();
   const passport = await registerAt(home, identity);
 
@@ -391,13 +388,23 @@ test("the log answers in bounded work and bounded pages, whatever its size", asy
 
   const one = await timed("/log/head");
 
-  // One DID, re-registering itself: each re-registration appends a log entry.
-  const entries = 300;
+  // The log is filled by appending to it, not by registering two hundred times: a registration costs two PUP reads,
+  // and each of those rebuilds the register to answer, which put this test at 41 seconds on a CI runner against the
+  // file's own 45-second limit. What this test is about is the route that reads the log, so the entries go in the way
+  // the registry itself puts them there. Just past one page, which is what the paging assertions below need.
+  const entries = 210;
   for (let i = 0; i < entries; i += 1) {
-    offsetSeconds = i + 1;
-    const document = await didDocumentForRegistration(passport, identity, new Date(NOW.getTime() + offsetSeconds * 1000));
-    const registered = await new RegistryClient(home.url).register({ passport, didDocument: document, identity });
-    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    home.store.appendLog({
+      type: "registration",
+      registry: home.registryDid,
+      did: identity.did,
+      at: new Date(NOW.getTime() + (i + 1) * 1000).toISOString(),
+      kind: "agent",
+      home_registry: home.registryDid,
+      passport_hash: "0".repeat(64),
+      credentials_hash: "0".repeat(64),
+      status_list_index: 0,
+    });
   }
 
   // The head is now cached against the log length, so answering it costs the new entries only:
@@ -407,7 +414,7 @@ test("the log answers in bounded work and bounded pages, whatever its size", asy
   // The property: the head after N appends hashes the N new leaves, not all N+1, and a head with
   // nothing new hashes nothing at all. Before the cache this was N+1 per request, and the wall-clock
   // assertion below caught it only when the machine happened to be quiet.
-  // Each append hashed its own leaf when it arrived, so the head over a 301-entry log hashes none:
+  // Each append hashed its own leaf when it arrived, so the head over a 211-entry log hashes none:
   // the work a reader costs is nothing, not "the whole log again". Without the cache this was 301
   // per request, which is what the old wall-clock assertion was trying to see.
   assert.equal(many.leafHashes, 0, `answering the head over ${entries + 1} entries hashed ${many.leafHashes} leaves, and a cached reader hashes none`);
@@ -424,9 +431,9 @@ test("the log answers in bounded work and bounded pages, whatever its size", asy
   assert.equal(page.more, true);
   assert.ok(first.bytes < 400_000, `the first page is ${(first.bytes / 1024).toFixed(0)} KiB, not the whole log`);
 
-  const slice = JSON.parse((await timed(`/log?from=250&count=100`)).body) as { entries: { index: number }[]; more: boolean };
-  assert.equal(slice.entries.length, 51, "the last page is what is left");
-  assert.equal(slice.entries[0]?.index, 250);
+  const slice = JSON.parse((await timed(`/log?from=200&count=100`)).body) as { entries: { index: number }[]; more: boolean };
+  assert.equal(slice.entries.length, 11, "the last page is what is left");
+  assert.equal(slice.entries[0]?.index, 200);
   assert.equal(slice.more, false);
 
   // And the monitor reads it a page at a time, refusing a log past its own limit by name instead

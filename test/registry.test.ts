@@ -6,7 +6,7 @@
  * status list, DID resolution over HTTPS, and online verification.
  */
 
-import { startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
+import { fixturePupVerifier, startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -115,6 +115,7 @@ test("the first registration on an empty register is logged with the root and th
     port: 0,
     now: () => NOW,
     logger: (record: Record<string, unknown>) => records.push(record),
+    pupProofVerifier: fixturePupVerifier,
   });
   try {
     const client = new RegistryClient(registry.url);
@@ -126,10 +127,18 @@ test("the first registration on an empty register is logged with the root and th
 
     // The acceptance rested on this registry having admitted nobody, and the record says what the register
     // looked like: the empty-tree root, and the commitment it took.
-    const logged = records.filter((record) => record.msg === "pup-empty-register");
+    const logged = records.filter((record) => record.msg === "pup-registered" && record.empty_register === true);
     assert.equal(logged.length, 1, JSON.stringify(records.map((record) => record.msg)));
-    const entry = logged[0] as { root: string; commitment: string; subject: string; registry_did: string };
-    assert.equal(entry.root, PUP_EMPTY_ROOT);
+    const entry = logged[0] as {
+      register_root_before: string;
+      register_root: string;
+      register_size: number;
+      commitment: string;
+      subject: string;
+      registry_did: string;
+    };
+    assert.equal(entry.register_root_before, PUP_EMPTY_ROOT, "the acceptance was against the empty tree, and the record says so");
+    assert.equal(entry.register_size, 1, "and the register holds one commitment afterwards");
     assert.equal(entry.subject, identity.did);
     assert.equal(entry.registry_did, registry.registryDid);
     assert.match(String(entry.commitment), /^[0-9a-f]{64}$/);
@@ -142,7 +151,11 @@ test("the first registration on an empty register is logged with the root and th
       (await client.register({ passport: second.passport, didDocument: secondDocument, identity: other, now: NOW })).status,
       201,
     );
-    assert.equal(records.filter((record) => record.msg === "pup-empty-register").length, 1);
+    assert.equal(
+      records.filter((record) => record.msg === "pup-registered" && record.empty_register === true).length,
+      1,
+      "a second registration is not the empty case, and its record says so",
+    );
   } finally {
     await registry.close();
     rmSync(dir, { recursive: true, force: true });

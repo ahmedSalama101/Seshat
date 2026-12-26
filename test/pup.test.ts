@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { nodeOf } from "../src/poseidon2.js";
+import { didFromEntropy } from "../src/didseshat.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -245,16 +246,30 @@ test("the circuit's committed witness is this register, leaf for leaf", () => {
   for (const seed of ["seshat-witness-a", "seshat-witness-b", "seshat-witness-c", "seshat-witness-d", "seshat-witness-e"]) {
     register.add(commit(new TextEncoder().encode(seed)));
   }
-  const entropy = new TextEncoder().encode("seshat-witness-absent");
+  // The witness builder's source: a thirty-two byte string, because the circuit hashes exactly that and the DID
+  // derivation refuses anything shorter.
+  const entropy = new TextEncoder().encode("0123456789abcdef0123456789abcdef");
   const salt = new TextEncoder().encode("witness-salt");
   const commitment = commit(entropy, salt);
   const proof = register.absenceProof(commitment);
+  const bytes = (key: string): number[] => {
+    const match = new RegExp(`^${key} = \\[(.*)\\]$`, "m").exec(witness);
+    assert.ok(match, `the witness has no ${key}`);
+    return ((match as RegExpExecArray)[1] as string).split(",").map((value) => Number(value.trim())).filter((value) => !Number.isNaN(value));
+  };
 
   assert.equal(field("root"), register.rootField().toString(), "the circuit's root is not this register's");
   assert.equal(field("size"), String(register.size()));
   assert.equal(field("nullifier"), hexToField(entropyNullifier(entropy)).toString());
   assert.equal(field("device_key_hash"), hexToField(DEVICE).toString(), "the circuit's device key is not the leaf's");
-  assert.equal(field("entropy"), fieldOfBytes(entropy).toString());
+  // The entropy is the circuit's private input as bytes, and the circuit recomputes `fieldOfBytes` from them; the
+  // length, the two halves of the DID and the commitment are the values that make the proof about this source.
+  assert.deepEqual(bytes("entropy"), Array.from(entropy));
+  assert.equal(field("entropy_len"), String(entropy.length));
+  const didHex = didFromEntropy(entropy).slice("did:seshat:".length);
+  assert.equal(field("did_hi"), BigInt(`0x${didHex.slice(0, 32)}`).toString(), "the witness's DID is not this entropy's");
+  assert.equal(field("did_lo"), BigInt(`0x${didHex.slice(32)}`).toString());
+  assert.equal(field("commitment"), hexToField(commitment).toString(), "the witness's commitment is not this source's");
   assert.equal(field("salt"), fieldOfBytes(salt).toString());
   const side = (neighbour: { commitment: string } | null): string =>
     neighbour === null ? "0" : hexToField(neighbour.commitment).toString();

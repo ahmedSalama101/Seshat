@@ -9,28 +9,31 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
-### Breaking: a registration carries a proof of unique possession, and a registry refuses one that does not
+### Breaking: a registration carries a zero-knowledge proof of unique possession, and a registry verifies it
 
-R-063 makes a PUP a condition of creating a passport, and until now this build had the mechanism and never asked
-for it: `POST /register` accepted an agent that had proved nothing about its entropy source. The route now takes
-`pup: { statement, proof, binding }` and refuses a first registration without it, fail-closed. The binding is
-checked first against the verification key in the passport's C1, then the absence proof against the register this
-registry holds, then the join that makes the statement and the proof one claim; each refusal names which of the
-three failed. A registration that replaces a record the registry already holds is not a creation and is not gated:
-asking it to prove its own source absent would refuse every rotation the holder is entitled to make.
+R-063 makes a PUP a condition of creating a passport. The gate that landed first checked a textual absence proof and
+a device binding, and both are the caller's to write: the aggressive review of that commit showed that nothing bound
+the DID to the entropy, so a squatter could prove that its own source was absent and register someone else's DID.
+The gate is a ZK proof now.
 
-The empty register is the one case with no neighbours to bracket with, and it is accepted only as itself: the
-registry's size is zero, its root is exactly the empty-tree root this build publishes, and the proof states zero
-leaves with no neighbours. The case never applies to a register that holds a leaf, and every acceptance that rests
-on it is written to the service log with the root, the subject and the commitment.
+`POST /register` takes `pup: { proof, commitment, nullifier }`. The registry builds the statement itself - its own
+register's root and size, the DID the passport claims, the hash of the device key in the C1 - and verifies the proof
+against exactly those public inputs. The DID is one of them: the circuit recomputes sha3-256 of the private entropy
+and asserts both halves, so a proof for a source that does not hash to the claimed DID cannot be made. The commitment
+is public too, so what the registry records is what the proof showed absent.
 
-**Migration line.** `POST /migrate/admit` takes the same `pup`, because an admission is a first registration at the
-destination; a package that carries none is refused there. This is a breaking wire change on two routes: a client
-that sends a registration or an admission without `pup` is refused with 422 and an error naming what to send.
-`RegistryClient.register` and `RegistryClient.admitMigration` build the proof from the agent's identity, so callers
-that pass `identity` need no change; `GET /pup/root` and `GET /pup/proof?commitment=<hex>` are what any other
-client builds it from. The registration schema gains `pup`; the CLI passes the identity it already loads.
-SPEC §12.60, R-063.
+`POST /migrate/admit` takes the same `pup` and, in addition, `approval`: a JWS by the agent's own key over the
+destination network, the export and the intent. An admission is the destination's act and the agent's agreement, and
+the intent alone is only the agent's statement that it means to leave.
+
+**Migration line.** This is a breaking wire change on two routes: a client that sends a registration or an admission
+in the previous shape is refused with 422 and an error naming what to send. `RegistryClient.register` and
+`RegistryClient.admitMigration` build both from the identity they are given; any other client needs the zk package's
+`provePupAbsence` (through `setPupProver`) and the registry needs its `registryPupVerifier`. A registry started
+without a verifier refuses every registration with 503 rather than taking a proof on trust, a store written before
+the register existed answers 409 rather than publishing an empty register, a full register refuses with 507, and the
+route is bounded: four verifications at a time and ten registrations a minute per DID, with 503 and 429 naming the
+reason. The registration schema gains `pup`. SPEC §12.60, R-063.
 
 ### Added: a creator on record cannot be dropped at renewal
 

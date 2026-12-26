@@ -186,14 +186,21 @@ test("the vendored reference string matches its pins", () => {
  * protocol package built. The root suite reads the same file and rebuilds the register, so the two halves are
  * checked against one file rather than against each other's word.
  */
-function parseWitness(text: string): Record<string, string | string[] | boolean> {
-  const out: Record<string, string | string[] | boolean> = {};
+/**
+ * The witness as the circuit's ABI wants it: field elements as decimal strings, the entropy as the bytes it is,
+ * booleans as booleans. An array in this file is either a list of quoted field elements or the source's bytes, and
+ * reading a byte list as strings would hand the circuit an empty entropy - which is exactly the bug this parser
+ * had when the witness changed shape.
+ */
+function parseWitness(text: string): Record<string, string | string[] | number[] | boolean> {
+  const out: Record<string, string | string[] | number[] | boolean> = {};
   for (const line of text.split("\n")) {
     const match = /^(\w+) = (.+)$/.exec(line.trim());
     if (!match) continue;
     const [, key, raw] = match as unknown as [string, string, string];
     if (raw.startsWith("[")) {
-      out[key] = [...raw.matchAll(/"([^"]*)"/g)].map((m) => m[1] as string);
+      const quoted = [...raw.matchAll(/"([^"]*)"/g)].map((m) => m[1] as string);
+      out[key] = quoted.length > 0 ? quoted : raw.replace(/[[\]]/g, "").split(",").map((v) => Number(v.trim())).filter((v) => !Number.isNaN(v));
     } else if (raw === "true" || raw === "false") {
       out[key] = raw === "true";
     } else {

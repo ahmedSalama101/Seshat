@@ -8,6 +8,10 @@
 # decide, then fetches /health through that CA. docs/DEPLOYMENT.md shows the same deployment proved
 # without a container.
 
+# The registry verifies a proof of unique possession on every first registration (R-063), and verifying one needs the
+# proving system: the zk package's verifier, the circuit artifact, and the pinned reference string. So the image
+# carries them, checks their digests at start, and refuses to run when one does not match. A registry that cannot
+# verify a proof admits nobody, and an image that pretended to verify would be worse than one that refused.
 FROM node:22-alpine AS build
 WORKDIR /app
 # One runtime dependency, and the lockfile is the only thing that decides which one.
@@ -21,7 +25,10 @@ COPY tsconfig.json tsconfig.image.json ./
 # on precisely that).
 COPY src ./src
 COPY demo ./demo
+COPY zk ./zk
 RUN npm run build:image
+# The proving system, built where it lives: its own dependencies and its own compiled output.
+RUN cd zk && npm ci && npm run build
 
 FROM node:22-alpine AS runtime
 WORKDIR /app
@@ -31,6 +38,16 @@ RUN addgroup -S seshat && adduser -S -G seshat seshat && mkdir -p /data && chown
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
+# The zk package: its compiled verifier, its artifact, and its reference string. The reference string is the 8.1 MB
+# of BN254 points a verification reads, and it is read from here rather than fetched: a verifier that downloads its
+# own points verifies against whatever it was served.
+COPY --from=build /app/zk/dist ./zk/dist
+COPY --from=build /app/zk/artifacts ./zk/artifacts
+COPY --from=build /app/zk/crs ./zk/crs
+COPY --from=build /app/zk/node_modules ./zk/node_modules
+COPY --from=build /app/zk/package.json ./zk/package.json
+ENV SESHAT_ZK_ROOT=/app/zk
+ENV SESHAT_CRS_DIR=/app/zk/crs
 USER seshat
 EXPOSE 8080
 VOLUME ["/data"]

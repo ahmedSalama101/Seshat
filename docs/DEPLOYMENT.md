@@ -56,6 +56,37 @@ node dist/src/cli.js registry serve \
 mounts the same two things: a named volume at `/data` and `./deploy/tls` read-only at `/tls`. See
 `docker-compose.yml`, and "Verified on a real machine" below for the run that proves it.
 
+## The proving system, which a registry now needs
+
+A registry verifies a proof of unique possession on every first registration (R-063, SPEC §12.60), and verifying one
+needs the proving system. Two things follow, and both are deliberate.
+
+**The process refuses to start without it.** `registry serve` loads the `zk` package's verifier before it opens a
+port, checks the circuit artifact and every point of the reference string against their pins, and exits with a message
+naming what is missing or what did not match. The points are pinned in `zk/crs/SHA256SUMS`; the artifact is pinned as
+`PUP_ARTIFACT_SHA256` in `src/zk-loader.ts`, a constant in the code rather than a file beside the artifact, because a
+file in that directory would be replaced along with the artifact by whoever could write there. `node
+zk/scripts/build-artifacts.mjs` prints the digest of what it wrote, so a rebuilt circuit comes with the number to put
+there. Neither mismatch is a slower verification: a reference string that does not match its pin is a different curve,
+and an artifact whose bytes moved is a different statement, so a proof verified against either proves nothing.
+
+**The numbers, measured on this repository's box.** Proving a registration takes about 4.7 s in Node with one thread
+(witness 0.77 s, proving 4.7 s, verification 0.94 s); it happens once per identity, at the moment one is created, and
+a verifier afterwards reads the registry's record rather than the proof. The reference string is 8.1 MB of pinned
+BN254 points and 452 KB of circuit artifacts. The image carries the `zk` package's runtime dependencies, which is
+about 160 MB of payload: `@aztec/bb.js` is 152 MB installed, most of it its wasm builds.
+
+The paths are configurable for a deployment that lays them out differently:
+
+| Variable | What it names |
+| --- | --- |
+| `SESHAT_ZK_ROOT` | the `zk` package's directory: `artifacts/` and `crs/` are read from it |
+| `SESHAT_CRS_DIR` | the reference string's directory, when it is not `$SESHAT_ZK_ROOT/crs` |
+| `SESHAT_ZK_ENTRY` | the compiled module exporting the verifier and the prover, when it is not `zk/dist/src/registry-proof.js` |
+
+The client needs the same proving system to register: `seshat registry register` loads the prover and checks the same
+pins, and refuses with a named error rather than sending a registration a registry must refuse.
+
 ## The flags that matter
 
 | Flag | Why |
