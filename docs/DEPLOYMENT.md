@@ -70,6 +70,12 @@ zk/scripts/build-artifacts.mjs` prints the digest of what it wrote, so a rebuilt
 there. Neither mismatch is a slower verification: a reference string that does not match its pin is a different curve,
 and an artifact whose bytes moved is a different statement, so a proof verified against either proves nothing.
 
+**A registration waits longer than every other call.** The registry verifies the proof, so `RegistryClient.register`
+and `admitMigration` use `REGISTRATION_TIMEOUT_MS` (60 s) rather than the five-second deadline the other calls use: the
+verification is 0.92-0.94 s here and seconds longer inside a container on a loaded machine, and a client that gave up
+after five seconds would report a healthy registry as unreachable. This deployment's own proof failed exactly that way
+on a busy CI runner before the deadline was split out.
+
 **The numbers, measured on this repository's box.** Proving a registration takes about 4.7 s in Node with one thread
 (witness 0.77 s, proving 4.7 s, verification 0.94 s); it happens once per identity, at the moment one is created, and
 a verifier afterwards reads the registry's record rather than the proof. The reference string is 8.1 MB of pinned
