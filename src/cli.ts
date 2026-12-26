@@ -226,9 +226,10 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                   [--amount <a>] [--paid-at <t>] --out <receipt.json>
                                                    record a payment as one party (work 0.2); the assertion key is
                                                    checked against the party's own archive at paid_at
-  seshat work reverse --receipt <f> --keys <party> --external-ref <ref>
+  seshat work reverse --receipt <f> --keys <party> --passport <p> --external-ref <ref>
                   [--amount <a>] [--paid-at <t>] --out <reversal.json>
-                                                   record a reversal of a payment
+                                                   record a reversal of a payment; the assertion key is checked
+                                                   against the party's own archive at the reversal's instant
   seshat work payment --receipt <f> [--worker <p>] [--client <p>] [--rail <p>]
                   [--rails <config.json>] [--json]
                                                    verify a payment receipt, offline; with --rails, read the chain
@@ -1687,6 +1688,7 @@ async function cmdWorkPay(args: Args): Promise<number> {
 }
 
 async function cmdWorkReverse(args: Args): Promise<number> {
+  refuseUnknownFlags(args, "work reverse", ["receipt", "keys", "passport", "out", "amount", "paid-at", "rail", "external-ref"]);
   const receiptPath = requireFlag(args, "receipt");
   const keysPath = requireFlag(args, "keys");
   const outPath = requireFlag(args, "out");
@@ -1698,6 +1700,7 @@ async function cmdWorkReverse(args: Args): Promise<number> {
     agreement: original.agreement,
     did: identity.did,
     key: identity.keys.assertion,
+    card: c1FromPassport(readPassport(requireFlag(args, "passport"))),
     rail: flagString(args, "rail") ?? original.statement.rail,
     externalRef: requireFlag(args, "external-ref"),
     ...(amount !== null ? { amount } : {}),

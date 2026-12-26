@@ -16,6 +16,7 @@ import {
   emptyRevocationList,
   generateAgentIdentity,
   issueLayerCredential,
+  issuePaymentReceipt,
   issueStatusListCredential,
   rotateKey,
   keyFileFromIdentity,
@@ -25,6 +26,7 @@ import {
   sampleC4,
   signWorkAgreement,
   statusListFileName,
+  type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
 
@@ -389,6 +391,7 @@ test("a payment is recorded and read back through the CLI", async () => {
       "work", "reverse",
       "--receipt", receipt,
       "--keys", join(dir, "client.keys.json"),
+      "--passport", join(dir, "client.passport.json"),
       "--external-ref", "re_cli_1",
       "--out", join(dir, "reversal.json"),
     ],
@@ -542,4 +545,63 @@ test("a flag the command does not read is an error, not a no-op", () => {
   const nonsense = seshat(["work", "pay", "--bogus-flag", "1"], dir);
   assert.equal(nonsense.status, 2);
   assert.match(nonsense.stderr, /unknown flag --bogus-flag/);
+});
+
+test("work reverse refuses a key that was not current at the reversal's instant, and writes no file", async () => {
+  const dir = workspace();
+  const client = generateAgentIdentity();
+  const worker = generateAgentIdentity();
+  const createdAt = new Date("2026-12-14T10:00:00.000Z");
+  const rotatedAt = new Date("2026-12-20T10:00:00.000Z");
+  writeFileSync(join(dir, "worker.keys.json"), JSON.stringify(keyFileFromIdentity(worker)));
+
+  const rotated = rotateKey({ c1: sampleC1(client, SAMPLE_SCRIBE, createdAt), role: "assertion", assertionKey: client.keys.assertion, now: rotatedAt });
+  const rotatedVerification = rotateKey({ c1: rotated.c1, role: "verification", assertionKey: client.keys.assertion, now: rotatedAt });
+  const withNewKeys: AgentIdentity = { ...client, keys: { ...client.keys, assertion: rotated.newKey, verification: rotatedVerification.newKey } };
+  writeFileSync(join(dir, "client.keys.json"), JSON.stringify(keyFileFromIdentity(withNewKeys)));
+  const passport = await assemblePassport({
+    subjectDid: client.did,
+    now: rotatedAt,
+    layers: [{ layer: "C1_core_identity", payload: rotatedVerification.c1, issuerDid: client.did, issuerRole: "agent", issuerKey: withNewKeys.keys.verification }],
+  });
+  writeFileSync(join(dir, "client.passport.json"), JSON.stringify(passport, null, 2));
+
+  // A payment the client made with the key it held then, so there is a receipt to reverse.
+  let agreement = createWorkAgreement({
+    client_did: client.did,
+    worker_did: worker.did,
+    task: { task_id: "task-cli-4", title: "Check a lease", description: "Find the liability clauses." },
+    acceptance_criteria: ["Every clause is quoted"],
+    price: { amount: "900.00", currency: "EUR" },
+    deadline: new Date(createdAt.getTime() + 7 * 86400 * 1000).toISOString(),
+    created_at: createdAt.toISOString(),
+  });
+  agreement = await signWorkAgreement({ agreement, did: worker.did, key: worker.keys.assertion });
+  agreement = await signWorkAgreement({ agreement, did: client.did, key: client.keys.assertion });
+  const receipt = await issuePaymentReceipt({
+    agreement,
+    did: client.did,
+    key: client.keys.assertion,
+    rail: "card",
+    externalRef: "pi_cli_reversed",
+    paidAt: createdAt,
+  });
+  writeFileSync(join(dir, "receipt.json"), JSON.stringify(receipt, null, 2));
+
+  const reversal = join(dir, "reversal.json");
+  const refused = seshat(
+    [
+      "work", "reverse",
+      "--receipt", join(dir, "receipt.json"),
+      "--keys", join(dir, "client.keys.json"),
+      "--passport", join(dir, "client.passport.json"),
+      "--external-ref", "re_cli_refused",
+      "--paid-at", createdAt.toISOString(),
+      "--out", reversal,
+    ],
+    dir,
+  );
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /assertion-2 was not current for .* at 2026-12-14T10:00:00\.000Z/);
+  assert.equal(existsSync(reversal), false);
 });
