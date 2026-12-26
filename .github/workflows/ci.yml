@@ -115,6 +115,40 @@ jobs:
       - name: Prove and verify
         run: npm test --prefix zk
 
+  readme:
+    # The page is the first thing a stranger runs, and nothing else in this file runs it: the suite proves the
+    # library, and a README command that rotted goes unnoticed until someone outside the project tries it. This job
+    # types what the page says, from a clean checkout, including the two demos that need the proving system.
+    name: the README's commands run from a clean clone
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install, as the README says
+        run: npm ci
+
+      - name: Install the proving system, as the README says
+        run: npm ci --prefix zk
+
+      - name: Build both packages, as the README says
+        run: |
+          npm run build
+          npm run build --prefix zk
+
+      - name: Run every command the README prints
+        run: node scripts/verify-readme.mjs
+
+      # The deployment section's no-container path: TLS from files, a persistent directory, a signed reservation,
+      # a drain, a restart and a restore. openssl and curl are on the runner already.
+      - name: Prove the deployment without a container
+        run: bash scripts/prove-deployment.sh
+
   fuzz:
     name: the stateful fuzzer breaks no invariant on fixed seeds
     runs-on: ubuntu-latest

@@ -34,7 +34,8 @@ The same thing in words:
 
 ## Install
 
-Node 20 or newer, and npm. One runtime dependency (`jose`), no services, no accounts, no database to install.
+Node 20 or newer, and npm. Two runtime dependencies (`jose` and `@noble/curves`), no services, no accounts, no
+database to install.
 
 ```bash
 git clone \
@@ -42,7 +43,18 @@ git clone \
 cd Seshat
 npm ci
 npm run build
+
+# A registry verifies a proof of unique possession before it admits an agent, and the proving system is its own
+# package: without this step `registry serve` refuses to start and says so.
+cd zk
+npm ci
+npm run build
+cd ..
 ```
+
+The `zk` step installs the proving system and compiles the circuit's proving code; it is about 160 MB and takes a
+minute on a fresh clone, and the reference string and circuit artifact it checks against are committed here already.
+Nothing else needs installing.
 
 Every command below is `node dist/src/cli.js`, the same file the package's `seshat` bin entry points at.
 
@@ -121,12 +133,14 @@ node dist/src/cli.js \
 ```
 
 ```
-VERDICT  VALID
-SUBJECT
-  did:seshat:432cc09a…d45387
-USABLE   until
-  2026-12-20T06:13:38.000Z
-  (60 s, default)
+VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+SUBJECT  did:seshat:432cc09a…d45387
+AGENT    Quickstart Agent 1.0.0
+CREATOR  did:seshat:000000000…000000
+ISSUED   2026-12-20T06:12:38.000Z
+VALID    2027-03-20T06:12:38.000Z
+USABLE   until 2026-12-20T06:13:38.000Z (60 s, default)
+HASH     5662308e…ed4f04
 ```
 
 `VALID` carries the qualifier the report prints with it: nothing outside the agent vouches for it, so the identity is weak. Below that header the report gives the agent name, the creator DID, the issue and expiry instants, the hash, one line per layer with its issuer and trust level, every absent layer, the revocation policy it applied, and the reason for the verdict.
@@ -137,22 +151,39 @@ USABLE   until
 <summary>Every check it ran, by id and status</summary>
 
 ```
-PASS  passport-meta
-PASS  envelope-format
-PASS  layer-credentials
-PASS  passport-hash
-PASS  meta-consistency
-PASS  cross-layer
-SKIP  threshold-quorum
-PASS  registry-binding
-PASS  passport-expiry
-PASS  creator-binding
-SKIP  update-proof
-SKIP  revocation
-PASS  status-lists
-SKIP  live-freshness
-SKIP  work-record
+PASS  passport-meta        passport_meta is structurally valid
+PASS  passport-status      the passport declares itself active, which is its own claim and not a
+                           revocation check: the status lists are what decide that
+PASS  envelope-format      Seshat 1.0 passport file
+PASS  layer-credentials    1 layer credential(s) verified
+PASS  passport-hash        passport_hash 5662308e… matches the layer credentials
+PASS  meta-consistency     valid until 2027-03-20T06:12:38.000Z
+PASS  cross-layer          1 layer(s) agree with C1 on when this identity existed, and name each
+                           other by DID
+SKIP  threshold-quorum     no quorum signature: this passport is attested per layer only
+PASS  registry-binding     home registry did:seshat:…, as C1 signs it
+PASS  passport-expiry      passport valid until 2027-03-20T06:12:38.000Z
+PASS  creator-binding      creator DID did:seshat:000…0 recorded, no attestation supplied
+PASS  owner-link           the agent names did:seshat:000…0 as its owner, from creator_did
+SKIP  owner-identity       nothing here verifies that the owner is a real person: no passport for
+                           it was supplied, so the owner link cannot be walked
+SKIP  role-accreditation   every layer here is issued by the agent itself
+SKIP  identity-basis       every party this passport names is self-certifying
+SKIP  trust-certificate    C4 carries no trust certificate
+SKIP  paper-blocks         no layer carries one of the papers' mandated blocks
+SKIP  base-model           no C2 layer is present, so there is no base model to disclose
+SKIP  extensions           no layer carries an extension
+SKIP  update-proof         first issue: nothing to chain from
+SKIP  revocation           no revocation list supplied; revocation was not checked
+PASS  status-lists         1 credential(s) checked against 1 status list(s)
+SKIP  suspension-register  this verifier holds no suspension register
+SKIP  revocation-feed      this verifier is configured with no revocation feed
+SKIP  live-freshness       passport carries no C7 layer
+SKIP  work-record          no completion attestations on record
 ```
+
+Twenty-six checks: twelve pass, fourteen skip, and the skip lines are as much the answer as the
+pass lines are.
 
 </details>
 
@@ -191,12 +222,12 @@ node dist/src/cli.js work demo
 
 ```
 1. Two identities, no network
-client
-  did:seshat:28220a68…883576
-worker
-  did:seshat:54915e0f…6b467f
-identity strength
-  weak: layers are self-issued
+client                    did:seshat:28220a68…883576
+worker                    did:seshat:54915e0f…6b467f
+worker passport           VALID — weak identity: nothing outside the agent vouches for it (valid-unchecked)
+identity strength         weak: layers are self-issued
+why it is weak            C2 and C4 are the worker's own account of itself, accepted here only
+                          because this run names them
 ```
 
 Two identities sign one agreement. The demo also shows an agreement refused while only one side has signed, and the worker refused when it tries to attest its own work. The attestation lands in the worker's passport as `peer-attested`: the client's key signed a statement that the work was done, which is not the same as a third party confirming it.
@@ -308,18 +339,49 @@ A qualification says an agent passed an assessment. It does not answer "may this
 
 The limit lives on the passport and a request carries only what it wants to do, so no caller can raise a limit by asking. No stated limit is a refusal, not permission: a capability with no amount limit cannot answer an amount question, and the refusal names the missing limit. A limit in one currency says nothing about another.
 
+The quick start's passport carries no C2, so it can answer nothing about capabilities. Build one that
+does: [`quickstart/passport-capabilities.draft.json`](quickstart/passport-capabilities.draft.json) is
+the same agent with a C2 that states a refund limit. Its payload has to name the party that signs the
+layer, which is the agent here, so stamp your own DID into it first:
+
 ```bash
+did=$(jq -r .did qs/agent.keys.json)
+
+jq --arg did "$did" \
+  '.layers.C2_technical_qualifications.payload.credentials[0].issuer_did = $did' \
+  quickstart/passport-capabilities.draft.json \
+  > qs/capabilities.draft.json
+
+node dist/src/cli.js \
+  issue \
+  --keys qs/agent.keys.json \
+  --draft qs/capabilities.draft.json \
+  --no-status \
+  --out qs/passport-capabilities.json
+
 node dist/src/cli.js \
   capability \
-  --passport \
-  qs/passport.json \
+  --passport qs/passport-capabilities.json \
+  --capability payments.refund \
   --amount 5000 \
   --currency EUR \
-  --capability \
-  payments.refund
+  --allow-self-issued C2_technical_qualifications
 ```
 
-The trust of the list is the trust of the C2 layer that stated it, so a capability in a self-issued C2 is the agent's own declaration.
+```
+CAPABILITY payments.refund
+passport   valid-unchecked, capability list present (self-asserted)
+answer     allowed (allowed)
+reason     the passport's stated limit for payments.refund covers 5000 EUR
+```
+
+`--no-status` is what lets it verify offline: a passport that declares a status entry and is handed no
+list is refused, because a list the verifier cannot reach is not a clean passport. `--allow-self-issued`
+is what lets a self-signed C2 through at all: a verifier refuses one by default (R-034), and then the
+capability list belongs to a passport that did not verify and the answer is nobody's. Ask for 9000 and
+the same command answers `refused (amount-exceeds-limit)` with exit code 1.
+
+The trust of the list is the trust of the C2 layer that stated it, so a capability in a self-issued C2 is the agent's own declaration, which is why the answer above says `self-asserted`.
 
 ### The work loop
 
@@ -330,19 +392,31 @@ Work objects are at wire version `0.2`, which adds two things:
 - **A payment receipt.** `SeshatPaymentReceipt` is a signed statement about a transfer that already happened on someone else's rail: agreement, amount, currency, rail, external reference, time, and a state a reversal can turn to `reversed`. One party's signature is that party's word; a rail whose card the verifier holds from its own configuration is `role-attested`, and even that proves only that the rail says a transfer exists. `external_ref` is never checked, and a payment nobody reversed on record is not a payment that was not reversed.
 - **A price that says what it includes.** `price.tax` is `inclusive`, `exclusive` or `none`, with a rate. The arithmetic is exact on the decimal strings and rounds once, half-up, so "1200 EUR" stops being ambiguous.
 
+`seshat work pay` records a receipt and `seshat work payment` verifies one. Both take files from a
+work flow you ran, and `npm run demo:two-owners` (below) writes a real pair into `demo-out/`:
+
 ```bash
 node dist/src/cli.js \
-  work pay \
-  --agreement agreement.json \
-  --keys party.keys.json \
-  --rail card \
-  --external-ref tx-id \
-  --out receipt.json
-
-node dist/src/cli.js \
   work payment \
-  --receipt receipt.json
+  --receipt demo-out/payment.receipt.json \
+  --client demo-out/client.passport.json \
+  --worker demo-out/worker.passport.json
 ```
+
+```
+VERDICT   VALID payment receipt
+amount    450.00 EUR on simulated
+paid at   2026-12-24T04:34:21.412Z
+reference sim-2026-1221-0001 (not checked: no rail was configured)
+state     paid
+covers    the agreed price
+signed by client
+trust     peer-attested — a party to the agreement says so; the other party has not confirmed it
+          and no rail has been asked
+```
+
+Without the two passports the same receipt reads `INVALID` and `signed by nobody`: a signature is
+checked against a key, and the key comes from the passport.
 
 No money is held, moved or settled here, and there is no escrow in the loop.
 
@@ -356,12 +430,12 @@ Porting a score between two networks carries the rank and not the number, at `ga
 
 ```bash
 node dist/src/cli.js oracle init --dir oracle --network-name Alpha
-node dist/src/cli.js oracle ingest --dir oracle --records batch.json
 node dist/src/cli.js oracle cycle --dir oracle
+node dist/src/cli.js oracle show --dir oracle
 node dist/src/cli.js oracle serve --dir oracle --port 8080
 ```
 
-`npm run demo:oracle` runs two networks, a ported score and a migration end to end, on records that go through the same verification a live feed would.
+`npm run demo:oracle` runs two networks, a ported score and a migration end to end, on records that go through the same verification a live feed would. `oracle ingest --records <file>` is how those records reach an oracle; the demo builds them, and an operator points it at the signed attestations, vouches and logs of their own network.
 
 ### Selective disclosure
 
@@ -374,7 +448,7 @@ An **SD-JWT presentation** shows part of a passport: the layers you choose, with
 ```bash
 node dist/src/cli.js \
   present \
-  --keys identity.keys.json \
+  --keys qs/agent.keys.json \
   --passport \
   qs/passport.json \
   --aud verifier-did \
@@ -509,7 +583,7 @@ npm run conformance
 ```
 
 ```
-40/40 vectors match
+42/42 vectors match
 ```
 
 **A second implementation** in [`implementations/python`](implementations/python) implements the wire from the specification and the vectors alone. It began as an independent reading of the spec by an author who had not read `src/`; the action log (§12.11) is the one part since written alongside the TypeScript side, so for that part the vectors and not the independence of the author are what keep the two honest. CI installs it and runs it against the same vectors on Python 3.10 and 3.12, and diffs the schemas it ships against `docs/schemas`, so the two implementations cannot end up validating against different documents. A vector its runner does not know is an error there, not a skip.
@@ -523,11 +597,8 @@ python -m seshat.conformance \
 ```
 
 ```
-41/42 PASS, 0 FAIL, 1 SKIP
-  (strict)
-signer-side, not verification
-properties:
-  quorum-frost-duplicate-share
+42/43 PASS, 0 FAIL, 1 SKIP (strict)
+signer-side, not verification properties: quorum-frost-duplicate-share
 ```
 
 The one it skips is signer-side, not verifier-side: reusing a nonce pair produces a valid signature that leaks the signing share, so a verifier sees nothing to refuse and cannot check it. The vector carries a `signerOnly` marker naming the TypeScript test that does prove it, and the runner prints that reason on every run, so a green build never reads as "checked twice". The other FROST property a verifier does owe - that a two-share signature verifies under a 3-of-3 key, and that nothing in the bytes says how many shares stood behind it - is a vector this implementation runs, verified from the bytes with plain Ed25519.
@@ -544,7 +615,22 @@ CI runs the typecheck, the tests and the conformance vectors on Node 20, 22 and 
 
 ## Deployment and operations
 
-`docker-compose.yml` runs the registry with TLS, a persistent volume and a healthcheck over HTTPS, and CI executes it rather than only reading it. [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) is the guide, with a transcript of the whole thing running on a real machine.
+Two paths, and they prove different things.
+
+**Without a container**, on any machine with `openssl` and `curl`, from a clean clone after `npm ci`
+and `npm run build`:
+
+```bash
+scripts/prove-deployment.sh
+```
+
+It makes a certificate, starts the registry from files on a temporary directory, and checks that it
+serves HTTPS, refuses plain HTTP on the TLS port, returns a request id that is in the JSON log,
+reserves a status bit with a signed request, drains on `SIGTERM`, comes back with the same DID and the
+same data, and restores from a backup as itself. It exits non-zero at the first step that does not hold.
+
+**With a container**, `docker-compose.yml` runs the registry with TLS, a persistent volume and a
+healthcheck over HTTPS:
 
 ```bash
 docker compose up -d --build
@@ -554,6 +640,11 @@ curl -fsS \
   deploy/tls/fullchain.pem \
   https://registry.example.org:8443/health
 ```
+
+That needs `deploy/tls/fullchain.pem` and `privkey.pem` in place and `registry.example.org` resolving
+to the host; [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) is the guide. CI builds the image and runs it
+both ways, with and without TLS, and waits for its healthcheck; it does not run `docker compose up`,
+so the compose file itself is the one part of this section a green build does not cover.
 
 What an operator holds:
 

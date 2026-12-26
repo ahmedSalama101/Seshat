@@ -111,9 +111,14 @@ export async function runWorkDemo(): Promise<number> {
     const workerPassport = await selfIssuedPassport(worker, "Scribe");
     const cards = cardsFromPassports(clientPassport, workerPassport);
 
-    const before = await verifyPassport(workerPassport, { now: NOW });
+    // The worker signs its own C2 and C4 here, which is what makes this demo a demo: nobody in it is a guild or a
+    // registry. A verifier refuses those by default (R-034), so the demo names them and lets the verdict say what
+    // they are worth - a weak identity - rather than being refused outright and showing nothing.
+    const selfIssued = ["C2_technical_qualifications", "C4_economic_reputation"] as const;
+    const before = await verifyPassport(workerPassport, { now: NOW, allowSelfIssuedLayers: [...selfIssued] });
     say("worker passport", `${before.headline} (${before.status})`);
     say("identity strength", `${before.strength}: layers are self-issued`);
+    say("why it is weak", "C2 and C4 are the worker's own account of itself, accepted here only because this run names them");
 
     rule("2. The client posts a task");
     const terms: WorkTerms = {
@@ -186,7 +191,10 @@ export async function runWorkDemo(): Promise<number> {
     const updated = attachAttestation(workerPassport, attestation, {
       cards: cardsFromPassports(clientPassport),
     });
-    const after = await verifyPassport(updated, { now: new Date(NOW.getTime() + 3 * DAY) });
+    const after = await verifyPassport(updated, {
+      now: new Date(NOW.getTime() + 3 * DAY),
+      allowSelfIssuedLayers: [...selfIssued],
+    });
     say("passport", `${after.headline} (${after.status})`);
     say("identity strength", `${after.strength} (unchanged: the layers are still self-issued)`);
     say("work record", `${after.work.valid}/${after.work.present} verified, trust ${after.work.bestTrust}`);
