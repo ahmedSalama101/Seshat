@@ -5462,12 +5462,13 @@ export function setPupProver(prover: PupProver | null, options: { fixture?: bool
 }
 
 /**
- * How long a client waits for a registration.
+ * How long a client waits for a registration when it was given no deadline of its own.
  *
  * The registry verifies a proof of unique possession on every first registration (R-063), and that is seconds, not
  * milliseconds: measured at 0.92-0.94 s on a quiet machine and longer inside a container on a loaded runner. The
- * default five-second deadline that suits every other call would report a healthy registry as unreachable, which is
- * what the deployment's own proof did on CI.
+ * five-second default that suits every other call would report a healthy registry as unreachable, which is what the
+ * deployment's own proof did on CI. A client constructed with `timeoutMs` keeps its own number: this is a default,
+ * not an override.
  */
 export const REGISTRATION_TIMEOUT_MS = 60_000;
 
@@ -5491,7 +5492,7 @@ export class RegistryClient {
       method,
       accept: "application/json",
       ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
+      ...(timeoutMs ?? this.options.timeoutMs) !== undefined ? { timeoutMs: (timeoutMs ?? this.options.timeoutMs) as number } : {},
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       ...(token
         ? {
@@ -5625,8 +5626,8 @@ export class RegistryClient {
       // A registration is the one request a registry answers slowly by nature: it verifies a proof of unique
       // possession, which costs about a second on a quiet machine and several on a loaded one, and a client that gave
       // up after five seconds would report a working registry as broken (the deployment's own proof failed that way
-      // on a busy CI runner).
-      REGISTRATION_TIMEOUT_MS,
+      // on a busy CI runner). A caller that named its own deadline keeps it: this is the default, not an override.
+      this.options.timeoutMs ?? REGISTRATION_TIMEOUT_MS,
     );
     return { status: result.status, body: result.body as Record<string, unknown> };
   }
@@ -5827,8 +5828,9 @@ export class RegistryClient {
             intent: rest.intent as string,
             now: at,
           }));
-    // An admission verifies the same proof a registration does, so it gets the same deadline.
-    return (await this.call("POST", "/migrate/admit", { ...rest, source_url: sourceUrl, ...(pup === undefined ? {} : { pup }), ...(approval === undefined ? {} : { approval }) }, token, REGISTRATION_TIMEOUT_MS)) as {
+    // An admission verifies the same proof a registration does, so it gets the same default deadline - and the same
+    // rule that a caller who named one keeps it.
+    return (await this.call("POST", "/migrate/admit", { ...rest, source_url: sourceUrl, ...(pup === undefined ? {} : { pup }), ...(approval === undefined ? {} : { approval }) }, token, this.options.timeoutMs ?? REGISTRATION_TIMEOUT_MS)) as {
       status: number;
       body: Record<string, unknown>;
     };

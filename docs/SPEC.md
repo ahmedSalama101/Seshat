@@ -3678,7 +3678,9 @@ the approver's public JWK, and both the check and the publish path resolve keys 
 steps and two files: `seshat schema publish` writes the document and `CHANGES/<digest>.json`, and then
 `node scripts/schema-baseline.mjs --write --keys docs/schemas/CHANGES/KEYS.json` re-records the baseline, after which
 the document, the record and `KEYS.json` are all committed together. Without the keys the check reports the record as
-unverified rather than passing it, which is the refusal a reader can act on.
+unverified rather than passing it, which is the refusal a reader can act on. `KEYS.json` ships empty, so the first real
+publish stays red until somebody puts the approvers' JWKs in it: that is the intended state, and it is why the file is
+in the tree rather than in a deployment note.
 
 **The Python implementation reads neither the baseline nor the change records.** Its schema tree is a copy of the
 documents, and the CI step that compares the two trees excludes `GOVERNANCE-BASELINE.json` and `CHANGES/` for that
