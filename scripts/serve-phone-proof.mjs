@@ -4,8 +4,8 @@
 /**
  * Serve the measurement page exactly as a static host does, for a local check.
  *
- *   node scripts/prepare-phone-proof.mjs      # fills vendor/, crs/, artifacts/ (not committed)
- *   node docs/phone-proof/serve.mjs [--port 8099]
+ *   node scripts/prepare-phone-proof.mjs      # fills docs/phone-proof/vendor|crs|artifacts (not committed)
+ *   node scripts/serve-phone-proof.mjs [--port 8099]
  *
  * It sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Embedder-Policy` on purpose: a static host cannot
  * send them either, and the page has to work without them - `coi-serviceworker.js` adds them at the edge. Testing
@@ -17,7 +17,8 @@ import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = resolve(fileURLToPath(new URL(".", import.meta.url)));
+const repo = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const here = join(repo, "docs", "phone-proof");
 const portFlag = process.argv.indexOf("--port");
 const port = portFlag === -1 ? 8099 : Number(process.argv[portFlag + 1]);
 if (!Number.isInteger(port) || port <= 0 || port > 65535) {

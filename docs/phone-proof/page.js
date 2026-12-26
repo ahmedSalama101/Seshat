@@ -8,8 +8,9 @@
  * page is that device: it runs the same circuit and the same proof system the package runs, in the phone's own
  * browser, and prints the timings on the screen so they can be read and photographed.
  *
- * What it does not do: send anything anywhere, keep anything, or touch any account. The only requests are for the
- * page's own assets, served from the same origin.
+ * What it does not do: send anything anywhere or touch any account. The only requests are for the page's own
+ * assets, served from the same origin. It keeps nothing about the reader: the proof system caches its own
+ * reference string in IndexedDB, and that cache is the only thing written.
  *
  * The input encoding mirrors `zk/src/circuit.ts`'s `encodeInputs`; it is copied rather than imported because that
  * module reads files with `node:fs` at import time and cannot load in a browser.

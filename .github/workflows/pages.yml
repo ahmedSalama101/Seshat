@@ -4,7 +4,8 @@
 # artifact and the reference string beside it. Those are assembled from `zk/` at deploy time rather than committed,
 # so what is served is what `scripts/prepare-phone-proof.mjs` produces from the pinned dependencies.
 #
-# Nothing is uploaded by the page and there is no analytics: Pages only serves these files.
+# Nothing is uploaded by the page and there is no analytics: Pages only serves these files. This directory is
+# uploaded as the site's content, so the site root is the page: https://ahmedsalama101.github.io/Seshat/.
 
 name: pages
 
