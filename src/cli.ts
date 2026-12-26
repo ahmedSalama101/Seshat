@@ -209,8 +209,10 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
       --allow-self-issued names a layer the agent signed for itself, which a verifier refuses by default (R-034).
   seshat revoke  --list <file> (--id <vc-id> | --did <did>) [--reason <text>]
   seshat demo                                         run the two-agent demo
-  seshat work agree  --terms <f> --keys <id> --out <agreement.json>
-                                                   sign the work agreement as one party
+  seshat work agree  --terms <f> --keys <id> --passport <p> --out <agreement.json>
+                                                   sign the work agreement as one party; the signing key is checked
+                                                   against the party's own archive at the instant the terms say
+                                                   they were made, and refused if it was not current then
   seshat work attest --agreement <f> --keys <client> [--outcome completed|partial]
                   [--quality 0.9] --out <attestation.jws>
                                                    the client attests the work was done
@@ -1540,15 +1542,25 @@ async function cmdWorkAgree(args: Args): Promise<number> {
     ? readAgreement(outPath)
     : createWorkAgreement(readJson(termsPath ?? "") as WorkTerms);
 
+  // The signer's own C1, so the key's validity window is checked here rather than left to the other party. A key
+  // file carries no window of its own (`assertion-2` names a generation, not an instant), so without the passport
+  // the check cannot run - and then the output says so instead of leaving a reader to assume it did.
+  // Required, not optional: a key file carries no validity window, so without the archive the command cannot tell
+  // whether this key was current when the terms say they were made - and a signing path that silently skips the one
+  // check it exists to make is worse than one that refuses to run.
+  const card = c1FromPassport(readPassport(requireFlag(args, "passport")));
+
   const signed = await signWorkAgreement({
     agreement,
     did: identity.did,
     key: identity.keys.assertion,
+    card,
   });
   writeOut(outPath, JSON.stringify(signed, null, 2));
   process.stdout.write(`signed ${signed.agreement_id}\n`);
   process.stdout.write(`by      ${identity.did} (assertion key)\n`);
   process.stdout.write(`parties ${signed.signatures.length}/2 signed: ${signed.signatures.map((s) => s.did).join(", ")}\n`);
+  process.stdout.write(`key window  ${identity.keys.assertion.keyId} was current at ${agreement.terms.created_at}\n`);
   return 0;
 }
 

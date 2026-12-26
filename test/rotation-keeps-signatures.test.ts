@@ -183,3 +183,64 @@ test("a signature made with a key that was not current when the object says it w
   assert.equal(verdict.valid, false, "a key that did not exist at created_at must not verify a signature dated then");
   assert.match(verdict.errors.join("; "), /assertion/);
 });
+
+test("a signer holding its own archive refuses to sign with a key that was not current then", async () => {
+  // The failure moves to the signer. The signature is never made, so the other party is not the one who discovers it.
+  const client = generateAgentIdentity();
+  const worker = generateAgentIdentity();
+  const rotated = rotateKey({ c1: sampleC1(client, SAMPLE_SCRIBE, SIGNED_AT), role: "assertion", assertionKey: client.keys.assertion, now: ROTATED_AT });
+  const withNewKey: AgentIdentity = { ...client, keys: { ...client.keys, assertion: rotated.newKey } };
+  const agreement = createWorkAgreement(terms(withNewKey, worker));
+
+  await assert.rejects(
+    () => signWorkAgreement({ agreement, did: withNewKey.did, key: withNewKey.keys.assertion, card: rotated.c1 }),
+    /was not current for .* at 2026-12-19T10:00:00\.000Z/,
+  );
+  // The key that was current then signs it, and is not refused.
+  const signed = await signWorkAgreement({ agreement, did: client.did, key: client.keys.assertion, card: rotated.c1 });
+  assert.equal(signed.signatures.length, 1);
+});
+
+test("the attestation and the receipt refuse a key that was not current at their own instant", async () => {
+  // The same refusal as the agreement, in the other two signing paths, so a caller cannot get it from one and not
+  // the others. The key became current at ROTATED_AT; both objects are dated SIGNED_AT.
+  const client = generateAgentIdentity();
+  const worker = generateAgentIdentity();
+  const rotated = rotateKey({ c1: sampleC1(client, SAMPLE_SCRIBE, SIGNED_AT), role: "assertion", assertionKey: client.keys.assertion, now: ROTATED_AT });
+  const rotatedVerification = rotateKey({ c1: rotated.c1, role: "verification", assertionKey: client.keys.assertion, now: ROTATED_AT });
+  const withNewKeys: AgentIdentity = {
+    ...client,
+    keys: { ...client.keys, assertion: rotated.newKey, verification: rotatedVerification.newKey },
+  };
+
+  // An agreement both parties signed with keys that were current then, so the two objects below have something to
+  // be issued against.
+  let agreement = createWorkAgreement(terms(client, worker));
+  agreement = await signWorkAgreement({ agreement, did: worker.did, key: worker.keys.assertion });
+  agreement = await signWorkAgreement({ agreement, did: client.did, key: client.keys.assertion });
+
+  await assert.rejects(
+    () =>
+      issueCompletionAttestation({
+        agreement,
+        clientDid: client.did,
+        clientKey: withNewKeys.keys.verification,
+        now: SIGNED_AT,
+        card: rotatedVerification.c1,
+      }),
+    /verification-2 was not current for .* at 2026-12-19T10:00:00\.000Z/,
+  );
+  await assert.rejects(
+    () =>
+      issuePaymentReceipt({
+        agreement,
+        did: client.did,
+        key: withNewKeys.keys.assertion,
+        rail: "card",
+        externalRef: "pi_3Q2fake0000000000000000",
+        paidAt: SIGNED_AT,
+        card: rotatedVerification.c1,
+      }),
+    /assertion-2 was not current for .* at 2026-12-19T10:00:00\.000Z/,
+  );
+});

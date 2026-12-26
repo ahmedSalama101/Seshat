@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import {
   generateAgentIdentity,
   issueLayerCredential,
   issueStatusListCredential,
+  rotateKey,
   keyFileFromIdentity,
   SAMPLE_SCRIBE,
   sampleC1,
@@ -84,11 +85,17 @@ test("the work loop runs through the CLI: agree, attest, attach, verify", async 
   const attestation = join(dir, "attestation.jws");
   const updated = join(dir, "worker.updated.json");
 
-  const workerSigns = seshat(["work", "agree", "--terms", join(dir, "terms.json"), "--keys", join(dir, "worker.keys.json"), "--out", agreement], dir);
+  const workerSigns = seshat(
+    ["work", "agree", "--terms", join(dir, "terms.json"), "--keys", join(dir, "worker.keys.json"), "--passport", join(dir, "worker.passport.json"), "--out", agreement],
+    dir,
+  );
   assert.equal(workerSigns.status, 0, workerSigns.stderr);
   assert.match(workerSigns.stdout, /parties 1\/2 signed/);
 
-  const clientSigns = seshat(["work", "agree", "--keys", join(dir, "client.keys.json"), "--out", agreement], dir);
+  const clientSigns = seshat(
+    ["work", "agree", "--keys", join(dir, "client.keys.json"), "--passport", join(dir, "client.passport.json"), "--out", agreement],
+    dir,
+  );
   assert.equal(clientSigns.status, 0, clientSigns.stderr);
   assert.match(clientSigns.stdout, /parties 2\/2 signed/);
 
@@ -400,4 +407,56 @@ test("a payment is recorded and read back through the CLI", async () => {
   assert.match(reversed.stdout, /state     reversed/);
 
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("work agree refuses a key that was not current when the terms were made, and writes no file", async () => {
+  const dir = workspace();
+  const client = generateAgentIdentity();
+  const worker = generateAgentIdentity();
+  const createdAt = new Date("2026-12-14T10:00:00.000Z");
+  const rotatedAt = new Date("2026-12-20T10:00:00.000Z");
+  writeFileSync(join(dir, "client.keys.json"), JSON.stringify(keyFileFromIdentity(client)));
+  writeFileSync(join(dir, "worker.keys.json"), JSON.stringify(keyFileFromIdentity(worker)));
+
+  // The client rotated its assertion key after the terms were drafted, and the key file holds the new one: signing a
+  // document dated before the rotation with a key that only became current at the rotation is what has to fail.
+  const rotated = rotateKey({ c1: sampleC1(client, SAMPLE_SCRIBE, createdAt), role: "assertion", assertionKey: client.keys.assertion, now: rotatedAt });
+  writeFileSync(
+    join(dir, "client.keys.json"),
+    JSON.stringify(keyFileFromIdentity({ ...client, keys: { ...client.keys, assertion: rotated.newKey } })),
+  );
+  const passport = await assemblePassport({
+    subjectDid: client.did,
+    now: rotatedAt,
+    layers: [{ layer: "C1_core_identity", payload: rotated.c1, issuerDid: client.did, issuerRole: "agent", issuerKey: client.keys.verification }],
+  });
+  writeFileSync(join(dir, "client.passport.json"), JSON.stringify(passport, null, 2));
+  writeFileSync(
+    join(dir, "terms.json"),
+    JSON.stringify({
+      client_did: client.did,
+      worker_did: worker.did,
+      task: { task_id: "task-cli-2", title: "Check a lease", description: "Find the liability clauses." },
+      acceptance_criteria: ["Every clause is quoted"],
+      price: { amount: "900.00", currency: "EUR" },
+      deadline: new Date(createdAt.getTime() + 7 * 86400 * 1000).toISOString(),
+      created_at: createdAt.toISOString(),
+    }),
+  );
+
+  const agreement = join(dir, "agreement.json");
+  const refused = seshat(
+    ["work", "agree", "--terms", join(dir, "terms.json"), "--keys", join(dir, "client.keys.json"), "--passport", join(dir, "client.passport.json"), "--out", agreement],
+    dir,
+  );
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /assertion-2 was not current for .* at 2026-12-14T10:00:00\.000Z/);
+  // Refused before the signature exists, so nothing is written: a file with half a bargain in it is worse than none.
+  assert.equal(existsSync(agreement), false);
+
+  // The archive is required, not optional: without it the command cannot make the check it exists to make.
+  const noPassport = seshat(["work", "agree", "--terms", join(dir, "terms.json"), "--keys", join(dir, "client.keys.json"), "--out", agreement], dir);
+  assert.equal(noPassport.status, 1);
+  assert.match(noPassport.stderr, /missing required flag --passport/);
+  assert.equal(existsSync(agreement), false);
 });
