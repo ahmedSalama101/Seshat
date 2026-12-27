@@ -4,6 +4,7 @@
 import { CompactSign, compactVerify } from "jose";
 import type { RevocationAuthority } from "./revocation-record.js";
 import { duplicateMemberName, hashOf } from "./canonical.js";
+import { anchorDidRegistration, type Anchor } from "./anchor.js";
 import { disclosureDigest, makeDisclosure, serializeSdJwt, SD_ALG } from "./sdjwt.js";
 import { keyIdFor } from "./didseshat.js";
 import { transitionProblems } from "./lifecycle.js";
@@ -216,6 +217,19 @@ export interface AssembleOptions {
    * refused by federated verification.
    */
   homeRegistry?: string | null;
+  /**
+   * Where this DID is registered before its first credential exists (R-029).
+   *
+   * Passed, the DID's document digest is anchored **before** the passport is assembled, and a write that
+   * fails refuses the issuance: a bootstrap that issues C1 first and anchors afterwards has already lost
+   * the ordering the requirement is about. Left out, nothing is anchored and the passport is the one this
+   * function always produced - which is why every existing caller keeps working unchanged.
+   */
+  anchor?: {
+    anchor: Anchor;
+    /** The digest of the DID document as it will be published. */
+    documentHash: string;
+  };
 }
 
 /**
@@ -263,6 +277,18 @@ export function passportHashFrom(layerHashes: Partial<Record<LayerKey, Sha3Hash>
  */
 export async function assemblePassport(options: AssembleOptions): Promise<PassportEnvelope> {
   const now = options.now ?? new Date();
+  // R-029: the DID is written down before its first credential exists. The write happens here, before
+  // anything is signed, and a failure refuses the issuance rather than leaving an unregistered DID.
+  if (options.anchor !== undefined) {
+    if (typeof options.anchor.documentHash !== "string" || !/^[0-9a-f]{64}$/.test(options.anchor.documentHash)) {
+      throw new PassportError("an anchored bootstrap carries the DID document's sha3-256 digest");
+    }
+    await anchorDidRegistration(options.anchor.anchor, {
+      did: options.subjectDid,
+      documentHash: options.anchor.documentHash,
+      at: now.toISOString(),
+    });
+  }
   const validity = options.validForSeconds ?? DEFAULT_VALIDITY_SECONDS;
   if (!Number.isInteger(validity) || validity <= 0) {
     throw new PassportError("validForSeconds must be a positive integer");
