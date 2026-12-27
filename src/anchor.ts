@@ -57,6 +57,19 @@ export interface AnchorReading {
   hash: string | null;
   reference: string | null;
   at: string | null;
+  /**
+   * What the chain said about the transaction, when the anchor can ask.
+   *
+   * These are optional because an anchor that is not a chain cannot make the claim: `LocalAnchor` leaves
+   * them absent, and an absent field means "this anchor does not say", which is not the same as "fine".
+   */
+  status?: string | null;
+  confirmations?: number | null;
+  /** The identifier the calldata itself names, so a reader can compare it with the one it asked for. */
+  recordId?: string | null;
+  from?: string | null;
+  to?: string | null;
+  chainId?: string | null;
 }
 
 /**
@@ -184,6 +197,18 @@ export interface JsonRpcAnchorOptions {
   index: Map<string, string>;
   /** What to call this chain in a verdict, such as `base-sepolia`. */
   chain?: string;
+  /**
+   * Blocks that must be on top of the one that holds a record before it counts as held. One by default:
+   * a transaction in the block being built can still be dropped by a reorg, and a verdict that says "the
+   * chain holds this" about one of those is a verdict about the mempool.
+   */
+  minConfirmations?: number;
+  /**
+   * What this operator's own transactions look like, when it wants them checked: the address it sends
+   * from, the address it writes to, and the chain id. Declaring them turns a transaction that carries the
+   * right calldata from somebody else into a refusal.
+   */
+  expect?: { from?: string; to?: string; chainId?: number };
 }
 
 /** The record, as calldata: `0x` and the canonical JSON in hex. Small on purpose. */
@@ -238,12 +263,43 @@ export class JsonRpcAnchor implements Anchor {
   async read(id: string): Promise<AnchorReading> {
     const transaction = this.options.index.get(id);
     if (transaction === undefined) return { id, found: false, hash: null, reference: null, at: null };
-    const body = (await this.options.rpc("eth_getTransactionByHash", [transaction])) as { input?: unknown } | null;
+    const body = (await this.options.rpc("eth_getTransactionByHash", [transaction])) as {
+      input?: unknown;
+      from?: unknown;
+      to?: unknown;
+      chainId?: unknown;
+    } | null;
     if (body === null || typeof body !== "object" || typeof body.input !== "string") {
       return { id, found: false, hash: null, reference: transaction, at: null };
     }
     const record = decodeAnchorData(body.input);
-    return { id, found: true, hash: record.hash, reference: transaction, at: record.at };
+    // A transaction that exists is not a transaction that landed. The receipt is where the chain says
+    // whether it succeeded and which block holds it, and a receipt that is not there yet means the
+    // transaction is still waiting, which is not an anchor.
+    const receipt = (await this.options.rpc("eth_getTransactionReceipt", [transaction])) as {
+      status?: unknown;
+      blockNumber?: unknown;
+    } | null;
+    let confirmations: number | null = null;
+    if (receipt !== null && typeof receipt === "object" && typeof receipt.blockNumber === "string") {
+      const latest = await this.options.rpc("eth_blockNumber", []);
+      if (typeof latest === "string") {
+        confirmations = Number(BigInt(latest) - BigInt(receipt.blockNumber) + 1n);
+      }
+    }
+    return {
+      id,
+      found: true,
+      hash: record.hash,
+      reference: transaction,
+      at: record.at,
+      status: receipt !== null && typeof receipt === "object" && typeof receipt.status === "string" ? receipt.status : null,
+      confirmations,
+      recordId: record.id,
+      from: typeof body.from === "string" ? body.from : null,
+      to: typeof body.to === "string" ? body.to : null,
+      chainId: typeof body.chainId === "string" ? body.chainId : null,
+    };
   }
 
   async verify(id: string, expectedHash: string): Promise<AnchorCheck> {
@@ -251,7 +307,17 @@ export class JsonRpcAnchor implements Anchor {
     if (!reading.found) {
       return { id, matches: false, found: false, expected: expectedHash, read: null, reference: reading.reference, attestedBy: "chain", reason: "nothing is anchored under this identifier, or the chain did not answer for it" };
     }
-    const matches = reading.hash === expectedHash;
+    const refusals = chainRefusals(id, reading, this.options);
+    const matches = reading.hash === expectedHash && refusals.length === 0;
+    const holds = `the chain holds ${String(reading.hash)} for ${id}`;
+    let reason: string;
+    if (refusals.length > 0) {
+      reason = `${holds}, but ${refusals.join("; ")}`;
+    } else if (matches) {
+      reason = `the chain holds ${expectedHash} for ${id}`;
+    } else {
+      reason = `${holds}, and this one is ${expectedHash}`;
+    }
     return {
       id,
       matches,
@@ -260,11 +326,46 @@ export class JsonRpcAnchor implements Anchor {
       read: reading.hash,
       reference: reading.reference,
       attestedBy: "chain",
-      reason: matches
-        ? `the chain holds ${expectedHash} for ${id}`
-        : `the chain holds ${String(reading.hash)} for ${id}, and this one is ${expectedHash}`,
+      reason,
     };
   }
+}
+
+/**
+ * What the chain has to have said before its word counts as holding a value.
+ *
+ * Each entry is a separate way a transaction can carry the right bytes and still not be an anchor: it is
+ * still waiting, it ran and reverted, it is not buried under enough blocks, it carries somebody else's
+ * record, or it was sent by somebody else from somewhere else. Naming them one by one keeps the verdict
+ * honest about which one happened instead of collapsing them into "no".
+ */
+function chainRefusals(id: string, reading: AnchorReading, options: { minConfirmations?: number; expect?: { from?: string; to?: string; chainId?: number } }): string[] {
+  const refusals: string[] = [];
+  if (reading.recordId !== undefined && reading.recordId !== null && reading.recordId !== id) {
+    refusals.push(`the record in its calldata is for ${String(reading.recordId)}, and this is ${id}`);
+  }
+  if (reading.status === undefined || reading.status === null) {
+    refusals.push("the chain has the transaction but no receipt for it, so it is still waiting and a waiting transaction holds nothing");
+  } else if (reading.status !== "0x1") {
+    refusals.push(`the transaction that carries it did not succeed (status ${String(reading.status)}), so nothing was written`);
+  }
+  const required = options.minConfirmations ?? 1;
+  if (reading.confirmations === undefined || reading.confirmations === null) {
+    refusals.push("the anchor cannot say how many blocks are on top of it");
+  } else if (reading.confirmations < required) {
+    refusals.push(`it has ${String(reading.confirmations)} confirmation(s) and ${String(required)} are required`);
+  }
+  const expect = options.expect ?? {};
+  if (expect.from !== undefined && typeof reading.from === "string" && expect.from.toLowerCase() !== reading.from.toLowerCase()) {
+    refusals.push(`it was sent by ${String(reading.from)}, and this operator writes from ${expect.from}`);
+  }
+  if (expect.to !== undefined && typeof reading.to === "string" && expect.to.toLowerCase() !== reading.to.toLowerCase()) {
+    refusals.push(`it was sent to ${String(reading.to)}, and this operator writes to ${expect.to}`);
+  }
+  if (expect.chainId !== undefined && typeof reading.chainId === "string" && BigInt(reading.chainId) !== BigInt(expect.chainId)) {
+    refusals.push(`it is on chain ${String(reading.chainId)}, and this operator is on chain ${String(expect.chainId)}`);
+  }
+  return refusals;
 }
 
 /** The default reader for a real endpoint, so a caller needs one line and no imports from `rail`. */
