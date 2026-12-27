@@ -59,18 +59,19 @@ async function withServer<T>(options: Partial<Parameters<typeof createMcpServer>
 async function call(
   base: string,
   message: Record<string, unknown>,
-  options: { session?: string; headers?: Record<string, string>; signed?: boolean; now?: Date } = {},
+  options: { session?: string; headers?: Record<string, string>; signed?: boolean; now?: Date; as?: AgentIdentity } = {},
 ): Promise<{ status: number; body: unknown; headers: Headers; sent: string }> {
   const sent = JSON.stringify(message);
+  const who = options.as ?? identity;
   const signatureHeaders = options.signed === false
     ? {}
     : await signRfc9421Request({
         method: "POST",
         url: `${base}/mcp`,
         body: new TextEncoder().encode(sent),
-        signerDid: identity.did,
-        fragment: identity.keys.verification.keyId,
-        key: identity.keys.verification,
+        signerDid: who.did,
+        fragment: who.keys.verification.keyId,
+        key: who.keys.verification,
         now: options.now ?? NOW,
       });
   const response = await fetch(`${base}/mcp`, {
@@ -219,5 +220,44 @@ test("an origin this server was not told about is refused, and one it was is ans
     assert.equal(refused.status, 403);
     const allowed = await call(base, { jsonrpc: "2.0", id: 10, method: "tools/list" }, { signed: false, headers: { origin: "https://app.example" } });
     assert.notEqual(allowed.status, 403, "the listed origin gets past the origin check");
+  });
+});
+
+test("a session belongs to the DID that opened it: another party's key cannot use it", async () => {
+  // The review's attack: Alice initializes, Bob calls a tool with Alice's session id, and the tool used to
+  // see Alice because it reads `session.did` while the request's own signature was thrown away.
+  const alice = generateAgentIdentity();
+  const bob = generateAgentIdentity();
+  const resolver = (kid: string): Record<string, unknown> | null => {
+    if (kid.startsWith(`${alice.did}#`)) return alice.keys.verification.publicKeyJwk as unknown as Record<string, unknown>;
+    if (kid.startsWith(`${bob.did}#`)) return bob.keys.verification.publicKeyJwk as unknown as Record<string, unknown>;
+    return null;
+  };
+  await withServer({ resolveKey: resolver }, async (base) => {
+    const opened = await call(
+      base,
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "alice", version: "1" } } },
+      { as: alice },
+    );
+    assert.equal(opened.status, 200, JSON.stringify(opened.body));
+    const session = opened.headers.get("mcp-session-id") as string;
+    assert.ok(session);
+
+    // Alice's own call works and the tool sees her.
+    const hers = await call(base, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "whoami", arguments: {} } }, { session, as: alice });
+    assert.equal(hers.status, 200, JSON.stringify(hers.body));
+    assert.equal((hers.body as { result: { content: { text: string }[] } }).result.content[0]?.text, alice.did);
+
+    // Bob's signed call inside her session is refused, and the tool never runs.
+    const his = await call(base, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "whoami", arguments: {} } }, { session, as: bob });
+    assert.equal(his.status, 403, JSON.stringify(his.body));
+    assert.match(JSON.stringify(his.body), /this session belongs to/);
+    assert.equal(JSON.stringify(his.body).includes(alice.did), true, "the refusal names whose session it is");
+
+    // An unsigned call is refused before the session is even looked at, which is the stronger answer:
+    // the session is not a bearer token for the party that opened it either.
+    const anonymous = await call(base, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "whoami", arguments: {} } }, { session, signed: false });
+    assert.notEqual(anonymous.status, 200, JSON.stringify(anonymous.body));
+    assert.match(JSON.stringify(anonymous.body), /no signature/);
   });
 });
