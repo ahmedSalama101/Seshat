@@ -30,6 +30,8 @@ import {
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
+/** How old a claim may be in these tests: a week, which is longer than any claim they present. */
+const FRESH = 7 * 24 * 60 * 60;
 
 async function cardFor(identity: AgentIdentity): Promise<string> {
   const passport = await assemblePassport({
@@ -78,7 +80,7 @@ test("a claim answers the question without the layer travelling", async () => {
     basisHash: "sha3-256:layer-c4",
     now: NOW,
   });
-  const answer = await answerClaim({
+  const answer = await answerClaim({ maxAgeSeconds: FRESH,
     request: { type: "quality-gte", value: "0.8" },
     claims: [claim],
     subject: agent.did,
@@ -105,7 +107,7 @@ test("a weaker claim does not answer a stronger question", async () => {
     basisHash: "sha3-256:x",
     now: NOW,
   });
-  const answer = await answerClaim({
+  const answer = await answerClaim({ maxAgeSeconds: FRESH,
     request: { type: "tasks-gt", value: "100" },
     claims: [claim],
     subject: agent.did,
@@ -127,12 +129,12 @@ test("a claim about another agent, or from an issuer the verifier does not accep
     basisHash: "sha3-256:y",
     now: NOW,
   });
-  const aboutSomebodyElse = await answerClaim({ request: { type: "no-P0-incident" }, claims: [claim], subject: agent.did, issuers: { [guild.did]: await cardFor(guild) }, now: NOW });
+  const aboutSomebodyElse = await answerClaim({ maxAgeSeconds: FRESH, request: { type: "no-P0-incident" }, claims: [claim], subject: agent.did, issuers: { [guild.did]: await cardFor(guild) }, now: NOW });
   assert.equal(aboutSomebodyElse.status, "unprovable");
   assert.match(aboutSomebodyElse.reasons.join(" "), /is not evidence about/);
 
   const mine = await issueClaim({ issuer: signer(guild), subject: agent.did, request: { type: "no-P0-incident" }, basisHash: "sha3-256:z", now: NOW });
-  const noIssuer = await answerClaim({ request: { type: "no-P0-incident" }, claims: [mine], subject: agent.did, now: NOW });
+  const noIssuer = await answerClaim({ maxAgeSeconds: FRESH, request: { type: "no-P0-incident" }, claims: [mine], subject: agent.did, now: NOW });
   assert.equal(noIssuer.status, "unprovable");
   assert.match(noIssuer.reasons.join(" "), /accepts no claims from it/);
 });
@@ -142,9 +144,9 @@ test("a tier claim answers only a tier at or below the one asserted", async () =
   const agent = generateAgentIdentity();
   const claim = await issueClaim({ issuer: signer(guard), subject: agent.did, request: { type: "gratis-tier-gte", value: "T2" }, basisHash: "sha3-256:t", now: NOW });
   const cards = { [guard.did]: await cardFor(guard) };
-  const lower = await answerClaim({ request: { type: "gratis-tier-gte", value: "T1" }, claims: [claim], subject: agent.did, issuers: cards, now: NOW });
+  const lower = await answerClaim({ maxAgeSeconds: FRESH, request: { type: "gratis-tier-gte", value: "T1" }, claims: [claim], subject: agent.did, issuers: cards, now: NOW });
   assert.equal(lower.status, "satisfied");
-  const higher = await answerClaim({ request: { type: "gratis-tier-gte", value: "T3" }, claims: [claim], subject: agent.did, issuers: cards, now: NOW });
+  const higher = await answerClaim({ maxAgeSeconds: FRESH, request: { type: "gratis-tier-gte", value: "T3" }, claims: [claim], subject: agent.did, issuers: cards, now: NOW });
   assert.equal(higher.status, "unprovable");
 });
 
@@ -159,9 +161,9 @@ test("a domain claim answers only its own domain", async () => {
     now: NOW,
   });
   const cards = { [guild.did]: await cardFor(guild) };
-  const welding = await answerClaim({ request: { type: "domain-proficiency-gte", value: "0.9", domain: "welding" }, claims: [claim], subject: agent.did, issuers: cards, now: NOW });
+  const welding = await answerClaim({ maxAgeSeconds: FRESH, request: { type: "domain-proficiency-gte", value: "0.9", domain: "welding" }, claims: [claim], subject: agent.did, issuers: cards, now: NOW });
   assert.equal(welding.status, "satisfied");
-  const plumbing = await answerClaim({ request: { type: "domain-proficiency-gte", value: "0.9", domain: "plumbing" }, claims: [claim], subject: agent.did, issuers: cards, now: NOW });
+  const plumbing = await answerClaim({ maxAgeSeconds: FRESH, request: { type: "domain-proficiency-gte", value: "0.9", domain: "plumbing" }, claims: [claim], subject: agent.did, issuers: cards, now: NOW });
   assert.equal(plumbing.status, "unprovable");
 });
 
@@ -170,7 +172,7 @@ test("a forged claim does not answer, and a claim carrying anything else is refu
   const forger = generateAgentIdentity();
   const agent = generateAgentIdentity();
   const forged = await issueClaim({ issuer: signer(forger), subject: agent.did, request: { type: "quality-gte", value: "0.99" }, basisHash: "sha3-256:f", now: NOW });
-  const answer = await answerClaim({ request: { type: "quality-gte", value: "0.8" }, claims: [forged], subject: agent.did, issuers: { [guild.did]: await cardFor(guild) }, now: NOW });
+  const answer = await answerClaim({ maxAgeSeconds: FRESH, request: { type: "quality-gte", value: "0.8" }, claims: [forged], subject: agent.did, issuers: { [guild.did]: await cardFor(guild) }, now: NOW });
   assert.equal(answer.status, "unprovable");
 
   const base = { iss: guild.did, sub: agent.did, claim: "quality-gte", value: "0.9", basis_hash: "sha3-256:b", at: "2026-12-01T10:00:00Z" };
@@ -185,7 +187,80 @@ test("a forged claim does not answer, and a claim carrying anything else is refu
 
 test("nothing presented is unprovable, which is not the same as false", async () => {
   const agent = generateAgentIdentity();
-  const answer = await answerClaim({ request: { type: "no-P0-incident" }, claims: [], subject: agent.did, now: NOW });
+  const answer = await answerClaim({ maxAgeSeconds: FRESH, request: { type: "no-P0-incident" }, claims: [], subject: agent.did, now: NOW });
   assert.equal(answer.status, "unprovable");
   assert.match(answer.checks[0]?.detail ?? "", /not the same as false/);
+});
+
+/**
+ * The review's finding: a claim carries the time it was asserted and no expiry, and nothing compared it
+ * with the verifier's clock. So a claim issued in 2025 answered a question asked today, and the oldest
+ * thing the issuer ever said was as good as the newest.
+ *
+ * The honest claim is issued at NOW and answers at NOW; the same bytes are then presented to a verifier
+ * whose clock is a year later, which is what "the claim is stale" looks like from the verifier's side.
+ */
+test("a claim older than the window is refused, and the reason names its date and the window", async () => {
+  const guild = generateAgentIdentity();
+  const agent = generateAgentIdentity();
+  const claim = await issueClaim({
+    issuer: signer(guild),
+    subject: agent.did,
+    request: { type: "quality-gte", value: "0.82" },
+    basisHash: "sha3-256:layer-c4",
+    now: NOW,
+  });
+  const issuers = { [guild.did]: await cardFor(guild) };
+  const request = { type: "quality-gte" as const, value: "0.8" };
+
+  const fresh = await answerClaim({ maxAgeSeconds: FRESH, request, claims: [claim], subject: agent.did, issuers, now: NOW });
+  assert.equal(fresh.status, "satisfied", fresh.reasons.join("; "));
+
+  const aYearLater = new Date(NOW.getTime() + 365 * 24 * 60 * 60 * 1000);
+  const stale = await answerClaim({ maxAgeSeconds: FRESH, request, claims: [claim], subject: agent.did, issuers, now: aYearLater });
+  assert.equal(stale.status, "unprovable", "a claim from a year ago answered today's question");
+  assert.match(stale.reasons.join("; "), /which is \d+s old, and this question accepts claims up to 604800s old/);
+});
+
+test("a question that does not say how old a claim may be is refused, not answered by any date", async () => {
+  const guild = generateAgentIdentity();
+  const agent = generateAgentIdentity();
+  const claim = await issueClaim({
+    issuer: signer(guild),
+    subject: agent.did,
+    request: { type: "quality-gte", value: "0.82" },
+    basisHash: "sha3-256:layer-c4",
+    now: NOW,
+  });
+  const answer = await answerClaim({
+    request: { type: "quality-gte", value: "0.8" },
+    claims: [claim],
+    subject: agent.did,
+    issuers: { [guild.did]: await cardFor(guild) },
+    now: NOW,
+  });
+  assert.equal(answer.status, "unprovable", "a claim was accepted by a question with no freshness window");
+  assert.match(answer.reasons.join("; "), /does not say how old a claim may be/);
+});
+
+test("a claim dated after the verifier's clock is refused as not yet made", async () => {
+  const guild = generateAgentIdentity();
+  const agent = generateAgentIdentity();
+  const claim = await issueClaim({
+    issuer: signer(guild),
+    subject: agent.did,
+    request: { type: "quality-gte", value: "0.82" },
+    basisHash: "sha3-256:layer-c4",
+    now: new Date(NOW.getTime() + 60 * 60 * 1000),
+  });
+  const answer = await answerClaim({
+    maxAgeSeconds: FRESH,
+    request: { type: "quality-gte", value: "0.8" },
+    claims: [claim],
+    subject: agent.did,
+    issuers: { [guild.did]: await cardFor(guild) },
+    now: NOW,
+  });
+  assert.equal(answer.status, "unprovable", "a claim dated an hour in the future answered");
+  assert.match(answer.reasons.join("; "), /has not been made yet/);
 });

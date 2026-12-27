@@ -23,6 +23,12 @@
  * answered by a claim of `tasks-gt-50`. A claim about another agent, or from an issuer nobody named, is
  * `unprovable` rather than satisfied.
  *
+ * **How old a claim may be.** A claim carries the time it was asserted and no expiry, so the verifier
+ * states a window (`maxAgeSeconds`) and a claim older than it is `unprovable`, with its date and the
+ * window in the reasons. A question that states no window is refused rather than answered: otherwise the
+ * oldest thing the issuer ever said answers today's question, and the verifier has accepted a date it
+ * never chose. A claim dated past this verifier's clock is refused too, with a minute of skew allowed.
+ *
  * **What it does not do.** It does not verify the claim is true. The basis hash ties it to the layer,
  * and a verifier that wants to check the arithmetic asks for the layer and computes; that is the
  * disclosure the claim exists to avoid, so a verifier chooses. Saying which of the two it did is the
@@ -245,7 +251,19 @@ export interface AnswerClaimOptions {
   /** The parties whose claims this verifier accepts, by DID, each with the card it holds. */
   issuers?: Record<string, string>;
   now?: Date;
+  /**
+   * How old a claim may be and still answer this question, in seconds.
+   *
+   * Required for an answer to be satisfied. A claim carries the time it was asserted and no expiry, so
+   * without this a claim from last year answers a question asked today, and the verifier has silently
+   * accepted whatever the issuer's oldest assertion says. The window is the verifier's policy, not the
+   * issuer's, which is why it is an argument rather than a constant here.
+   */
+  maxAgeSeconds?: number;
 }
+
+/** How far a claim may be dated ahead of this verifier's clock before it is refused as not yet made. */
+const CLOCK_SKEW_SECONDS = 60;
 
 /** Whether a claim's value answers a request's value, for the claim's kind. */
 function answers(claim: ClaimAssertion, request: ClaimRequest): boolean {
@@ -280,6 +298,13 @@ export async function answerClaim(options: AnswerClaimOptions): Promise<ClaimAns
   };
   const issuers = options.issuers ?? {};
 
+  if (options.maxAgeSeconds === undefined) {
+    reasons.push("the question does not say how old a claim may be, so a claim from any date answers it");
+    checks.push({ id: "claim", status: "skipped", detail: "no freshness window was given, so no claim was read" });
+    return answer;
+  }
+  const nowMs = (options.now ?? new Date()).getTime();
+
   for (const presented of options.claims) {
     let decoded: ReturnType<typeof decodeClaim>;
     try {
@@ -291,6 +316,20 @@ export async function answerClaim(options: AnswerClaimOptions): Promise<ClaimAns
     const { claim, header } = decoded;
     if (header.typ !== CLAIM_TYP) {
       reasons.push(`the credential is a ${JSON.stringify(header.typ)}, not a ${CLAIM_TYP}`);
+      continue;
+    }
+    const assertedAt = Date.parse(claim.at);
+    if (!Number.isFinite(assertedAt)) {
+      reasons.push(`the claim is dated ${JSON.stringify(claim.at)}, which is not a time`);
+      continue;
+    }
+    if (assertedAt - nowMs > CLOCK_SKEW_SECONDS * 1000) {
+      reasons.push(`the claim is dated ${claim.at}, which is after this verifier's clock, so it has not been made yet`);
+      continue;
+    }
+    const ageSeconds = (nowMs - assertedAt) / 1000;
+    if (ageSeconds > options.maxAgeSeconds) {
+      reasons.push(`the claim was asserted at ${claim.at}, which is ${Math.floor(ageSeconds)}s old, and this question accepts claims up to ${options.maxAgeSeconds}s old`);
       continue;
     }
     if (claim.sub !== options.subject) {
