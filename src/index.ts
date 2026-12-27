@@ -1304,3 +1304,6 @@ export type { ConsentClaims, ConsentShown, ConsentAction, ConsentVerdict } from 
 
 export { DISPUTE_GROUNDS, DISPUTE_OUTCOMES, DISPUTE_RESOLUTION_TYP, DISPUTE_TYP, actionBindingHash, disputeStatus, objectHash, openDispute, resolveDispute, verifyDispute, verifyResolution } from "./dispute.js";
 export type { DisputeClaims, DisputeGround, DisputeOutcome, EvidenceReference, ResolutionClaims } from "./dispute.js";
+
+export { CARD_AUTHORIZATION_TYP, cardAuthorizationHash, isCardRail, isX402Rail, issueCardAuthorization, looksLikeCardNumber, requireRailKind, verifyCardAuthorization } from "./payment-card.js";
+export type { CardAmount, CardAuthorizationClaims, CardAuthorizationVerdict, CardOrder } from "./payment-card.js";
