@@ -146,3 +146,36 @@ test("content-digest is the RFC 9530 serialisation of the body", () => {
   const digest = contentDigest(new TextEncoder().encode("hello"));
   assert.equal(digest, "sha-256=:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=:");
 });
+
+test("a signature this build makes with expires and tag verifies here too", async () => {
+  // The review's finding: `expires` and `tag` were signed but not read, so the verifier rebuilt the base
+  // without them and refused every signature that carried one - including the ones this build produced.
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const key = { keyid: `${"did:seshat:" + "a".repeat(64)}#key-1`, privateKeyJwk: privateKey.export({ format: "jwk" }) as Record<string, unknown> };
+  const publicJwk = publicKey.export({ format: "jwk" }) as Record<string, unknown>;
+  const created = 1_800_000_000;
+  const message: HttpMessage = { method: "POST", url: "https://example.com/thing", headers: {}, body: null };
+  const headers = await signHttpRequest(message, key, { created, expires: created + 300, tag: "seshat-example" });
+  const signed: HttpMessage = { ...message, headers: { ...message.headers, ...headers } };
+  const verdict = await verifyHttpRequest(signed, { resolveKey: () => publicJwk, now: created + 10 });
+  assert.equal(verdict.valid, true, verdict.errors.join("; "));
+  assert.equal(verdict.expires, created + 300);
+  assert.equal(verdict.tag, "seshat-example");
+
+  // Expired: refused, and for that reason rather than for a signature that does not verify.
+  const late = await verifyHttpRequest(signed, { resolveKey: () => publicJwk, now: created + 301, maxAgeSeconds: 10_000 });
+  assert.equal(late.valid, false);
+  assert.match(late.errors.join("; "), /expired at/);
+
+  // An expiry that is not after the creation is a malformed window, not a usable one.
+  const backwards = await signHttpRequest(message, key, { created, expires: created });
+  const backwardsVerdict = await verifyHttpRequest({ ...message, headers: { ...message.headers, ...backwards } }, { resolveKey: () => publicJwk, now: created });
+  assert.equal(backwardsVerdict.valid, false);
+  assert.match(backwardsVerdict.errors.join("; "), /not after the .* it was created at/);
+
+  // A tag changed after signing is a base that changed, so the signature fails.
+  const retagged = { ...signed, headers: { ...signed.headers, "signature-input": (signed.headers["signature-input"] as string).replace('tag="seshat-example"', 'tag="something-else"') } };
+  const retaggedVerdict = await verifyHttpRequest(retagged, { resolveKey: () => publicJwk, now: created + 10 });
+  assert.equal(retaggedVerdict.valid, false);
+  assert.match(retaggedVerdict.errors.join("; "), /does not verify/);
+});

@@ -171,6 +171,10 @@ export interface HttpVerifyResult {
   created?: number;
   /** The nonce the signature carries, when it carries one. A state-changing request needs one. */
   nonce?: string | null;
+  /** The instant the signature stops being usable, when it states one. */
+  expires?: number;
+  /** The application tag the signature carries, when it carries one. */
+  tag?: string;
 }
 
 /** Parse one label out of a `Signature-Input`/`Signature` field, per the structured-field dictionary in §4. */
@@ -187,7 +191,14 @@ function dictionaryEntry(field: string | undefined, label: string): { params: st
 }
 
 /** The components and parameters out of a `Signature-Input` entry, which is an inner list plus parameters. */
-function parseSignatureInput(entry: string): { components: string[]; created: number; keyid: string; nonce: string | null } | null {
+function parseSignatureInput(entry: string): {
+  components: string[];
+  created: number;
+  keyid: string;
+  nonce: string | null;
+  expires: number | null;
+  tag: string | null;
+} | null {
   const close = entry.indexOf(")");
   if (!entry.startsWith("(") || close === -1) return null;
   const components = [...entry.slice(1, close).matchAll(/"([^"]+)"/g)].map((match) => match[1] as string);
@@ -195,8 +206,20 @@ function parseSignatureInput(entry: string): { components: string[]; created: nu
   const created = /;created=(\d+)/.exec(rest)?.[1];
   const keyid = /;keyid="([^"]+)"/.exec(rest)?.[1];
   const nonce = /;nonce="([^"]+)"/.exec(rest)?.[1];
+  // `expires` and `tag` are part of the signature base, so a verifier that dropped them rebuilt a
+  // different base and refused every signature that used them - including the ones this build made
+  // (review finding 6). They are read here and put back into the base, and `expires` is enforced.
+  const expires = /;expires=(\d+)/.exec(rest)?.[1];
+  const tag = /;tag="([^"]*)"/.exec(rest)?.[1];
   if (created === undefined || keyid === undefined) return null;
-  return { components, created: Number(created), keyid, nonce: nonce ?? null };
+  return {
+    components,
+    created: Number(created),
+    keyid,
+    nonce: nonce ?? null,
+    expires: expires === undefined ? null : Number(expires),
+    tag: tag ?? null,
+  };
 }
 
 /**
@@ -247,7 +270,23 @@ export async function verifyHttpRequest(message: HttpMessage, options: HttpVerif
   const key = options.resolveKey(parsed.keyid, parsed.created);
   if (key === null) return { valid: false, keyid: parsed.keyid, errors: [...errors, `no key is held for ${parsed.keyid}`] };
 
-  const params: HttpSignatureParams = { created: parsed.created, keyid: parsed.keyid, ...(parsed.nonce !== null ? { nonce: parsed.nonce } : {}) };
+  // The window `expires` states is the signer's own, and it is checked before the signature: a signature
+  // that says when it stops being usable and is used after that is refused for that reason, not for a
+  // digest that does not match.
+  if (parsed.expires !== null) {
+    if (parsed.expires <= parsed.created) {
+      errors.push(`the signature expires at ${parsed.expires}, which is not after the ${parsed.created} it was created at`);
+    } else if (now > parsed.expires) {
+      errors.push(`the signature expired at ${parsed.expires}, and this verifier's clock is ${now}`);
+    }
+  }
+  const params: HttpSignatureParams = {
+    created: parsed.created,
+    keyid: parsed.keyid,
+    ...(parsed.nonce !== null ? { nonce: parsed.nonce } : {}),
+    ...(parsed.expires !== null ? { expires: parsed.expires } : {}),
+    ...(parsed.tag !== null ? { tag: parsed.tag } : {}),
+  };
   const base = signatureBase(parsed.components, message, params);
   const raw = /^:(.*):$/.exec(signatureField.value)?.[1];
   if (raw === undefined) return { valid: false, keyid: parsed.keyid, errors: [...errors, "the Signature field is not a byte sequence"] };
@@ -258,5 +297,13 @@ export async function verifyHttpRequest(message: HttpMessage, options: HttpVerif
     return { valid: false, keyid: parsed.keyid, errors: [...errors, `the signature could not be checked: ${(error as Error).message}`] };
   }
   if (!verified) errors.push("the signature does not verify against the key for that keyid");
-  return { valid: errors.length === 0, keyid: parsed.keyid, errors, created: parsed.created, nonce: parsed.nonce };
+  return {
+    valid: errors.length === 0,
+    keyid: parsed.keyid,
+    errors,
+    created: parsed.created,
+    nonce: parsed.nonce,
+    ...(parsed.expires !== null ? { expires: parsed.expires } : {}),
+    ...(parsed.tag !== null ? { tag: parsed.tag } : {}),
+  };
 }
