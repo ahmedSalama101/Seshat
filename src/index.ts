@@ -1310,3 +1310,6 @@ export type { CardAmount, CardAuthorizationClaims, CardAuthorizationVerdict, Car
 
 export { SCORE_STATEMENT_TYP, compareNetworks, comparisonHash, issueScoreStatement, requireSameNetwork, verifyScoreStatement } from "./reputation-network.js";
 export type { NetworkComparison, ScoreStatementClaims, ScoreVerdict } from "./reputation-network.js";
+
+export { REVOCATION_DIRECTORY_PATH, REVOCATION_DIRECTORY_TYP, buildRevocationDirectory, findList, verifyRevocationDirectory } from "./revocation-directory.js";
+export type { RevocationDirectoryClaims, RevocationDirectoryVerdict, RevocationListEntry } from "./revocation-directory.js";
