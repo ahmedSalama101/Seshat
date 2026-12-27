@@ -137,11 +137,21 @@ export function leafHash(entry: LogEntry): string {
   return hashLeafBytes(Buffer.from(canonicalize(entry), "utf8"));
 }
 
-/** The largest power of two strictly below `n`, for `n >= 2`. */
-function splitPoint(n: number): number {
+/** The largest power of two strictly below `n`, for `n >= 2`. Exported so a consistency proof uses this one. */
+export function splitPoint(n: number): number {
   let k = 1;
   while (k * 2 < n) k *= 2;
   return k;
+}
+
+/**
+ * One interior node: the two children, domain-separated the way RFC 9162 does it.
+ *
+ * Exported so the consistency proof in `src/transparency-log.ts` uses this hash rather than a copy of it:
+ * two implementations of the same node hash is two ways for one tree to have two roots.
+ */
+export function merkleNodeHash(left: string, right: string): string {
+  return hashNode(left, right);
 }
 
 /**

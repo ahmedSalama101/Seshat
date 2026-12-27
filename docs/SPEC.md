@@ -3679,11 +3679,13 @@ in one verdict: an inclusion proof under the log's signed head is `attestedBy: l
 and only a checkpoint the chain actually carries makes it `attestedBy: chain`.
 
 **Rollback and forks.** A verifier that has accepted a head refuses a smaller one (a log hiding entries
-it published) and refuses two different roots at the same size (a fork). A longer head is accepted, and
-the reason says what that does not establish: proving that it extends the older tree needs a consistency
-proof between two tree sizes, which `src/log.ts` says in its own words it does not have. A log that forks
-and shows a longer different tree is bounded by the checkpoint instead, because a head the chain holds
-cannot be rewritten without the chain disagreeing.
+it published) and refuses two different roots at the same size (a fork). A longer head is not accepted on
+its word either: it must come with a consistency proof, RFC 9162 §2.1.4, and `verifyConsistency` walks it
+from the old root to the new one and refuses unless both ends land. So the three ways a log can move are
+each answered: `consistencyPath` and `verifyConsistency` for growth, a refusal for going backwards, and a
+refusal for two roots at one size. A checkpoint then refuses to write a head that does not prove it
+extends the one before it, which is what stops a fork from becoming permanent by being the head that got
+on chain.
 
 **What this does not do, and why the row stays partial.** It does not put a third party between the parties. An
 operator that publishes an anchor and then rewrites the log is caught by anyone who kept the anchor, but nothing
