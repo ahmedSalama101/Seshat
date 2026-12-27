@@ -1298,3 +1298,6 @@ export type { AgentProviderMetadata, AgentTokenClaims, AgentTokenVerdict, AAuthR
 
 export { decideExecution, decisionHash } from "./execution-decision.js";
 export type { DecisionRecord, DecisionCheck, DecisionRequest, ExecutionDecision, StatusReading, CirculationState } from "./execution-decision.js";
+
+export { CONSENT_DEFAULT_SECONDS, CONSENT_TYP, issueConsent, requestHash, verifyConsent } from "./consent.js";
+export type { ConsentClaims, ConsentShown, ConsentAction, ConsentVerdict } from "./consent.js";

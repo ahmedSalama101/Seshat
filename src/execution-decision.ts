@@ -28,6 +28,7 @@
 
 import { createHash } from "node:crypto";
 import { canonicalize } from "./canonical.js";
+import { verifyConsent } from "./consent.js";
 import { verifyDelegationGrant, type Permission } from "./delegation.js";
 
 /** What the registry says about a DID, as of the moment of the decision. */
@@ -58,8 +59,15 @@ export interface DecisionRequest {
   principalKeyJwk?: Record<string, unknown>;
   /** Actions that need a person's agreement before they run. */
   consentRequiredFor?: Permission[];
-  /** The consent object presented, when one was obtained (a later item makes these signed objects). */
-  consent?: { action: Permission; principalDid: string } | null;
+  /**
+   * The signed consent presented, with the request it must be bound to and the key to check it with.
+   * A consent that names a different request is not consent to this one.
+   */
+  consent?: {
+    token: string;
+    request: unknown;
+    resolveKey: (keyid: string) => Record<string, unknown> | null;
+  } | null;
   /** How old a status reading may be, in seconds. Defaults to 60. */
   maxReadingAgeSeconds?: number;
   now: Date;
@@ -165,16 +173,31 @@ export async function decideExecution(request: DecisionRequest): Promise<Decisio
   const needsConsent = (request.consentRequiredFor ?? []).some((permission) => samePermission(permission, request.action));
   if (needsConsent) {
     const consent = request.consent ?? null;
-    const covers =
-      consent !== null &&
-      samePermission(consent.action, request.action) &&
-      (request.principalDid === undefined || consent.principalDid === request.principalDid);
-    checks.push({
-      id: "consent",
-      status: covers ? "pass" : "hold",
-      detail: covers ? "a consent object covers this action" : "this action needs a person's agreement and none was presented",
-    });
-    if (!covers) reasons.push("this action needs a person's agreement");
+    if (consent === null) {
+      checks.push({ id: "consent", status: "hold", detail: "this action needs a person's agreement and none was presented" });
+      reasons.push("this action needs a person's agreement");
+    } else {
+      const verdict = verifyConsent(consent.token, {
+        resolveKey: consent.resolveKey,
+        request: consent.request,
+        agentDid: request.actorDid,
+        now: request.now,
+      });
+      const named = verdict.claims;
+      const covers =
+        verdict.valid &&
+        named !== null &&
+        samePermission(named.action, request.action) &&
+        (request.principalDid === undefined || named.iss === request.principalDid);
+      checks.push({
+        id: "consent",
+        status: covers ? "pass" : "hold",
+        detail: covers
+          ? `a consent signed by ${named?.iss} covers this exact request`
+          : `the consent does not cover this request: ${verdict.errors.join("; ") || "it names another person or action"}`,
+      });
+      if (!covers) reasons.push("this action needs a person's agreement for this request");
+    }
   } else {
     checks.push({ id: "consent", status: "pass", detail: "this action needs no consent" });
   }
