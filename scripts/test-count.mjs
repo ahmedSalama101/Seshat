@@ -20,6 +20,21 @@ import { drift, countFromTap, orphanedCompiledTests, rewriteTestCount } from "..
 const path = "README.md";
 const check = process.argv.includes("--check");
 
+// The TAP of the run `npm test` just made, when CI hands it over. Counting the suite a second time
+// is what put node 20 at the edge: two full runs back to back on one runner, and a file that takes
+// a fifth of a second here timed out at 45 s in the second run - a different file on each attempt.
+// Reading the first run's TAP counts the same suite without running it twice.
+const tapArgument = process.argv.indexOf("--tap");
+const tapPath = tapArgument === -1 ? null : process.argv[tapArgument + 1];
+if (tapArgument !== -1 && (tapPath === undefined || tapPath.startsWith("--"))) {
+  process.stderr.write("scripts/test-count.mjs: --tap needs the path of a TAP file\n");
+  process.exit(1);
+}
+if (tapPath !== null && !check) {
+  process.stderr.write("scripts/test-count.mjs: --tap is for --check; rewriting the number needs a run this script makes itself\n");
+  process.exit(1);
+}
+
 // The compiled suite, listed here rather than left to the runner's discovery: discovery from the
 // repository root also walks node_modules, and a file it cannot load would be counted as a failure.
 const files = readdirSync("dist/test")
@@ -46,16 +61,26 @@ for (const [, key, value] of JSON.parse(readFileSync("package.json", "utf8")).sc
   env[key] = value;
 }
 
-const run = spawnSync(
-  process.execPath,
-  ["--test", "--test-reporter=tap", "--test-timeout", "45000", ...files],
-  { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, shell: false, env, stdio: ["ignore", "pipe", "inherit"] },
-);
-if (run.error) {
-  process.stderr.write(`scripts/test-count.mjs: could not run the suite: ${run.error.message}\n`);
-  process.exit(1);
+let tap;
+if (tapPath !== null) {
+  try {
+    tap = readFileSync(tapPath, "utf8");
+  } catch (error) {
+    process.stderr.write(`scripts/test-count.mjs: could not read the TAP at ${tapPath}: ${error.message}\n`);
+    process.exit(1);
+  }
+} else {
+  const run = spawnSync(
+    process.execPath,
+    ["--test", "--test-reporter=tap", "--test-timeout", "45000", ...files],
+    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, shell: false, env, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  if (run.error) {
+    process.stderr.write(`scripts/test-count.mjs: could not run the suite: ${run.error.message}\n`);
+    process.exit(1);
+  }
+  tap = run.stdout ?? "";
 }
-const tap = run.stdout ?? "";
 const actual = countFromTap(tap);
 if (actual === null) {
   process.stderr.write("scripts/test-count.mjs: the suite produced no \"# tests N\" line, so there is no number to record\n");
