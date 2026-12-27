@@ -220,11 +220,18 @@ const REAL = JSON.parse(readFileSync(new URL("../../test/fixtures/base-sepolia-t
   block: string;
   hash: string;
   input: string;
+  method: string;
+  methodSelector: string;
+  from: string;
+  to: string;
 };
 
-test("a real Base Sepolia transaction's calldata is refused as an anchor record, not read as one", () => {
-  // The bytes are from the chain (test/fixtures/base-sepolia-tx.json, block 0x49bad8a), so this is the
-  // reader meeting real calldata: it must say "not an anchor record" rather than invent one.
+test("our own payment transaction's calldata is refused as an anchor record, not read as one", () => {
+  // The bytes are our payment on Base Sepolia testnet (transferWithAuthorization on USDC, 2026-12-23),
+  // recorded in test/fixtures/base-sepolia-tx.json. The reader meets real calldata and must say "not an
+  // anchor record" rather than invent one out of bytes it does not understand.
+  assert.equal(REAL.method, "transferWithAuthorization");
+  assert.equal(REAL.input.slice(0, 10), REAL.methodSelector);
   assert.match(REAL.hash, /^0x[0-9a-f]{64}$/);
   assert.ok(REAL.input.length > 66, "the recorded transaction carries calldata");
   assert.throws(() => decodeAnchorData(REAL.input), /not an anchor record/);
