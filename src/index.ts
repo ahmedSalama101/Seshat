@@ -166,6 +166,7 @@ export {
   canonicalRequest,
   reservationBindingC1,
   signRequest,
+  signRfc9421Request,
   signedRequestFrom,
   verifyRequestSignature,
   AUTHORITY,
