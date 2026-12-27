@@ -1316,3 +1316,6 @@ export type { RevocationDirectoryClaims, RevocationDirectoryVerdict, RevocationL
 
 export { discoverByCapability } from "./capability-discovery.js";
 export type { CapabilityDiscoveryResult, CapabilityMatch, CapabilityQuery, DiscoveryCandidate } from "./capability-discovery.js";
+
+export { C7_OBSERVATION_TYP, observeC7, readC7 } from "./c7-monitor.js";
+export type { C7ObservationClaims, C7Reading, ObserveC7Options, ReadC7Options } from "./c7-monitor.js";
