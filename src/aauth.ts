@@ -184,7 +184,14 @@ export interface VerifyAgentTokenOptions {
   /** The provider's keys, as its JWKS publishes them. */
   jwks: { keys: Array<Record<string, unknown>> };
   now?: Date;
-  /** The key that signed the HTTP request carrying this token, when there is one to bind to. */
+  /**
+   * The key that signed the HTTP request carrying this token.
+   *
+   * Required for a verdict to be valid: without it there is nothing to bind the token to, and the token
+   * is a bearer string that anyone who copies it can present. It stays optional in the type so that a
+   * caller can ask the question "is this token bound to this request?" and get a named refusal rather
+   * than a type error.
+   */
   requestSigningKey?: Record<string, unknown>;
 }
 
@@ -254,10 +261,13 @@ export async function verifyAgentToken(token: string, options: VerifyAgentTokenO
     }
   }
 
-  if (options.requestSigningKey !== undefined && typeof boundKey === "object" && boundKey !== null) {
-    if (!sameKey(boundKey, options.requestSigningKey)) {
-      errors.push("cnf.jwk is not the key that signed the request, so the token is not bound to this caller");
-    }
+  // The binding is the whole point of cnf.jwk, so a check that skips it when the caller does not pass a
+  // key turns the token into a bearer string: whoever copies it presents it and passes. So a verdict
+  // without the request's key is a refusal that says what is missing, not a pass with one fewer check.
+  if (options.requestSigningKey === undefined) {
+    errors.push("the token was checked without the request's signing key, so nothing ties it to this caller and it is a bearer string");
+  } else if (typeof boundKey === "object" && boundKey !== null && !sameKey(boundKey, options.requestSigningKey)) {
+    errors.push("cnf.jwk is not the key that signed the request, so the token is not bound to this caller");
   }
 
   return { valid: errors.length === 0, claims, errors };
