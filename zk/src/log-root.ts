@@ -51,7 +51,21 @@ export async function p2(api: Barretenberg, a: bigint, b: bigint, c: bigint, d: 
 
 /** One entry's leaf, as the circuits compute it. */
 export async function leafOf(api: Barretenberg, entry: LogEntry): Promise<bigint> {
-  return p2(api, toField(entry.id), BigInt(entry.kind), BigInt(laneOf(entry)), BigInt(entry.time));
+  // Two permutations, matching the circuits lane for lane: the first is the leaf as it was before the
+  // value lane existed, the second folds that number in. A leaf is a function of five lanes now, and the
+  // test that compares the log side with the circuit is what keeps the two halves honest.
+  const inner = await p2(api, toField(entry.id), BigInt(entry.kind), BigInt(laneOf(entry)), BigInt(entry.time));
+  return p2(api, inner, toField(valueOf(entry)), 0n, 0n);
+}
+
+/**
+ * The leaf's `value` lane: the number the claim is about.
+ *
+ * An amount in minor units, a client, a dispute - whatever the entry's kind says it is. Absent, it is
+ * zero, so every entry written before this lane existed hashes the same as it did.
+ */
+export function valueOf(entry: LogEntry): number {
+  return entry.value ?? 0;
 }
 
 /**

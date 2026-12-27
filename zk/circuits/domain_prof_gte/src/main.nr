@@ -18,8 +18,12 @@ fn p2(a: Field, b: Field, c: Field, d: Field) -> Field {
     poseidon2_permutation([a, b, c, d])[0]
 }
 
-fn leaf(id: Field, kind: u8, severity: u8, time: u32) -> Field {
-    p2(id, kind as Field, severity as Field, time as Field)
+fn leaf(id: Field, kind: u8, severity: u8, time: u32, value: u64) -> Field {
+    // Two permutations, so a leaf carries a fifth lane: the number the claim is about - an amount, a
+    // client, a dispute - which does not fit in the eight-bit severity lane. The inner permutation is
+    // what a leaf was before this lane existed, so the shape is one function, not two.
+    let inner = p2(id, kind as Field, severity as Field, time as Field);
+    p2(inner, value as Field, 0, 0)
 }
 
 fn main(
@@ -28,6 +32,7 @@ fn main(
     entry_severity: [u8; MAX],
     entry_time: [u32; MAX],
     present: [bool; MAX],
+    entry_value: [u64; MAX],
     log_issuer: pub Field,
     window_start: pub u32,
     window_end: pub u32,
@@ -44,7 +49,7 @@ fn main(
             assert(entry_time[i] >= window_start, "entry before the window");
             assert(entry_time[i] <= window_end, "entry after the window");
             assert((entry_kind[i] == 1) | (entry_kind[i] == 2) | (entry_kind[i] == 3) | (entry_kind[i] == 4), "entry kind is task, incident, collaboration or assessment");
-            leaves[i] = leaf(entry_ids[i], entry_kind[i], entry_severity[i], entry_time[i]);
+            leaves[i] = leaf(entry_ids[i], entry_kind[i], entry_severity[i], entry_time[i], entry_value[i]);
             if (entry_kind[i] == 4) & (entry_ids[i] == domain) {
                 assert((entry_severity[i] as u32) <= MAX_SCORE, "a proficiency score is 0..100");
                 if !found {

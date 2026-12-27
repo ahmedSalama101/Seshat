@@ -211,6 +211,20 @@ test("a domain with no assessment in the window is refused, not proved as zero",
   );
 });
 
+test("the value lane is committed: two windows differing only in it have different roots", async () => {
+  const base = (value?: number): LogEntry => ({ id: "8001", kind: 1 as const, severity: 0 as const, time: 1_700_000_100, ...(value !== undefined ? { value } : {}) });
+  const without = windowOf([base()]);
+  const withValue = windowOf([base(5000)]);
+
+  const a = await windowRoot(without, ISSUER_FIELD);
+  const b = await windowRoot(withValue, ISSUER_FIELD);
+  assert.notEqual(a, b, "the value lane did not change the root, so it is not committed");
+
+  // And the circuit agrees with the log side about the lane, which is what makes the root usable.
+  const claim = await proveClaim(withValue, { ...noP0Statement, claim: "tasks-gt-N", minTasks: 0 });
+  assert.equal(claim.root, b);
+});
+
 test("the statement in the clear must be the statement the proof is about", async () => {
   const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
   const relabelled = { ...claim, statement: { ...claim.statement, issuer: "did:seshat:someone-else" } };

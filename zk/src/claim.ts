@@ -27,6 +27,13 @@ export interface LogEntry {
    * task entries do not carry one.
    */
   quality?: number;
+  /**
+   * The number the claim about this entry is about: an amount in minor units, a client, a dispute.
+   *
+   * It rides in the leaf's fifth lane. Absent, it is zero, so an entry written before the lane existed
+   * hashes as it did.
+   */
+  value?: number;
 }
 
 /** The window a statement is about, and the entries the prover holds for it. */

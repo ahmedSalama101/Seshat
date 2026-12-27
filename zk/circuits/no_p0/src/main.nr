@@ -18,8 +18,12 @@ fn p2(a: Field, b: Field, c: Field, d: Field) -> Field {
 }
 
 /// A log entry: identity, kind (1 task, 2 incident), severity (0 is P0), and when it happened.
-fn leaf(id: Field, kind: u8, severity: u8, time: u32) -> Field {
-    p2(id, kind as Field, severity as Field, time as Field)
+fn leaf(id: Field, kind: u8, severity: u8, time: u32, value: u64) -> Field {
+    // Two permutations, so a leaf carries a fifth lane: the number the claim is about - an amount, a
+    // client, a dispute - which does not fit in the eight-bit severity lane. The inner permutation is
+    // what a leaf was before this lane existed, so the shape is one function, not two.
+    let inner = p2(id, kind as Field, severity as Field, time as Field);
+    p2(inner, value as Field, 0, 0)
 }
 
 fn main(
@@ -28,6 +32,7 @@ fn main(
     entry_severity: [u8; MAX],
     entry_time: [u32; MAX],
     present: [bool; MAX],
+    entry_value: [u64; MAX],
     log_issuer: pub Field,
     window_start: pub u32,
     window_end: pub u32,
@@ -43,7 +48,7 @@ fn main(
                 // severity 0 is a P0 incident; any incident inside the window must be above it
                 assert(entry_severity[i] > 0, "a P0 incident is in the window");
             }
-            leaves[i] = leaf(entry_ids[i], entry_kind[i], entry_severity[i], entry_time[i]);
+            leaves[i] = leaf(entry_ids[i], entry_kind[i], entry_severity[i], entry_time[i], entry_value[i]);
         }
     }
     let mut root: Field = log_issuer;
