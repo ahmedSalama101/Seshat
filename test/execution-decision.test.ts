@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { decideExecution, decisionHash, type StatusReading } from "../src/execution-decision.js";
+import { issueConsent } from "../src/consent.js";
 import { generateAgentIdentity, issueDelegationGrant, type AgentIdentity } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
@@ -141,28 +142,50 @@ test("an action that needs a person's agreement is held, not allowed and not den
   assert.equal(held.decision, "require-consent");
   assert.equal(held.checks.find((check) => check.id === "consent")?.status, "hold");
 
+  const request = { amount: "10.00", to: "acct-1" };
+  const token = issueConsent({
+    personDid: principal.did,
+    agentDid: agent.did,
+    action,
+    request,
+    shown: { title: "Send 10.00 to acct-1", detail: "one transfer, now" },
+    key: { keyId: principal.keys.verification.keyId, privateKeyJwk: principal.keys.verification.privateKeyJwk as unknown as Record<string, unknown> },
+    now: NOW,
+  });
   const covered = await decideExecution({
     actorDid: agent.did,
     action,
     status: active(),
     consentRequiredFor: [action],
-    consent: { action, principalDid: agent.did },
+    consent: { token, request, resolveKey: () => principalKey },
     now: NOW,
   });
-  assert.equal(covered.decision, "allow");
+  assert.equal(covered.decision, "allow", covered.reasons.join("; "));
 });
 
-test("a consent for a different action does not cover this one", async () => {
+test("a consent signed for a different request does not cover this one", async () => {
   const action = { resource: "payments", action: "transfer" };
+  const signedFor = { amount: "10.00", to: "acct-1" };
+  const presentedFor = { amount: "1000.00", to: "acct-9" };
+  const token = issueConsent({
+    personDid: principal.did,
+    agentDid: agent.did,
+    action,
+    request: signedFor,
+    shown: { title: "Send 10.00 to acct-1" },
+    key: { keyId: principal.keys.verification.keyId, privateKeyJwk: principal.keys.verification.privateKeyJwk as unknown as Record<string, unknown> },
+    now: NOW,
+  });
   const record = await decideExecution({
     actorDid: agent.did,
     action,
     status: active(),
     consentRequiredFor: [action],
-    consent: { action: { resource: "payments", action: "read" }, principalDid: agent.did },
+    consent: { token, request: presentedFor, resolveKey: () => principalKey },
     now: NOW,
   });
   assert.equal(record.decision, "require-consent");
+  assert.ok(record.reasons.some((reason) => reason.includes("this request")), record.reasons.join("; "));
 });
 
 test("the record's hash is over what it says, so a changed record is a different record", async () => {
