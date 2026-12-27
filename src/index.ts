@@ -1307,3 +1307,6 @@ export type { DisputeClaims, DisputeGround, DisputeOutcome, EvidenceReference, R
 
 export { CARD_AUTHORIZATION_TYP, cardAuthorizationHash, isCardRail, isX402Rail, issueCardAuthorization, looksLikeCardNumber, requireRailKind, verifyCardAuthorization } from "./payment-card.js";
 export type { CardAmount, CardAuthorizationClaims, CardAuthorizationVerdict, CardOrder } from "./payment-card.js";
+
+export { SCORE_STATEMENT_TYP, compareNetworks, comparisonHash, issueScoreStatement, requireSameNetwork, verifyScoreStatement } from "./reputation-network.js";
+export type { NetworkComparison, ScoreStatementClaims, ScoreVerdict } from "./reputation-network.js";
