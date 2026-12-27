@@ -12,6 +12,10 @@ use std::hash::poseidon2_permutation;
 
 global MAX: u32 = 16;
 
+/// The declared kind space: 1 task, 2 incident, 3 collaboration, 4 assessment, 5 failed task,
+/// 6 dispute opened, 7 dispute closed. Declared once so a new claim does not re-open every circuit.
+global MAX_KIND: u8 = 7;
+
 fn p2(a: Field, b: Field, c: Field, d: Field) -> Field {
     poseidon2_permutation([a, b, c, d])[0]
 }
@@ -43,7 +47,7 @@ fn main(
             assert(entry_ids[i] != 0, "an entry needs an identity");
             assert(entry_time[i] >= window_start, "entry before the window");
             assert(entry_time[i] <= window_end, "entry after the window");
-            assert((entry_kind[i] == 1) | (entry_kind[i] == 2) | (entry_kind[i] == 3) | (entry_kind[i] == 4), "entry kind is task, incident, collaboration or assessment");
+            assert((entry_kind[i] >= 1) & (entry_kind[i] <= MAX_KIND), "entry kind is outside the declared kind space");
             leaves[i] = leaf(entry_ids[i], entry_kind[i], entry_severity[i], entry_time[i], entry_value[i]);
             if entry_kind[i] == 3 {
                 count += 1;

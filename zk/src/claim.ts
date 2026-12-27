@@ -14,8 +14,11 @@
 /** An entry in the issuer's log. `kind` is 1 for a task, 2 for an incident. `severity` 0 is P0. */
 export interface LogEntry {
   id: string;
-  /** 1 is a task, 2 an incident, 3 a verified collaboration, 4 a guild assessment of a domain. */
-  kind: 1 | 2 | 3 | 4;
+  /**
+   * The declared kind space: 1 a completed task, 2 an incident, 3 a verified collaboration, 4 a guild
+   * assessment of a domain, 5 a failed task, 6 a dispute opened, 7 a dispute closed.
+   */
+  kind: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   severity: 0 | 1 | 2 | 3;
   time: number;
   /**
@@ -51,7 +54,8 @@ export interface ClaimStatement {
     | "quality-gte-Q"
     | "collab-count-gt-N"
     | "domain-proficiency-gte"
-    | "economic-value-gte-V";
+    | "economic-value-gte-V"
+    | "success-rate-gte-R";
   /** The log issuer, as a field element in decimal. */
   issuerField: string;
   /** The same issuer as a reader names it: a DID, a registry name, a guild. */
@@ -72,6 +76,8 @@ export interface ClaimStatement {
   minProficiency?: number;
   /** `economic-value-gte-V` only: the total, in minor units, the window's completed tasks have to reach. */
   minValue?: number;
+  /** `success-rate-gte-R` only: the rate, in whole percent, completed over completed plus failed. */
+  minRate?: number;
 }
 
 /** A proof, and the statement it is about. */
