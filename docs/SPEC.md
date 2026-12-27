@@ -4097,8 +4097,9 @@ says what a verifier gets: `π` and the truth of `s`, with no access to `φ`. §
 and §7.4 puts generation at the agent - the agent receives a request, computes a proof over its own layer,
 and presents it. `zk/` is that mechanism, as a package of its own, `@seshat/zk`.
 
-**Four claims, not seven.** `claim:no-P0-incident`, `claim:tasks-gt-N`, `claim:quality-gte-Q` and
-`claim:collab-count-gt-N` are the reference set: four Noir circuits over Poseidon2, proved with
+**Five claims, not seven.** `claim:no-P0-incident`, `claim:tasks-gt-N`, `claim:quality-gte-Q`,
+`claim:collab-count-gt-N` and `claim:domain-proficiency-gte` are the reference set: five Noir circuits over
+Poseidon2, proved with
 `@aztec/bb.js` 5.3.0 and verified against a verification key committed beside the bytecode. They share one leaf and one root, so one log root answers
 the task count and the quality score together: a task entry carries its quality score in the leaf's
 `severity` lane, and the quality circuit compares the sum of the window's scores against `Q × count`
@@ -4108,11 +4109,15 @@ A collaboration is its own entry kind (3), so a log carries tasks, incidents and
 and one leaf and one root answer every claim about it; the collaboration circuit asserts its ids pairwise
 distinct, because one collaboration repeated would otherwise prove a count it does not have.
 
-Three claims in §7.3 are not written: `domain-proficiency-gte`, `active-guild-member` and
-`gratis-tier-gte` are statements about an issuer's signed assessment rather than about a log, so proving
-them means verifying that issuer's signature inside the circuit, or proving membership in a commitment the
-issuer publishes. A build that claimed all seven because four exist would be reporting a library it does
-not have.
+An assessment is entry kind 4, with the domain as the entry's id and the score as a whole percent in the
+leaf's `severity` lane; when a domain has several assessments in a window the latest one is the claim,
+because an assessment is a statement about a moment.
+
+Two claims in §7.3 are not written. `active-guild-member` needs the guild as a public output beside the
+proof rather than a root alone, and `gratis-tier-gte` needs a score-to-tier mapping that the papers this
+build holds do not give - `src/science.ts` says the tiers are named "with no thresholds attached to them",
+and inventing thresholds would be inventing the claim. A build that claimed all seven because five exist
+would be reporting a library it does not have.
 
 **The statement names the log, and that is a decision this build takes.** The paper fixes that the verifier
 sees `π` and the truth of the statement; it does not say what the statement names. This build makes the

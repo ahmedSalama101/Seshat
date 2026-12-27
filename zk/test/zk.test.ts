@@ -173,6 +173,44 @@ test("one root answers the task count, the quality score and the collaboration c
   assert.equal(collabs.root, await windowRoot(window, ISSUER_FIELD));
 });
 
+test("a domain-proficiency claim proves on the latest assessment and refuses a stale one", async () => {
+  const DOMAIN = "4242";
+  const statement: ClaimStatement = {
+    ...noP0Statement,
+    claim: "domain-proficiency-gte",
+    domain: "translation.arabic",
+    domainField: DOMAIN,
+    minProficiency: 70,
+  };
+  const scored = (id: string, score: number, time: number): LogEntry => ({ id, kind: 4 as const, severity: score as 0, time });
+
+  const claim = await proveClaim(windowOf([scored(DOMAIN, 85, 1_700_000_100)]), statement);
+  const verdict = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.threshold, 70);
+  assert.equal(verdict.claim, "domain-proficiency-gte");
+
+  // A good day does not answer for a worse later one: the latest assessment is the claim.
+  await assert.rejects(
+    () => proveClaim(windowOf([scored(DOMAIN, 95, 1_700_000_100), scored(DOMAIN, 60, 1_700_000_900)]), statement),
+    /latest assessment of this domain is below|Cannot satisfy constraint|failed/i,
+  );
+});
+
+test("a domain with no assessment in the window is refused, not proved as zero", async () => {
+  const statement: ClaimStatement = {
+    ...noP0Statement,
+    claim: "domain-proficiency-gte",
+    domain: "translation.arabic",
+    domainField: "4242",
+    minProficiency: 1,
+  };
+  await assert.rejects(
+    () => proveClaim(windowOf([{ id: "9999", kind: 4, severity: 90 as 0, time: 1_700_000_100 }]), statement),
+    /no assessment of this domain|Cannot satisfy constraint|failed/i,
+  );
+});
+
 test("the statement in the clear must be the statement the proof is about", async () => {
   const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
   const relabelled = { ...claim, statement: { ...claim.statement, issuer: "did:seshat:someone-else" } };

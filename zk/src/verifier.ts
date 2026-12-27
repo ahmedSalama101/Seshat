@@ -88,7 +88,9 @@ export async function verifyClaim(claim: ZkClaim, options: VerifyOptions = {}): 
           ? claim.statement.minQuality ?? null
           : claim.statement.claim === "collab-count-gt-N"
             ? claim.statement.minCollabs ?? null
-            : null,
+            : claim.statement.claim === "domain-proficiency-gte"
+              ? claim.statement.minProficiency ?? null
+              : null,
     root: claim.root,
     verified: false,
     rootMatches: null,
@@ -129,6 +131,22 @@ export async function verifyClaim(claim: ZkClaim, options: VerifyOptions = {}): 
     const threshold = Number(bytesToField(hexField(claim.publicInputs[3])));
     if (threshold !== (claim.statement.minCollabs ?? 0)) {
       verdict.reason = "the collaboration threshold in the statement is not the threshold the proof commits to";
+      return verdict;
+    }
+  }
+  if (claim.statement.claim === "domain-proficiency-gte") {
+    if (claim.statement.domainField === undefined) {
+      verdict.reason = "a domain-proficiency claim names the domain as a field element";
+      return verdict;
+    }
+    const domain = bytesToField(hexField(claim.publicInputs[3]));
+    if (domain !== BigInt(claim.statement.domainField)) {
+      verdict.reason = "the domain in the statement is not the domain the proof commits to";
+      return verdict;
+    }
+    const score = Number(bytesToField(hexField(claim.publicInputs[4])));
+    if (score !== (claim.statement.minProficiency ?? 0)) {
+      verdict.reason = "the proficiency score in the statement is not the score the proof commits to";
       return verdict;
     }
   }
