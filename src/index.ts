@@ -1270,3 +1270,6 @@ export { readFeedForVerification, type FeedConsultation, type FeedReading } from
 export { PARTNER_PATHS } from "./partner-readers.js";
 
 export { createMcpServer, MCP_PROTOCOL_VERSION } from "./mcp.js";
+
+export { AGENT_CARD_PATH, a2aCardPayload, signA2aCard, verifyA2aCard } from "./a2a-card.js";
+export type { A2aAgentCard, A2aCardSignature, A2aInterface, A2aSkill, A2aCapabilities } from "./a2a-card.js";
