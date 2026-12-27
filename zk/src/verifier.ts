@@ -94,7 +94,9 @@ export async function verifyClaim(claim: ZkClaim, options: VerifyOptions = {}): 
                 ? claim.statement.minValue ?? null
                 : claim.statement.claim === "success-rate-gte-R"
                   ? claim.statement.minRate ?? null
-                  : null,
+                  : claim.statement.claim === "unique-clients-gt-N"
+                    ? claim.statement.minClients ?? null
+                    : null,
     root: claim.root,
     verified: false,
     rootMatches: null,
@@ -135,6 +137,13 @@ export async function verifyClaim(claim: ZkClaim, options: VerifyOptions = {}): 
     const threshold = Number(bytesToField(hexField(claim.publicInputs[3])));
     if (threshold !== (claim.statement.minCollabs ?? 0)) {
       verdict.reason = "the collaboration threshold in the statement is not the threshold the proof commits to";
+      return verdict;
+    }
+  }
+  if (claim.statement.claim === "unique-clients-gt-N") {
+    const threshold = Number(bytesToField(hexField(claim.publicInputs[3])));
+    if (threshold !== (claim.statement.minClients ?? 0)) {
+      verdict.reason = "the client threshold in the statement is not the threshold the proof commits to";
       return verdict;
     }
   }

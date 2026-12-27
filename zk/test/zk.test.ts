@@ -272,6 +272,30 @@ test("a success rate over no tasks at all is refused, not proved as 100 percent"
   );
 });
 
+test("a unique-clients claim counts distinct clients and refuses below the threshold", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "unique-clients-gt-N", minClients: 2 };
+  const client = (id: string, time: number): LogEntry => ({ id, kind: 6 as const, severity: 0 as const, time });
+
+  const claim = await proveClaim(windowOf([client("8101", 1_700_000_100), client("8102", 1_700_000_200), client("8103", 1_700_000_300)]), statement);
+  const verdict = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.threshold, 2);
+  assert.equal(verdict.claim, "unique-clients-gt-N");
+
+  await assert.rejects(
+    () => proveClaim(windowOf([client("8101", 1_700_000_100), client("8102", 1_700_000_200)]), statement),
+    /not enough distinct clients|Cannot satisfy constraint|failed/i,
+  );
+});
+
+test("one client served repeatedly is one client", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "unique-clients-gt-N", minClients: 1 };
+  await assert.rejects(
+    () => proveClaim(windowOf([{ id: "8201", kind: 6, severity: 0, time: 1_700_000_100 }, { id: "8201", kind: 6, severity: 0, time: 1_700_000_200 }]), statement),
+    /the same client is counted twice|Cannot satisfy constraint|failed/i,
+  );
+});
+
 test("the statement in the clear must be the statement the proof is about", async () => {
   const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
   const relabelled = { ...claim, statement: { ...claim.statement, issuer: "did:seshat:someone-else" } };

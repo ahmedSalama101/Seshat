@@ -24,7 +24,8 @@ export type CircuitName =
   | "collab_gt_n"
   | "domain_prof_gte"
   | "economic_value_gte"
-  | "success_rate_gte";
+  | "success_rate_gte"
+  | "unique_clients_gt_n";
 
 /** Which circuit answers which claim. */
 export const CIRCUIT_FOR_CLAIM: Record<ClaimStatement["claim"], CircuitName> = {
@@ -35,6 +36,7 @@ export const CIRCUIT_FOR_CLAIM: Record<ClaimStatement["claim"], CircuitName> = {
   "domain-proficiency-gte": "domain_prof_gte",
   "economic-value-gte-V": "economic_value_gte",
   "success-rate-gte-R": "success_rate_gte",
+  "unique-clients-gt-N": "unique_clients_gt_n",
 };
 
 /** The number of public inputs each circuit takes, the root included. */
@@ -46,6 +48,7 @@ export const PUBLIC_INPUT_COUNT: Record<CircuitName, number> = {
   domain_prof_gte: 6,
   economic_value_gte: 5,
   success_rate_gte: 5,
+  unique_clients_gt_n: 5,
 };
 
 export function artifactsDir(): string {
@@ -87,6 +90,7 @@ export function encodeInputs(window: LogWindow, statement: ClaimStatement): Reco
   if (statement.claim === "collab-count-gt-N") inputs.min_collabs = String(statement.minCollabs ?? 0);
   if (statement.claim === "economic-value-gte-V") inputs.min_value = String(statement.minValue ?? 0);
   if (statement.claim === "success-rate-gte-R") inputs.min_rate = String(statement.minRate ?? 0);
+  if (statement.claim === "unique-clients-gt-N") inputs.min_clients = String(statement.minClients ?? 0);
   if (statement.claim === "domain-proficiency-gte") {
     if (statement.domainField === undefined) throw new Error("a domain-proficiency claim names the domain as a field element");
     inputs.domain = statement.domainField;

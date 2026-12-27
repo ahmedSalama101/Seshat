@@ -8,7 +8,7 @@ claims installs this and composes it where a claim arrives.
 
 ## What it proves
 
-Five claims from KRS-006 §7.3:
+Six claims:
 
 | claim | private input | public inputs | public output |
 | --- | --- | --- | --- |
@@ -17,8 +17,9 @@ Five claims from KRS-006 §7.3:
 | `claim:quality-gte-Q` | the same | issuer, window, score Q | the log root |
 | `claim:collab-count-gt-N` | the same | issuer, window, threshold N | the log root |
 | `claim:domain-proficiency-gte` | the same | issuer, window, domain, score X | the log root |
+| `claim:unique-clients-gt-N` | the same | issuer, window, threshold N | the log root |
 
-All five are Noir circuits over Poseidon2; `no_p0` is 5,241 gates and `tasks_gt_n` 5,535. They share one
+All six are Noir circuits over Poseidon2; `no_p0` is 5,241 gates and `tasks_gt_n` 5,535. They share one
 leaf and one root, so a single log root answers the task count and the quality score together: a task
 entry carries its quality score in the leaf's `severity` lane, which a task does not otherwise use. The
 quality circuit compares the sum of the window's scores against `Q × count`, so no division enters and no
@@ -32,6 +33,10 @@ An assessment is entry kind 4: the entry's id is the domain and the leaf's `seve
 score as a whole percent. When a domain has several assessments in a window, the latest one is the claim -
 an assessment is a statement about a moment, so the most recent moment is what the agent's proficiency is
 now, and taking the best one would let a good day answer for a bad year.
+
+A served client is entry kind 6, with the client's own field element as the entry's id - the value lane
+carries amounts, and a client does not fit in the eight-bit severity lane. Distinctness is asserted
+pairwise, because one client recorded sixteen times is one client.
 
 Two claims in §7.3 are not written. `active-guild-member` needs the guild as a public output beside the
 proof, and `gratis-tier-gte` needs a score-to-tier mapping, which the papers this build holds do not give:
@@ -95,6 +100,7 @@ rather than truncated.
     cd ../quality_gte && nargo compile
     cd ../collab_gt_n && nargo compile
     cd ../domain_prof_gte && nargo compile
+    cd ../unique_clients_gt_n && nargo compile
     node scripts/build-artifacts.mjs      # copies the bytecode and records the verification keys
 
 ## Tests
