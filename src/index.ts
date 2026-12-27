@@ -1313,3 +1313,6 @@ export type { NetworkComparison, ScoreStatementClaims, ScoreVerdict } from "./re
 
 export { REVOCATION_DIRECTORY_PATH, REVOCATION_DIRECTORY_TYP, buildRevocationDirectory, findList, verifyRevocationDirectory } from "./revocation-directory.js";
 export type { RevocationDirectoryClaims, RevocationDirectoryVerdict, RevocationListEntry } from "./revocation-directory.js";
+
+export { discoverByCapability } from "./capability-discovery.js";
+export type { CapabilityDiscoveryResult, CapabilityMatch, CapabilityQuery, DiscoveryCandidate } from "./capability-discovery.js";
