@@ -1988,6 +1988,40 @@ a verifier that wants to check the arithmetic asks for the layer and computes. T
 the claim exists to avoid, so it is the verifier's choice, and the verdict reports which of the two it
 did rather than implying it did the stronger one.
 
+**The library, row by row.** Fifteen rows: nine claims answered from the agent's own log, five answered
+from an attestation an issuer signed, and the PUP absence proof. The names and the public inputs are read
+from the circuits themselves (`zk/src/circuit.ts`, `zk/circuits/*/src/main.nr`), not from a list kept by
+hand.
+
+| claim or proof | circuit | what the prover keeps private | what it publishes | what the proof establishes |
+| --- | --- | --- | --- | --- |
+| `no-P0-incident` | `no_p0` | the window's entries | log issuer, window start, window end, and the log root as output | no entry in the window carries P0 severity |
+| `tasks-gt-N` | `tasks_gt_n` | the same | the same, plus N | more than N completed tasks in the window |
+| `quality-gte-Q` | `quality_gte` | the same | the same, plus Q | at least one completed task, and the window's scores sum to at least Q times its task count |
+| `collab-count-gt-N` | `collab_gt_n` | the same | the same, plus N | more than N collaborations in the window, their ids pairwise distinct |
+| `domain-proficiency-gte` | `domain_prof_gte` | the same | the same, plus the domain and X | the latest assessment of that domain in the window is at least X, and there is one |
+| `economic-value-gte-V` | `economic_value_gte` | the same | the same, plus V | the value settled in the window is at least V |
+| `success-rate-gte-R` | `success_rate_gte` | the same | the same, plus R | at least one task in the window, and completed over completed plus failed is at least R |
+| `unique-clients-gt-N` | `unique_clients_gt_n` | the same | the same, plus N | more than N served clients in the window, their ids pairwise distinct |
+| `no-open-dispute` | `no_open_dispute` | the same | log issuer, window start, window end, and the log root as output | every dispute opened in the window has its close in the same window |
+| `domain-proficiency-gte`, issuer-signed | `claim_proficiency` | the attestation and its path into the issuer's root | the issuer root, the issuer, the subject, the score and the instant | the issuer's attestation says proficiency at least the score, and it is current at that instant |
+| `active-guild-member` | `claim_guild_member` | the attestation and its path | the guild's root, the guild, the subject, the instant | the guild's attestation says the membership is active |
+| `gratis-tier-gte` | `claim_gratis_tier` | the attestation and its path | the issuer root, the issuer, the subject, the tier, the instant | the attested tier is at least the stated tier |
+| `uptime-gte-U` | `claim_uptime` | the attestation and its path | the monitor's root, the monitor, the subject, the uptime, the instant | the monitor's attestation says uptime at least U, and that U is a percentage |
+| `human-verified` | `claim_human_verified` | the attestation and its path | the provider's root, the provider, the subject, the instant | the provider's attestation says the verification is current |
+| PUP absence (KRS-006 §5.3) | `pup_absence` | the source entropy, the salt, and the two neighbouring register leaves with their paths | the register root and size, the nullifier, the device key hash, both halves of the DID, and the commitment | no earlier DID in the register comes from the same source, and the DID derives from the entropy the proof was made over |
+
+**What every row shares, and what none of them says.** A proof commits to a root: the log's root for the
+first nine, the issuer's for the next five, the register's for the last. It never says the log or the
+issuer's set of attestations is complete, and it never says an entry is true. A log claim covers one
+window, so an incident outside it is outside the claim, and a verifier that wants more asks for a wider
+window and gets a different proof. The issuer-signed circuits prove membership in a root the verifier
+already trusts; they do not verify the issuer's Ed25519 signature inside the circuit, because Noir 1.1.0
+ships secp256k1 and Poseidon2 and no Ed25519, which is the decision recorded in
+`docs/adr-signed-claims.md`. Two claims the papers name are not written: `active-guild-member` needs the
+guild as a public output beside the proof, and `gratis-tier-gte` needs a score-to-tier mapping the papers
+this build holds do not give.
+
 ### 12.20 The Agent Card: a projection, not a summary
 
 `AgentCard(a) = π_disclose(𝓘(a), F_card)` (R-049). The card is not a second document an agent maintains
