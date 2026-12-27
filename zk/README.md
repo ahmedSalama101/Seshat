@@ -54,10 +54,12 @@ the predicate. The shared half is `circuits/signed_claim/`; each claim is a smal
 Why not verify the issuer's signature inside the circuit: Noir 1.1.0 ships secp256k1 and Poseidon2 and no
 Ed25519, and this protocol's issuers sign with Ed25519. The ADR records that with the evidence.
 
-Two claims in §7.3 are not written. `active-guild-member` needs the guild as a public output beside the
-proof, and `gratis-tier-gte` needs a score-to-tier mapping, which the papers this build holds do not give:
-`src/science.ts` says of the tiers that it names them "with no thresholds attached to them". Inventing
-those thresholds would be inventing the claim.
+All five are written and each proves and verifies in `test/signed-claim.test.ts`. Two were recorded here
+as not written, and the pattern above resolved both: `active-guild-member` takes the guild as a public
+input beside the root, and `gratis-tier-gte` compares the tier index the issuer attested rather than a
+score-to-tier mapping, which the papers this build holds do not give - `src/science.ts` says of the tiers
+that it names them "with no thresholds attached to them", and inventing those thresholds would be
+inventing the claim.
 
 A leaf carries five lanes: `id`, `kind`, the `severity` lane (a task's quality, an assessment's score, an
 incident's severity), `time`, and a `value` lane for the number a claim is about - an amount, a client, a

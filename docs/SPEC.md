@@ -2018,9 +2018,11 @@ window, so an incident outside it is outside the claim, and a verifier that want
 window and gets a different proof. The issuer-signed circuits prove membership in a root the verifier
 already trusts; they do not verify the issuer's Ed25519 signature inside the circuit, because Noir 1.1.0
 ships secp256k1 and Poseidon2 and no Ed25519, which is the decision recorded in
-`docs/adr-signed-claims.md`. Two claims the papers name are not written: `active-guild-member` needs the
-guild as a public output beside the proof, and `gratis-tier-gte` needs a score-to-tier mapping the papers
-this build holds do not give.
+`docs/adr-signed-claims.md`. The two claims that were recorded as not written are written, and the ADR
+says how each obstacle went: `active-guild-member` takes the guild as a public input beside the root, so
+the statement names which guild, and `gratis-tier-gte` compares the tier index the issuer attested rather
+than a score-to-tier mapping the papers this build holds do not give, which would have meant inventing the
+thresholds. All five prove and verify in `zk/test/signed-claim.test.ts`.
 
 ### 12.20 The Agent Card: a projection, not a summary
 
@@ -4163,11 +4165,14 @@ They are answered by proving membership in a commitment the issuer publishes and
 verifier pinning the root - see `docs/adr-signed-claims.md` for the decision and the reason it is not an
 in-circuit signature check.
 
-Two claims in §7.3 are not written. `active-guild-member` needs the guild as a public output beside the
-proof rather than a root alone, and `gratis-tier-gte` needs a score-to-tier mapping that the papers this
-build holds do not give - `src/science.ts` says the tiers are named "with no thresholds attached to them",
-and inventing thresholds would be inventing the claim. A build that claimed all seven because five exist
-would be reporting a library it does not have.
+All five are written. Two were recorded here as not written, and the pattern above is what resolved both:
+`active-guild-member` takes the guild as a public input beside the root, so the statement names which
+guild rather than leaving it implicit, and `gratis-tier-gte` compares the tier index the issuer attested
+instead of a score-to-tier mapping that the papers this build holds do not give - `src/science.ts` says
+the tiers are named "with no thresholds attached to them", and inventing those thresholds would be
+inventing the claim. The issuer attests the tier; the circuit checks the predicate; nothing is derived
+from a score. Each of the five proves and verifies in `zk/test/signed-claim.test.ts`, and the table at the
+end of §12.19 lists them with their public inputs.
 
 **The statement names the log, and that is a decision this build takes.** The paper fixes that the verifier
 sees `π` and the truth of the statement; it does not say what the statement names. This build makes the
