@@ -24,6 +24,7 @@
 
 import { createPrivateKey, createPublicKey, randomUUID, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 import type { C7LiveOperational } from "./types.js";
+import { issuerBinding } from "./signer-binding.js";
 
 export const C7_OBSERVATION_TYP = "seshat-c7-observation+jwt";
 
@@ -123,6 +124,8 @@ export function readC7(compact: string, options: ReadC7Options): C7Reading {
   if (header.typ !== C7_OBSERVATION_TYP) errors.push(`the object is typed ${JSON.stringify(header.typ)} rather than ${C7_OBSERVATION_TYP}`);
   if (header.alg !== "EdDSA") errors.push(`the observation is signed with ${JSON.stringify(header.alg)} rather than EdDSA`);
   const key = typeof header.kid === "string" ? options.resolveKey(header.kid) : null;
+  const unbound = issuerBinding(header.kid, (claims as { iss?: unknown }).iss);
+  if (unbound !== null) errors.push(unbound);
   if (key === null) {
     errors.push(`no key is held for ${JSON.stringify(header.kid)}`);
   } else {

@@ -1357,6 +1357,7 @@ export type {
   WitnessVerdict,
 } from "./transparency-log.js";
 export type { AnchorAttestation } from "./anchor.js";
+export { issuerBinding, signerDidOf } from "./signer-binding.js";
 export {
   WITNESS_CONFLICT_TYP,
   WITNESS_GOSSIP_TYP,

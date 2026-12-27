@@ -25,6 +25,7 @@
 
 import { createPrivateKey, createPublicKey, randomUUID, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 import { canonicalize } from "./canonical.js";
+import { issuerBinding } from "./signer-binding.js";
 
 export const SCORE_STATEMENT_TYP = "seshat-reputation-statement+jwt";
 
@@ -116,6 +117,8 @@ export function verifyScoreStatement(compact: string, options: VerifyScoreStatem
   if (header.typ !== SCORE_STATEMENT_TYP) errors.push(`the object is typed ${JSON.stringify(header.typ)} rather than ${SCORE_STATEMENT_TYP}`);
   if (header.alg !== "EdDSA") errors.push(`the statement is signed with ${JSON.stringify(header.alg)} rather than EdDSA`);
   const key = typeof header.kid === "string" ? options.resolveKey(header.kid) : null;
+  const unbound = issuerBinding(header.kid, (claims as { iss?: unknown }).iss);
+  if (unbound !== null) errors.push(unbound);
   if (key === null) {
     errors.push(`no key is held for ${JSON.stringify(header.kid)}`);
   } else {

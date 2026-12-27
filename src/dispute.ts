@@ -26,6 +26,7 @@
 
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 import { canonicalize } from "./canonical.js";
+import { issuerBinding } from "./signer-binding.js";
 
 export const DISPUTE_TYP = "seshat-dispute+jwt";
 export const DISPUTE_RESOLUTION_TYP = "seshat-dispute-resolution+jwt";
@@ -110,6 +111,8 @@ function check(compact: string, typ: string, resolveKey: (kid: string) => Record
   if (header.typ !== typ) errors.push(`the object is typed ${JSON.stringify(header.typ)} rather than ${typ}`);
   if (header.alg !== "EdDSA") errors.push(`the object is signed with ${JSON.stringify(header.alg)} rather than EdDSA`);
   const key = typeof header.kid === "string" ? resolveKey(header.kid) : null;
+  const unbound = issuerBinding(header.kid, (claims as { iss?: unknown }).iss);
+  if (unbound !== null) errors.push(unbound);
   if (key === null) {
     errors.push(`no key is held for ${JSON.stringify(header.kid)}`);
   } else {
