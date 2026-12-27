@@ -8,22 +8,26 @@ claims installs this and composes it where a claim arrives.
 
 ## What it proves
 
-Three claims from KRS-006 §7.3:
+Four claims from KRS-006 §7.3:
 
 | claim | private input | public inputs | public output |
 | --- | --- | --- | --- |
 | `claim:no-P0-incident` | the window's log entries | issuer, window start, window end | the log root |
 | `claim:tasks-gt-N` | the same | issuer, window, threshold N | the log root |
 | `claim:quality-gte-Q` | the same | issuer, window, score Q | the log root |
+| `claim:collab-count-gt-N` | the same | issuer, window, threshold N | the log root |
 
-All three are Noir circuits over Poseidon2; `no_p0` is 5,241 gates and `tasks_gt_n` 5,535. They share one
+All four are Noir circuits over Poseidon2; `no_p0` is 5,241 gates and `tasks_gt_n` 5,535. They share one
 leaf and one root, so a single log root answers the task count and the quality score together: a task
 entry carries its quality score in the leaf's `severity` lane, which a task does not otherwise use. The
 quality circuit compares the sum of the window's scores against `Q × count`, so no division enters and no
 rounding can let a score pass that did not.
 
-Four claims in §7.3 are not written: `collab-count-gt-N` needs a third entry kind in the leaf, which is a
-change to a commitment every other circuit shares, and `domain-proficiency-gte`, `active-guild-member` and
+A collaboration is its own entry kind (3), so one log carries tasks, incidents and collaborations and one
+leaf and one root answer every claim about it. The collaboration circuit asserts the ids pairwise distinct:
+without that, one collaboration repeated sixteen times would prove a count it does not have.
+
+Three claims in §7.3 are not written: `domain-proficiency-gte`, `active-guild-member` and
 `gratis-tier-gte` are statements about an issuer's signed assessment rather than about a log, so proving
 them means verifying the issuer's signature inside the circuit or proving membership in a commitment the
 issuer publishes. Neither is a copy of the circuits above.
@@ -78,6 +82,7 @@ rather than truncated.
     cd circuits/no_p0 && nargo compile
     cd ../tasks_gt_n && nargo compile
     cd ../quality_gte && nargo compile
+    cd ../collab_gt_n && nargo compile
     node scripts/build-artifacts.mjs      # copies the bytecode and records the verification keys
 
 ## Tests

@@ -86,7 +86,9 @@ export async function verifyClaim(claim: ZkClaim, options: VerifyOptions = {}): 
         ? claim.statement.minTasks ?? null
         : claim.statement.claim === "quality-gte-Q"
           ? claim.statement.minQuality ?? null
-          : null,
+          : claim.statement.claim === "collab-count-gt-N"
+            ? claim.statement.minCollabs ?? null
+            : null,
     root: claim.root,
     verified: false,
     rootMatches: null,
@@ -120,6 +122,13 @@ export async function verifyClaim(claim: ZkClaim, options: VerifyOptions = {}): 
     const score = Number(bytesToField(hexField(claim.publicInputs[3])));
     if (score !== (claim.statement.minQuality ?? 0)) {
       verdict.reason = "the quality score in the statement is not the score the proof commits to";
+      return verdict;
+    }
+  }
+  if (claim.statement.claim === "collab-count-gt-N") {
+    const threshold = Number(bytesToField(hexField(claim.publicInputs[3])));
+    if (threshold !== (claim.statement.minCollabs ?? 0)) {
+      verdict.reason = "the collaboration threshold in the statement is not the threshold the proof commits to";
       return verdict;
     }
   }

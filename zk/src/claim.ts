@@ -14,7 +14,8 @@
 /** An entry in the issuer's log. `kind` is 1 for a task, 2 for an incident. `severity` 0 is P0. */
 export interface LogEntry {
   id: string;
-  kind: 1 | 2;
+  /** 1 is a task, 2 an incident, 3 a verified collaboration. */
+  kind: 1 | 2 | 3;
   severity: 0 | 1 | 2 | 3;
   time: number;
   /**
@@ -37,7 +38,7 @@ export interface LogWindow {
 
 /** What a proof asserts, in the clear. */
 export interface ClaimStatement {
-  claim: "no-P0-incident" | "tasks-gt-N" | "quality-gte-Q";
+  claim: "no-P0-incident" | "tasks-gt-N" | "quality-gte-Q" | "collab-count-gt-N";
   /** The log issuer, as a field element in decimal. */
   issuerField: string;
   /** The same issuer as a reader names it: a DID, a registry name, a guild. */
@@ -48,6 +49,8 @@ export interface ClaimStatement {
   minTasks?: number;
   /** `quality-gte-Q` only: the score the window's assessed quality has to reach. */
   minQuality?: number;
+  /** `collab-count-gt-N` only: the number of verified collaborations the window has to exceed. */
+  minCollabs?: number;
 }
 
 /** A proof, and the statement it is about. */

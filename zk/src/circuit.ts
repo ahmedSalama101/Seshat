@@ -17,17 +17,18 @@ import { fileURLToPath } from "node:url";
 import type { ClaimStatement, LogEntry, LogWindow } from "./claim.js";
 import { laneOf, MAX_ENTRIES } from "./log-root.js";
 
-export type CircuitName = "no_p0" | "tasks_gt_n" | "quality_gte";
+export type CircuitName = "no_p0" | "tasks_gt_n" | "quality_gte" | "collab_gt_n";
 
 /** Which circuit answers which claim. */
 export const CIRCUIT_FOR_CLAIM: Record<ClaimStatement["claim"], CircuitName> = {
   "no-P0-incident": "no_p0",
   "tasks-gt-N": "tasks_gt_n",
   "quality-gte-Q": "quality_gte",
+  "collab-count-gt-N": "collab_gt_n",
 };
 
 /** The number of public inputs each circuit takes, the root included. */
-export const PUBLIC_INPUT_COUNT: Record<CircuitName, number> = { no_p0: 4, tasks_gt_n: 5, quality_gte: 5 };
+export const PUBLIC_INPUT_COUNT: Record<CircuitName, number> = { no_p0: 4, tasks_gt_n: 5, quality_gte: 5, collab_gt_n: 5 };
 
 export function artifactsDir(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "..", "..", "artifacts");
@@ -64,6 +65,7 @@ export function encodeInputs(window: LogWindow, statement: ClaimStatement): Reco
   };
   if (statement.claim === "tasks-gt-N") inputs.min_tasks = String(statement.minTasks ?? 0);
   if (statement.claim === "quality-gte-Q") inputs.min_quality = String(statement.minQuality ?? 0);
+  if (statement.claim === "collab-count-gt-N") inputs.min_collabs = String(statement.minCollabs ?? 0);
   return inputs;
 }
 
