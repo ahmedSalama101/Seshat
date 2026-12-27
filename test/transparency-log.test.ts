@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The transparency log as a second anchoring path (R-088).
+ *
+ * Five things have to hold: an entry proves it is in the log, a changed entry does not, a head that goes
+ * backwards is refused, a chain checkpoint makes the log's entries as good as anything else the chain
+ * holds, and no path lets the log's own word be reported as a chain's.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  JsonRpcAnchor,
+  MerkleTransparencyLog,
+  TransparencyLogAnchor,
+  assemblePassport,
+  attestedByOf,
+  checkTreeHead,
+  checkpointDue,
+  checkpointTreeHead,
+  cosignLogHead,
+  encodeAnchorData,
+  generateAgentIdentity,
+  sampleC1,
+  SAMPLE_SCRIBE,
+  verifyCheckpoint,
+  verifyCheckpointCovers,
+  verifyLogInclusion,
+  verifyTreeHead,
+  verifyWitnesses,
+  type AgentIdentity,
+  type Anchor,
+  type AnchorRecord,
+  type TreeHeadPayload,
+} from "../src/index.js";
+import { canonicalize } from "../src/canonical.js";
+
+const NOW = new Date("2026-12-27T09:00:00.000Z");
+
+/** A card the existing tree-head verifier can check a head against. */
+async function cardFor(identity: AgentIdentity): Promise<string> {
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+  return passport.credentials.C1_core_identity as string;
+}
+
+function record(id: string, hash: string, at = "2026-12-27T08:00:00.000Z"): AnchorRecord {
+  return { id, hash, at };
+}
+
+/** The stub chain `test/anchor.test.ts` uses: a map from transaction hash to calldata. */
+function stubChain(): { rpc: (method: string, params: unknown[]) => Promise<unknown>; transactions: Map<string, string> } {
+  const transactions = new Map<string, string>();
+  return {
+    transactions,
+    rpc: async (method, params) => {
+      if (method !== "eth_getTransactionByHash") throw new Error(`the stub chain does not answer ${method}`);
+      const hash = String((params as string[])[0]);
+      const input = transactions.get(hash);
+      return input === undefined ? null : { hash, input };
+    },
+  };
+}
+
+function chainAnchor(): Anchor {
+  const chain = stubChain();
+  let counter = 0;
+  return new JsonRpcAnchor({
+    rpc: chain.rpc,
+    chain: "base",
+    index: new Map(),
+    send: async (data: string) => {
+      counter += 1;
+      const hash = "0x" + counter.toString(16).padStart(64, "0");
+      chain.transactions.set(hash, data);
+      return hash;
+    },
+  });
+}
+
+function publicJwk(privateKeyJwk: Record<string, unknown>): Record<string, unknown> {
+  const { d: _d, ...rest } = privateKeyJwk;
+  return rest;
+}
+
+async function logOf(identity: AgentIdentity, count: number): Promise<{ log: MerkleTransparencyLog; payload: TreeHeadPayload; head: string }> {
+  const log = new MerkleTransparencyLog(identity.did);
+  for (let index = 0; index < count; index += 1) {
+    log.append(record(`did-registration:did:seshat:${index}`, (index + 1).toString(16).padStart(64, "a")));
+  }
+  const signed = await log.head({ key: identity.keys.verification, now: NOW });
+  return { log, payload: signed.payload, head: signed.head };
+}
+
+test("an entry proves it is in the log, and the proof reaches the head's root", async () => {
+  const operator = generateAgentIdentity();
+  const { log, payload } = await logOf(operator, 5);
+  const proof = log.inclusion(2);
+  assert.equal(proof.size, 5);
+  assert.equal(proof.root, payload.root);
+  assert.equal(verifyLogInclusion(proof, payload), true, JSON.stringify(proof));
+  assert.ok(proof.path.length > 0, "a five-entry tree has a path, not an empty one");
+});
+
+test("an entry that was changed does not prove, and neither does a proof for another tree", async () => {
+  const operator = generateAgentIdentity();
+  const { log, payload } = await logOf(operator, 5);
+  const proof = log.inclusion(2);
+  const changed = { ...proof, leaf: proof.leaf.replace(/^./, (first) => (first === "a" ? "b" : "a")) };
+  assert.equal(verifyLogInclusion(changed, payload), false, "a different leaf cannot reach the same root");
+  const otherHead: TreeHeadPayload = { ...payload, root: "0".repeat(64) };
+  assert.equal(verifyLogInclusion(proof, otherHead), false, "a proof is only against the head it was made for");
+  assert.equal(verifyLogInclusion({ ...proof, size: 1 }, payload), false);
+});
+
+test("a head that goes backwards is refused, and two roots at one size are a fork", () => {
+  const first = { root: "a".repeat(64), size: 5 };
+  assert.equal(checkTreeHead(null, first).ok, true);
+  assert.equal(checkTreeHead(first, { ...first }).ok, true);
+  const rollback = checkTreeHead(first, { root: "a".repeat(64), size: 3 });
+  assert.equal(rollback.ok, false);
+  assert.match(rollback.reason, /rollback/);
+  const fork = checkTreeHead(first, { root: "b".repeat(64), size: 5 });
+  assert.equal(fork.ok, false);
+  assert.match(fork.reason, /fork/);
+  const grown = checkTreeHead(first, { root: "c".repeat(64), size: 9 });
+  assert.equal(grown.ok, true);
+  assert.match(grown.reason, /consistency proof/, "a longer head is accepted, and the gap is named rather than hidden");
+});
+
+test("a chain checkpoint makes the log's entries as good as anything else the chain holds", async () => {
+  const operator = generateAgentIdentity();
+  const { log, payload } = await logOf(operator, 4);
+  const chain = chainAnchor();
+  const receipt = await checkpointTreeHead(chain, payload);
+  assert.match(receipt.reference, /^0x[0-9a-f]{64}$/, "the checkpoint is a chain transaction");
+  const proof = log.inclusion(3);
+  const covered = await verifyCheckpointCovers(chain, payload, proof);
+  assert.equal(covered.covered, true, covered.reason);
+  assert.equal(covered.attestedBy, "chain");
+  assert.equal(covered.included, true);
+  assert.equal(covered.checkpoint?.matches, true);
+  assert.equal(covered.checkpoint?.attestedBy, "chain");
+});
+
+test("without a chain the same entry is the log's word, and the verdict says so", async () => {
+  const operator = generateAgentIdentity();
+  const { log, payload } = await logOf(operator, 4);
+  const proof = log.inclusion(1);
+  const verdict = await verifyCheckpointCovers(null, payload, proof);
+  assert.equal(verdict.covered, true);
+  assert.equal(verdict.attestedBy, "log");
+  assert.equal(verdict.checkpoint, null);
+  assert.match(verdict.reason, /the log's word/);
+});
+
+test("an entry under a head the chain never checkpointed is not covered by the chain", async () => {
+  const operator = generateAgentIdentity();
+  const { log, payload } = await logOf(operator, 4);
+  const proof = log.inclusion(0);
+  const verdict = await verifyCheckpointCovers(chainAnchor(), payload, proof);
+  assert.equal(verdict.covered, false);
+  assert.equal(verdict.included, true, "the entry is in the log; what fails is the chain's word about the head");
+  assert.equal(verdict.attestedBy, "chain");
+});
+
+test("the log holds the same record bytes the chain path carries", async () => {
+  const operator = generateAgentIdentity();
+  const log = new MerkleTransparencyLog(operator.did);
+  const anchor = new TransparencyLogAnchor(log);
+  const written = record("action-log:did:seshat:abc", "d".repeat(64));
+  const receipt = await anchor.write(written);
+  assert.match(receipt.reference, /^log:/);
+  const reading = await anchor.read(written.id);
+  assert.equal(reading.found, true);
+  assert.equal(reading.hash, written.hash);
+  assert.equal(reading.at, written.at);
+  const check = await anchor.verify(written.id, written.hash);
+  assert.equal(check.matches, true);
+  assert.equal(check.attestedBy, "log");
+  assert.equal(attestedByOf(anchor), "log");
+  const calldata = encodeAnchorData(written);
+  assert.equal(Buffer.from(calldata.slice(2), "hex").toString("utf8"), canonicalize(written));
+});
+
+test("no path lets the log's word be reported as a chain's", async () => {
+  const operator = generateAgentIdentity();
+  const { payload } = await logOf(operator, 2);
+  const logAnchor = new TransparencyLogAnchor(new MerkleTransparencyLog(operator.did));
+  await assert.rejects(() => checkpointTreeHead(logAnchor, payload), /a log's own word is not a chain's/);
+  await assert.rejects(() => verifyCheckpoint(logAnchor, payload), /a log's own word is not a chain's/);
+});
+
+test("a head is a signed statement the existing tree-head verifier accepts", async () => {
+  const operator = generateAgentIdentity();
+  const { head } = await logOf(operator, 3);
+  const card = await cardFor(operator);
+  const verdict = await verifyTreeHead({ head, issuerCard: card, expectedIssuer: operator.did, now: NOW });
+  assert.equal(verdict.valid, true, JSON.stringify(verdict.errors));
+  assert.equal(verdict.issuer, operator.did);
+  assert.equal(verdict.treeSize, 3);
+});
+
+test("a head needs as many witnesses as the verifier asks for, and only configured ones count", async () => {
+  const operator = generateAgentIdentity();
+  const { payload } = await logOf(operator, 2);
+  const witnessA = generateAgentIdentity();
+  const witnessB = generateAgentIdentity();
+  const stranger = generateAgentIdentity();
+  const cosignatures = [
+    await cosignLogHead(payload, { did: witnessA.did, keyId: `${witnessA.did}#${witnessA.keys.verification.keyId}`, privateKeyJwk: witnessA.keys.verification.privateKeyJwk }),
+    await cosignLogHead(payload, { did: witnessB.did, keyId: `${witnessB.did}#${witnessB.keys.verification.keyId}`, privateKeyJwk: witnessB.keys.verification.privateKeyJwk }),
+    await cosignLogHead(payload, { did: stranger.did, keyId: `${stranger.did}#${stranger.keys.verification.keyId}`, privateKeyJwk: stranger.keys.verification.privateKeyJwk }),
+  ];
+  const keys = {
+    [witnessA.did]: publicJwk(witnessA.keys.verification.privateKeyJwk),
+    [witnessB.did]: publicJwk(witnessB.keys.verification.privateKeyJwk),
+  };
+  const two = await verifyWitnesses(payload, cosignatures, keys, 2);
+  assert.equal(two.ok, true, two.reason);
+  assert.deepEqual(two.signers, [witnessA.did, witnessB.did].sort());
+  const three = await verifyWitnesses(payload, cosignatures, keys, 3);
+  assert.equal(three.ok, false);
+  assert.match(three.reason, /holds no key for/);
+  const other = await logOf(operator, 4);
+  const wrongHead = await verifyWitnesses(other.payload, cosignatures, keys, 1);
+  assert.equal(wrongHead.ok, false, "a cosignature is over one head, not over whatever head is shown");
+});
+
+test("a checkpoint is due on entries, on time, or on whichever comes first", () => {
+  const last = { size: 100, at: "2026-12-27T08:00:00.000Z" };
+  const soon = new Date("2026-12-27T08:10:00.000Z");
+  const later = new Date("2026-12-27T09:30:00.000Z");
+  assert.equal(checkpointDue({ everyEntries: 50 }, last, { size: 120, at: soon.toISOString() }, soon).due, false);
+  assert.equal(checkpointDue({ everyEntries: 50 }, last, { size: 150, at: soon.toISOString() }, soon).due, true);
+  assert.equal(checkpointDue({ everySeconds: 3600 }, last, { size: 101, at: soon.toISOString() }, soon).due, false);
+  const byTime = checkpointDue({ everySeconds: 3600 }, last, { size: 101, at: later.toISOString() }, later);
+  assert.equal(byTime.due, true);
+  assert.match(byTime.reason, /seconds since the last checkpoint/);
+  assert.equal(checkpointDue({ everyEntries: 10, everySeconds: 3600 }, last, { size: 200, at: soon.toISOString() }, soon).due, true);
+  assert.equal(checkpointDue({ everyEntries: 10 }, null, { size: 1, at: soon.toISOString() }, soon).due, true);
+  assert.throws(() => checkpointDue({}, last, { size: 1, at: soon.toISOString() }, soon), /at least one of/);
+});

@@ -1326,7 +1326,35 @@ export type { MaterialChange, RenewalReading } from "./renewal.js";
 
 export { emptyC3SecurityRecord, emptyC4EconomicReputation, onboardingLayerProblems } from "./onboarding.js";
 
-export { JsonRpcAnchor, LocalAnchor, actionLogAnchorId, actionLogCommitment, anchorActionLogHead, anchorDidRegistration, decodeAnchorData, didRegistrationId, encodeAnchorData, rpcFor, verifyActionLogHead, verifyDidRegistration } from "./anchor.js";
+export {
+  MerkleTransparencyLog,
+  TREE_HEAD_COSIGNATURE_TYP,
+  TransparencyLogAnchor,
+  anchorLeaf,
+  checkTreeHead,
+  checkpointDue,
+  checkpointId,
+  checkpointRecord,
+  checkpointTreeHead,
+  cosignLogHead,
+  headDigest,
+  headOf,
+  verifyCheckpoint,
+  verifyCheckpointCovers,
+  verifyLogInclusion,
+  verifyWitnesses,
+} from "./transparency-log.js";
+export type {
+  CheckpointPolicy,
+  CoverageVerdict,
+  LogInclusion,
+  TreeHeadCheck,
+  TreeHeadSeen,
+  WitnessCosignature,
+  WitnessVerdict,
+} from "./transparency-log.js";
+export type { AnchorAttestation } from "./anchor.js";
+export { JsonRpcAnchor, LocalAnchor, actionLogAnchorId, actionLogCommitment, anchorActionLogHead, anchorDidRegistration, attestedByOf, decodeAnchorData, didRegistrationId, encodeAnchorData, rpcFor, verifyActionLogHead, verifyDidRegistration } from "./anchor.js";
 export type { Anchor, AnchorCheck, AnchorReading, AnchorReceipt, AnchorRecord, JsonRpcAnchorOptions } from "./anchor.js";
 
 export { NETWORK_PROFILES, addressOf, anchorTransactionPlan, rlpEncode, signTransaction, unsignedPayload } from "./anchor-tx.js";
