@@ -487,10 +487,11 @@ export {
   actionHash,
   actionScore,
   appendAction,
+  appendAnchoredAction,
   validateActionBody,
   verifyActionLog,
 } from "./action-log.js";
-export type { ActionEntry, ActionEntryBody, ActionKindSpec, ActionLogVerdict, ActionScore, AppendActionOptions, VerifyActionLogOptions } from "./action-log.js";
+export type { ActionEntry, ActionEntryBody, ActionKindSpec, ActionLogVerdict, ActionScore, AnchoredAppend, AnchoredAppendOptions, AppendActionOptions, VerifyActionLogOptions } from "./action-log.js";
 export { REPUTATION_RECORD_TYP, issueReputationRecord, verifyReputationRecord } from "./reputation-record.js";
 export {
   REVOCATION_RECORD_TYP,

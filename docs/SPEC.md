@@ -1655,6 +1655,16 @@ reaches 100. Two verifiers holding the same chain get the same digits.
 failed, so the number a relying party reads is always one it could have computed itself. A score over a
 chain that does not hold is a guess wearing a number's clothes.
 
+**The head is published as the log is written.** `appendAnchoredAction` appends an action and anchors
+the head that append produced in one step, so a log that grew without its head being published is
+visible as exactly that rather than indistinguishable from a log that was anchored. `verifyActionLog`
+takes the anchor and compares it against every prefix of the log: the last prefix matching means the log
+is the log that was published; a shorter prefix matching means the anchor covers the first N of M
+entries and the rest were appended without publishing; no prefix matching means entries were rewritten
+or removed after publication. That last line is the one the chain cannot draw for itself - an operator
+holding the witness key can rewrite an entry and re-sign every entry after it, and the chain will
+verify. Against a published head it will not.
+
 **What it does not prove.** That the agent recorded everything it did. An operator can leave an action
 out, and the resulting chain is perfectly valid. The log makes the record it does hold tamper-evident;
 completeness rests on the witness, and on a counterparty checking that the action it took part in is in
