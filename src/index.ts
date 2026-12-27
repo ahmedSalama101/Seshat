@@ -1338,6 +1338,7 @@ export {
   checkpointTreeHead,
   consistencyPath,
   cosignLogHead,
+  cosignaturePayload,
   headDigest,
   headOf,
   verifyCheckpoint,

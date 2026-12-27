@@ -297,10 +297,26 @@ export async function cosignLogHead(
   if (typeof witness.operator !== "string" || witness.operator.length === 0) {
     throw new PassportError("a witness names the operator it belongs to: witnessing another operator's log is the point");
   }
-  const signature = await new CompactSign(new TextEncoder().encode(headDigest(head)))
+  if (typeof witness.did !== "string" || witness.did.length === 0) {
+    throw new PassportError("a cosignature names the witness that made it");
+  }
+  const signature = await new CompactSign(new TextEncoder().encode(cosignaturePayload(head, witness.did, witness.operator)))
     .setProtectedHeader({ alg: "EdDSA", typ: TREE_HEAD_COSIGNATURE_TYP, kid: witness.keyId })
     .sign(witness.privateKeyJwk);
   return { witness: witness.did, operator: witness.operator, signature };
+}
+
+/**
+ * What a witness signs: the head's digest, its own DID, and the operator it belongs to.
+ *
+ * The operator has to be inside the signature. Signing the head alone left `operator` an unsigned field
+ * on the message, so the same signature could be relabelled from "the log's own operator" to "a peer
+ * operator" and the verdict went from `own-operator-only` to `independent` without one byte of the
+ * signature changing. The witness's DID is in there for the same reason: a cosignature is one witness's
+ * statement about one head, and neither of those may be swapped afterwards.
+ */
+export function cosignaturePayload(head: TreeHeadPayload, witness: string, operator: string): string {
+  return sha3_256Hex(canonicalize({ head: headDigest(head), witness, operator }));
 }
 
 /**
@@ -355,9 +371,10 @@ export async function verifyWitnesses(
     } catch {
       continue;
     }
-    // The signed payload is the head's digest as text, not JSON: it is the statement, not a document.
+    // The signed payload names the head, the witness and the operator, so a cosignature cannot be
+    // relabelled to another operator or another witness after the fact.
     const payload = Buffer.from(parts[1] as string, "base64url").toString("utf8");
-    if (payload !== headDigest(head)) continue;
+    if (payload !== cosignaturePayload(head, cosignature.witness, cosignature.operator)) continue;
     signers.add(cosignature.witness);
     operators.add(cosignature.operator);
   }

@@ -190,3 +190,27 @@ test("a verifier asks several witnesses, refuses the log's own, and publishes wh
   assert.equal(read.first.signature, forked.signature);
   await assert.rejects(() => verifyConflictNotice(notice, publicJwk(secondWitness.keys.verification.privateKeyJwk)), /does not verify/);
 });
+
+test("one witness reporting two different heads is evidence, not something to be sorted away", async () => {
+  // The comparison used to keep only the newest statement per witness, by an `at` the witness writes
+  // itself, which discarded exactly the evidence a single witness's fork produces.
+  const operator = generateAgentIdentity();
+  const other = generateAgentIdentity();
+  const { log, head: small } = await logOf(operator, 2);
+  log.append(record("did-registration:did:seshat:2", "3".repeat(64)));
+  const grown = (await log.head({ key: operator.keys.verification, now: NOW })).payload;
+  const witness = generateAgentIdentity();
+  const early = await gossip(witness, other.did, small, "2026-12-27T09:01:00.000Z");
+  const late = await gossip(witness, other.did, grown, "2026-12-27T09:02:00.000Z");
+  const verdict = compareWitnessGossip([early, late]);
+  assert.equal(verdict.consistent, false, "a witness that showed two heads at two sizes without a proof was not caught");
+  assert.equal(verdict.conflicts.length, 1);
+  assert.equal(verdict.conflicts[0]?.kind, "fork-without-proof");
+  assert.match(verdict.conflicts[0]?.reason ?? "", /by the same witness/);
+  // And the same witness growing the log honestly, with the proof, is not a conflict.
+  const honest = compareWitnessGossip([
+    early,
+    await gossip(witness, other.did, grown, "2026-12-27T09:02:00.000Z", { previous: small, proof: log.consistency(2) }),
+  ]);
+  assert.equal(honest.consistent, true, honest.reason);
+});
