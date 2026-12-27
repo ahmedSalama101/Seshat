@@ -32,8 +32,8 @@ function checkWindow(window: LogWindow): void {
       throw new Error(`entry ${entry.id} is at ${entry.time}, outside the window ${window.start}..${window.end}`);
     }
     if (entry.id === "0" || entry.id === "") throw new Error("an entry needs an identity");
-    if (!Number.isInteger(entry.kind) || entry.kind < 1 || entry.kind > 7) {
-      throw new Error(`entry ${entry.id} has kind ${entry.kind}, and the declared kind space is 1 to 7`);
+    if (!Number.isInteger(entry.kind) || entry.kind < 1 || entry.kind > 8) {
+      throw new Error(`entry ${entry.id} has kind ${entry.kind}, and the declared kind space is 1 to 8`);
     }
     if (entry.quality !== undefined && (!Number.isInteger(entry.quality) || entry.quality < 0 || entry.quality > 100)) {
       throw new Error(`entry ${entry.id} carries quality ${entry.quality}, and a quality score is a whole number from 0 to 100`);

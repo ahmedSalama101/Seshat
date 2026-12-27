@@ -4097,9 +4097,9 @@ says what a verifier gets: `π` and the truth of `s`, with no access to `φ`. §
 and §7.4 puts generation at the agent - the agent receives a request, computes a proof over its own layer,
 and presents it. `zk/` is that mechanism, as a package of its own, `@seshat/zk`.
 
-**Five claims, not seven.** `claim:no-P0-incident`, `claim:tasks-gt-N`, `claim:quality-gte-Q`,
-`claim:collab-count-gt-N` and `claim:domain-proficiency-gte` are the reference set: five Noir circuits over
-Poseidon2, proved with
+**Six claims, not seven.** `claim:no-P0-incident`, `claim:tasks-gt-N`, `claim:quality-gte-Q`,
+`claim:collab-count-gt-N`, `claim:domain-proficiency-gte` and `claim:unique-clients-gt-N` are the reference
+set: six Noir circuits over Poseidon2, proved with
 `@aztec/bb.js` 5.3.0 and verified against a verification key committed beside the bytecode. They share one leaf and one root, so one log root answers
 the task count and the quality score together: a task entry carries its quality score in the leaf's
 `severity` lane, and the quality circuit compares the sum of the window's scores against `Q × count`

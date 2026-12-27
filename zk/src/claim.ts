@@ -16,9 +16,9 @@ export interface LogEntry {
   id: string;
   /**
    * The declared kind space: 1 a completed task, 2 an incident, 3 a verified collaboration, 4 a guild
-   * assessment of a domain, 5 a failed task, 6 a dispute opened, 7 a dispute closed.
+   * assessment of a domain, 5 a failed task, 6 a client served, 7 a dispute opened, 8 a dispute closed.
    */
-  kind: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  kind: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   severity: 0 | 1 | 2 | 3;
   time: number;
   /**
@@ -55,7 +55,8 @@ export interface ClaimStatement {
     | "collab-count-gt-N"
     | "domain-proficiency-gte"
     | "economic-value-gte-V"
-    | "success-rate-gte-R";
+    | "success-rate-gte-R"
+    | "unique-clients-gt-N";
   /** The log issuer, as a field element in decimal. */
   issuerField: string;
   /** The same issuer as a reader names it: a DID, a registry name, a guild. */
@@ -78,6 +79,8 @@ export interface ClaimStatement {
   minValue?: number;
   /** `success-rate-gte-R` only: the rate, in whole percent, completed over completed plus failed. */
   minRate?: number;
+  /** `unique-clients-gt-N` only: the number of distinct clients the window has to exceed. */
+  minClients?: number;
 }
 
 /** A proof, and the statement it is about. */

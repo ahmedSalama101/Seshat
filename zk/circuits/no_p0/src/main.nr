@@ -13,7 +13,7 @@ global MAX: u32 = 16;
 
 /// The declared kind space: 1 task, 2 incident, 3 collaboration, 4 assessment, 5 failed task,
 /// 6 dispute opened, 7 dispute closed. Declared once so a new claim does not re-open every circuit.
-global MAX_KIND: u8 = 7;
+global MAX_KIND: u8 = 8;
 
 /// One Poseidon2 permutation over a 4-wide state, first lane as the digest.
 /// std exposes the permutation; the sponge that wraps it is not public in nargo 1.1.0.
