@@ -84,6 +84,43 @@ export interface SignedClaimProof {
   bytes: number;
 }
 
+/**
+ * The public inputs a statement must produce, in the order the circuit takes them.
+ *
+ * This is what binds a proof to a statement. The circuit proves something about the fields it is given,
+ * and the verifier used to pass the prover's own array of public inputs to `verifyProof` while comparing
+ * the pinned root against a separate `root` field the prover also supplied: a proof of one statement could
+ * be presented as a proof of another, because nothing compared the two. The order here is the `fn main`
+ * order of each circuit: root, the issuer-side field, the subject, the threshold for the claims that have
+ * one, then the instant.
+ */
+export function statementPublicInputs(statement: SignedClaimStatement): bigint[] {
+  const issuerField = toField(statement.issuer);
+  const subject = toField(statement.subject);
+  const root = BigInt(statement.root);
+  const now = BigInt(statement.now);
+  if (statement.threshold === undefined) return [root, issuerField, subject, now];
+  if (!Number.isInteger(statement.threshold) || statement.threshold < 0) {
+    throw new Error(`a threshold is a whole number, got ${JSON.stringify(statement.threshold)}`);
+  }
+  return [root, issuerField, subject, BigInt(statement.threshold), now];
+}
+
+/** Whether the inputs a proof carries are the inputs the statement names, field for field. */
+export function samePublicInputs(expected: readonly bigint[], actual: readonly string[]): boolean {
+  if (expected.length !== actual.length) return false;
+  for (const [index, value] of expected.entries()) {
+    let read: bigint;
+    try {
+      read = BigInt(actual[index] as string);
+    } catch {
+      return false;
+    }
+    if (read !== value) return false;
+  }
+  return true;
+}
+
 /** The leaf an attestation commits to, computed with the same two permutations the circuit uses. */
 export async function attestationLeaf(api: Barretenberg, attestation: Attestation): Promise<bigint> {
   const inner = await p2(api, toField(attestation.subject), toField(attestation.issuer), BigInt(CLAIM_KIND[attestation.claim]), BigInt(attestation.value));
@@ -252,10 +289,17 @@ export async function verifySignedClaim(
   } else {
     verdict.issuerTrusted = true;
   }
+  // The statement is what the proof has to be about: every public input is recomputed from it, and a proof
+  // whose inputs are not these is refused before any arithmetic runs.
+  const expectedInputs = statementPublicInputs(proof.statement);
+  if (!samePublicInputs(expectedInputs, proof.publicInputs)) {
+    verdict.reason = "the proof's public inputs are not the statement's: root, issuer, subject, threshold or instant differ";
+    return verdict;
+  }
   if (options.expectedRoot !== undefined) {
-    verdict.rootMatches = BigInt(options.expectedRoot) === BigInt(proof.root);
+    verdict.rootMatches = BigInt(options.expectedRoot) === BigInt(proof.statement.root);
     if (!verdict.rootMatches) {
-      verdict.reason = `the proof commits to root ${proof.root}, not the ${options.expectedRoot} this verifier pinned`;
+      verdict.reason = `the proof commits to root ${proof.statement.root}, not the ${options.expectedRoot} this verifier pinned`;
       return verdict;
     }
   }
@@ -267,7 +311,9 @@ export async function verifySignedClaim(
     const backend = new UltraHonkBackend(artifact.bytecode, api);
     verdict.verified = await backend.verifyProof({
       proof: Uint8Array.from(Buffer.from(proof.proof.replace(/^0x/, ""), "hex")),
-      publicInputs: proof.publicInputs,
+      // The expected inputs, not the ones the proof arrived with: they were compared above, and verifying
+      // against the statement is the difference between checking a proof and checking a claim about one.
+      publicInputs: expectedInputs.map((value) => "0x" + Buffer.from(fieldToBytes(value)).toString("hex")),
     });
     verdict.reason = verdict.verified ? "the attestation is in the issuer's tree and satisfies the claim" : "the proof does not verify against the circuit's key";
     return verdict;
