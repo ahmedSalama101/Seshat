@@ -225,6 +225,28 @@ test("the value lane is committed: two windows differing only in it have differe
   assert.equal(claim.root, b);
 });
 
+test("an economic-value claim sums the tasks' value and refuses below the total", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "economic-value-gte-V", minValue: 10_000 };
+  const task = (id: string, value: number): LogEntry => ({ id, kind: 1 as const, severity: 0 as const, time: 1_700_000_100, value });
+
+  const claim = await proveClaim(windowOf([task("9001", 4_000), task("9002", 7_500)]), statement);
+  const verdict = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.threshold, 10_000);
+  assert.equal(verdict.claim, "economic-value-gte-V");
+
+  // Only tasks count: an incident or a collaboration with a value in its lane adds nothing.
+  const withNoise: LogEntry[] = [
+    task("9001", 4_000),
+    { id: "9003", kind: 3 as const, severity: 0 as const, time: 1_700_000_200, value: 50_000 },
+    { id: "9004", kind: 2 as const, severity: 1 as const, time: 1_700_000_300, value: 50_000 },
+  ];
+  await assert.rejects(
+    () => proveClaim(windowOf(withNoise), statement),
+    /below the stated total|Cannot satisfy constraint|failed/i,
+  );
+});
+
 test("the statement in the clear must be the statement the proof is about", async () => {
   const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
   const relabelled = { ...claim, statement: { ...claim.statement, issuer: "did:seshat:someone-else" } };
