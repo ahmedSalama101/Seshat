@@ -26,6 +26,9 @@ import { readdirSync } from "node:fs";
 import os from "node:os";
 
 const dir = "dist/test";
+// The guard is loaded into each child, not into this script: this process is alive for the whole sweep,
+// so a timer that fires on "still alive" would fire on it. See scripts/handle-guard.mjs.
+const guard = process.env.SESHAT_HANDLE_GUARD === "1" ? ["--import", "./scripts/handle-guard.mjs"] : [];
 const timeoutMs = Number(process.env.SESHAT_TEST_TIMING_TIMEOUT_MS ?? 45000);
 const only = process.env.SESHAT_TEST_TIMING_ONLY?.split(",").map((name) => name.trim()).filter(Boolean);
 const files = (only ?? readdirSync(dir).filter((name) => name.endsWith(".test.js"))).sort();
@@ -35,7 +38,7 @@ const rows = [];
 for (const file of files) {
   const path = `${dir}/${file}`;
   const start = process.hrtime.bigint();
-  const child = spawnSync(process.execPath, ["--test", "--test-reporter=spec", "--test-timeout", String(timeoutMs), path], {
+  const child = spawnSync(process.execPath, [...guard, "--test", "--test-reporter=spec", "--test-timeout", String(timeoutMs), path], {
     encoding: "utf8",
     env: process.env,
     maxBuffer: 64 * 1024 * 1024,
@@ -48,7 +51,9 @@ for (const file of files) {
   const slowest = [...output.matchAll(/✔ .*?\(([\d.]+)ms\)/g)]
     .map((match) => Number(match[1]))
     .sort((a, b) => b - a)[0];
+  const leaked = [...output.matchAll(/^handle-guard: still open [^\n]*$/gm)].map((match) => match[0]);
   rows.push({
+    leaked,
     file,
     wall: Math.round(wall),
     reported: reported === undefined ? null : Math.round(Number(reported)),
@@ -72,9 +77,13 @@ for (const row of byWall) {
   );
 }
 
+const leaks = rows.filter((row) => row.leaked.length > 0);
 const failures = rows.filter((row) => row.status !== 0 || row.timedOut);
 const slowExits = rows.filter((row) => row.tail !== null && row.tail > 5000);
 console.log(`\nfailed or timed out: ${failures.length}`);
 for (const row of failures) console.log(`  ${row.file}: status ${row.status}, signal ${row.signal || "none"}, timed out ${row.timedOut}`);
 console.log(`slow to exit after its tests (tail > 5s): ${slowExits.length}`);
 for (const row of slowExits) console.log(`  ${row.file}: wall ${row.wall}ms, tests ${row.reported}ms, tail ${row.tail}ms`);
+// The point of the sweep: a file that would have hung says which file it is, and what it held open.
+console.log(`files that left handles open: ${leaks.length}`);
+for (const row of leaks) console.log(`  ${row.file}: ${row.leaked.join(" | ")}`);
