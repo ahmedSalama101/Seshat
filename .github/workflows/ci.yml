@@ -62,6 +62,36 @@ jobs:
       - name: Conformance vectors
         run: npm run conformance
 
+  handles:
+    # A diagnostic, not a gate: it answers "which file leaves something open when its tests fail", and a
+    # file that does keeps the runner waiting out the whole per-test timeout and reports the file instead
+    # of the failure. It never blocks a merge - a red diagnostic here is a fact to read, not a build to
+    # fix under time pressure - and its output names the file and what it held.
+    name: the handles a test file leaves open (diagnostic, never blocks a merge)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Time every file, and name the ones that leave handles open
+        env:
+          SESHAT_HANDLE_GUARD: "1"
+          SESHAT_TEST_PUP: "1"
+          SESHAT_TEST_PUP_ACKNOWLEDGED: "yes"
+        run: node scripts/test-timing.mjs
+
   zk:
     # The ZK package is separate on purpose: the job below installs it and runs its tests, and the
     # `verify` job above runs the core suite with it absent, which is the separation this PR claims.
