@@ -38,6 +38,11 @@ proof, and `gratis-tier-gte` needs a score-to-tier mapping, which the papers thi
 `src/science.ts` says of the tiers that it names them "with no thresholds attached to them". Inventing
 those thresholds would be inventing the claim.
 
+A leaf carries five lanes: `id`, `kind`, the `severity` lane (a task's quality, an assessment's score, an
+incident's severity), `time`, and a `value` lane for the number a claim is about - an amount, a client, a
+dispute. The value lane is the second of two Poseidon2 permutations, so an entry written before it existed
+hashes as it did, and the log side and the circuit compute it with the same function.
+
 The statement names the log on purpose. A verifier that holds the log's signed head for that window supplies
 the root it expects; a proof that commits to a different root is refused and the verdict names both. The
 entries never leave the prover, which is what KRS-006 §7.2 Def. 10 asks.

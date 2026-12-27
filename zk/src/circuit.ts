@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClaimStatement, LogEntry, LogWindow } from "./claim.js";
-import { laneOf, MAX_ENTRIES } from "./log-root.js";
+import { laneOf, MAX_ENTRIES, valueOf } from "./log-root.js";
 
 export type CircuitName = "no_p0" | "tasks_gt_n" | "quality_gte" | "collab_gt_n" | "domain_prof_gte";
 
@@ -66,6 +66,7 @@ export function encodeInputs(window: LogWindow, statement: ClaimStatement): Reco
     entry_severity: pad(window.entries.map((entry) => laneOf(entry)), 0),
     entry_time: pad(window.entries.map((entry) => entry.time), 0),
     present: pad(window.entries.map(() => true), false),
+    entry_value: pad(window.entries.map((entry) => String(valueOf(entry))), "0"),
     log_issuer: statement.issuerField,
     window_start: String(window.start),
     window_end: String(window.end),
