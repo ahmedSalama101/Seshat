@@ -59,12 +59,19 @@ No part of this module states or implies that such a chain exists.
 
 ## What was checked against the chain, and what was not
 
-- **Read, against a real transaction.** `test/fixtures/base-sepolia-tx.json` is a real Base Sepolia
-  transaction (block `0x49bad8a`) recorded with its calldata. A test puts those bytes through
-  `decodeAnchorData` and asserts they are refused as an anchor record: the reader meets real calldata and
-  says "not an anchor record" rather than inventing one. A second test, gated on `SESHAT_ANCHOR_RPC`,
-  fetches the same transaction from the chain and asserts the calldata still matches the fixture, so the
-  reader path itself is exercised against the network.
+- **Read, against our own payment on the testnet.** `test/fixtures/base-sepolia-tx.json` records a real
+  transaction of ours on Base Sepolia: `0x526b089fec2c3b3c6619669a1cb30bc4812ee960ea979cd4f028bbdf7d20407a`,
+  block `0x482e24e` (75686478), 2026-12-23T20:52:44Z - a `transferWithAuthorization` on USDC
+  (`0x036CbD53842c5426634e7929541eC2318f3dCF7e`) from `0xb6e685Ff09C03B69314060532032818376C3A644` to
+  `0x6F66D201b90077F51d3E913Ba986E28C63ec1174`, with the gas paid by the facilitator
+  `0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf`. The calldata was read from the public endpoint and
+  cross-checked against Blockscout, and the two agree byte for byte.
+
+  A test puts those 586 bytes through `decodeAnchorData` and asserts they are refused as an anchor record:
+  the reader decodes real calldata and says "not an anchor record" rather than inventing one out of bytes
+  it does not understand. That is the proof this file offers for the reader - a real transaction of ours,
+  not a mock. A second test, gated on `SESHAT_ANCHOR_RPC`, fetches the same transaction from the chain and
+  asserts the calldata still matches the fixture, so the reader path is exercised against the network.
 - **Write, not on the chain.** The calldata the writer builds is checked byte for byte: it round-trips to
   the same record, and a single changed byte stops it verifying. That proves the writer and the reader
   agree. It does not prove a write landed, and no test claims it did.
