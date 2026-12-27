@@ -32,8 +32,18 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # A file that takes a fifth of a second here has timed out at 45s on this runner, four times, a
+      # different file each time, and each time it produced no test output at all before it was killed:
+      # the timeout was measuring the runner, not the file. The suite is 204 files and 210.7s of work
+      # measured one file at a time, so the job's default is four of them in flight on a four-vCPU
+      # runner. Two is the same work with half the simultaneous processes; the run still finishes in
+      # about the same time, because what a file waits on here is the runner, not arithmetic.
       - name: Test
-        run: npm test
+        env:
+          SESHAT_TEST_CONCURRENCY: "2"
+        run: |
+          echo "cpus: $(nproc), node sees: $(node -e 'console.log(require("node:os").availableParallelism())')"
+          npm test
 
       # The count comes from the run above rather than from a second one: two full suites back to
       # back on one runner is what pushed node 20 past its per-test timeout on a file that takes a
