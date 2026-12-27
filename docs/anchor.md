@@ -28,6 +28,7 @@ differ.
 | --- | --- | --- |
 | `local` | an append-only hash chain in memory; each entry commits to the one before it, and `root()` is the head | CI, tests, any machine with no network |
 | `base-sepolia` | a transaction whose calldata is the record; the read is that transaction fetched by hash and decoded | Base Sepolia (`https://sepolia.base.org`, chain 84532), the endpoint the payment demo already reads |
+| `base` | the same, against mainnet | Base (`https://mainnet.base.org`, chain 8453) - **prepared, not enabled** |
 
 The local chain proves the logic. The JSON-RPC one proves the adapter. A shared suite runs the same
 behavioural tests against both, and one test compares their verdicts on the same inputs, because a test
@@ -85,3 +86,34 @@ No part of this module states or implies that such a chain exists.
 **before** anything is signed, and a failed write refuses the issuance: a bootstrap that issues C1 and
 anchors afterwards has already lost the ordering R-029 is about. Omitted, the passport is the one this
 function always produced, which is why every existing caller keeps working unchanged.
+
+## Two networks, and one of them is not switched on
+
+`src/anchor-tx.ts` carries two profiles, and moving between them is configuration rather than code:
+
+| | Base Sepolia | Base |
+| --- | --- | --- |
+| chain id | 84532 | 8453 |
+| endpoint | `https://sepolia.base.org` | `https://mainnet.base.org` |
+| USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
+| explorer | `https://base-sepolia.blockscout.com` | `https://basescan.org` |
+
+The USDC addresses are the ones the chains themselves answer for: `symbol()` returns "USDC" and
+`decimals()` returns 6 on both, read from each network rather than copied from a list. The chain ids were
+read the same way (`eth_chainId` returns `0x14a34` and `0x2105`).
+
+**Base mainnet is prepared, not enabled.** No transaction has been sent to it from this build. The live
+test stays skipped and says it needs a funded address; a real write needs an address with ETH and an
+explicit decision about the amount, and neither exists here.
+
+### The dry run
+
+`node scripts/anchor-dry-run.mjs --network base` builds the exact transaction that would be sent, prices it
+against the live chain, prints the nonce, the gas estimate, the worst-case cost, the calldata and the
+transaction hash - and then exits without calling `eth_sendRawTransaction`. Nothing leaves the machine but
+reads. On Base mainnet at the time of writing that run reported chain id 8453, a gas estimate of 27,464 and
+a worst-case cost of 357,032,000,000 wei, which is about 0.00000036 ETH: the anchor write is a single
+calldata transaction to the writer's own address, with no contract and no value.
+
+`node scripts/live-anchor.mjs` is the write itself. It needs `SESHAT_ANCHOR_KEY_FILE` and an address with
+balance; without both it exits with a message rather than guessing.

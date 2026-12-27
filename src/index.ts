@@ -1327,3 +1327,6 @@ export { emptyC3SecurityRecord, emptyC4EconomicReputation, onboardingLayerProble
 
 export { JsonRpcAnchor, LocalAnchor, actionLogAnchorId, actionLogCommitment, anchorActionLogHead, anchorDidRegistration, decodeAnchorData, didRegistrationId, encodeAnchorData, rpcFor, verifyActionLogHead, verifyDidRegistration } from "./anchor.js";
 export type { Anchor, AnchorCheck, AnchorReading, AnchorReceipt, AnchorRecord, JsonRpcAnchorOptions } from "./anchor.js";
+
+export { NETWORK_PROFILES, addressOf, anchorTransactionPlan, rlpEncode, signTransaction, unsignedPayload } from "./anchor-tx.js";
+export type { NetworkProfile, TransactionPlan } from "./anchor-tx.js";
