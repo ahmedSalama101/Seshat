@@ -53,6 +53,32 @@ that only ran against the local one would prove the interface and nothing about 
   Either alone is not enough - a head alone lets a log be shortened to a prefix, and a length alone says
   nothing about the entries.
 
+### How the log writer uses it
+
+`appendAnchoredAction` appends one action and publishes the head that append produced, in one step. The
+two are not separable on purpose: a writer that appends and then anchors as a second, skippable step
+leaves a gap nobody can see, because a log that is longer than its anchor looks exactly like a log that
+was legitimately appended to. Here an append either lands with its head published, or it throws and the
+caller has an entry it was told not to keep - `appendAction` writes nothing, so there is nothing
+half-written to clean up.
+
+`verifyActionLog({ ..., anchored: { anchor } })` then answers the question the anchor exists for. The
+published value is a commitment to a head and a length, and neither can be read back out of it, so the
+check recomputes the commitment of every prefix of the log and looks for the published value among them:
+
+| What the check finds | What it means |
+| --- | --- |
+| the last prefix matches | the log is the log that was published, entry for entry |
+| a shorter prefix matches | the anchor covers the first N of M entries, and the rest were appended without publishing a new head - a gap, reported as one |
+| no prefix matches | the published log is not a prefix of this one: entries were rewritten or removed after it was published |
+| nothing is published | there is no anchored head to agree with, which is a failure when a caller expected one |
+
+The third row is why this is worth doing. A log's own chain catches an edit by somebody without the
+witness key. It does not catch an operator that holds the witness key, rewrites an entry, and re-signs
+everything after it: that log verifies. Against a published head it does not - and the test named "a log
+rewritten with the witness key still disagrees with the anchor" builds exactly that log and checks both
+answers.
+
 ## The third implementation
 
 A chain this build does not have is a new class behind the same interface, and nothing above it changes.

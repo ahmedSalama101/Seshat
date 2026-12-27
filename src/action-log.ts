@@ -31,6 +31,7 @@
  */
 
 import { CompactSign, compactVerify } from "jose";
+import { actionLogAnchorId, actionLogCommitment, anchorActionLogHead, type Anchor, type AnchorReceipt } from "./anchor.js";
 import { canonicalize, hashOf } from "./canonical.js";
 import { isDidSeshat, parseKeyId, publicJwkFromMultibase } from "./didseshat.js";
 import { findKey } from "./identity.js";
@@ -164,6 +165,42 @@ export async function appendAction(options: AppendActionOptions): Promise<Action
   return { ...body, hash, witness_sig };
 }
 
+export interface AnchoredAppendOptions extends AppendActionOptions {
+  /** Where the new head is published. */
+  anchor: Anchor;
+}
+
+export interface AnchoredAppend {
+  entry: ActionEntry;
+  /** What the anchor returned: its own reference for the write, such as a transaction hash. */
+  receipt: AnchorReceipt;
+}
+
+/**
+ * Append one action and anchor the head the append produced.
+ *
+ * The two are one step on purpose. Anchoring is what makes a rewritten log disagree with something the
+ * operator cannot change, and a writer that appends and then anchors as a second, skippable step leaves a
+ * gap that nobody can see: a log that is longer than its anchor looks exactly like a log that was
+ * appended to legitimately. Here an append either lands with its head anchored, or it throws and the
+ * caller has an entry it was told not to keep - `appendAction` writes nothing, so there is nothing
+ * half-written to clean up.
+ *
+ * The anchored value is `actionLogCommitment(head, length)`: the head and the length hashed together,
+ * because a head alone lets a log be shortened to a prefix that ends at it and a length alone says
+ * nothing about the entries.
+ */
+export async function appendAnchoredAction(options: AnchoredAppendOptions): Promise<AnchoredAppend> {
+  const entry = await appendAction(options);
+  const receipt = await anchorActionLogHead(options.anchor, {
+    did: options.subject,
+    head: entry.hash,
+    length: entry.seq + 1,
+    at: entry.at,
+  });
+  return { entry, receipt };
+}
+
 export interface CheckResult {
   id: string;
   status: "pass" | "fail" | "skipped";
@@ -179,6 +216,11 @@ export interface ActionLogVerdict {
   score: string | null;
   /** What the score counted, by kind, so a reader sees where the number came from. */
   counted: { kind: string; entries: number }[];
+  /**
+   * How many of the log's entries the anchor covers, when one was checked; `null` when none was, and
+   * `0` when the anchor holds nothing this log agrees with.
+   */
+  anchoredLength?: number | null;
   checks: CheckResult[];
   errors: string[];
 }
@@ -189,6 +231,12 @@ export interface VerifyActionLogOptions {
   witnessCards?: Record<string, string>;
   /** The agent the log is supposed to belong to. */
   subject?: string;
+  /**
+   * The anchor the log's head was published to. When given, the verdict says whether the log still
+   * agrees with it, and a log that disagrees is not valid even when its own chain holds: that is the
+   * case anchoring exists to catch - an operator who rewrote the log and every entry in it.
+   */
+  anchored?: { anchor: Anchor; did?: string };
   now: Date;
 }
 
@@ -217,7 +265,11 @@ export async function verifyActionLog(options: VerifyActionLogOptions): Promise<
     errors,
   };
   if (entries.length === 0) {
-    checks.push({ id: "chain", status: "skipped", detail: "an empty log is a log with nothing in it, and nothing to verify" });
+    if (options.anchored === undefined) {
+      checks.push({ id: "chain", status: "skipped", detail: "an empty log is a log with nothing in it, and nothing to verify" });
+      return verdict;
+    }
+    await checkAnchor();
     return verdict;
   }
 
@@ -261,12 +313,71 @@ export async function verifyActionLog(options: VerifyActionLogOptions): Promise<
   }
 
   if (broken) return verdict;
+  if (options.anchored !== undefined) {
+    await checkAnchor();
+    if (broken) return verdict;
+  }
   const score = actionScore(entries, options.now);
   verdict.valid = true;
   verdict.score = score.score;
   verdict.counted = score.counted;
   checks.push({ id: "action-score", status: "pass", detail: `score ${score.score} from ${score.counted.reduce((sum, row) => sum + row.entries, 0)} actions` });
   return verdict;
+
+  /**
+   * Does this log still agree with the head that was published?
+   *
+   * The anchored value is a commitment to a head and a length, and neither can be read back out of it,
+   * so the check recomputes the commitment of every prefix of the log and looks for the anchored value
+   * among them. The smallest prefix that matches is how much of this log is the log that was anchored:
+   * a rewrite of entry k changes every commitment from k onward and leaves the ones before it alone, so
+   * "no prefix matches" means the anchored log is not a prefix of this one - it was rewritten or the
+   * entries were removed - and "prefix of N of M" means the log grew after the anchor and the growth is
+   * not yet covered.
+   */
+  async function checkAnchor(): Promise<void> {
+    const did = options.anchored?.did ?? options.subject;
+    if (did === undefined) {
+      fail("anchor-head", "an anchored log names the DID its head was published under");
+      broken = true;
+      return;
+    }
+    const id = actionLogAnchorId(did);
+    const reading = await options.anchored!.anchor.read(id);
+    verdict.anchoredLength = null;
+    if (!reading.found || reading.hash === null) {
+      fail("anchor-head", `nothing is published under ${id}: this log has no anchored head to agree with`);
+      broken = true;
+      return;
+    }
+    let covered = 0;
+    for (let length = 1; length <= entries.length; length += 1) {
+      if (actionLogCommitment((entries[length - 1] as ActionEntry).hash, length) === reading.hash) {
+        covered = length;
+        break;
+      }
+    }
+    verdict.anchoredLength = covered;
+    if (covered === entries.length) {
+      checks.push({ id: "anchor-head", status: "pass", detail: `${covered} entries, ending at the head published to ${reading.reference ?? "the anchor"}` });
+      return;
+    }
+    if (covered > 0) {
+      checks.push({
+        id: "anchor-head",
+        status: "pass",
+        detail: `the anchor covers the first ${covered} of ${entries.length} entries: the ${entries.length - covered} after it were appended without publishing a new head`,
+      });
+      return;
+    }
+    fail(
+      "anchor-head",
+      entries.length === 0
+        ? `the anchor holds a head for ${did} and this log is empty: every entry was removed after it was published`
+        : `no prefix of this log matches the head published for ${did}: entries were rewritten or removed after it was anchored`,
+    );
+    broken = true;
+  }
 
   async function checkWitness(entry: ActionEntry, where: string): Promise<void> {
     const kid = keyIdIn(entry.witness_sig);
