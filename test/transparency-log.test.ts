@@ -214,30 +214,110 @@ test("a head is a signed statement the existing tree-head verifier accepts", asy
   assert.equal(verdict.treeSize, 3);
 });
 
-test("a head needs as many witnesses as the verifier asks for, and only configured ones count", async () => {
+test("a witness belonging to the log's own operator is refused, and the verdict says it is not independent", async () => {
   const operator = generateAgentIdentity();
   const { payload } = await logOf(operator, 2);
-  const witnessA = generateAgentIdentity();
-  const witnessB = generateAgentIdentity();
-  const stranger = generateAgentIdentity();
-  const cosignatures = [
-    await cosignLogHead(payload, { did: witnessA.did, keyId: `${witnessA.did}#${witnessA.keys.verification.keyId}`, privateKeyJwk: witnessA.keys.verification.privateKeyJwk }),
-    await cosignLogHead(payload, { did: witnessB.did, keyId: `${witnessB.did}#${witnessB.keys.verification.keyId}`, privateKeyJwk: witnessB.keys.verification.privateKeyJwk }),
-    await cosignLogHead(payload, { did: stranger.did, keyId: `${stranger.did}#${stranger.keys.verification.keyId}`, privateKeyJwk: stranger.keys.verification.privateKeyJwk }),
-  ];
+  const ownWitness = generateAgentIdentity();
+  const cosignature = await cosignLogHead(payload, {
+    did: ownWitness.did,
+    operator: operator.did,
+    keyId: `${ownWitness.did}#${ownWitness.keys.verification.keyId}`,
+    privateKeyJwk: ownWitness.keys.verification.privateKeyJwk,
+  });
+  const keys = { [ownWitness.did]: publicJwk(ownWitness.keys.verification.privateKeyJwk) };
+  const verdict = await verifyWitnesses(payload, [cosignature], keys, { threshold: 1, operator: operator.did });
+  assert.equal(verdict.ok, false, "one party signing its own log is not monitoring");
+  assert.equal(verdict.strength, "own-operator-only");
+  assert.deepEqual(verdict.signers, []);
+  assert.deepEqual(verdict.refused, [ownWitness.did]);
+  assert.match(verdict.reason, /own operator/);
+  assert.match(verdict.reason, /not independent monitoring/);
+});
+
+test("a witness from another operator counts, and the head is independent", async () => {
+  const operator = generateAgentIdentity();
+  const other = generateAgentIdentity();
+  const { payload } = await logOf(operator, 3);
+  const witness = generateAgentIdentity();
+  const cosignature = await cosignLogHead(payload, {
+    did: witness.did,
+    operator: other.did,
+    keyId: `${witness.did}#${witness.keys.verification.keyId}`,
+    privateKeyJwk: witness.keys.verification.privateKeyJwk,
+  });
+  const keys = { [witness.did]: publicJwk(witness.keys.verification.privateKeyJwk) };
+  const verdict = await verifyWitnesses(payload, [cosignature], keys, { threshold: 1, operator: operator.did });
+  assert.equal(verdict.ok, true, verdict.reason);
+  assert.equal(verdict.strength, "independent");
+  assert.deepEqual(verdict.signers, [witness.did]);
+  assert.deepEqual(verdict.operators, [other.did]);
+});
+
+test("a threshold the other operators do not meet is refused, with the count in the reason", async () => {
+  const operator = generateAgentIdentity();
+  const other = generateAgentIdentity();
+  const ownWitness = generateAgentIdentity();
+  const otherWitness = generateAgentIdentity();
+  const { payload } = await logOf(operator, 2);
+  const own = await cosignLogHead(payload, {
+    did: ownWitness.did,
+    operator: operator.did,
+    keyId: `${ownWitness.did}#${ownWitness.keys.verification.keyId}`,
+    privateKeyJwk: ownWitness.keys.verification.privateKeyJwk,
+  });
+  const independent = await cosignLogHead(payload, {
+    did: otherWitness.did,
+    operator: other.did,
+    keyId: `${otherWitness.did}#${otherWitness.keys.verification.keyId}`,
+    privateKeyJwk: otherWitness.keys.verification.privateKeyJwk,
+  });
   const keys = {
-    [witnessA.did]: publicJwk(witnessA.keys.verification.privateKeyJwk),
-    [witnessB.did]: publicJwk(witnessB.keys.verification.privateKeyJwk),
+    [ownWitness.did]: publicJwk(ownWitness.keys.verification.privateKeyJwk),
+    [otherWitness.did]: publicJwk(otherWitness.keys.verification.privateKeyJwk),
   };
-  const two = await verifyWitnesses(payload, cosignatures, keys, 2);
-  assert.equal(two.ok, true, two.reason);
-  assert.deepEqual(two.signers, [witnessA.did, witnessB.did].sort());
-  const three = await verifyWitnesses(payload, cosignatures, keys, 3);
-  assert.equal(three.ok, false);
-  assert.match(three.reason, /holds no key for/);
-  const other = await logOf(operator, 4);
-  const wrongHead = await verifyWitnesses(other.payload, cosignatures, keys, 1);
-  assert.equal(wrongHead.ok, false, "a cosignature is over one head, not over whatever head is shown");
+  const one = await verifyWitnesses(payload, [own, independent], keys, { threshold: 1, operator: operator.did });
+  assert.equal(one.ok, true, "one other operator meets a threshold of one, and the own-operator cosignature is refused, not needed");
+  assert.deepEqual(one.refused, [ownWitness.did]);
+  const two = await verifyWitnesses(payload, [own, independent], keys, { threshold: 2, operator: operator.did });
+  assert.equal(two.ok, false);
+  assert.equal(two.strength, "below-threshold");
+  assert.equal(two.signers.length, 1);
+  assert.match(two.reason, /threshold is 2/);
+});
+
+test("a cosignature from a witness the verifier holds no key for is not counted", async () => {
+  const operator = generateAgentIdentity();
+  const other = generateAgentIdentity();
+  const stranger = generateAgentIdentity();
+  const { payload } = await logOf(operator, 2);
+  const cosignature = await cosignLogHead(payload, {
+    did: stranger.did,
+    operator: other.did,
+    keyId: `${stranger.did}#${stranger.keys.verification.keyId}`,
+    privateKeyJwk: stranger.keys.verification.privateKeyJwk,
+  });
+  const verdict = await verifyWitnesses(payload, [cosignature], {}, { threshold: 1, operator: operator.did });
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.strength, "below-threshold");
+  assert.match(verdict.reason, /holds no key for/);
+});
+
+test("a cosignature is over one head, not over whatever head is shown", async () => {
+  const operator = generateAgentIdentity();
+  const other = generateAgentIdentity();
+  const { payload } = await logOf(operator, 2);
+  const later = await logOf(operator, 4);
+  const witness = generateAgentIdentity();
+  const cosignature = await cosignLogHead(payload, {
+    did: witness.did,
+    operator: other.did,
+    keyId: `${witness.did}#${witness.keys.verification.keyId}`,
+    privateKeyJwk: witness.keys.verification.privateKeyJwk,
+  });
+  const keys = { [witness.did]: publicJwk(witness.keys.verification.privateKeyJwk) };
+  const verdict = await verifyWitnesses(later.payload, [cosignature], keys, { threshold: 1, operator: operator.did });
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.signers.length, 0);
 });
 
 test("a checkpoint is due on entries, on time, or on whichever comes first", () => {

@@ -61,14 +61,37 @@ export interface LogInclusion {
 export interface WitnessCosignature {
   /** The witness's DID, which is what a verifier's configured list is keyed by. */
   witness: string;
+  /**
+   * The operator the witness belongs to.
+   *
+   * Witnessing is mutual monitoring: an operator's key witnesses the logs of *other* operators, never its
+   * own. A cosignature that says it belongs to the log's own operator is refused rather than counted,
+   * because an operator cosigning its own log is a second signature and not a second party.
+   */
+  operator: string;
   signature: string;
 }
+
+/**
+ * How strong a head's witnessing is.
+ *
+ * `independent` is the only one a verifier should read as monitoring: at least the threshold of
+ * cosignatures verified and every one of them belongs to an operator other than the log's. The other two
+ * are said plainly rather than dressed up, because a head whose only witness is its own operator is a
+ * head with one party behind it.
+ */
+export type WitnessStrength = "independent" | "own-operator-only" | "below-threshold";
 
 /** What a verifier concludes about a head's witnesses. */
 export interface WitnessVerdict {
   ok: boolean;
+  strength: WitnessStrength;
   /** The witnesses whose cosignatures verified, by DID, with repeats removed. */
   signers: string[];
+  /** The distinct operators those witnesses belong to, the log's own operator never among them. */
+  operators: string[];
+  /** The witnesses refused because they belong to the log's own operator, by DID. */
+  refused: string[];
   threshold: number;
   reason: string;
 }
@@ -261,33 +284,50 @@ export function headOf(head: TreeHeadPayload): string {
 /** A witness's cosignature over a head: the head's digest, signed again by somebody else. */
 export async function cosignLogHead(
   head: TreeHeadPayload,
-  witness: { did: string; keyId: string; privateKeyJwk: Record<string, unknown> },
+  witness: { did: string; operator: string; keyId: string; privateKeyJwk: Record<string, unknown> },
 ): Promise<WitnessCosignature> {
+  if (typeof witness.operator !== "string" || witness.operator.length === 0) {
+    throw new PassportError("a witness names the operator it belongs to: witnessing another operator's log is the point");
+  }
   const signature = await new CompactSign(new TextEncoder().encode(headDigest(head)))
     .setProtectedHeader({ alg: "EdDSA", typ: TREE_HEAD_COSIGNATURE_TYP, kid: witness.keyId })
     .sign(witness.privateKeyJwk);
-  return { witness: witness.did, signature };
+  return { witness: witness.did, operator: witness.operator, signature };
 }
 
 /**
- * Check that enough configured witnesses have cosigned this head.
+ * Check that enough *other operators'* witnesses have cosigned this head.
  *
- * A cosignature from a witness the verifier holds no key for is not counted, and the reason says how many
- * were ignored rather than dropping them silently: a threshold met by witnesses nobody configured is not
- * a threshold.
+ * Witnessing is mutual monitoring, not self-attestation: an operator's witness key signs the logs of
+ * other operators, so a cosignature that belongs to the log's own operator is refused and named rather
+ * than counted. A verifier states a threshold, and the head is `independent` only when the threshold is
+ * met by cosignatures from operators other than the log's own.
+ *
+ * When the only cosignature is the log operator's own, the verdict says `own-operator-only` and says why.
+ * That is the honest answer for a log whose operator has no peers yet: one party has signed, and calling
+ * that monitoring would be reporting a second signature as a second party.
  */
 export async function verifyWitnesses(
   head: TreeHeadPayload,
   cosignatures: readonly WitnessCosignature[],
   keys: Record<string, Record<string, unknown>>,
-  threshold: number,
+  options: { threshold: number; operator: string },
 ): Promise<WitnessVerdict> {
-  if (!Number.isInteger(threshold) || threshold < 1) {
-    throw new PassportError(`a witness threshold is a whole number of at least 1, got ${JSON.stringify(threshold)}`);
+  if (!Number.isInteger(options.threshold) || options.threshold < 1) {
+    throw new PassportError(`a witness threshold is a whole number of at least 1, got ${JSON.stringify(options.threshold)}`);
+  }
+  if (typeof options.operator !== "string" || options.operator.length === 0) {
+    throw new PassportError("a witness check names the log's own operator, so its own witnesses can be refused");
   }
   const signers = new Set<string>();
+  const operators = new Set<string>();
+  const refused = new Set<string>();
   let ignored = 0;
   for (const cosignature of cosignatures) {
+    if (cosignature.operator === options.operator) {
+      refused.add(cosignature.witness);
+      continue;
+    }
     const key = keys[cosignature.witness];
     if (key === undefined) {
       ignored += 1;
@@ -311,16 +351,44 @@ export async function verifyWitnesses(
     const payload = Buffer.from(parts[1] as string, "base64url").toString("utf8");
     if (payload !== headDigest(head)) continue;
     signers.add(cosignature.witness);
+    operators.add(cosignature.operator);
   }
   const list = [...signers].sort();
-  const ok = list.length >= threshold;
+  const operatorList = [...operators].sort();
+  const ownRefused = [...refused].sort();
+  const suffix = ignored > 0 ? `; ${ignored} cosignature(s) came from witnesses this verifier holds no key for` : "";
+  const ownNote = ownRefused.length > 0 ? `; ${ownRefused.length} cosignature(s) were refused because they belong to the log's own operator` : "";
+
+  if (list.length >= options.threshold) {
+    return {
+      ok: true,
+      strength: "independent",
+      signers: list,
+      operators: operatorList,
+      refused: ownRefused,
+      threshold: options.threshold,
+      reason: `${list.length} cosignatures from ${operatorList.length} other operator(s) verified, and the threshold is ${options.threshold}${ownNote}${suffix}`,
+    };
+  }
+  if (list.length === 0 && ownRefused.length > 0) {
+    return {
+      ok: false,
+      strength: "own-operator-only",
+      signers: [],
+      operators: [],
+      refused: ownRefused,
+      threshold: options.threshold,
+      reason: `the only cosignature(s) belong to the log's own operator: that is one party signing its own log, not independent monitoring${suffix}`,
+    };
+  }
   return {
-    ok,
+    ok: false,
+    strength: "below-threshold",
     signers: list,
-    threshold,
-    reason: ok
-      ? `${list.length} of the configured witnesses cosigned this head, and the threshold is ${threshold}`
-      : `${list.length} of the configured witnesses cosigned this head, and the threshold is ${threshold}${ignored > 0 ? `; ${ignored} cosignature(s) came from witnesses this verifier holds no key for` : ""}`,
+    operators: operatorList,
+    refused: ownRefused,
+    threshold: options.threshold,
+    reason: `${list.length} cosignatures from other operators verified, and the threshold is ${options.threshold}${ownNote}${suffix}`,
   };
 }
 

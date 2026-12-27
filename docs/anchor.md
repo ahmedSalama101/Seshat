@@ -94,8 +94,13 @@ transaction carries, so nothing is re-encoded on the way in.
   log head has, so `verifyTreeHead` checks both with the same code.
 - `log.inclusion(index)` returns the proof, and `verifyLogInclusion(proof, head)` checks it against a
   head rather than against whatever root the proof names.
-- `cosignLogHead` and `verifyWitnesses` are the witness half: cosignatures over the head's digest,
-  counted against keys the verifier configured, to a stated threshold.
+- `cosignLogHead` and `verifyWitnesses` are the witness half, and the rule is mutual monitoring rather
+  than self-attestation: every cosignature carries the operator it belongs to, `verifyWitnesses` takes the
+  log's own operator and refuses cosignatures that belong to it, and a head is `independent` only when the
+  verifier's threshold is met by other operators' witnesses. A cosignature from a witness the verifier
+  holds no key for is not counted. The verdict's `strength` says `below-threshold` when too few other
+  operators signed and `own-operator-only` when the only cosignature is the log operator's own, which is
+  the answer for a log whose operator has no peers yet.
 - `checkpointDue`, `checkpointTreeHead` and `verifyCheckpoint` put the head's digest on a chain every so
   many entries or every so long, and read it back. Both checkpoint functions refuse an anchor whose
   `attestedBy` is not `chain`, which is the guard that keeps the two paths from being reported as one.

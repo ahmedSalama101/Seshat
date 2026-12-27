@@ -3649,11 +3649,21 @@ the same statement the registry's log makes - issuer, tree size, root, instant -
 operator's verification key, so one verifier path covers both. Every entry has an inclusion proof against
 a head, and `verifyLogInclusion` refuses a proof whose size or root is not the head's.
 
-**Witnesses.** A head on its own is one party's word. `cosignLogHead` produces a witness cosignature over
-the head's digest, and `verifyWitnesses` counts the cosignatures that verify against keys the verifier
-itself configured, to a threshold it states. A cosignature from a witness the verifier holds no key for
-is not counted and is reported in the reason rather than dropped quietly: a threshold met by witnesses
-nobody configured is not a threshold.
+**Witnesses are mutual monitoring, not self-attestation.** A head on its own is one party's word, and a
+second signature by the same party does not make it two. So a witness key belongs to an operator and
+cosigns the logs of *other* operators: every cosignature carries the operator it belongs to, and
+`verifyWitnesses` takes the log's own operator and refuses any cosignature that belongs to it, naming the
+witnesses it refused instead of counting them.
+
+**What a verifier asks for, and what it says when it does not get it.** A verifier states a threshold, and
+a head is `independent` only when the threshold is met by cosignatures from operators other than the
+log's own. A cosignature from a witness the verifier holds no key for is not counted and is reported,
+because a threshold met by witnesses nobody configured is not a threshold. The verdict carries a
+`strength`, and the other two values are said plainly: `below-threshold` when too few other operators
+signed, and `own-operator-only` when the only cosignature is the log operator's own. The second is the
+honest answer for a log whose operator has no peers yet - one party has signed its own log, and calling
+that monitoring would be reporting a second signature as a second party. This build is in that position
+today, and the verdict says so rather than implying an independence nothing supplies.
 
 **A checkpoint is what ties the two paths together.** The head's digest goes on a chain every so many
 entries or every so long, whichever comes first (`checkpointDue`), and that one transaction covers every
