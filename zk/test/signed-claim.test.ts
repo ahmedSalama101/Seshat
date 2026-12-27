@@ -16,6 +16,8 @@ import {
   SIGNED_CLAIMS,
   buildSignedTree,
   proveSignedClaim,
+  samePublicInputs,
+  statementPublicInputs,
   verifySignedClaim,
   type Attestation,
   type SignedClaim,
@@ -111,4 +113,43 @@ test("a proof about a root the verifier did not pin is refused before any arithm
   assert.equal(verdict.verified, false);
   assert.equal(verdict.rootMatches, false);
   assert.match(verdict.reason, /commits to root/);
+});
+
+test("the reviewer's attack: a proof of one statement cannot be presented as another", async () => {
+  // The attack was that nothing compared the prover's public inputs to the statement, and the pinned root
+  // was compared against a `root` field the prover also supplied. So a proof of a true attestation was
+  // presented as a proof of a different issuer, subject, threshold or instant.
+  const claim = "domain-proficiency-gte" as const;
+  const tree = await buildSignedTree([attestation(claim, 90)]);
+  const honest = statement(claim, tree.root, { threshold: 80 });
+  const proof = await proveSignedClaim(attestation(claim, 90), tree.paths[0] as { path: string[]; index: number }, honest);
+
+  // What the verifier must refuse: the same proof, the same bytes, a different statement.
+  const moved = (change: Partial<typeof honest>) => ({
+    ...proof,
+    statement: { ...proof.statement, ...change },
+    root: change.root ?? proof.root,
+  });
+  for (const attack of [
+    moved({ issuer: "999999" }),
+    moved({ subject: "888888" }),
+    moved({ threshold: 99 }),
+    moved({ now: 1_750_000_001 }),
+    moved({ root: "0x" + "11".repeat(32) }),
+  ]) {
+    const verdict = await verifySignedClaim(attack, { expectedRoot: tree.root });
+    assert.equal(verdict.verified, false, `the proof was accepted for a statement it was not made about: ${JSON.stringify(attack.statement)}`);
+  }
+
+  // The honest one still verifies, so the refusal is the binding and not a broken path.
+  const good = await verifySignedClaim(proof, { expectedRoot: tree.root });
+  assert.equal(good.verified, true, good.reason);
+
+  // And the comparison itself is exact: one field changed is not equal.
+  const expected = statementPublicInputs(honest);
+  assert.equal(samePublicInputs(expected, proof.publicInputs), true);
+  const shifted = [...proof.publicInputs];
+  shifted[3] = "0x01";
+  assert.equal(samePublicInputs(expected, shifted), false);
+  assert.equal(samePublicInputs(expected, proof.publicInputs.slice(0, 4)), false);
 });
