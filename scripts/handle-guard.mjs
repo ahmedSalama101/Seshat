@@ -20,39 +20,43 @@
 
 import { after } from "node:test";
 
-const settleMs = Number(process.env.SESHAT_HANDLE_GUARD_MS ?? 250);
+const settleMs = Number(process.env.SESHAT_HANDLE_GUARD_MS ?? 1000);
 
-after(async () => {
-  // A server handle is released a moment after `close()` resolves: measured, it is still in the handle
-  // list immediately after and gone within 200ms. A file that closed what it opened says nothing.
-  await new Promise((resolve) => setTimeout(resolve, settleMs));
-  // The runner's own pipes are handles too: stdout, stderr and the IPC channel are always open, and a
-  // guard that counted them would fire on every file. A pipe is a Socket with no port on either end.
-  const pipes = new Set([process.stdout, process.stderr, process.stdin]);
-  const handles = (process._getActiveHandles?.() ?? []).filter((handle) => {
-    if (pipes.has(handle)) return false;
-    const name = handle?.constructor?.name;
-    if (name === "Socket" && typeof handle.remotePort !== "number" && typeof handle.localPort !== "number") return false;
-    return true;
-  });
-  const requests = process._getActiveRequests?.() ?? [];
-  if (handles.length === 0 && requests.length === 0) return;
-  const counts = {};
-  for (const handle of handles) {
-    const name = handle?.constructor?.name ?? typeof handle;
-    counts[name] = (counts[name] ?? 0) + 1;
-  }
-  process.stderr.write(`handle-guard: still open after its tests: ${JSON.stringify(counts)} requests=${requests.length}\n`);
-  for (const handle of handles) {
-    if (handle?.constructor?.name === "Server" && typeof handle.address === "function") {
-      const address = handle.address();
-      process.stderr.write(`handle-guard: server listening on ${typeof address === "object" && address ? `${address.address}:${address.port}` : String(address)}\n`);
+/**
+ * Armed when this file's tests are done, and only fires if something else is keeping the process alive.
+ *
+ * An unref'd timer does not hold the event loop open by itself. So a file that closes what it opened
+ * drains, exits, and the timer never runs; a file that left a server listening stays alive and the timer
+ * fires. It is armed in `after()` rather than at import so it cannot fire during the tests, and it does
+ * not check inside `after()` itself: this hook is registered before the file's own hooks, so a file that
+ * closes in a file-level `test.after` would be reported as a leak - which is exactly what happened on
+ * security-review-privacy-dos.test.js, a file that closes nine servers in its own `after` and exits
+ * cleanly in four seconds.
+ */
+after(() => {
+  const timer = setTimeout(() => {
+    const pipes = new Set([process.stdout, process.stderr, process.stdin]);
+    const handles = (process._getActiveHandles?.() ?? []).filter((handle) => {
+      if (pipes.has(handle)) return false;
+      const name = handle?.constructor?.name;
+      if (name === "Socket" && typeof handle.remotePort !== "number" && typeof handle.localPort !== "number") return false;
+      return true;
+    });
+    const requests = process._getActiveRequests?.() ?? [];
+    if (handles.length === 0 && requests.length === 0) return;
+    const counts = {};
+    for (const handle of handles) {
+      const name = handle?.constructor?.name ?? typeof handle;
+      counts[name] = (counts[name] ?? 0) + 1;
     }
-    if (handle?.constructor?.name === "Socket" && typeof handle.remotePort === "number") {
-      process.stderr.write(`handle-guard: socket local=${String(handle.localPort)} remote=${String(handle.remotePort)} destroyed=${String(handle.destroyed)}\n`);
+    process.stderr.write(`handle-guard: still open after its tests: ${JSON.stringify(counts)} requests=${requests.length}\n`);
+    for (const handle of handles) {
+      if (handle?.constructor?.name === "Server" && typeof handle.address === "function") {
+        const address = handle.address();
+        process.stderr.write(`handle-guard: server listening on ${typeof address === "object" && address ? `${address.address}:${address.port}` : String(address)}\n`);
+      }
     }
-  }
-  // Ending the process is the point: the handles this file left open would otherwise keep the runner
-  // waiting out the whole per-test timeout, and the report would be the file instead of what it held.
-  process.exit(1);
+    process.exit(1);
+  }, settleMs);
+  timer.unref();
 });
