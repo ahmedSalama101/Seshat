@@ -67,3 +67,38 @@ test("a certification at onboarding is not an assessment, and is refused", () =>
 test("a C3 that is not an object is refused rather than read as empty", () => {
   assert.throws(() => onboardingLayerProblems({ c3: null }), /is a security record, not nothing/);
 });
+
+/**
+ * The review's attack: a lifetime count written as text.
+ *
+ * `"5000"` is not zero, but a check that only asks `typeof value === "number"` reads it as empty, so a C4
+ * that arrives with five thousand completed tasks and nine hundred thousand of economic value passed
+ * onboarding with no problem at all. The record below is the honest empty one with two fields relabelled,
+ * which is the smallest change that carries history, and the honest record next to it has to stay empty.
+ */
+test("a C4 whose lifetime counts are strings is refused, and each field is named", () => {
+  const c4 = emptyC4EconomicReputation() as unknown as Record<string, unknown>;
+  const stats = (c4.lifetime_stats as Record<string, unknown>);
+  stats.tasks_completed = "5000";
+  stats.total_economic_value_generated = "900000";
+  const problems = onboardingLayerProblems({ c4 });
+  assert.deepEqual(problems, [
+    "C4.lifetime_stats.tasks_completed is not zero",
+    "C4.lifetime_stats.total_economic_value_generated is not zero",
+  ]);
+  // The honest record with numbers in the same fields raises nothing, so the refusal is about the value
+  // and not about the fields being present.
+  assert.deepEqual(onboardingLayerProblems({ c4: emptyC4EconomicReputation() }), []);
+});
+
+test("a C3 whose scores are strings is refused rather than read as zero", () => {
+  const c3 = emptyC3SecurityRecord() as unknown as Record<string, unknown>;
+  c3.gratis_score_current = "0";
+  c3.guard_score_current = "5";
+  const problems = onboardingLayerProblems({ c3 });
+  assert.deepEqual(problems, [
+    "C3.gratis_score_current is not zero",
+    "C3.guard_score_current is not zero",
+  ]);
+  assert.deepEqual(onboardingLayerProblems({ c3: emptyC3SecurityRecord() }), []);
+});

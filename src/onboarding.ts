@@ -73,8 +73,17 @@ export function emptyC4EconomicReputation(): C4EconomicReputation {
   };
 }
 
-function nonZero(value: unknown): boolean {
-  return typeof value === "number" && Number.isFinite(value) && value !== 0;
+/**
+ * Does this field carry history?
+ *
+ * A value that is not a number is not a zero: `"5000"` written as text is a lifetime count someone meant
+ * to send, and a check that reads it as empty lets a record with history through onboarding. So the only
+ * thing that counts as empty is a number that is finite and zero, or a field that is not there at all.
+ */
+function carriesHistory(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value !== "number") return true;
+  return !Number.isFinite(value) || value !== 0;
 }
 
 /**
@@ -89,25 +98,25 @@ export function onboardingLayerProblems(layers: { c3?: unknown; c4?: unknown }):
   if (layers.c3 !== undefined) {
     const c3 = layers.c3 as Partial<C3SecurityRecord> | null;
     if (c3 === null || typeof c3 !== "object") throw new PassportError("a C3 at onboarding is a security record, not nothing");
-    if (nonZero(c3.gratis_score_current)) problems.push("C3.gratis_score_current is not zero");
-    if (nonZero(c3.guard_score_current)) problems.push("C3.guard_score_current is not zero");
+    if (carriesHistory(c3.gratis_score_current)) problems.push("C3.gratis_score_current is not zero");
+    if (carriesHistory(c3.guard_score_current)) problems.push("C3.guard_score_current is not zero");
     if (Array.isArray(c3.gratis_score_history) && c3.gratis_score_history.length > 0) {
       problems.push(`C3.gratis_score_history carries ${String(c3.gratis_score_history.length)} period(s)`);
     }
     const incidents = c3.incident_summary;
     if (incidents !== undefined) {
       for (const field of ["P0_lifetime", "P1_lifetime", "P2_90d"] as const) {
-        if (nonZero(incidents[field])) problems.push(`C3.incident_summary.${field} is not zero`);
+        if (carriesHistory(incidents[field])) problems.push(`C3.incident_summary.${field} is not zero`);
       }
       if (incidents.last_P0 !== null && incidents.last_P0 !== undefined) problems.push("C3.incident_summary.last_P0 names an incident");
       if (incidents.last_P1 !== null && incidents.last_P1 !== undefined) problems.push("C3.incident_summary.last_P1 names an incident");
     }
     const fvb = c3.fvb_stats;
     if (fvb !== undefined) {
-      if (nonZero(fvb.rollback_rate_lifetime)) problems.push("C3.fvb_stats.rollback_rate_lifetime is not zero");
-      if (nonZero(fvb.rollback_rate_90d)) problems.push("C3.fvb_stats.rollback_rate_90d is not zero");
+      if (carriesHistory(fvb.rollback_rate_lifetime)) problems.push("C3.fvb_stats.rollback_rate_lifetime is not zero");
+      if (carriesHistory(fvb.rollback_rate_90d)) problems.push("C3.fvb_stats.rollback_rate_90d is not zero");
     }
-    if (c3.recovery_stats !== undefined && c3.recovery_stats !== null && nonZero(c3.recovery_stats.restores_attempted)) {
+    if (c3.recovery_stats !== undefined && c3.recovery_stats !== null && carriesHistory(c3.recovery_stats.restores_attempted)) {
       problems.push("C3.recovery_stats counts restores, and an agent that has not launched has none");
     }
     if (c3.agentHarm_certification !== undefined && c3.agentHarm_certification.passed === true) {
@@ -118,17 +127,17 @@ export function onboardingLayerProblems(layers: { c3?: unknown; c4?: unknown }):
   if (layers.c4 !== undefined) {
     const c4 = layers.c4 as Partial<C4EconomicReputation> | null;
     if (c4 === null || typeof c4 !== "object") throw new PassportError("a C4 at onboarding is an economic record, not nothing");
-    if (nonZero(c4.mizan_reputation_score)) problems.push("C4.mizan_reputation_score is not zero");
+    if (carriesHistory(c4.mizan_reputation_score)) problems.push("C4.mizan_reputation_score is not zero");
     const stats = c4.lifetime_stats;
     if (stats !== undefined) {
       for (const field of ["tasks_completed", "tasks_failed", "success_rate", "avg_quality_score", "total_economic_value_generated", "unique_clients_served"] as const) {
-        if (nonZero(stats[field])) problems.push(`C4.lifetime_stats.${field} is not zero`);
+        if (carriesHistory(stats[field])) problems.push(`C4.lifetime_stats.${field} is not zero`);
       }
     }
     const bne = c4.bne_compliance;
     if (bne !== undefined) {
-      if (nonZero(bne.overall_rate)) problems.push("C4.bne_compliance.overall_rate is not zero");
-      if (nonZero(bne.deviation_count_lifetime)) problems.push("C4.bne_compliance.deviation_count_lifetime is not zero");
+      if (carriesHistory(bne.overall_rate)) problems.push("C4.bne_compliance.overall_rate is not zero");
+      if (carriesHistory(bne.deviation_count_lifetime)) problems.push("C4.bne_compliance.deviation_count_lifetime is not zero");
     }
     if (Array.isArray(c4.ported_reputation) && c4.ported_reputation.length > 0) {
       problems.push(`C4.ported_reputation carries ${String(c4.ported_reputation.length)} ported record(s)`);
