@@ -1336,15 +1336,18 @@ export {
   checkpointId,
   checkpointRecord,
   checkpointTreeHead,
+  consistencyPath,
   cosignLogHead,
   headDigest,
   headOf,
   verifyCheckpoint,
   verifyCheckpointCovers,
+  verifyConsistency,
   verifyLogInclusion,
   verifyWitnesses,
 } from "./transparency-log.js";
 export type {
+  CheckpointOptions,
   CheckpointPolicy,
   CoverageVerdict,
   LogInclusion,

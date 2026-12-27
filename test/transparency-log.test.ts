@@ -20,6 +20,7 @@ import {
   checkTreeHead,
   checkpointDue,
   checkpointTreeHead,
+  consistencyPath,
   cosignLogHead,
   encodeAnchorData,
   generateAgentIdentity,
@@ -27,6 +28,7 @@ import {
   SAMPLE_SCRIBE,
   verifyCheckpoint,
   verifyCheckpointCovers,
+  verifyConsistency,
   verifyLogInclusion,
   verifyTreeHead,
   verifyWitnesses,
@@ -136,16 +138,86 @@ test("a head that goes backwards is refused, and two roots at one size are a for
   const fork = checkTreeHead(first, { root: "b".repeat(64), size: 5 });
   assert.equal(fork.ok, false);
   assert.match(fork.reason, /fork/);
-  const grown = checkTreeHead(first, { root: "c".repeat(64), size: 9 });
-  assert.equal(grown.ok, true);
-  assert.match(grown.reason, /consistency proof/, "a longer head is accepted, and the gap is named rather than hidden");
+  const longer = checkTreeHead(first, { root: "c".repeat(64), size: 9 });
+  assert.equal(longer.ok, false, "a longer head is not accepted on its word any more");
+  assert.match(longer.reason, /without a consistency proof/);
+});
+
+test("a longer head is accepted only when the proof shows it extends the one held", async () => {
+  const operator = generateAgentIdentity();
+  const log = new MerkleTransparencyLog(operator.did);
+  for (let index = 0; index < 3; index += 1) log.append(record(`did-registration:did:seshat:${index}`, (index + 1).toString(16).padStart(64, "a")));
+  const small = await log.head({ key: operator.keys.verification, now: NOW });
+  for (let index = 3; index < 5; index += 1) log.append(record(`did-registration:did:seshat:${index}`, (index + 1).toString(16).padStart(64, "a")));
+  const grown = await log.head({ key: operator.keys.verification, now: NOW });
+  const proof = log.consistency(3);
+  assert.equal(verifyConsistency({ size: small.payload.tree_size, root: small.payload.root }, { size: grown.payload.tree_size, root: grown.payload.root }, proof), true);
+  const check = checkTreeHead({ root: small.payload.root, size: 3 }, { root: grown.payload.root, size: 5 }, proof);
+  assert.equal(check.ok, true, check.reason);
+  assert.match(check.reason, /extends the one held/);
+});
+
+test("the consistency proof refuses the cases it exists for", async () => {
+  const operator = generateAgentIdentity();
+  const log = new MerkleTransparencyLog(operator.did);
+  for (let index = 0; index < 4; index += 1) log.append(record(`did-registration:did:seshat:${index}`, (index + 1).toString(16).padStart(64, "a")));
+  const head = await log.head({ key: operator.keys.verification, now: NOW });
+  const two = await log.head({ key: operator.keys.verification, now: NOW, size: 2 });
+  assert.equal(verifyConsistency({ size: 4, root: head.payload.root }, { size: 4, root: head.payload.root }, []), true);
+  assert.equal(verifyConsistency({ size: 4, root: head.payload.root }, { size: 4, root: "0".repeat(64) }, []), false);
+  assert.equal(verifyConsistency({ size: 4, root: head.payload.root }, { size: 4, root: head.payload.root }, ["a".repeat(64)]), false);
+  assert.equal(verifyConsistency({ size: 4, root: head.payload.root }, { size: 2, root: "0".repeat(64) }, []), false);
+  const proof = log.consistency(2);
+  assert.equal(verifyConsistency({ size: 3, root: "0".repeat(64) }, { size: 4, root: head.payload.root }, proof), false);
+  assert.equal(verifyConsistency({ size: 2, root: "0".repeat(64) }, { size: 4, root: head.payload.root }, proof), false);
+  const tampered = proof.map((hash, index) => (index === 0 ? hash.replace(/^./, (first) => (first === "a" ? "b" : "a")) : hash));
+  assert.equal(verifyConsistency({ size: 2, root: two.payload.root }, { size: 4, root: head.payload.root }, tampered), false);
+});
+
+test("a log that forked does not prove consistency, however long it is", async () => {
+  const operator = generateAgentIdentity();
+  // The tree the verifier accepted: four entries.
+  const honest = new MerkleTransparencyLog(operator.did);
+  for (let index = 0; index < 4; index += 1) honest.append(record(`did-registration:did:seshat:${index}`, (index + 1).toString(16).padStart(64, "a")));
+  const small = await honest.head({ key: operator.keys.verification, now: NOW });
+  // A log that shares the first three entries and rewrites the fourth, then grows: longer, and not the
+  // tree the verifier holds. A proof of a prefix the two never disagreed about would prove nothing.
+  const forked = new MerkleTransparencyLog(operator.did);
+  for (let index = 0; index < 3; index += 1) forked.append(record(`did-registration:did:seshat:${index}`, (index + 1).toString(16).padStart(64, "a")));
+  forked.append(record("did-registration:did:seshat:other", "e".repeat(64)));
+  forked.append(record("did-registration:did:seshat:4", "5".repeat(64)));
+  const grown = await forked.head({ key: operator.keys.verification, now: NOW });
+  const proof = forked.consistency(4);
+  assert.equal(verifyConsistency({ size: 4, root: small.payload.root }, { size: 5, root: grown.payload.root }, proof), false);
+  const check = checkTreeHead({ root: small.payload.root, size: 4 }, { root: grown.payload.root, size: 5 }, proof);
+  assert.equal(check.ok, false);
+  assert.match(check.reason, /different tree/);
+});
+
+test("a checkpoint refuses a head that does not extend the one before it", async () => {
+  const operator = generateAgentIdentity();
+  const log = new MerkleTransparencyLog(operator.did);
+  for (let index = 0; index < 2; index += 1) log.append(record(`did-registration:did:seshat:${index}`, (index + 1).toString(16).padStart(64, "a")));
+  const first = await log.head({ key: operator.keys.verification, now: NOW });
+  log.append(record("did-registration:did:seshat:2", "3".repeat(64)));
+  const second = await log.head({ key: operator.keys.verification, now: NOW });
+  const chain = chainAnchor();
+  await assert.rejects(() => checkpointTreeHead(chain, second.payload), /states the head it extends and the proof, or that it is the log's first/);
+  await assert.rejects(
+    () => checkpointTreeHead(chain, second.payload, { extends: { head: first.payload, proof: ["f".repeat(64)] } }),
+    /this head is not checkpointed/,
+  );
+  const receipt = await checkpointTreeHead(chain, second.payload, { extends: { head: first.payload, proof: log.consistency(2) } });
+  assert.match(receipt.reference, /^0x[0-9a-f]{64}$/);
+  const check = await verifyCheckpoint(chain, second.payload);
+  assert.equal(check.matches, true);
 });
 
 test("a chain checkpoint makes the log's entries as good as anything else the chain holds", async () => {
   const operator = generateAgentIdentity();
   const { log, payload } = await logOf(operator, 4);
   const chain = chainAnchor();
-  const receipt = await checkpointTreeHead(chain, payload);
+  const receipt = await checkpointTreeHead(chain, payload, { first: true });
   assert.match(receipt.reference, /^0x[0-9a-f]{64}$/, "the checkpoint is a chain transaction");
   const proof = log.inclusion(3);
   const covered = await verifyCheckpointCovers(chain, payload, proof);
@@ -200,7 +272,7 @@ test("no path lets the log's word be reported as a chain's", async () => {
   const operator = generateAgentIdentity();
   const { payload } = await logOf(operator, 2);
   const logAnchor = new TransparencyLogAnchor(new MerkleTransparencyLog(operator.did));
-  await assert.rejects(() => checkpointTreeHead(logAnchor, payload), /a log's own word is not a chain's/);
+  await assert.rejects(() => checkpointTreeHead(logAnchor, payload, { first: true }), /a log's own word is not a chain's/);
   await assert.rejects(() => verifyCheckpoint(logAnchor, payload), /a log's own word is not a chain's/);
 });
 

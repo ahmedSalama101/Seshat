@@ -23,12 +23,12 @@
  * makes - issuer, tree size, root, instant - signed with the log operator's verification key, so a
  * verifier that already checks registry heads checks these the same way.
  *
- * **What this does not do, and the gap is named.** It does not prove that a longer head extends the one a
- * verifier already holds: that needs a consistency proof between two tree sizes, and `src/log.ts` says in
- * its own words that it has none. What this module does is refuse a head that goes backwards and refuse
- * two different roots at a size the verifier has already seen, which catches a rollback and a fork at a
- * size that was seen. A log that forks and shows a *longer* different tree is bounded by the chain
- * checkpoint instead: a head that was checkpointed cannot be rewritten without the chain disagreeing.
+ * **Growth is proved, not assumed.** A longer head is accepted only with a consistency proof (RFC 9162
+ * §2.1.4): `consistencyPath` produces it and `verifyConsistency` walks it from the old root to the new
+ * one, so a log that forks and shows a longer different tree fails at one end or the other. A head that
+ * goes backwards is refused, two roots at one size are a fork, and `checkpointTreeHead` refuses to write a
+ * head that does not prove it extends the one before it, so a fork cannot become permanent by being the
+ * head that reached the chain.
  */
 
 import { createHash } from "node:crypto";
@@ -36,7 +36,7 @@ import { CompactSign, compactVerify } from "jose";
 import type { Anchor, AnchorAttestation, AnchorCheck, AnchorReading, AnchorReceipt, AnchorRecord } from "./anchor.js";
 import { canonicalize, sha3_256Hex } from "./canonical.js";
 import { PassportError } from "./issue.js";
-import { auditPath, merkleRoot, signTreeHead, verifyInclusion, type TreeHeadPayload } from "./log.js";
+import { auditPath, merkleNodeHash, merkleRoot, signTreeHead, splitPoint, verifyInclusion, type TreeHeadPayload } from "./log.js";
 import type { AgentKeyPair } from "./types.js";
 
 /** A witness's cosignature `typ`, distinct from the log's own signature over the same head. */
@@ -191,6 +191,14 @@ export class MerkleTransparencyLog {
       path: auditPath(index, leaves),
       root: merkleRoot(leaves),
     };
+  }
+
+  /** The consistency proof between the tree at `oldSize` entries and the one at `size`, or the whole log. */
+  consistency(oldSize: number, size: number = this.leaves.length): string[] {
+    if (!Number.isInteger(size) || size < 1 || size > this.leaves.length) {
+      throw new PassportError(`a consistency proof ends at 1 to ${this.leaves.length} entries, got ${JSON.stringify(size)}`);
+    }
+    return consistencyPath(oldSize, this.leaves.slice(0, size));
   }
 
   /** The index of every entry written under an identifier, oldest first. */
@@ -392,6 +400,85 @@ export async function verifyWitnesses(
   };
 }
 
+/** RFC 9162 §2.1.4's `SUBPROOF`: the hashes a verifier needs to walk from the old tree to the new one. */
+function subproof(m: number, leaves: readonly string[], complete: boolean): string[] {
+  const n = leaves.length;
+  if (m === n) return complete ? [] : [merkleRoot([...leaves])];
+  const k = splitPoint(n);
+  if (m <= k) return [...subproof(m, leaves.slice(0, k), complete), merkleRoot(leaves.slice(k))];
+  return [...subproof(m - k, leaves.slice(k), false), merkleRoot(leaves.slice(0, k))];
+}
+
+/**
+ * The consistency proof between a tree of `oldSize` entries and a bigger one (RFC 9162 §2.1.4).
+ *
+ * What it is for: a verifier that accepted a head at N entries has to be able to tell a log that grew
+ * from a log that forked. The proof is the hashes that connect the old root to the new one, and
+ * `verifyConsistency` walks them.
+ */
+export function consistencyPath(oldSize: number, leafHashes: readonly string[]): string[] {
+  const size = leafHashes.length;
+  if (!Number.isInteger(oldSize) || oldSize < 1) throw new PassportError(`a consistency proof starts at a whole number of entries of at least 1, got ${JSON.stringify(oldSize)}`);
+  if (oldSize > size) throw new PassportError(`a consistency proof cannot start at ${oldSize} entries of a tree of ${size}`);
+  if (oldSize === size) return [];
+  return subproof(oldSize, [...leafHashes], true);
+}
+
+/**
+ * Whether `next` is the same tree as `old`, grown (RFC 9162 §2.1.4.2).
+ *
+ * Same size: the proof must be empty and the roots equal. A smaller next tree is refused, because a tree
+ * cannot grow backwards. Bigger: the proof is walked from the old root to the new one, and both ends have
+ * to land - the old root exactly, and the new root exactly. A forked tree fails at one end or the other.
+ */
+export function verifyConsistency(
+  old: { size: number; root: string },
+  next: { size: number; root: string },
+  proof: readonly string[],
+): boolean {
+  if (!Number.isInteger(old.size) || !Number.isInteger(next.size)) return false;
+  if (old.size < 1 || next.size < old.size) return false;
+  if (old.size === next.size) return proof.length === 0 && old.root === next.root;
+  let fn = old.size - 1;
+  let sn = next.size - 1;
+  while ((fn & 1) === 1) {
+    fn >>>= 1;
+    sn >>>= 1;
+  }
+  let from: string;
+  let to: string;
+  let rest: readonly string[];
+  if (fn === 0) {
+    from = old.root;
+    to = old.root;
+    rest = proof;
+  } else {
+    const first = proof[0];
+    if (first === undefined) return false;
+    from = first;
+    to = first;
+    rest = proof.slice(1);
+  }
+  for (const hash of rest) {
+    if (sn === 0) return false;
+    if ((fn & 1) === 1 || fn === sn) {
+      from = merkleNodeHash(hash, from);
+      to = merkleNodeHash(hash, to);
+      if ((fn & 1) === 0) {
+        while (fn !== 0 && (fn & 1) === 0) {
+          fn >>>= 1;
+          sn >>>= 1;
+        }
+      }
+    } else {
+      to = merkleNodeHash(to, hash);
+    }
+    fn >>>= 1;
+    sn >>>= 1;
+  }
+  return sn === 0 && from === old.root && to === next.root;
+}
+
 /**
  * Refuse a head that goes backwards, and refuse two roots at the same size.
  *
@@ -399,7 +486,7 @@ export async function verifyWitnesses(
  * hiding entries it published. The second is a fork: two roots at one size are two different histories.
  * A longer head is accepted, and the reason says what that does and does not establish.
  */
-export function checkTreeHead(seen: TreeHeadSeen | null, next: TreeHeadSeen): TreeHeadCheck {
+export function checkTreeHead(seen: TreeHeadSeen | null, next: TreeHeadSeen, proof?: readonly string[]): TreeHeadCheck {
   if (seen === null) return { ok: true, reason: "no earlier head was seen, so this one is the first" };
   if (next.size < seen.size) {
     return { ok: false, reason: `rollback: this head covers ${next.size} entries and the one already held covers ${seen.size}` };
@@ -408,10 +495,19 @@ export function checkTreeHead(seen: TreeHeadSeen | null, next: TreeHeadSeen): Tr
     if (next.root === seen.root) return { ok: true, reason: `the same head at ${next.size} entries` };
     return { ok: false, reason: `fork: two different roots at ${next.size} entries` };
   }
-  return {
-    ok: true,
-    reason: `${seen.size} entries were held and this head covers ${next.size}; that it extends the same tree needs a consistency proof, which this build does not have`,
-  };
+  if (proof === undefined || proof.length === 0) {
+    return {
+      ok: false,
+      reason: `a longer head is refused without a consistency proof: this one covers ${next.size} entries and the one held covers ${seen.size}`,
+    };
+  }
+  if (!verifyConsistency(seen, next, proof)) {
+    return {
+      ok: false,
+      reason: `fork: the consistency proof does not show that the tree at ${next.size} entries extends the one held at ${seen.size}, so it is a different tree`,
+    };
+  }
+  return { ok: true, reason: `the tree at ${next.size} entries extends the one held at ${seen.size}, and the proof says so` };
 }
 
 /** The identifier a log's head is checkpointed under on a chain. */
@@ -436,9 +532,38 @@ function requireChain(anchor: Anchor, what: string): void {
   }
 }
 
-/** Put a head's digest on a chain. The anchor must be a chain's, and the guard is the point. */
-export async function checkpointTreeHead(chain: Anchor, head: TreeHeadPayload): Promise<AnchorReceipt> {
+/** What a checkpoint needs to know about the head before it. */
+export interface CheckpointOptions {
+  /** The head this one must extend, and the proof that it does. Absent only for the first checkpoint. */
+  extends?: { head: TreeHeadPayload; proof: readonly string[] };
+  /** Set for the first checkpoint of a log, where there is no earlier head to extend. */
+  first?: boolean;
+}
+
+/**
+ * Put a head's digest on a chain. The anchor must be a chain's, and the guard is the point.
+ *
+ * A checkpoint is also where a fork would become permanent, so a head is only written when it either
+ * states that it is the first, or proves that it extends the head before it. Both are explicit: a caller
+ * that forgets both gets a refusal, not a checkpoint of a head nobody showed was the same tree.
+ */
+export async function checkpointTreeHead(chain: Anchor, head: TreeHeadPayload, options: CheckpointOptions = {}): Promise<AnchorReceipt> {
   requireChain(chain, "a checkpoint");
+  if (options.extends !== undefined) {
+    const previous = options.extends.head;
+    if (previous.iss !== head.iss) {
+      throw new PassportError(`a checkpoint extends a head of the same log, and this one extends ${previous.iss}`);
+    }
+    if (previous.tree_size >= head.tree_size) {
+      throw new PassportError(`a checkpoint extends a smaller head, and ${previous.tree_size} is not smaller than ${head.tree_size}`);
+    }
+    const check = checkTreeHead({ root: previous.root, size: previous.tree_size }, { root: head.root, size: head.tree_size }, options.extends.proof);
+    if (!check.ok) throw new PassportError(`this head is not checkpointed: ${check.reason}`);
+  } else if (options.first !== true) {
+    throw new PassportError(
+      "a checkpoint states the head it extends and the proof, or that it is the log's first: a head written without either could be a fork",
+    );
+  }
   return chain.write(checkpointRecord(head));
 }
 

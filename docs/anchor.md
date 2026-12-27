@@ -104,11 +104,13 @@ transaction carries, so nothing is re-encoded on the way in.
 - `checkpointDue`, `checkpointTreeHead` and `verifyCheckpoint` put the head's digest on a chain every so
   many entries or every so long, and read it back. Both checkpoint functions refuse an anchor whose
   `attestedBy` is not `chain`, which is the guard that keeps the two paths from being reported as one.
-- `checkTreeHead` refuses a head that goes backwards and refuses two roots at one size.
-
-What it does not do: prove that a longer head extends the one a verifier already holds. That needs a
-consistency proof, `src/log.ts` has none, and the reason string from `checkTreeHead` says so rather than
-leaving a reader to assume the check was made. A longer forked tree is bounded by the checkpoint instead.
+- `consistencyPath(oldSize)` and `verifyConsistency(old, next, proof)` are RFC 9162 §2.1.4: the proof that
+  the tree at a later size is the same tree, grown. `checkTreeHead` refuses a head that goes backwards,
+  refuses two roots at one size, and refuses a longer head that arrives without a proof or with one that
+  does not walk from the old root to the new one.
+- `checkpointTreeHead(chain, head, { extends: { head: previous, proof } })` refuses to write a head that
+  does not prove it extends the one before it, and `{ first: true }` is the only way to say there is
+  nothing to extend. A fork cannot become permanent by being the head that reached the chain.
 
 ## The third implementation
 
