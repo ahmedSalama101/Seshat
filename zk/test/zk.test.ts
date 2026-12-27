@@ -96,6 +96,44 @@ test("a tasks-gt-N claim proves above the threshold and refuses below it", async
   await assert.rejects(() => proveClaim(windowOf(tasks(2)), statement), /not enough tasks|Cannot satisfy constraint|failed/i);
 });
 
+test("a quality-gte-Q claim proves when the window's assessed quality reaches the score, and refuses below it", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "quality-gte-Q", minQuality: 80 };
+  const scored = (scores: number[]): LogEntry[] =>
+    scores.map((quality, i) => ({ id: String(2000 + i), kind: 1 as const, severity: 0 as const, time: 1_700_000_100 + i * 60, quality }));
+
+  const claim = await proveClaim(windowOf(scored([80, 95, 88])), statement);
+  const verdict = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.threshold, 80);
+  assert.equal(verdict.claim, "quality-gte-Q");
+
+  // The mean is what the claim is about: 70 and 90 average 80, and one task at 79 among three above it
+  // still averages 84.3, so the failing window has to be one whose mean is below the score.
+  await assert.rejects(() => proveClaim(windowOf(scored([79, 80, 80])), statement), /below the stated score|Cannot satisfy constraint|failed/i);
+});
+
+test("a quality claim over tasks with no score is refused, not read as zeros", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "quality-gte-Q", minQuality: 0 };
+  await assert.rejects(() => proveClaim(windowOf(tasks(3)), statement), /needs a score on every completed task/);
+});
+
+test("a quality score outside 0..100 is refused before any proving work", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "quality-gte-Q", minQuality: 80 };
+  const window = windowOf([{ id: "3001", kind: 1, severity: 0, time: 1_700_000_100, quality: 101 }]);
+  await assert.rejects(() => proveClaim(window, statement), /a quality score is a whole number from 0 to 100/);
+});
+
+test("one root answers the task count and the quality score over the same window", async () => {
+  const window = windowOf([
+    { id: "4001", kind: 1, severity: 0, time: 1_700_000_100, quality: 90 },
+    { id: "4002", kind: 1, severity: 0, time: 1_700_000_200, quality: 85 },
+  ]);
+  const counted = await proveClaim(window, { ...noP0Statement, claim: "tasks-gt-N", minTasks: 1 });
+  const scored = await proveClaim(window, { ...noP0Statement, claim: "quality-gte-Q", minQuality: 80 });
+  assert.equal(counted.root, scored.root, "the two claims commit to different roots over one window");
+  assert.equal(scored.root, await windowRoot(window, ISSUER_FIELD));
+});
+
 test("the statement in the clear must be the statement the proof is about", async () => {
   const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
   const relabelled = { ...claim, statement: { ...claim.statement, issuer: "did:seshat:someone-else" } };

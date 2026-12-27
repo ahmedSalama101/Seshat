@@ -51,7 +51,18 @@ export async function p2(api: Barretenberg, a: bigint, b: bigint, c: bigint, d: 
 
 /** One entry's leaf, as the circuits compute it. */
 export async function leafOf(api: Barretenberg, entry: LogEntry): Promise<bigint> {
-  return p2(api, toField(entry.id), BigInt(entry.kind), BigInt(entry.severity), BigInt(entry.time));
+  return p2(api, toField(entry.id), BigInt(entry.kind), BigInt(laneOf(entry)), BigInt(entry.time));
+}
+
+/**
+ * What the leaf's `severity` lane holds for this entry.
+ *
+ * A task carries its quality score there when it has one, because the lane is otherwise unused for a
+ * task and the circuits that count tasks do not read it. One lane, one meaning per kind, so the root a
+ * quality proof commits to is the root a task-count proof commits to.
+ */
+export function laneOf(entry: LogEntry): number {
+  return entry.kind === 1 && entry.quality !== undefined ? entry.quality : entry.severity;
 }
 
 /**

@@ -4097,11 +4097,19 @@ says what a verifier gets: `π` and the truth of `s`, with no access to `φ`. §
 and §7.4 puts generation at the agent - the agent receives a request, computes a proof over its own layer,
 and presents it. `zk/` is that mechanism, as a package of its own, `@seshat/zk`.
 
-**Two claims, not seven.** `claim:no-P0-incident` and `claim:tasks-gt-N` are the reference set: two Noir
-circuits, Poseidon2, 5,241 and 5,535 gates, proved with `@aztec/bb.js` 5.3.0 and verified against a
-verification key committed beside the bytecode. The other five claims in §7.3 have the same shape - a
-private list, a public threshold, a log root - and are not written yet. A build that claimed all seven
-because two exist would be reporting a library it does not have.
+**Three claims, not seven.** `claim:no-P0-incident`, `claim:tasks-gt-N` and `claim:quality-gte-Q` are the
+reference set: three Noir circuits over Poseidon2, proved with `@aztec/bb.js` 5.3.0 and verified against a
+verification key committed beside the bytecode. They share one leaf and one root, so one log root answers
+the task count and the quality score together: a task entry carries its quality score in the leaf's
+`severity` lane, and the quality circuit compares the sum of the window's scores against `Q × count`
+rather than dividing, so no rounding can let a score pass that did not.
+
+Four claims in §7.3 are not written, and they are not all the same shape as these three.
+`collab-count-gt-N` needs a third entry kind in the leaf, which changes a commitment every other circuit
+shares. `domain-proficiency-gte`, `active-guild-member` and `gratis-tier-gte` are statements about an
+issuer's signed assessment rather than about a log: proving them means verifying that issuer's signature
+inside the circuit, or proving membership in a commitment the issuer publishes. A build that claimed all
+seven because three exist would be reporting a library it does not have.
 
 **The statement names the log, and that is a decision this build takes.** The paper fixes that the verifier
 sees `π` and the truth of the statement; it does not say what the statement names. This build makes the

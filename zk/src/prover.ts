@@ -33,6 +33,19 @@ function checkWindow(window: LogWindow): void {
     }
     if (entry.id === "0" || entry.id === "") throw new Error("an entry needs an identity");
     if (entry.kind !== 1 && entry.kind !== 2) throw new Error(`entry ${entry.id} has kind ${entry.kind}, not 1 or 2`);
+    if (entry.quality !== undefined && (!Number.isInteger(entry.quality) || entry.quality < 0 || entry.quality > 100)) {
+      throw new Error(`entry ${entry.id} carries quality ${entry.quality}, and a quality score is a whole number from 0 to 100`);
+    }
+  }
+}
+
+/** Refuse a quality claim over a window whose tasks do not all carry a score: that claim would be about zeros. */
+function checkQualityWindow(window: LogWindow): void {
+  const unscored = window.entries.filter((entry) => entry.kind === 1 && entry.quality === undefined);
+  if (unscored.length > 0) {
+    throw new Error(
+      `a quality claim needs a score on every completed task, and ${unscored.length} of them carry none (${unscored.map((entry) => entry.id).join(", ")})`,
+    );
   }
 }
 
@@ -48,6 +61,7 @@ export async function proveClaim(
   options: ProveOptions = {},
 ): Promise<ZkClaim> {
   checkWindow(window);
+  if (statement.claim === "quality-gte-Q") checkQualityWindow(window);
   const crs = checkCrs(options.crsDir ?? defaultCrsDir());
   if (!crs.ok) {
     throw new Error(`the reference string is not usable: ${crs.problems.join("; ")}`);
