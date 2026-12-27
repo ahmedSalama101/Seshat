@@ -1324,3 +1324,6 @@ export { RENEWAL_INTERVAL_SECONDS, RENEWAL_MARGIN_SECONDS, materialChanges, rene
 export type { MaterialChange, RenewalReading } from "./renewal.js";
 
 export { emptyC3SecurityRecord, emptyC4EconomicReputation, onboardingLayerProblems } from "./onboarding.js";
+
+export { JsonRpcAnchor, LocalAnchor, actionLogAnchorId, actionLogCommitment, anchorActionLogHead, anchorDidRegistration, decodeAnchorData, didRegistrationId, encodeAnchorData, rpcFor, verifyActionLogHead, verifyDidRegistration } from "./anchor.js";
+export type { Anchor, AnchorCheck, AnchorReading, AnchorReceipt, AnchorRecord, JsonRpcAnchorOptions } from "./anchor.js";
