@@ -32,15 +32,16 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # A file that takes a fifth of a second here has timed out at 45s on this runner, four times, a
-      # different file each time, and each time it produced no test output at all before it was killed:
-      # the timeout was measuring the runner, not the file. The suite is 204 files and 210.7s of work
-      # measured one file at a time, so the job's default is four of them in flight on a four-vCPU
-      # runner. Two is the same work with half the simultaneous processes; the run still finishes in
-      # about the same time, because what a file waits on here is the runner, not arithmetic.
+      # A file that takes a fifth of a second here has been killed at the 45s per-test timeout on this
+      # runner, a different file each time, with no test output before the kill. Halving the file
+      # concurrency moved the stall rather than removing it, so the cause is not contention between
+      # files: a test file whose tests fail leaves its own event loop alive, and the runner then waits
+      # out the whole per-test timeout and reports the file as timed out, throwing away the failure
+      # that started it. `--test-force-exit` ended the stall in one run (1666 tests, fail 0, no
+      # timeout) and then exited non-zero with fail 0 on node 20, so it is not shippable as it stands.
+      # The next step is the file, not the flag: `scripts/test-timing.mjs` reports, per file, the time
+      # it spends exiting after its tests, which is where the leak shows.
       - name: Test
-        env:
-          SESHAT_TEST_CONCURRENCY: "2"
         run: |
           echo "cpus: $(nproc), node sees: $(node -e 'console.log(require("node:os").availableParallelism())')"
           npm test
