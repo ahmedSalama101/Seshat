@@ -131,6 +131,14 @@ export interface VerifyA2aCardOptions {
   resolveKey: (keyid: string) => Record<string, unknown> | null;
   /** How many signatures have to verify. Defaults to one. */
   required?: number;
+  /**
+   * The DID this card has to belong to.
+   *
+   * A card names no DID of its own: the only thing that says whose it is is the key that signed it, so a
+   * check that does not say who it expected is a check that any DID can pass. Required for a verdict to
+   * be valid, and optional in the type so a caller can ask the question and get a named refusal.
+   */
+  expectedDid?: string;
 }
 
 export interface A2aCardVerdict {
@@ -205,5 +213,11 @@ export function verifyA2aCard(card: A2aAgentCard, options: VerifyA2aCardOptions)
   if (signers.length < required) {
     errors.push(`${signers.length} signature(s) verified and this check needs ${required}`);
   }
-  return { valid: errors.length === 0 && signers.length >= required, signers, errors };
+  if (options.expectedDid === undefined) {
+    errors.push("the card was checked without the DID it has to belong to, so a signature by any DID passes");
+  } else if (!signers.includes(options.expectedDid)) {
+    const who = signers.length === 0 ? "no DID's signature verified" : `it is signed by ${signers.join(", ")}`;
+    errors.push(`the card has to belong to ${options.expectedDid}, and ${who}`);
+  }
+  return { valid: errors.length === 0 && signers.length >= required && options.expectedDid !== undefined && signers.includes(options.expectedDid), signers, errors };
 }

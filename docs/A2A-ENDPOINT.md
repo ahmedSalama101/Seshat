@@ -13,6 +13,7 @@ The A2A JSON-RPC binding, written from the specification (A2A 1.0.0, whose norma
 | A message's `message_id`, `role` and `parts` are checked, and a part carries exactly one of `text`, `raw`, `url`, `data` | `a2a.proto`, `Message` and `Part` | `src/a2a-server.ts` |
 | Task states are the specification's names, `TASK_STATE_*` | `a2a.proto`, `TaskState` | `src/a2a-server.ts` |
 | The card's `signatures` are JWS over the card by the DID's verification key | `a2a.proto`, `AgentCardSignature` | `src/a2a-card.ts` |
+| A card is checked against the DID it has to belong to, not only against some DID | this project's reading of `AgentCardSignature`: the card names no DID, so the signature is the only thing that says whose it is | `src/a2a-card.ts` (`expectedDid`) |
 
 The JSON-RPC method names are the operation names as the project's own SDK sends them (`SendMessage`,
 `GetTask`), checked against the official Python SDK's JSON-RPC transport rather than inferred from a
