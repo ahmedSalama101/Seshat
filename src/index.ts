@@ -1295,3 +1295,6 @@ export {
   verifyAgentToken,
 } from "./aauth.js";
 export type { AgentProviderMetadata, AgentTokenClaims, AgentTokenVerdict, AAuthRequirement } from "./aauth.js";
+
+export { decideExecution, decisionHash } from "./execution-decision.js";
+export type { DecisionRecord, DecisionCheck, DecisionRequest, ExecutionDecision, StatusReading, CirculationState } from "./execution-decision.js";
