@@ -35,9 +35,12 @@ jobs:
       - name: Test
         run: npm test
 
+      # The count comes from the run above rather than from a second one: two full suites back to
+      # back on one runner is what pushed node 20 past its per-test timeout on a file that takes a
+      # fifth of a second here, a different file on each attempt.
       - name: The README's test count is the suite's own count
         if: matrix.node == 20
-        run: node scripts/test-count.mjs --check
+        run: node scripts/test-count.mjs --check --tap dist/test.tap
 
       # R-073: a schema document is published only with the share that approved it, and the documents that predate
       # that rule are the baseline. This is what makes a hand edit to a schema a red build instead of a quiet change,
