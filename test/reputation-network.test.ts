@@ -149,3 +149,33 @@ test("the same network twice is not a comparison", () => {
   assert.equal(comparison.comparable, false);
   assert.ok(comparison.problems.some((problem) => problem.includes("same network")), comparison.problems.join("; "));
 });
+
+/**
+ * The review's finding 12: two details in the comparison, both of them quiet.
+ *
+ * `comparisonHash` was named a hash and returned the canonical bytes in base64url, so a record quoting it
+ * quoted a document rather than a digest, and two of them could only be compared by reading both.
+ * `asScaled` fixed the working scale at six places, so a seven-decimal score was multiplied by ten instead
+ * of divided and the gap came out an order of magnitude too large - in exactly the case a finer score was
+ * used for.
+ */
+test("a comparison is filed under a digest, not under its own bytes", () => {
+  const a = verifyScoreStatement(statement(networkA, "72.5"), { resolveKey }).claims as ScoreStatementClaims;
+  const b = verifyScoreStatement(statement(networkB, "40.25"), { resolveKey }).claims as ScoreStatementClaims;
+  const comparison = compareNetworks(a, b);
+  const digest = comparisonHash(comparison);
+  assert.match(digest, /^[0-9a-f]{64}$/, `a comparison hash is a sha3-256 digest, got ${digest}`);
+  // The same comparison hashes the same way, and a different one does not: a digest nobody can compare is
+  // not a digest.
+  assert.equal(comparisonHash(compareNetworks(a, b)), digest);
+  const c = verifyScoreStatement(statement(networkB, "40.5"), { resolveKey }).claims as ScoreStatementClaims;
+  assert.notEqual(comparisonHash(compareNetworks(a, c)), digest);
+});
+
+test("a gap between two seven-decimal scores is exact, not an order of magnitude out", () => {
+  const a = verifyScoreStatement(statement(networkA, "0.1234567"), { resolveKey }).claims as ScoreStatementClaims;
+  const b = verifyScoreStatement(statement(networkB, "0.1000000"), { resolveKey }).claims as ScoreStatementClaims;
+  const comparison = compareNetworks(a, b);
+  assert.equal(comparison.comparable, true, comparison.problems.join("; "));
+  assert.equal(comparison.gap, "0.0234567");
+});
