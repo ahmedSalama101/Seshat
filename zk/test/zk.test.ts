@@ -134,6 +134,45 @@ test("one root answers the task count and the quality score over the same window
   assert.equal(scored.root, await windowRoot(window, ISSUER_FIELD));
 });
 
+test("a collab-count-gt-N claim counts collaborations and refuses below the threshold", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "collab-count-gt-N", minCollabs: 2 };
+  const collab = (id: string, time: number): LogEntry => ({ id, kind: 3 as const, severity: 0 as const, time });
+  const window = windowOf([...tasks(2), collab("5001", 1_700_000_300), collab("5002", 1_700_000_400), collab("5003", 1_700_000_500)]);
+
+  const claim = await proveClaim(window, statement);
+  const verdict = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.threshold, 2);
+  assert.equal(verdict.claim, "collab-count-gt-N");
+
+  await assert.rejects(
+    () => proveClaim(windowOf([...tasks(2), collab("5001", 1_700_000_300)]), statement),
+    /not enough collaborations|Cannot satisfy constraint|failed/i,
+  );
+});
+
+test("one collaboration repeated is refused, so a count cannot be padded", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "collab-count-gt-N", minCollabs: 1 };
+  const repeated = windowOf([
+    { id: "6001", kind: 3, severity: 0, time: 1_700_000_300 },
+    { id: "6001", kind: 3, severity: 0, time: 1_700_000_400 },
+  ]);
+  await assert.rejects(() => proveClaim(repeated, statement), /the same collaboration is counted twice|Cannot satisfy constraint|failed/i);
+});
+
+test("one root answers the task count, the quality score and the collaboration count", async () => {
+  const window = windowOf([
+    { id: "7001", kind: 1, severity: 0, time: 1_700_000_100, quality: 90 },
+    { id: "7002", kind: 3, severity: 0, time: 1_700_000_200 },
+  ]);
+  const counted = await proveClaim(window, { ...noP0Statement, claim: "tasks-gt-N", minTasks: 0 });
+  const scored = await proveClaim(window, { ...noP0Statement, claim: "quality-gte-Q", minQuality: 90 });
+  const collabs = await proveClaim(window, { ...noP0Statement, claim: "collab-count-gt-N", minCollabs: 0 });
+  assert.equal(counted.root, scored.root);
+  assert.equal(scored.root, collabs.root);
+  assert.equal(collabs.root, await windowRoot(window, ISSUER_FIELD));
+});
+
 test("the statement in the clear must be the statement the proof is about", async () => {
   const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
   const relabelled = { ...claim, statement: { ...claim.statement, issuer: "did:seshat:someone-else" } };

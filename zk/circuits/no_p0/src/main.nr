@@ -38,7 +38,7 @@ fn main(
             assert(entry_ids[i] != 0, "an entry needs an identity");
             assert(entry_time[i] >= window_start, "entry before the window");
             assert(entry_time[i] <= window_end, "entry after the window");
-            assert((entry_kind[i] == 1) | (entry_kind[i] == 2), "entry kind is task or incident");
+            assert((entry_kind[i] == 1) | (entry_kind[i] == 2) | (entry_kind[i] == 3), "entry kind is task, incident or collaboration");
             if entry_kind[i] == 2 {
                 // severity 0 is a P0 incident; any incident inside the window must be above it
                 assert(entry_severity[i] > 0, "a P0 incident is in the window");

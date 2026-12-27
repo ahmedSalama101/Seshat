@@ -41,7 +41,7 @@ fn main(
             assert(entry_ids[i] != 0, "an entry needs an identity");
             assert(entry_time[i] >= window_start, "entry before the window");
             assert(entry_time[i] <= window_end, "entry after the window");
-            assert((entry_kind[i] == 1) | (entry_kind[i] == 2), "entry kind is task or incident");
+            assert((entry_kind[i] == 1) | (entry_kind[i] == 2) | (entry_kind[i] == 3), "entry kind is task, incident or collaboration");
             leaves[i] = leaf(entry_ids[i], entry_kind[i], entry_severity[i], entry_time[i]);
             if entry_kind[i] == 1 {
                 assert((entry_severity[i] as u32) <= MAX_QUALITY, "a quality score is 0..100");
