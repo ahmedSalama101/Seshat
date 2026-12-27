@@ -3665,6 +3665,29 @@ honest answer for a log whose operator has no peers yet - one party has signed i
 that monitoring would be reporting a second signature as a second party. This build is in that position
 today, and the verdict says so rather than implying an independence nothing supplies.
 
+**Witnesses talk to each other, and a disagreement is evidence.** A witness that cosigns a head and tells
+nobody is a witness a log can show one head and hide another from, so `src/witness-gossip.ts` is the other
+half: each witness states, in its own signed message, which head it cosigned, which head it saw before it,
+and the consistency proof between them. The message is a JWS by the speaking witness over that statement,
+so nobody can put words in a witness's mouth, and a message whose signature does not verify is dropped and
+counted rather than treated as evidence about anybody.
+
+A verifier collects statements from several witnesses through a `GossipTransport` it supplies - this
+package opens no sockets, and the transport is where a real one would go - and `compareWitnessGossip`
+compares them. Two statements agree when they name the same head, or when the longer one carries a proof
+that it extends the shorter one. Everything else is a `WitnessConflict` with a named kind: two roots at one
+size, a longer head with no proof from the shorter one, a longer head whose proof does not hold, or two
+statements about different logs.
+
+**A conflict is a record, not a warning.** The conflict carries both statements whole, signatures included,
+so a third party can check them without trusting whoever handed the conflict over; `publishConflict` signs
+that record and `verifyConflictNotice` checks the notice. A verdict that said "something looks wrong" would
+be worth nothing, and two signatures that cannot both be true are worth everything.
+
+This is not the registry gossip of §26, which carries registry heads between configured monitors. A
+witness here is an operator watching another operator's log, and what its message adds is the previous head
+and the proof, which is what makes growth checkable rather than assumed.
+
 **A checkpoint is what ties the two paths together.** The head's digest goes on a chain every so many
 entries or every so long, whichever comes first (`checkpointDue`), and that one transaction covers every
 entry under the head. That is the difference in cost: the chain pays once per checkpoint instead of once
