@@ -24,7 +24,7 @@
  */
 
 import { createPrivateKey, createPublicKey, randomUUID, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
-import { canonicalize } from "./canonical.js";
+import { canonicalize, sha3_256Hex } from "./canonical.js";
 import { issuerBinding } from "./signer-binding.js";
 
 export const SCORE_STATEMENT_TYP = "seshat-reputation-statement+jwt";
@@ -176,18 +176,24 @@ export function compareNetworks(first: ScoreStatementClaims, second: ScoreStatem
   let gap: string | null = null;
   if (comparable) {
     // Exact decimal arithmetic on the strings: a difference of reputation numbers is not a float.
+    //
+    // The working scale is six places, or more when a value carries more: fixing it at six multiplied a
+    // seven-decimal value by ten instead of dividing it, so the gap was overstated by an order of
+    // magnitude in exactly the case someone would use a finer score for.
+    const placesOf = (value: string): number => (value.includes(".") ? (value.split(".")[1] as string).length : 0);
+    const places = Math.max(6, placesOf(first.score), placesOf(second.score));
     const asScaled = (value: string): bigint => {
       const negative = value.startsWith("-");
       const digits = (negative ? value.slice(1) : value).replace(".", "");
-      const places = value.includes(".") ? (value.split(".")[1] as string).length : 0;
-      const magnitude = BigInt(digits) * 10n ** BigInt(Math.max(0, 6 - places));
+      const magnitude = BigInt(digits) * 10n ** BigInt(places - placesOf(value));
       return negative ? -magnitude : magnitude;
     };
     const difference = asScaled(first.score) - asScaled(second.score);
     const negative = difference < 0n;
     const magnitude = negative ? -difference : difference;
-    const whole = magnitude / 1_000_000n;
-    const fraction = (magnitude % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+    const unit = 10n ** BigInt(places);
+    const whole = magnitude / unit;
+    const fraction = (magnitude % unit).toString().padStart(places, "0").replace(/0+$/, "");
     gap = `${negative ? "-" : ""}${whole}${fraction === "" ? "" : `.${fraction}`}`;
   }
   return {
@@ -203,7 +209,13 @@ export function compareNetworks(first: ScoreStatementClaims, second: ScoreStatem
   };
 }
 
-/** The canonical bytes a comparison is filed under, for a record or a dispute to point at. */
+/**
+ * The digest a comparison is filed under, for a record or a dispute to point at.
+ *
+ * It is a sha3-256 digest of the canonical bytes, not the bytes themselves: the name says hash, a record
+ * that quotes it has to be quotable in a fixed width, and a caller comparing two of these compares
+ * digests rather than re-reading two documents.
+ */
 export function comparisonHash(comparison: NetworkComparison): string {
-  return Buffer.from(canonicalize(comparison)).toString("base64url");
+  return sha3_256Hex(canonicalize(comparison));
 }
