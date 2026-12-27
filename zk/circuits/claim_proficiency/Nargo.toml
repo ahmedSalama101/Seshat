@@ -1,0 +1,8 @@
+[package]
+name = "claim_proficiency"
+type = "bin"
+authors = ["Seshat"]
+compiler_version = ">=1.1.0"
+
+[dependencies]
+signed_claim = { path = "../signed_claim" }

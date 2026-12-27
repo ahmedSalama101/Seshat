@@ -26,7 +26,12 @@ export type CircuitName =
   | "economic_value_gte"
   | "success_rate_gte"
   | "unique_clients_gt_n"
-  | "no_open_dispute";
+  | "no_open_dispute"
+  | "claim_proficiency"
+  | "claim_guild_member"
+  | "claim_gratis_tier"
+  | "claim_uptime"
+  | "claim_human_verified";
 
 /** Which circuit answers which claim. */
 export const CIRCUIT_FOR_CLAIM: Record<ClaimStatement["claim"], CircuitName> = {
@@ -52,6 +57,11 @@ export const PUBLIC_INPUT_COUNT: Record<CircuitName, number> = {
   success_rate_gte: 5,
   unique_clients_gt_n: 5,
   no_open_dispute: 4,
+  claim_proficiency: 5,
+  claim_guild_member: 4,
+  claim_gratis_tier: 5,
+  claim_uptime: 5,
+  claim_human_verified: 4,
 };
 
 export function artifactsDir(): string {
