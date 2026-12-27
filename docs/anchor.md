@@ -44,6 +44,28 @@ that only ran against the local one would prove the interface and nothing about 
   holds no such key, so the live leg is skipped unless `SESHAT_ANCHOR_RPC` is set and a signer is wired
   in. A skipped test proves nothing and says so.
 
+## What the chain has to have said
+
+A transaction that carries the right calldata is not yet an anchor, and a `verify` that stopped at the
+calldata compared bytes the writer could have produced without the chain ever accepting them. So the
+JSON-RPC adapter asks for the receipt as well, and `verify` refuses unless every one of these holds:
+
+| check | what a failure means |
+| --- | --- |
+| a receipt exists | the transaction is still waiting, and a waiting transaction holds nothing |
+| `status` is `0x1` | the transaction ran and reverted, so nothing was written |
+| confirmations are at least `minConfirmations` (default 1) | one block can still be reorged out; the verdict would be about the block being built, not the chain |
+| the calldata's `id` is the identifier that was asked for | the transaction carries somebody else's record, and only the hash matched |
+| `from`, `to` and `chainId` match what the operator declared in `expect` | the transaction was sent by somebody else, to somewhere else, or on another chain |
+
+The first three are always checked; the last two are checked when the operator declares them, because an
+adapter that was never told which address it writes from cannot claim to have checked it. A refusal names
+the check that failed rather than returning a bare `false`, and `matches` is false whenever one fails:
+a caller that reads only `matches` is not told "the chain holds this" about a reverted transaction.
+
+`LocalAnchor` makes none of these claims and leaves the fields absent, which is different from passing
+them.
+
 ## The two requirements, on top of it
 
 - `anchorDidRegistration` / `verifyDidRegistration` (R-029): the digest of the DID's document, written

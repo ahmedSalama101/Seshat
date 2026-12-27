@@ -37,10 +37,18 @@ function stubChain(): { rpc: (method: string, params: unknown[]) => Promise<unkn
   return {
     transactions,
     rpc: async (method, params) => {
-      if (method !== "eth_getTransactionByHash") throw new Error(`the stub chain does not answer ${method}`);
       const hash = String((params as string[])[0]);
       const input = transactions.get(hash);
-      return input === undefined ? null : { hash, input };
+      if (method === "eth_getTransactionByHash") {
+        return input === undefined ? null : { hash, input };
+      }
+      // The receipt and the head are what make a transaction an anchor rather than a pending write:
+      // this stub chain mines everything it is given, in block 0x10, successfully.
+      if (method === "eth_getTransactionReceipt") {
+        return input === undefined ? null : { transactionHash: hash, status: "0x1", blockNumber: "0x10" };
+      }
+      if (method === "eth_blockNumber") return "0x10";
+      throw new Error(`the stub chain does not answer ${method}`);
     },
   };
 }
