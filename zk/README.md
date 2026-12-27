@@ -43,6 +43,17 @@ A dispute opened is entry kind 7 and the same dispute closed is entry kind 8, bo
 id, so "no open dispute" is a set statement rather than a count: every opened dispute in the window has a
 matching close. A window with no disputes satisfies it, because nothing is open when nothing was opened.
 
+## Claims an issuer signs
+
+Five claims are statements another party makes about the agent: `claim:domain-proficiency-gte`,
+`claim:active-guild-member`, `claim:gratis-tier-gte`, `claim:uptime-gte-U` and `claim:human-verified`.
+They are one pattern, not five, and it is decided in `docs/adr-signed-claims.md`: the issuer publishes a
+Poseidon2 Merkle root over its attestations and signs the root once, and a holder proves membership plus
+the predicate. The shared half is `circuits/signed_claim/`; each claim is a small circuit on top of it.
+
+Why not verify the issuer's signature inside the circuit: Noir 1.1.0 ships secp256k1 and Poseidon2 and no
+Ed25519, and this protocol's issuers sign with Ed25519. The ADR records that with the evidence.
+
 Two claims in §7.3 are not written. `active-guild-member` needs the guild as a public output beside the
 proof, and `gratis-tier-gte` needs a score-to-tier mapping, which the papers this build holds do not give:
 `src/science.ts` says of the tiers that it names them "with no thresholds attached to them". Inventing

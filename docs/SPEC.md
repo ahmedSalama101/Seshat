@@ -4113,6 +4113,12 @@ An assessment is entry kind 4, with the domain as the entry's id and the score a
 leaf's `severity` lane; when a domain has several assessments in a window the latest one is the claim,
 because an assessment is a statement about a moment.
 
+**Claims an issuer signs are one pattern.** `domain-proficiency-gte`, `active-guild-member`,
+`gratis-tier-gte`, `uptime-gte-U` and `human-verified` are statements another party makes about the agent.
+They are answered by proving membership in a commitment the issuer publishes and signs once, with the
+verifier pinning the root - see `docs/adr-signed-claims.md` for the decision and the reason it is not an
+in-circuit signature check.
+
 Two claims in §7.3 are not written. `active-guild-member` needs the guild as a public output beside the
 proof rather than a root alone, and `gratis-tier-gte` needs a score-to-tier mapping that the papers this
 build holds do not give - `src/science.ts` says the tiers are named "with no thresholds attached to them",
