@@ -1072,6 +1072,20 @@ export type { PupProver, PupProverInput } from "./registry.js";
 export { baselineDrift, baselineFor, atomicWrite, changeRecordVerdicts, changeRecords, writeBaseline, SCHEMA_RULE_EFFECTIVE_AT, publishSchemaDocument, schemaDocuments, verifySchemaTree, SCHEMA_BASELINE_FILE, SCHEMA_CHANGES_DIR } from "./schema-publish.js";
 export type { BaselineDrift, BaselineEntry, RecordVerdict, PublishOptions, PublishRefusal, PublishSuccess, SchemaChangeRecord, TreeVerdict } from "./schema-publish.js";
 export { runDidMethodConformance } from "./did-method-conformance.js";
+
+// HTTP message signatures, RFC 9421: the standard a peer can verify without this protocol's code.
+export {
+  contentDigest,
+  signHttpRequest,
+  signatureBase,
+  signatureParameters,
+  verifyHttpRequest,
+  type HttpMessage,
+  type HttpSignatureParams,
+  type SignOptions,
+  type HttpVerifyOptions,
+  type HttpVerifyResult,
+} from "./http-signature.js";
 export type { ConformanceCheck, ConformanceReport, DidMethodUnderTest, DidResolution } from "./did-method-conformance.js";
 export { runPupAdversary } from "./sybil-pup.js";
 export type { PupAdversaryOptions, PupAdversaryReport } from "./sybil-pup.js";
