@@ -1301,3 +1301,6 @@ export type { DecisionRecord, DecisionCheck, DecisionRequest, ExecutionDecision,
 
 export { CONSENT_DEFAULT_SECONDS, CONSENT_TYP, issueConsent, requestHash, verifyConsent } from "./consent.js";
 export type { ConsentClaims, ConsentShown, ConsentAction, ConsentVerdict } from "./consent.js";
+
+export { DISPUTE_GROUNDS, DISPUTE_OUTCOMES, DISPUTE_RESOLUTION_TYP, DISPUTE_TYP, actionBindingHash, disputeStatus, objectHash, openDispute, resolveDispute, verifyDispute, verifyResolution } from "./dispute.js";
+export type { DisputeClaims, DisputeGround, DisputeOutcome, EvidenceReference, ResolutionClaims } from "./dispute.js";
