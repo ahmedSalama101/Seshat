@@ -101,6 +101,12 @@ transaction carries, so nothing is re-encoded on the way in.
   holds no key for is not counted. The verdict's `strength` says `below-threshold` when too few other
   operators signed and `own-operator-only` when the only cosignature is the log operator's own, which is
   the answer for a log whose operator has no peers yet.
+- `src/witness-gossip.ts` is the other half of witnessing: `publishWitnessGossip` signs a statement about
+  the head a witness cosigned and the head it saw before it, with the consistency proof between them;
+  `verifyWitnessGossip` checks it; `compareWitnessGossip` compares several and returns a `WitnessConflict`
+  with both statements whole when they cannot both be true; `collectWitnessGossip` does that over a
+  `GossipTransport` the caller supplies, refusing the log's own operator's witnesses and any statement
+  whose signature does not verify. `publishConflict` and `verifyConflictNotice` carry a conflict on.
 - `checkpointDue`, `checkpointTreeHead` and `verifyCheckpoint` put the head's digest on a chain every so
   many entries or every so long, and read it back. Both checkpoint functions refuse an anchor whose
   `attestedBy` is not `chain`, which is the guard that keeps the two paths from being reported as one.

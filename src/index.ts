@@ -1357,6 +1357,26 @@ export type {
   WitnessVerdict,
 } from "./transparency-log.js";
 export type { AnchorAttestation } from "./anchor.js";
+export {
+  WITNESS_CONFLICT_TYP,
+  WITNESS_GOSSIP_TYP,
+  collectWitnessGossip,
+  compareWitnessGossip,
+  publishConflict,
+  publishWitnessGossip,
+  verifyConflictNotice,
+  verifyWitnessGossip,
+} from "./witness-gossip.js";
+export type {
+  CollectedGossipVerdict,
+  ConflictKind,
+  ConflictSide,
+  GossipTransport,
+  GossipVerdict,
+  WitnessConflict,
+  WitnessGossip,
+  WitnessGossipBody,
+} from "./witness-gossip.js";
 export { JsonRpcAnchor, LocalAnchor, actionLogAnchorId, actionLogCommitment, anchorActionLogHead, anchorDidRegistration, attestedByOf, decodeAnchorData, didRegistrationId, encodeAnchorData, rpcFor, verifyActionLogHead, verifyDidRegistration } from "./anchor.js";
 export type { Anchor, AnchorCheck, AnchorReading, AnchorReceipt, AnchorRecord, JsonRpcAnchorOptions } from "./anchor.js";
 
