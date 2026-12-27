@@ -62,7 +62,7 @@ test("an agent identifier is aauth:local@domain, and the local part stays inside
 });
 
 test("an issued agent token verifies against the provider's published keys", async () => {
-  const verdict = await verifyAgentToken(await token(), { jwks, now: NOW });
+  const verdict = await verifyAgentToken(await token(), { jwks, now: NOW, requestSigningKey: key.publicKeyJwk });
   assert.equal(verdict.valid, true, verdict.errors.join("; "));
   assert.equal(verdict.claims?.seshat_did, identity.did, "the DID travels with the token");
   assert.equal(verdict.claims?.dwk, "aauth-agent.json");
@@ -169,4 +169,23 @@ test("the metadata document names the well-known path it is published at (11.2.1
     () => agentProviderMetadata({ issuer: provider, jwks_uri: `${provider}/jwks.json`, callback_endpoint: "https://ap.example/cb?x=1" }),
     /no query or fragment/,
   );
+});
+
+/**
+ * The review's finding: without the request's key the token is a bearer string.
+ *
+ * `cnf.jwk` exists so a token proves the presenter holds the key that signed the request. The check ran
+ * only when the caller passed `requestSigningKey`, so a verifier that did not - the default call - passed
+ * a token anyone could have copied. The honest token is issued here, then presented by a caller who has
+ * the token and no key at all, which is what a stolen token looks like.
+ */
+test("a token presented without the request's signing key is refused, not accepted as a bearer string", async () => {
+  const stolen = await token();
+  const withoutKey = await verifyAgentToken(stolen, { jwks, now: NOW });
+  assert.equal(withoutKey.valid, false, "a token with no request key was accepted, so it is a bearer string");
+  assert.ok(withoutKey.errors.some((problem) => problem.includes("bearer string")), withoutKey.errors.join("; "));
+
+  // The same token, presented by the caller that holds the key that signed the request, is valid.
+  const bound = await verifyAgentToken(stolen, { jwks, now: NOW, requestSigningKey: key.publicKeyJwk });
+  assert.equal(bound.valid, true, bound.errors.join("; "));
 });

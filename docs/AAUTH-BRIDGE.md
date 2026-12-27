@@ -30,6 +30,12 @@ back to a DID and check the documents it already checks.
 Algorithms: the token header is `Ed25519`, fully specified. The draft refuses `none`, the polymorphic
 `EdDSA`, and symmetric algorithms, and `verifyAgentToken` refuses them by name.
 
+`cnf.jwk` is only a proof of possession if the verifier compares it with the key that signed the
+request, so `verifyAgentToken` refuses a token it is asked to check without `requestSigningKey`: the
+refusal names the reason, and a token copied by somebody who holds no key is exactly what that refusal
+is for. A verifier that skipped the comparison when the key was absent was accepting a bearer string
+with the label of a bound token.
+
 ## What is not implemented, named rather than implied
 
 - Person servers: person tokens, auth tokens, missions, the interaction and permission endpoints, and
