@@ -8,7 +8,7 @@ claims installs this and composes it where a claim arrives.
 
 ## What it proves
 
-Six claims:
+Seven claims:
 
 | claim | private input | public inputs | public output |
 | --- | --- | --- | --- |
@@ -18,8 +18,9 @@ Six claims:
 | `claim:collab-count-gt-N` | the same | issuer, window, threshold N | the log root |
 | `claim:domain-proficiency-gte` | the same | issuer, window, domain, score X | the log root |
 | `claim:unique-clients-gt-N` | the same | issuer, window, threshold N | the log root |
+| `claim:no-open-dispute` | the same | issuer, window | the log root |
 
-All six are Noir circuits over Poseidon2; `no_p0` is 5,241 gates and `tasks_gt_n` 5,535. They share one
+All seven are Noir circuits over Poseidon2; `no_p0` is 5,241 gates and `tasks_gt_n` 5,535. They share one
 leaf and one root, so a single log root answers the task count and the quality score together: a task
 entry carries its quality score in the leaf's `severity` lane, which a task does not otherwise use. The
 quality circuit compares the sum of the window's scores against `Q × count`, so no division enters and no
@@ -37,6 +38,10 @@ now, and taking the best one would let a good day answer for a bad year.
 A served client is entry kind 6, with the client's own field element as the entry's id - the value lane
 carries amounts, and a client does not fit in the eight-bit severity lane. Distinctness is asserted
 pairwise, because one client recorded sixteen times is one client.
+
+A dispute opened is entry kind 7 and the same dispute closed is entry kind 8, both carrying the dispute's
+id, so "no open dispute" is a set statement rather than a count: every opened dispute in the window has a
+matching close. A window with no disputes satisfies it, because nothing is open when nothing was opened.
 
 Two claims in §7.3 are not written. `active-guild-member` needs the guild as a public output beside the
 proof, and `gratis-tier-gte` needs a score-to-tier mapping, which the papers this build holds do not give:
@@ -101,6 +106,7 @@ rather than truncated.
     cd ../collab_gt_n && nargo compile
     cd ../domain_prof_gte && nargo compile
     cd ../unique_clients_gt_n && nargo compile
+    cd ../no_open_dispute && nargo compile
     node scripts/build-artifacts.mjs      # copies the bytecode and records the verification keys
 
 ## Tests

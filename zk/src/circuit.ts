@@ -25,7 +25,8 @@ export type CircuitName =
   | "domain_prof_gte"
   | "economic_value_gte"
   | "success_rate_gte"
-  | "unique_clients_gt_n";
+  | "unique_clients_gt_n"
+  | "no_open_dispute";
 
 /** Which circuit answers which claim. */
 export const CIRCUIT_FOR_CLAIM: Record<ClaimStatement["claim"], CircuitName> = {
@@ -37,6 +38,7 @@ export const CIRCUIT_FOR_CLAIM: Record<ClaimStatement["claim"], CircuitName> = {
   "economic-value-gte-V": "economic_value_gte",
   "success-rate-gte-R": "success_rate_gte",
   "unique-clients-gt-N": "unique_clients_gt_n",
+  "no-open-dispute": "no_open_dispute",
 };
 
 /** The number of public inputs each circuit takes, the root included. */
@@ -49,6 +51,7 @@ export const PUBLIC_INPUT_COUNT: Record<CircuitName, number> = {
   economic_value_gte: 5,
   success_rate_gte: 5,
   unique_clients_gt_n: 5,
+  no_open_dispute: 4,
 };
 
 export function artifactsDir(): string {

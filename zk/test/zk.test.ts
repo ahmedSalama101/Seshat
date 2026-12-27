@@ -296,6 +296,28 @@ test("one client served repeatedly is one client", async () => {
   );
 });
 
+test("a no-open-dispute claim proves when every dispute is closed, and refuses while one is open", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "no-open-dispute" };
+  const opened = (id: string, time: number): LogEntry => ({ id, kind: 7 as const, severity: 0 as const, time });
+  const closed = (id: string, time: number): LogEntry => ({ id, kind: 8 as const, severity: 0 as const, time });
+
+  const settled = await proveClaim(windowOf([opened("9101", 1_700_000_100), closed("9101", 1_700_000_200)]), statement);
+  const verdict = await verifyClaim(settled, { expectedRoot: settled.root });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.claim, "no-open-dispute");
+
+  await assert.rejects(
+    () => proveClaim(windowOf([opened("9101", 1_700_000_100), opened("9102", 1_700_000_200), closed("9101", 1_700_000_300)]), statement),
+    /still open|Cannot satisfy constraint|failed/i,
+  );
+});
+
+test("a window with no disputes at all satisfies no-open-dispute, because nothing is open", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "no-open-dispute" };
+  const claim = await proveClaim(windowOf(tasks(3)), statement);
+  assert.equal((await verifyClaim(claim, { expectedRoot: claim.root })).verified, true);
+});
+
 test("the statement in the clear must be the statement the proof is about", async () => {
   const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
   const relabelled = { ...claim, statement: { ...claim.statement, issuer: "did:seshat:someone-else" } };

@@ -56,7 +56,8 @@ export interface ClaimStatement {
     | "domain-proficiency-gte"
     | "economic-value-gte-V"
     | "success-rate-gte-R"
-    | "unique-clients-gt-N";
+    | "unique-clients-gt-N"
+    | "no-open-dispute";
   /** The log issuer, as a field element in decimal. */
   issuerField: string;
   /** The same issuer as a reader names it: a DID, a registry name, a guild. */
