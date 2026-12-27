@@ -8,7 +8,7 @@ claims installs this and composes it where a claim arrives.
 
 ## What it proves
 
-Four claims from KRS-006 §7.3:
+Five claims from KRS-006 §7.3:
 
 | claim | private input | public inputs | public output |
 | --- | --- | --- | --- |
@@ -16,8 +16,9 @@ Four claims from KRS-006 §7.3:
 | `claim:tasks-gt-N` | the same | issuer, window, threshold N | the log root |
 | `claim:quality-gte-Q` | the same | issuer, window, score Q | the log root |
 | `claim:collab-count-gt-N` | the same | issuer, window, threshold N | the log root |
+| `claim:domain-proficiency-gte` | the same | issuer, window, domain, score X | the log root |
 
-All four are Noir circuits over Poseidon2; `no_p0` is 5,241 gates and `tasks_gt_n` 5,535. They share one
+All five are Noir circuits over Poseidon2; `no_p0` is 5,241 gates and `tasks_gt_n` 5,535. They share one
 leaf and one root, so a single log root answers the task count and the quality score together: a task
 entry carries its quality score in the leaf's `severity` lane, which a task does not otherwise use. The
 quality circuit compares the sum of the window's scores against `Q × count`, so no division enters and no
@@ -27,10 +28,15 @@ A collaboration is its own entry kind (3), so one log carries tasks, incidents a
 leaf and one root answer every claim about it. The collaboration circuit asserts the ids pairwise distinct:
 without that, one collaboration repeated sixteen times would prove a count it does not have.
 
-Three claims in §7.3 are not written: `domain-proficiency-gte`, `active-guild-member` and
-`gratis-tier-gte` are statements about an issuer's signed assessment rather than about a log, so proving
-them means verifying the issuer's signature inside the circuit or proving membership in a commitment the
-issuer publishes. Neither is a copy of the circuits above.
+An assessment is entry kind 4: the entry's id is the domain and the leaf's `severity` lane carries the
+score as a whole percent. When a domain has several assessments in a window, the latest one is the claim -
+an assessment is a statement about a moment, so the most recent moment is what the agent's proficiency is
+now, and taking the best one would let a good day answer for a bad year.
+
+Two claims in §7.3 are not written. `active-guild-member` needs the guild as a public output beside the
+proof, and `gratis-tier-gte` needs a score-to-tier mapping, which the papers this build holds do not give:
+`src/science.ts` says of the tiers that it names them "with no thresholds attached to them". Inventing
+those thresholds would be inventing the claim.
 
 The statement names the log on purpose. A verifier that holds the log's signed head for that window supplies
 the root it expects; a proof that commits to a different root is refused and the verdict names both. The
@@ -83,6 +89,7 @@ rather than truncated.
     cd ../tasks_gt_n && nargo compile
     cd ../quality_gte && nargo compile
     cd ../collab_gt_n && nargo compile
+    cd ../domain_prof_gte && nargo compile
     node scripts/build-artifacts.mjs      # copies the bytecode and records the verification keys
 
 ## Tests
