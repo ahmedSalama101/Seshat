@@ -52,8 +52,12 @@ for (const file of files) {
     .map((match) => Number(match[1]))
     .sort((a, b) => b - a)[0];
   const leaked = [...output.matchAll(/^handle-guard: still open [^\n]*$/gm)].map((match) => match[0]);
+  // A file that fails on this runner has to say which test failed, or the next reader is back to guessing
+  // from a status code.
+  const failed = [...output.matchAll(/^✖ (.+?) \(/gm)].map((match) => match[1]);
   rows.push({
     leaked,
+    failed,
     file,
     wall: Math.round(wall),
     reported: reported === undefined ? null : Math.round(Number(reported)),
@@ -87,3 +91,6 @@ for (const row of slowExits) console.log(`  ${row.file}: wall ${row.wall}ms, tes
 // The point of the sweep: a file that would have hung says which file it is, and what it held open.
 console.log(`files that left handles open: ${leaks.length}`);
 for (const row of leaks) console.log(`  ${row.file}: ${row.leaked.join(" | ")}`);
+const named = rows.filter((row) => row.failed.length > 0);
+console.log(`tests that failed: ${named.length}`);
+for (const row of named) console.log(`  ${row.file}: ${row.failed.join(" | ")}`);
