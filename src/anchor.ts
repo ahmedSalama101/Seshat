@@ -59,6 +59,15 @@ export interface AnchorReading {
   at: string | null;
 }
 
+/**
+ * What is underneath an anchor, in the terms a verdict has to use.
+ *
+ * A chain and a transparency log give the same property by different means and at different cost, and a
+ * verdict that reported one as the other would be reporting an attestation nobody made. So every check
+ * carries which one it is, and the words are fixed here rather than left to a caller's phrasing.
+ */
+export type AnchorAttestation = "chain" | "log" | "local";
+
 /** Whether what was read is what was written. */
 export interface AnchorCheck {
   id: string;
@@ -67,6 +76,8 @@ export interface AnchorCheck {
   expected: string;
   read: string | null;
   reference: string | null;
+  /** Which attestation answered. A check without it is a check that does not say what it is. */
+  attestedBy?: AnchorAttestation;
   reason: string;
 }
 
@@ -74,6 +85,8 @@ export interface AnchorCheck {
 export interface Anchor {
   /** What is underneath: `local`, `json-rpc`, or the name of whatever comes next. */
   readonly kind: string;
+  /** Which of the three attestations this is, so a verdict can say it without guessing from `kind`. */
+  readonly attestedBy?: AnchorAttestation;
   write(record: AnchorRecord): Promise<AnchorReceipt>;
   read(id: string): Promise<AnchorReading>;
   verify(id: string, expectedHash: string): Promise<AnchorCheck>;
@@ -106,6 +119,7 @@ function entryDigest(previous: string, record: AnchorRecord): string {
  */
 export class LocalAnchor implements Anchor {
   readonly kind = "local";
+  readonly attestedBy: AnchorAttestation = "local";
   private readonly entries: { record: AnchorRecord; digest: string; previous: string }[] = [];
 
   async write(record: AnchorRecord): Promise<AnchorReceipt> {
@@ -129,7 +143,7 @@ export class LocalAnchor implements Anchor {
   async verify(id: string, expectedHash: string): Promise<AnchorCheck> {
     const reading = await this.read(id);
     if (!reading.found) {
-      return { id, matches: false, found: false, expected: expectedHash, read: null, reference: null, reason: "nothing is anchored under this identifier" };
+      return { id, matches: false, found: false, expected: expectedHash, read: null, reference: null, attestedBy: "local", reason: "nothing is anchored under this identifier" };
     }
     const matches = reading.hash === expectedHash;
     return {
@@ -139,6 +153,7 @@ export class LocalAnchor implements Anchor {
       expected: expectedHash,
       read: reading.hash,
       reference: reading.reference,
+      attestedBy: "local",
       reason: matches
         ? "the anchored value is the value that was written"
         : `the anchored value is ${String(reading.hash)}, and this one is ${expectedHash}`,
@@ -201,6 +216,7 @@ export function decodeAnchorData(data: string): AnchorRecord {
  */
 export class JsonRpcAnchor implements Anchor {
   readonly kind: string;
+  readonly attestedBy: AnchorAttestation = "chain";
   private readonly options: JsonRpcAnchorOptions;
 
   constructor(options: JsonRpcAnchorOptions) {
@@ -233,7 +249,7 @@ export class JsonRpcAnchor implements Anchor {
   async verify(id: string, expectedHash: string): Promise<AnchorCheck> {
     const reading = await this.read(id);
     if (!reading.found) {
-      return { id, matches: false, found: false, expected: expectedHash, read: null, reference: reading.reference, reason: "nothing is anchored under this identifier, or the chain did not answer for it" };
+      return { id, matches: false, found: false, expected: expectedHash, read: null, reference: reading.reference, attestedBy: "chain", reason: "nothing is anchored under this identifier, or the chain did not answer for it" };
     }
     const matches = reading.hash === expectedHash;
     return {
@@ -243,6 +259,7 @@ export class JsonRpcAnchor implements Anchor {
       expected: expectedHash,
       read: reading.hash,
       reference: reading.reference,
+      attestedBy: "chain",
       reason: matches
         ? `the chain holds ${expectedHash} for ${id}`
         : `the chain holds ${String(reading.hash)} for ${id}, and this one is ${expectedHash}`,
@@ -319,4 +336,9 @@ export async function verifyActionLogHead(
   options: { did: string; head: string; length: number },
 ): Promise<AnchorCheck> {
   return anchor.verify(actionLogAnchorId(options.did), actionLogCommitment(options.head, options.length));
+}
+
+/** Which attestation an anchor gives, or `unknown` when it does not say. Never guessed from `kind`. */
+export function attestedByOf(anchor: Anchor): AnchorAttestation | "unknown" {
+  return anchor.attestedBy ?? "unknown";
 }

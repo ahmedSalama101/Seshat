@@ -3635,6 +3635,56 @@ anchoring: an unanchored action leaves no trace on the chain at all, and an agen
 is indistinguishable from one that did not act. That is the whole difference between tamper-evident and complete,
 and it is the sentence an implementer would otherwise assume in the wrong direction.
 
+**A second path: a transparency log, with the same records in it.** A party that will never be on the
+chain still needs the same property, and a chain charges for every byte it keeps, so the log is a path
+beside the chain rather than a replacement for it. `src/transparency-log.ts` appends the same
+`AnchorRecord` - identifier, digest, instant - and the leaf's input is the canonical bytes of exactly
+those three members, which are the bytes a chain transaction carries. Nothing is re-encoded for the log,
+so a value anchored in one place can be looked for in the other without a translation step that could
+disagree with itself.
+
+The tree and the head are the registry log's, not a second implementation: `merkleRoot`, `auditPath`,
+`verifyInclusion` and the tree head in `src/log.ts` are RFC 9162 over SHA3-256, and a log head here is
+the same statement the registry's log makes - issuer, tree size, root, instant - signed with the log
+operator's verification key, so one verifier path covers both. Every entry has an inclusion proof against
+a head, and `verifyLogInclusion` refuses a proof whose size or root is not the head's.
+
+**Witnesses are mutual monitoring, not self-attestation.** A head on its own is one party's word, and a
+second signature by the same party does not make it two. So a witness key belongs to an operator and
+cosigns the logs of *other* operators: every cosignature carries the operator it belongs to, and
+`verifyWitnesses` takes the log's own operator and refuses any cosignature that belongs to it, naming the
+witnesses it refused instead of counting them.
+
+**What a verifier asks for, and what it says when it does not get it.** A verifier states a threshold, and
+a head is `independent` only when the threshold is met by cosignatures from operators other than the
+log's own. A cosignature from a witness the verifier holds no key for is not counted and is reported,
+because a threshold met by witnesses nobody configured is not a threshold. The verdict carries a
+`strength`, and the other two values are said plainly: `below-threshold` when too few other operators
+signed, and `own-operator-only` when the only cosignature is the log operator's own. The second is the
+honest answer for a log whose operator has no peers yet - one party has signed its own log, and calling
+that monitoring would be reporting a second signature as a second party. This build is in that position
+today, and the verdict says so rather than implying an independence nothing supplies.
+
+**A checkpoint is what ties the two paths together.** The head's digest goes on a chain every so many
+entries or every so long, whichever comes first (`checkpointDue`), and that one transaction covers every
+entry under the head. That is the difference in cost: the chain pays once per checkpoint instead of once
+per record, and a party that will never be on the chain is covered by the same checkpoint as one that is.
+
+**The verdict says which attestation answered.** `AnchorCheck` and `Anchor` carry `attestedBy` - `chain`,
+`log` or `local` - and the three implementations set it, so a verdict reports the attestation that was
+actually made rather than one a reader assumes. `checkpointTreeHead` and `verifyCheckpoint` refuse an
+anchor that is not a chain's, with the reason saying so: a log's own word is not a chain's, and no path
+here lets a log entry be reported as a chain entry. `verifyCheckpointCovers` keeps the two answers apart
+in one verdict: an inclusion proof under the log's signed head is `attestedBy: log` even when it holds,
+and only a checkpoint the chain actually carries makes it `attestedBy: chain`.
+
+**Rollback and forks.** A verifier that has accepted a head refuses a smaller one (a log hiding entries
+it published) and refuses two different roots at the same size (a fork). A longer head is accepted, and
+the reason says what that does not establish: proving that it extends the older tree needs a consistency
+proof between two tree sizes, which `src/log.ts` says in its own words it does not have. A log that forks
+and shows a longer different tree is bounded by the checkpoint instead, because a head the chain holds
+cannot be rewritten without the chain disagreeing.
+
 **What this does not do, and why the row stays partial.** It does not put a third party between the parties. An
 operator that publishes an anchor and then rewrites the log is caught by anyone who kept the anchor, but nothing
 here makes the operator publish, and nothing stops them publishing two anchors to two ledgers. Consensus and

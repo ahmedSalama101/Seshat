@@ -22,13 +22,14 @@ interface Anchor {
 the one that matters: it answers whether what is held is what was written, and names both values when they
 differ.
 
-## The two implementations
+## The implementations
 
 | kind | what it is | where it runs |
 | --- | --- | --- |
 | `local` | an append-only hash chain in memory; each entry commits to the one before it, and `root()` is the head | CI, tests, any machine with no network |
 | `base-sepolia` | a transaction whose calldata is the record; the read is that transaction fetched by hash and decoded | Base Sepolia (`https://sepolia.base.org`, chain 84532), the endpoint the payment demo already reads |
 | `base` | the same, against mainnet | Base (`https://mainnet.base.org`, chain 8453) - **prepared, not enabled** |
+| `log` | the record appended to a Merkle log, with an inclusion proof and a signed tree head; the reference is the entry's position and leaf hash, never a transaction | `src/transparency-log.ts`, described below |
 
 The local chain proves the logic. The JSON-RPC one proves the adapter. A shared suite runs the same
 behavioural tests against both, and one test compares their verdicts on the same inputs, because a test
@@ -78,6 +79,36 @@ witness key. It does not catch an operator that holds the witness key, rewrites 
 everything after it: that log verifies. Against a published head it does not - and the test named "a log
 rewritten with the witness key still disagrees with the anchor" builds exactly that log and checks both
 answers.
+
+### A transparency log behind the same interface
+
+A party that will never be on the chain still needs the same property, and a chain charges for every byte
+it keeps, so the log is a path beside the chain rather than a replacement for it. `TransparencyLogAnchor`
+appends the same `AnchorRecord` to a Merkle log and returns the entry's position and leaf hash as its
+reference, never a transaction. The leaf's input is the record's canonical bytes, the same bytes a chain
+transaction carries, so nothing is re-encoded on the way in.
+
+- `MerkleTransparencyLog` keeps the records and the leaves, and its tree arithmetic is `src/log.ts`'s
+  RFC 9162 code rather than a second copy: `merkleRoot`, `auditPath`, `verifyInclusion`.
+- `log.head({ key })` signs the head with the operator's verification key, in the same shape a registry's
+  log head has, so `verifyTreeHead` checks both with the same code.
+- `log.inclusion(index)` returns the proof, and `verifyLogInclusion(proof, head)` checks it against a
+  head rather than against whatever root the proof names.
+- `cosignLogHead` and `verifyWitnesses` are the witness half, and the rule is mutual monitoring rather
+  than self-attestation: every cosignature carries the operator it belongs to, `verifyWitnesses` takes the
+  log's own operator and refuses cosignatures that belong to it, and a head is `independent` only when the
+  verifier's threshold is met by other operators' witnesses. A cosignature from a witness the verifier
+  holds no key for is not counted. The verdict's `strength` says `below-threshold` when too few other
+  operators signed and `own-operator-only` when the only cosignature is the log operator's own, which is
+  the answer for a log whose operator has no peers yet.
+- `checkpointDue`, `checkpointTreeHead` and `verifyCheckpoint` put the head's digest on a chain every so
+  many entries or every so long, and read it back. Both checkpoint functions refuse an anchor whose
+  `attestedBy` is not `chain`, which is the guard that keeps the two paths from being reported as one.
+- `checkTreeHead` refuses a head that goes backwards and refuses two roots at one size.
+
+What it does not do: prove that a longer head extends the one a verifier already holds. That needs a
+consistency proof, `src/log.ts` has none, and the reason string from `checkTreeHead` says so rather than
+leaving a reader to assume the check was made. A longer forked tree is bounded by the checkpoint instead.
 
 ## The third implementation
 
