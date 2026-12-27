@@ -45,7 +45,13 @@ export interface LogWindow {
 
 /** What a proof asserts, in the clear. */
 export interface ClaimStatement {
-  claim: "no-P0-incident" | "tasks-gt-N" | "quality-gte-Q" | "collab-count-gt-N" | "domain-proficiency-gte";
+  claim:
+    | "no-P0-incident"
+    | "tasks-gt-N"
+    | "quality-gte-Q"
+    | "collab-count-gt-N"
+    | "domain-proficiency-gte"
+    | "economic-value-gte-V";
   /** The log issuer, as a field element in decimal. */
   issuerField: string;
   /** The same issuer as a reader names it: a DID, a registry name, a guild. */
@@ -64,6 +70,8 @@ export interface ClaimStatement {
   domainField?: string;
   /** `domain-proficiency-gte` only: the score the latest assessment of that domain has to reach. */
   minProficiency?: number;
+  /** `economic-value-gte-V` only: the total, in minor units, the window's completed tasks have to reach. */
+  minValue?: number;
 }
 
 /** A proof, and the statement it is about. */
