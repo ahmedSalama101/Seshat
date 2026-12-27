@@ -28,6 +28,7 @@ import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from
 import { verifyOwnerLink, type OwnerSource } from "./verified-identity.js";
 import { verifyRoleAccreditation } from "./role.js";
 import { verifyExtensions, type ExtensionHandler } from "./extensions.js";
+import { degradationPlan, type DegradationPlan } from "./degraded.js";
 import { verifyTrustCertificate } from "./trust.js";
 import { distinct, identityBasis } from "./identity-basis.js";
 import { EXTENSION_REGISTER } from "./extension-register.js";
@@ -325,6 +326,21 @@ export interface VerifyResult {
    * without parsing a word or hunting for a check id. False is not "unknown"; it is "not consulted".
    */
   revocation_consulted: boolean;
+  /**
+   * How verification ran when the caller said what state its services were in (R-097).
+   *
+   * Absent when the caller passed no `serviceState`: a verifier that says nothing about the world is
+   * not told anything about it either, and the verdict is exactly what it always was. Present, it
+   * names the mode - full, degraded or refused - and what was reduced to get there.
+   */
+  degradation?: {
+    mode: DegradationPlan["mode"];
+    usable: boolean;
+    revocationAgeSeconds: number | null;
+    ran: string[];
+    skipped: { check: string; why: string }[];
+    headline: string;
+  };
   /** Authenticated signers, for relying-party policy. A pass label alone carries no signer provenance. */
   quorum?: ThresholdVerdict;
   checks: CheckResult[];
@@ -455,6 +471,22 @@ export interface VerifyOptions {
    * the verifier's choice and never the issuer's.
    */
   maxStatusListAgeSeconds?: number;
+  /**
+   * What this verifier knows about the services it depends on (R-097).
+   *
+   * Pass it and the verdict says at what level verification ran: `full` when the registry answered,
+   * `degraded` when it did not and the pinned revocation evidence is still inside
+   * `maxRevocationAgeSeconds`, and `refused` when it is not. Leave it out and nothing changes: no
+   * mode is claimed, no check is added, and the verdict is what it was before this option existed.
+   */
+  serviceState?: {
+    /** Whether the registry answered at all. */
+    registryReachable: boolean;
+    /** The instant of the revocation evidence this verifier holds, or null when it holds none. */
+    revocationAsOf: string | null;
+    /** How old that evidence may be before it stops being evidence. */
+    maxRevocationAgeSeconds: number;
+  };
   /**
    * The highest status-list serial seen from each issuer DID. Keep one map across verifications:
    * a replayed older list is only detectable against what was seen before.
@@ -2157,6 +2189,36 @@ async function verifyPassportUnguarded(
   result.valid = !anyFail && !refusedUnchecked;
   result.status = result.valid ? (unchecked ? "valid-unchecked" : "valid") : "invalid";
 
+  // R-097: what verification is worth when the world is on fire, decided here and not next to the path.
+  // A caller that says nothing about its services gets nothing new; a caller that does gets a verdict
+  // whose status cannot be stronger than the one the same passport earns with everything reachable.
+  if (options.serviceState !== undefined) {
+    const plan = degradationPlan({ ...options.serviceState, now });
+    result.degradation = {
+      mode: plan.mode,
+      usable: plan.usable,
+      revocationAgeSeconds: plan.revocationAgeSeconds,
+      ran: [...plan.ran],
+      skipped: plan.skipped.map((entry) => ({ check: entry.check, why: entry.why })),
+      headline: plan.headline,
+    };
+    if (plan.mode === "refused") {
+      checks.push({ id: "degradation", status: "fail", detail: plan.headline });
+      result.errors.push(`degradation: ${plan.headline}`);
+      result.valid = false;
+      result.status = "invalid";
+    } else if (plan.mode === "degraded") {
+      checks.push({
+        id: "degradation",
+        status: "pass",
+        detail: `verification continued without the registry: ${plan.skipped.map((entry) => entry.check).join(", ") || "no check"}`,
+      });
+      // A degraded run never reads like a complete one: the strongest it can be is the status a
+      // verifier already gives when a revocation path did not run.
+      if (result.status === "valid") result.status = "valid-unchecked";
+    }
+  }
+
   if (result.status === "invalid") {
     result.headline = "INVALID";
   } else if (result.strength === "strong") {
@@ -2165,6 +2227,11 @@ async function verifyPassportUnguarded(
     result.headline = "VALID — role-attested identity: the attesting parties' own standing was not checked";
   } else {
     result.headline = "VALID — weak identity: nothing outside the agent vouches for it";
+  }
+  if (result.degradation !== undefined && result.degradation.mode === "refused") {
+    result.headline = `INVALID — refused: ${result.degradation.headline}`;
+  } else if (result.degradation !== undefined && result.degradation.mode === "degraded") {
+    result.headline = `${result.headline} — degraded: ${result.degradation.headline}`;
   }
   return result;
 }
