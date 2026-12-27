@@ -1276,3 +1276,22 @@ export type { A2aAgentCard, A2aCardSignature, A2aInterface, A2aSkill, A2aCapabil
 
 export { createA2aServer } from "./a2a-server.js";
 export type { A2aMessage, A2aPart, A2aRole, A2aTask, A2aTaskState, A2aSendResult } from "./a2a-server.js";
+
+export {
+  AAUTH_AGENT_DWK,
+  AAUTH_AGENT_METADATA_PATH,
+  AAUTH_AGENT_TOKEN_TYP,
+  AAUTH_REQUIREMENT_AGENT_TOKEN,
+  aauthRequirementHeader,
+  agentIdentifierFor,
+  agentProviderMetadata,
+  agentTokenChallenge,
+  isAgentIdentifier,
+  isServerIdentifier,
+  issueAgentToken,
+  parseAAuthRequirement,
+  parseSignatureKey,
+  signatureKeyHeader,
+  verifyAgentToken,
+} from "./aauth.js";
+export type { AgentProviderMetadata, AgentTokenClaims, AgentTokenVerdict, AAuthRequirement } from "./aauth.js";
