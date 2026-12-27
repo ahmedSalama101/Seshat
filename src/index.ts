@@ -1322,3 +1322,5 @@ export type { C7ObservationClaims, C7Reading, ObserveC7Options, ReadC7Options } 
 
 export { RENEWAL_INTERVAL_SECONDS, RENEWAL_MARGIN_SECONDS, materialChanges, renewalDecision, renewalReading, renewalRequiredBy } from "./renewal.js";
 export type { MaterialChange, RenewalReading } from "./renewal.js";
+
+export { emptyC3SecurityRecord, emptyC4EconomicReputation, onboardingLayerProblems } from "./onboarding.js";
