@@ -17,6 +17,15 @@ export interface LogEntry {
   kind: 1 | 2;
   severity: 0 | 1 | 2 | 3;
   time: number;
+  /**
+   * A completed task's quality score, 0..100.
+   *
+   * It rides in the leaf's `severity` lane, which a task entry does not otherwise use, so one leaf and
+   * one root answer the task count and the quality score together. Absent, the lane holds `severity`
+   * and the entry counts as a task with quality 0, which is why a quality claim refuses a window whose
+   * task entries do not carry one.
+   */
+  quality?: number;
 }
 
 /** The window a statement is about, and the entries the prover holds for it. */
@@ -28,7 +37,7 @@ export interface LogWindow {
 
 /** What a proof asserts, in the clear. */
 export interface ClaimStatement {
-  claim: "no-P0-incident" | "tasks-gt-N";
+  claim: "no-P0-incident" | "tasks-gt-N" | "quality-gte-Q";
   /** The log issuer, as a field element in decimal. */
   issuerField: string;
   /** The same issuer as a reader names it: a DID, a registry name, a guild. */
@@ -37,6 +46,8 @@ export interface ClaimStatement {
   windowEnd: number;
   /** `tasks-gt-N` only: the threshold the proof is about. */
   minTasks?: number;
+  /** `quality-gte-Q` only: the score the window's assessed quality has to reach. */
+  minQuality?: number;
 }
 
 /** A proof, and the statement it is about. */

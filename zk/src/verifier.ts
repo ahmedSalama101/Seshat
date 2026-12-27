@@ -81,7 +81,12 @@ export async function verifyClaim(claim: ZkClaim, options: VerifyOptions = {}): 
     claim: claim.statement.claim,
     issuer: claim.statement.issuer,
     window: { start: claim.statement.windowStart, end: claim.statement.windowEnd },
-    threshold: claim.statement.claim === "tasks-gt-N" ? claim.statement.minTasks ?? null : null,
+    threshold:
+      claim.statement.claim === "tasks-gt-N"
+        ? claim.statement.minTasks ?? null
+        : claim.statement.claim === "quality-gte-Q"
+          ? claim.statement.minQuality ?? null
+          : null,
     root: claim.root,
     verified: false,
     rootMatches: null,
@@ -108,6 +113,13 @@ export async function verifyClaim(claim: ZkClaim, options: VerifyOptions = {}): 
     const threshold = Number(bytesToField(hexField(claim.publicInputs[3])));
     if (threshold !== (claim.statement.minTasks ?? 0)) {
       verdict.reason = "the threshold in the statement is not the threshold the proof commits to";
+      return verdict;
+    }
+  }
+  if (claim.statement.claim === "quality-gte-Q") {
+    const score = Number(bytesToField(hexField(claim.publicInputs[3])));
+    if (score !== (claim.statement.minQuality ?? 0)) {
+      verdict.reason = "the quality score in the statement is not the score the proof commits to";
       return verdict;
     }
   }

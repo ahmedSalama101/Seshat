@@ -15,18 +15,19 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClaimStatement, LogEntry, LogWindow } from "./claim.js";
-import { MAX_ENTRIES } from "./log-root.js";
+import { laneOf, MAX_ENTRIES } from "./log-root.js";
 
-export type CircuitName = "no_p0" | "tasks_gt_n";
+export type CircuitName = "no_p0" | "tasks_gt_n" | "quality_gte";
 
 /** Which circuit answers which claim. */
 export const CIRCUIT_FOR_CLAIM: Record<ClaimStatement["claim"], CircuitName> = {
   "no-P0-incident": "no_p0",
   "tasks-gt-N": "tasks_gt_n",
+  "quality-gte-Q": "quality_gte",
 };
 
 /** The number of public inputs each circuit takes, the root included. */
-export const PUBLIC_INPUT_COUNT: Record<CircuitName, number> = { no_p0: 4, tasks_gt_n: 5 };
+export const PUBLIC_INPUT_COUNT: Record<CircuitName, number> = { no_p0: 4, tasks_gt_n: 5, quality_gte: 5 };
 
 export function artifactsDir(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "..", "..", "artifacts");
@@ -54,7 +55,7 @@ export function encodeInputs(window: LogWindow, statement: ClaimStatement): Reco
   const inputs: Record<string, unknown> = {
     entry_ids: pad(ids, "0"),
     entry_kind: pad(window.entries.map((entry) => entry.kind), 0),
-    entry_severity: pad(window.entries.map((entry) => entry.severity), 0),
+    entry_severity: pad(window.entries.map((entry) => laneOf(entry)), 0),
     entry_time: pad(window.entries.map((entry) => entry.time), 0),
     present: pad(window.entries.map(() => true), false),
     log_issuer: statement.issuerField,
@@ -62,6 +63,7 @@ export function encodeInputs(window: LogWindow, statement: ClaimStatement): Reco
     window_end: String(window.end),
   };
   if (statement.claim === "tasks-gt-N") inputs.min_tasks = String(statement.minTasks ?? 0);
+  if (statement.claim === "quality-gte-Q") inputs.min_quality = String(statement.minQuality ?? 0);
   return inputs;
 }
 
