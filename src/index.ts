@@ -1268,3 +1268,5 @@ export type { AdversaryOptions, AdversaryReport, DetectionResult } from "./sybil
 export { readFeedForVerification, type FeedConsultation, type FeedReading } from "./revocation-feed.js";
 
 export { PARTNER_PATHS } from "./partner-readers.js";
+
+export { createMcpServer, MCP_PROTOCOL_VERSION } from "./mcp.js";
