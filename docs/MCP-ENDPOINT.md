@@ -25,7 +25,13 @@ The specification makes authorization optional, and when an implementation suppo
 OAuth 2.1 with Protected Resource Metadata (RFC 9728). This endpoint does not use a bearer token.
 A caller here already has something stronger than a string it can present: a DID and a key. Every
 request is checked as an RFC 9421 HTTP message signature, the same check the registry makes, and the
-DID that the signature proves is what a tool sees as its caller.
+DID that the signature proves is what a tool sees as its caller
+
+**A session belongs to the DID that opened it.** `initialize` records the DID its signature proved, and
+every later request in that session must prove the same one: a different party's signed request is refused
+with 403 naming whose session it is, and an unsigned request is refused before the session is looked at.
+Without that rule the session id is a bearer token for somebody else's identity, because a tool reads the
+DID the session was opened with..
 
 A request with no signature is answered `401` with
 `WWW-Authenticate: Signature realm="seshat-mcp", algorithm="ed25519"`, so a client is told what to

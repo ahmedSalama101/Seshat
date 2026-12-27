@@ -284,6 +284,26 @@ export function createMcpServer(options: McpServerOptions): (request: IncomingMe
       send(response, sessionId === undefined ? 400 : 404, rpcError(message.id, INVALID_REQUEST, "this request needs a session from initialize"));
       return;
     }
+    // A session belongs to the DID that opened it. Without this the session id is a bearer token for
+    // somebody else's identity: the tool reads `session.did`, so any party with a valid key of its own
+    // could call a tool inside another party's session and be served as that party (review finding 4).
+    if (session.did !== authenticated.did) {
+      send(
+        response,
+        403,
+        rpcError(
+          message.id,
+          INVALID_REQUEST,
+          session.did === null
+            ? "this session was opened without a signature, and this request proves a DID"
+            : authenticated.did === null
+              ? `this session belongs to ${session.did}, and this request proves no identity`
+              : `this session belongs to ${session.did}, and this request proves ${authenticated.did}`,
+        ),
+      );
+      return;
+    }
+
     const askedVersion = headers["mcp-protocol-version"];
     if (askedVersion !== undefined && !versions.includes(askedVersion)) {
       send(response, 400, rpcError(message.id, INVALID_REQUEST, `${askedVersion} is not a protocol version this server speaks`));
