@@ -206,3 +206,136 @@ test("live: a record written to the configured chain reads back from it", { skip
   const block = (await rpc("eth_blockNumber", [])) as string;
   assert.match(block, /^0x[0-9a-f]+$/i);
 });
+
+// ---------------------------------------------------------------------------
+// Real chain bytes, and the write that could not happen
+// ---------------------------------------------------------------------------
+
+import { readFileSync } from "node:fs";
+
+const REAL = JSON.parse(readFileSync(new URL("../../test/fixtures/base-sepolia-tx.json", import.meta.url), "utf8")) as {
+  chain: string;
+  chainId: number;
+  rpc: string;
+  block: string;
+  hash: string;
+  input: string;
+};
+
+test("a real Base Sepolia transaction's calldata is refused as an anchor record, not read as one", () => {
+  // The bytes are from the chain (test/fixtures/base-sepolia-tx.json, block 0x49bad8a), so this is the
+  // reader meeting real calldata: it must say "not an anchor record" rather than invent one.
+  assert.match(REAL.hash, /^0x[0-9a-f]{64}$/);
+  assert.ok(REAL.input.length > 66, "the recorded transaction carries calldata");
+  assert.throws(() => decodeAnchorData(REAL.input), /not an anchor record/);
+});
+
+test("the recorded calldata is still what the chain holds", { skip: process.env.SESHAT_ANCHOR_RPC === undefined ? "SESHAT_ANCHOR_RPC is not set, so the chain is not read in this run" : false }, async () => {
+  const { rpcFor } = await import("../src/index.js");
+  const rpc = rpcFor(process.env.SESHAT_ANCHOR_RPC as string);
+  const tx = (await rpc("eth_getTransactionByHash", [REAL.hash])) as { input?: string; blockNumber?: string } | null;
+  assert.ok(tx !== null, "the chain no longer answers for this transaction");
+  assert.equal(tx.input, REAL.input, "the chain holds different calldata than the fixture records");
+  assert.equal(tx.blockNumber, REAL.block);
+});
+
+test("the calldata round-trips byte for byte, and one changed byte does not verify", async () => {
+  const record = { id: "did:seshat:agent-a7f3c", hash: HASH_A, at: AT };
+  const data = encodeAnchorData(record);
+  assert.deepEqual(decodeAnchorData(data), record);
+  assert.equal(encodeAnchorData(decodeAnchorData(data)), data, "re-encoding the decoded record changed the bytes");
+
+  // One byte changed: the record no longer decodes to the same hash, so a verifier comparing what it
+  // holds against what it asked for gets a mismatch rather than a near miss.
+  const flipped = data.slice(0, -1) + (data.endsWith("0") ? "1" : "0");
+  let refused = false;
+  try {
+    const decoded = decodeAnchorData(flipped);
+    refused = decoded.hash !== record.hash;
+  } catch {
+    refused = true;
+  }
+  assert.equal(refused, true, "a single changed byte still decoded to the same record");
+});
+
+test("R-029 in the bootstrap: an anchored issuance writes the DID before C1 exists", async () => {
+  const { assemblePassport, generateAgentIdentity, issueLayerCredential, sampleC1, SAMPLE_SCRIBE } = await import("../src/index.js");
+  const identity = generateAgentIdentity();
+  const now = new Date("2026-12-27T10:00:00.000Z");
+  const anchor = new LocalAnchor();
+  const documentHash = "9".repeat(64);
+
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now,
+    anchor: { anchor, documentHash },
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, now),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+  assert.ok(passport.credentials.C1_core_identity !== undefined, "the passport was assembled");
+  const reading = await anchor.read(didRegistrationId(identity.did));
+  assert.equal(reading.found, true, "the DID was not written down before the credential");
+  assert.equal(reading.hash, documentHash);
+  assert.equal(reading.at, now.toISOString());
+  assert.equal((await verifyDidRegistration(anchor, identity.did, documentHash)).matches, true);
+});
+
+test("R-029 in the bootstrap: a failed anchor write refuses the issuance rather than issuing unanchored", async () => {
+  const { assemblePassport, generateAgentIdentity, sampleC1, SAMPLE_SCRIBE } = await import("../src/index.js");
+  const identity = generateAgentIdentity();
+  const now = new Date("2026-12-27T10:00:00.000Z");
+  const refusing: Anchor = {
+    kind: "refusing",
+    write: async () => {
+      throw new Error("the chain did not take the write");
+    },
+    read: async () => ({ id: "", found: false, hash: null, reference: null, at: null }),
+    verify: async () => ({ id: "", matches: false, found: false, expected: "", read: null, reference: null, reason: "" }),
+  };
+
+  await assert.rejects(
+    () =>
+      assemblePassport({
+        subjectDid: identity.did,
+        now,
+        anchor: { anchor: refusing, documentHash: "9".repeat(64) },
+        layers: [
+          {
+            layer: "C1_core_identity",
+            payload: sampleC1(identity, SAMPLE_SCRIBE, now),
+            issuerDid: identity.did,
+            issuerRole: "agent",
+            issuerKey: identity.keys.verification,
+          },
+        ],
+      }),
+    /the chain did not take the write/,
+  );
+});
+
+test("a bootstrap with no anchor is the bootstrap it always was", async () => {
+  const { assemblePassport, generateAgentIdentity, sampleC1, SAMPLE_SCRIBE } = await import("../src/index.js");
+  const identity = generateAgentIdentity();
+  const now = new Date("2026-12-27T10:00:00.000Z");
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, now),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+  assert.deepEqual(Object.keys(passport.credentials), ["C1_core_identity"]);
+});

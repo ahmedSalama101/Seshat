@@ -56,3 +56,25 @@ that only ran against the local one would prove the interface and nothing about 
 
 A chain this build does not have is a new class behind the same interface, and nothing above it changes.
 No part of this module states or implies that such a chain exists.
+
+## What was checked against the chain, and what was not
+
+- **Read, against a real transaction.** `test/fixtures/base-sepolia-tx.json` is a real Base Sepolia
+  transaction (block `0x49bad8a`) recorded with its calldata. A test puts those bytes through
+  `decodeAnchorData` and asserts they are refused as an anchor record: the reader meets real calldata and
+  says "not an anchor record" rather than inventing one. A second test, gated on `SESHAT_ANCHOR_RPC`,
+  fetches the same transaction from the chain and asserts the calldata still matches the fixture, so the
+  reader path itself is exercised against the network.
+- **Write, not on the chain.** The calldata the writer builds is checked byte for byte: it round-trips to
+  the same record, and a single changed byte stops it verifying. That proves the writer and the reader
+  agree. It does not prove a write landed, and no test claims it did.
+- **A real write needs a funded testnet address.** This repository holds none. The live test is skipped
+  unless `SESHAT_ANCHOR_RPC` is set, and a skipped test proves nothing - which is why the skip message
+  says so rather than counting as a pass.
+
+## In the bootstrap
+
+`assemblePassport` takes an optional `anchor` and a document digest. Passed, the DID is written down
+**before** anything is signed, and a failed write refuses the issuance: a bootstrap that issues C1 and
+anchors afterwards has already lost the ordering R-029 is about. Omitted, the passport is the one this
+function always produced, which is why every existing caller keeps working unchanged.
