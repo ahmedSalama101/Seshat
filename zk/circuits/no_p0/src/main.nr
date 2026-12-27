@@ -11,6 +11,10 @@ use std::hash::poseidon2_permutation;
 
 global MAX: u32 = 16;
 
+/// The declared kind space: 1 task, 2 incident, 3 collaboration, 4 assessment, 5 failed task,
+/// 6 dispute opened, 7 dispute closed. Declared once so a new claim does not re-open every circuit.
+global MAX_KIND: u8 = 7;
+
 /// One Poseidon2 permutation over a 4-wide state, first lane as the digest.
 /// std exposes the permutation; the sponge that wraps it is not public in nargo 1.1.0.
 fn p2(a: Field, b: Field, c: Field, d: Field) -> Field {
@@ -43,7 +47,7 @@ fn main(
             assert(entry_ids[i] != 0, "an entry needs an identity");
             assert(entry_time[i] >= window_start, "entry before the window");
             assert(entry_time[i] <= window_end, "entry after the window");
-            assert((entry_kind[i] == 1) | (entry_kind[i] == 2) | (entry_kind[i] == 3) | (entry_kind[i] == 4), "entry kind is task, incident, collaboration or assessment");
+            assert((entry_kind[i] >= 1) & (entry_kind[i] <= MAX_KIND), "entry kind is outside the declared kind space");
             if entry_kind[i] == 2 {
                 // severity 0 is a P0 incident; any incident inside the window must be above it
                 assert(entry_severity[i] > 0, "a P0 incident is in the window");

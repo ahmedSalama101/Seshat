@@ -247,6 +247,31 @@ test("an economic-value claim sums the tasks' value and refuses below the total"
   );
 });
 
+test("a success-rate claim counts completed against failed and refuses below the rate", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "success-rate-gte-R", minRate: 75 };
+  const done = (id: string): LogEntry => ({ id, kind: 1 as const, severity: 0 as const, time: 1_700_000_100 });
+  const broke = (id: string): LogEntry => ({ id, kind: 5 as const, severity: 0 as const, time: 1_700_000_200 });
+
+  const claim = await proveClaim(windowOf([done("1101"), done("1102"), done("1103"), broke("1104")]), statement);
+  const verdict = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.threshold, 75);
+  assert.equal(verdict.claim, "success-rate-gte-R");
+
+  await assert.rejects(
+    () => proveClaim(windowOf([done("1101"), done("1102"), broke("1103"), broke("1104")]), statement),
+    /success rate is below|Cannot satisfy constraint|failed/i,
+  );
+});
+
+test("a success rate over no tasks at all is refused, not proved as 100 percent", async () => {
+  const statement: ClaimStatement = { ...noP0Statement, claim: "success-rate-gte-R", minRate: 1 };
+  await assert.rejects(
+    () => proveClaim(windowOf([{ id: "1201", kind: 2, severity: 1 as 0, time: 1_700_000_100 }]), statement),
+    /needs at least one task|Cannot satisfy constraint|failed/i,
+  );
+});
+
 test("the statement in the clear must be the statement the proof is about", async () => {
   const claim = await proveClaim(windowOf(tasks(2)), noP0Statement);
   const relabelled = { ...claim, statement: { ...claim.statement, issuer: "did:seshat:someone-else" } };
