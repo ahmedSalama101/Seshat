@@ -58,20 +58,29 @@ async function job(options: {
 } = {}): Promise<{ studio: Studio; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), "seshat-studio-rail-"));
   const studio = await Studio.open(dir, options.rpc ? { rpc: options.rpc } : {});
-  await studio.createYourPassport();
-  await studio.issueLimit("500.00", options.currency ?? "USDC");
-  await studio.proposeTerms({ title: "Translate a product sheet", description: "", price: options.price ?? "25.00", days: "3" });
-  await studio.signAsYou();
-  await studio.signAsThem();
-  studio.configureRail({
-    rail: RAIL,
-    asset: ASSET,
-    currency: options.currency ?? "USDC",
-    address: WORKER,
-    payer: PAYER,
-    cap: options.cap ?? "40.00",
-    rpc: "http://127.0.0.1:0/never-read",
-  });
+  // Everything after the open is in a try, because the studio holds a listening server: a step that
+  // throws here used to leave it listening, the test's own `finally` never saw the object, and the file
+  // then kept its event loop alive until the runner killed it at the per-test timeout - which reported
+  // the file as timed out and threw away the failure that caused it.
+  try {
+    await studio.createYourPassport();
+    await studio.issueLimit("500.00", options.currency ?? "USDC");
+    await studio.proposeTerms({ title: "Translate a product sheet", description: "", price: options.price ?? "25.00", days: "3" });
+    await studio.signAsYou();
+    await studio.signAsThem();
+    studio.configureRail({
+      rail: RAIL,
+      asset: ASSET,
+      currency: options.currency ?? "USDC",
+      address: WORKER,
+      payer: PAYER,
+      cap: options.cap ?? "40.00",
+      rpc: "http://127.0.0.1:0/never-read",
+    });
+  } catch (error) {
+    await studio.close();
+    throw error;
+  }
   return { studio, dir };
 }
 
@@ -178,4 +187,38 @@ test("a transfer to somebody else records nothing, and the refusal names what wa
     await studio.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/**
+ * A helper that fails after it opens the studio still closes it.
+ *
+ * The rule is not decoration: the studio listens on a socket, and a file that leaves one open keeps its
+ * own event loop alive, so the runner waits out the whole per-test timeout and reports the file instead
+ * of the failure. Measured before this change, with the prover switched off so `job()` fails: five
+ * servers were still listening three seconds later, and the file took 45038ms to be killed.
+ */
+test("a job helper that throws leaves no server listening behind it", async () => {
+  // `_getActiveHandles` is the only way to ask the runtime what is keeping the loop alive, and it is
+  // not in the type definitions.
+  const activeHandles = (process as unknown as { _getActiveHandles?: () => Array<{ constructor?: { name?: string } }> })._getActiveHandles;
+  const openServers = (): number => (activeHandles?.() ?? []).filter((handle) => handle?.constructor?.name === "Server").length;
+  // A server handle is released a moment after its `close()` resolves, so the baseline is taken after
+  // the file's earlier tests have drained rather than the instant this test starts.
+  const drain = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 250));
+  await drain();
+  const before = openServers();
+  const prover = process.env.SESHAT_TEST_PUP;
+  const acknowledged = process.env.SESHAT_TEST_PUP_ACKNOWLEDGED;
+  // With the stand-in switched off, creating the passport throws inside the helper.
+  delete process.env.SESHAT_TEST_PUP;
+  delete process.env.SESHAT_TEST_PUP_ACKNOWLEDGED;
+  try {
+    await assert.rejects(() => job(), /prover|pup/i);
+  } finally {
+    if (prover !== undefined) process.env.SESHAT_TEST_PUP = prover;
+    if (acknowledged !== undefined) process.env.SESHAT_TEST_PUP_ACKNOWLEDGED = acknowledged;
+  }
+  await drain();
+  const after = openServers();
+  assert.equal(after, before, `the failed helper left ${String(after - before)} server(s) listening (before ${String(before)}, after ${String(after)})`);
 });
