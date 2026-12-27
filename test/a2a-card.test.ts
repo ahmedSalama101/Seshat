@@ -52,7 +52,7 @@ const resolveKey = (kid: string): Record<string, unknown> | null =>
     : null;
 
 test("a card signed by the DID verifies against the key the DID published", () => {
-  const verdict = verifyA2aCard(signed(), { resolveKey });
+  const verdict = verifyA2aCard(signed(), { resolveKey, expectedDid: identity.did });
   assert.equal(verdict.valid, true, verdict.errors.join("; "));
   assert.deepEqual(verdict.signers, [identity.did]);
 });
@@ -120,6 +120,7 @@ test("a second signature is added beside the first, and both have to be readable
           ? (other.keys.verification.publicKeyJwk as unknown as Record<string, unknown>)
           : null,
     required: 2,
+    expectedDid: identity.did,
   });
   assert.equal(verdict.valid, true, verdict.errors.join("; "));
   assert.deepEqual(verdict.signers.sort(), [identity.did, other.did].sort());
@@ -127,4 +128,40 @@ test("a second signature is added beside the first, and both have to be readable
 
 test("the card is published where the specification says a client looks", () => {
   assert.equal(AGENT_CARD_PATH, "/.well-known/agent-card.json");
+});
+
+/**
+ * The review's finding: a card proves that *someone* signed, not that this agent did.
+ *
+ * The card names no DID of its own, so the only thing that says whose card it is, is the key that signed
+ * it. A verifier that does not say which DID it expected accepts a card signed by anybody, and that is
+ * exactly the substitution an attacker wants: publish a card with this agent's endpoint and their key.
+ */
+test("a card signed by another DID is refused when the verifier says whose card it wanted", () => {
+  const other = generateAgentIdentity();
+  const impostor = signA2aCard(card(), {
+    signerDid: other.did,
+    fragment: other.keys.verification.keyId,
+    privateKeyJwk: other.keys.verification.privateKeyJwk as unknown as Record<string, unknown>,
+  });
+  const resolveAny = (kid: string): Record<string, unknown> | null =>
+    kid === `${identity.did}#${identity.keys.verification.keyId}`
+      ? (identity.keys.verification.publicKeyJwk as unknown as Record<string, unknown>)
+      : kid === `${other.did}#${other.keys.verification.keyId}`
+        ? (other.keys.verification.publicKeyJwk as unknown as Record<string, unknown>)
+        : null;
+
+  const substituted = verifyA2aCard(impostor, { resolveKey: resolveAny, expectedDid: identity.did });
+  assert.equal(substituted.valid, false, "a card signed by another DID passed as this agent's");
+  assert.match(substituted.errors.join("; "), new RegExp(`has to belong to ${identity.did}`));
+  assert.match(substituted.errors.join("; "), new RegExp(other.did));
+
+  // The honest card, checked with the same expectation, still passes: the refusal is about the signer.
+  assert.equal(verifyA2aCard(signed(), { resolveKey: resolveAny, expectedDid: identity.did }).valid, true);
+});
+
+test("a card checked without saying whose it is is refused, rather than passing for any DID", () => {
+  const verdict = verifyA2aCard(signed(), { resolveKey });
+  assert.equal(verdict.valid, false, "a card with no expected DID was accepted, so any DID's signature passes");
+  assert.match(verdict.errors.join("; "), /without the DID it has to belong to/);
 });
