@@ -35,6 +35,8 @@ export interface HttpSignatureParams {
   expires?: number;
   /** An application tag, as `tag`. Optional. */
   tag?: string;
+  /** A unique value for this signature, as `nonce`. Optional, and required of a state-changing request. */
+  nonce?: string;
 }
 
 /** A request, as both the signer and the verifier see it. */
@@ -91,6 +93,7 @@ export function signatureParameters(components: string[], params: HttpSignatureP
   let out = `(${list})`;
   out += `;created=${Math.floor(params.created)}`;
   if (params.expires !== undefined) out += `;expires=${Math.floor(params.expires)}`;
+  if (params.nonce !== undefined) out += `;nonce="${params.nonce}"`;
   out += `;keyid="${params.keyid}"`;
   if (params.tag !== undefined) out += `;tag="${params.tag}"`;
   return out;
@@ -109,6 +112,8 @@ export interface SignOptions {
   created?: number;
   expires?: number;
   tag?: string;
+  /** A value that is unique to this signature, so a replay of it can be refused. */
+  nonce?: string;
 }
 
 /**
@@ -132,6 +137,7 @@ export async function signHttpRequest(
     created: options.created ?? Math.floor(Date.now() / 1000),
     keyid: key.keyid,
     ...(options.expires !== undefined ? { expires: options.expires } : {}),
+    ...(options.nonce !== undefined ? { nonce: options.nonce } : {}),
     ...(options.tag !== undefined ? { tag: options.tag } : {}),
   };
   const base = signatureBase(components, { ...message, headers }, params);
@@ -143,8 +149,13 @@ export async function signHttpRequest(
 }
 
 export interface HttpVerifyOptions {
-  /** The key for a `keyid`, or null when this verifier does not know it. */
-  resolveKey: (keyid: string) => Record<string, unknown> | null;
+  /**
+   * The key for a `keyid`, or null when this verifier does not know it.
+   *
+   * `created` is the instant the signature claims, so a verifier whose keys change over time can
+   * check the signature against the key that was current then rather than the one current now.
+   */
+  resolveKey: (keyid: string, created: number) => Record<string, unknown> | null;
   /** How far from now a `created` may be, in seconds. Defaults to 120. */
   maxAgeSeconds?: number;
   now?: number;
@@ -156,6 +167,10 @@ export interface HttpVerifyResult {
   valid: boolean;
   keyid: string | null;
   errors: string[];
+  /** The instant the signature claims, in seconds since the epoch, when the field parsed. */
+  created?: number;
+  /** The nonce the signature carries, when it carries one. A state-changing request needs one. */
+  nonce?: string | null;
 }
 
 /** Parse one label out of a `Signature-Input`/`Signature` field, per the structured-field dictionary in §4. */
@@ -172,15 +187,16 @@ function dictionaryEntry(field: string | undefined, label: string): { params: st
 }
 
 /** The components and parameters out of a `Signature-Input` entry, which is an inner list plus parameters. */
-function parseSignatureInput(entry: string): { components: string[]; created: number; keyid: string } | null {
+function parseSignatureInput(entry: string): { components: string[]; created: number; keyid: string; nonce: string | null } | null {
   const close = entry.indexOf(")");
   if (!entry.startsWith("(") || close === -1) return null;
   const components = [...entry.slice(1, close).matchAll(/"([^"]+)"/g)].map((match) => match[1] as string);
   const rest = entry.slice(close + 1);
   const created = /;created=(\d+)/.exec(rest)?.[1];
   const keyid = /;keyid="([^"]+)"/.exec(rest)?.[1];
+  const nonce = /;nonce="([^"]+)"/.exec(rest)?.[1];
   if (created === undefined || keyid === undefined) return null;
-  return { components, created: Number(created), keyid };
+  return { components, created: Number(created), keyid, nonce: nonce ?? null };
 }
 
 /**
@@ -228,10 +244,10 @@ export async function verifyHttpRequest(message: HttpMessage, options: HttpVerif
     }
   }
 
-  const key = options.resolveKey(parsed.keyid);
+  const key = options.resolveKey(parsed.keyid, parsed.created);
   if (key === null) return { valid: false, keyid: parsed.keyid, errors: [...errors, `no key is held for ${parsed.keyid}`] };
 
-  const params: HttpSignatureParams = { created: parsed.created, keyid: parsed.keyid };
+  const params: HttpSignatureParams = { created: parsed.created, keyid: parsed.keyid, ...(parsed.nonce !== null ? { nonce: parsed.nonce } : {}) };
   const base = signatureBase(parsed.components, message, params);
   const raw = /^:(.*):$/.exec(signatureField.value)?.[1];
   if (raw === undefined) return { valid: false, keyid: parsed.keyid, errors: [...errors, "the Signature field is not a byte sequence"] };
@@ -242,5 +258,5 @@ export async function verifyHttpRequest(message: HttpMessage, options: HttpVerif
     return { valid: false, keyid: parsed.keyid, errors: [...errors, `the signature could not be checked: ${(error as Error).message}`] };
   }
   if (!verified) errors.push("the signature does not verify against the key for that keyid");
-  return { valid: errors.length === 0, keyid: parsed.keyid, errors };
+  return { valid: errors.length === 0, keyid: parsed.keyid, errors, created: parsed.created, nonce: parsed.nonce };
 }

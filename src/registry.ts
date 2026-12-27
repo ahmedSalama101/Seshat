@@ -50,7 +50,8 @@ import {
 
 import { checkMtpReport, transparencyObligation } from "./transparency.js";
 import { recoveryUse, type RecoveryUse } from "./recovery.js";
-import { authorizeRequest, consumePersistedNonce, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
+import { authorizeRequest, consumePersistedNonce, REQUEST_MAX_AGE_SECONDS, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
+import { verifyHttpRequest, type HttpMessage } from "./http-signature.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import * as net from "node:net";
@@ -1652,9 +1653,21 @@ async function readText(request: IncomingMessage, limit = 2 * 1024 * 1024): Prom
 interface CallerVerdict {
   ok: boolean;
   did: string | null;
-  /** "signed" or "admin-token": how the caller proved itself, for the log. */
-  via: "signed" | "admin-token" | "none";
+  /** "signed", "http-signature" or "admin-token": how the caller proved itself, for the log. */
+  via: "signed" | "http-signature" | "admin-token" | "none";
   problems: string[];
+}
+
+/**
+ * The body as it arrived, kept for the signature check.
+ *
+ * A signature over a body is over the bytes that were sent, so a verifier cannot rebuild them from
+ * the parsed value and still be checking the same thing. `readBody` is the one place that sees them.
+ */
+const rawBodies = new WeakMap<IncomingMessage, Buffer>();
+
+function rawBodyOf(request: IncomingMessage): Buffer | null {
+  return rawBodies.get(request) ?? null;
 }
 
 async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Promise<unknown> {
@@ -1666,9 +1679,14 @@ async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Prom
     if (size > limit) throw new PassportError("request body is too large");
     chunks.push(buffer);
   }
-  if (chunks.length === 0) return null;
+  if (chunks.length === 0) {
+    rawBodies.set(request, Buffer.alloc(0));
+    return null;
+  }
+  const raw = Buffer.concat(chunks);
+  rawBodies.set(request, raw);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return JSON.parse(raw.toString("utf8")) as unknown;
   } catch {
     throw new PassportError("request body is not valid JSON");
   }
@@ -2745,6 +2763,94 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     return register;
   };
 
+  /**
+   * A request signed with HTTP message signatures, RFC 9421.
+   *
+   * The signature covers the method, the path, the authority and, when there is a body, its digest,
+   * so a proxy that rewrites the path or a body that was changed in flight fails the check. The
+   * keyid is the same `did#fragment` the other scheme carries, so the key is resolved the same way,
+   * and the authority table decides the same question for both: who is this, and may they do it.
+   *
+   * A state-changing request must carry a nonce. The created window alone is not replay protection:
+   * inside it, the same signature verifies again, and the nonce is the only part of it that cannot
+   * be produced twice.
+   */
+  const verifyRfc9421 = async (
+    route: string,
+    request: IncomingMessage,
+    url: URL,
+    targetDid: string | null,
+  ): Promise<CallerVerdict> => {
+    const raw = rawBodyOf(request);
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (value === undefined) continue;
+      headers[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : value;
+    }
+    const method = (request.method ?? "GET").toUpperCase();
+    const message: HttpMessage = {
+      method,
+      url: `http://${headers.host ?? url.host}${url.pathname}${url.search}`,
+      headers,
+      body: raw !== null && raw.length > 0 ? raw : null,
+    };
+    const nowSeconds = Math.floor(clock().getTime() / 1000);
+    const verdict = await verifyHttpRequest(message, {
+      required: ["@method", "@path", "@authority"],
+      maxAgeSeconds: REQUEST_MAX_AGE_SECONDS,
+      now: nowSeconds,
+      resolveKey: (keyid, created) => {
+        try {
+          const parsed = parseKeyId(keyid);
+          if (!isDidSeshat(parsed.did) || roleOfFragment(parsed.fragment) !== "verification") return null;
+          const multibase = keyForDid(parsed.did, new Date(created * 1000), parsed.fragment);
+          return multibase === null ? null : (publicJwkFromMultibase(multibase) as unknown as Record<string, unknown>);
+        } catch {
+          return null;
+        }
+      },
+    });
+    const problems = [...verdict.errors];
+    let callerDid: string | null = null;
+    if (verdict.keyid !== null) {
+      try {
+        callerDid = parseKeyId(verdict.keyid).did;
+      } catch {
+        callerDid = null;
+      }
+    }
+    if (problems.length > 0) return { ok: false, did: callerDid, via: "http-signature", problems };
+    if (method !== "GET" && method !== "HEAD") {
+      if (verdict.nonce === null || verdict.nonce === undefined) {
+        return {
+          ok: false,
+          did: callerDid,
+          via: "http-signature",
+          problems: ["a state-changing request signed with RFC 9421 must carry a nonce parameter"],
+        };
+      }
+      const claimed = consumeNonce(
+        `http-signature:${verdict.keyid}:${verdict.nonce}`,
+        (verdict.created ?? nowSeconds) + REQUEST_MAX_AGE_SECONDS,
+        nowSeconds,
+      );
+      if (!claimed) {
+        return { ok: false, did: callerDid, via: "http-signature", problems: ["this nonce has already been used with this key"] };
+      }
+    }
+    if (callerDid !== null && store.get(callerDid)?.deactivated) {
+      return {
+        ok: false,
+        did: callerDid,
+        via: "http-signature",
+        problems: [`${callerDid} is deactivated and cannot authorize requests`],
+      };
+    }
+    const authority = authorizeRequest({ route, callerDid, targetDid, operatorDids, guardDids });
+    if (!authority.ok) return { ok: false, did: callerDid, via: "http-signature", problems: authority.problems };
+    return { ok: true, did: callerDid, via: "http-signature", problems: [] };
+  };
+
   const callerOf = async (
     route: string,
     request: IncomingMessage,
@@ -2752,6 +2858,9 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     targetDid: string | null,
     body: unknown,
   ): Promise<CallerVerdict> => {
+    if (request.headers["signature-input"] !== undefined || request.headers["signature"] !== undefined) {
+      return await verifyRfc9421(route, request, url, targetDid);
+    }
     if (signedRequestFrom(request.headers.authorization) !== null) {
       const verdict = await verifyRequestSignature({
         authorization: request.headers.authorization,
@@ -4456,7 +4565,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           if (self && !isDidSeshat(body.did)) {
             return json(response, { status: 400, body: { error: "did must be a did:seshat identifier" } });
           }
-          if (self && signedRequestFrom(request.headers.authorization) === null) {
+          if (self && signedRequestFrom(request.headers.authorization) === null && request.headers["signature-input"] === undefined) {
             return json(response, { status: 401, body: { error: "self-revocation needs the subject's signed request" } });
           }
           const caller = await callerOf(`POST ${path}`, request, url, body.did, body);

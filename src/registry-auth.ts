@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { CompactSign, compactVerify, importJWK } from "jose";
 import { canonicalize, hashOf } from "./canonical.js";
 import { parseKeyId, publicJwkFromMultibase, roleOfFragment } from "./didseshat.js";
+import { signHttpRequest } from "./http-signature.js";
 import { isDateSeconds } from "./time.js";
 import type { AgentKeyPair } from "./types.js";
 
@@ -73,6 +74,41 @@ export async function signRequest(options: SignedRequestFields & { key: AgentKey
     })
     .sign(await importJWK(options.key.privateKeyJwk, "EdDSA"));
   return `${REQUEST_SIGNATURE_SCHEME} ${jws}`;
+}
+
+export interface Rfc9421RequestFields {
+  method: string;
+  /** The absolute URL the request targets, as the sender requests it. */
+  url: string;
+  /** The body as sent, or null. A body is covered by its digest. */
+  body?: Uint8Array | null;
+  signerDid: string;
+  /** The verification key fragment, without the DID. */
+  fragment: string;
+  /** A value unique to this request. Generated when absent; required of a state-changing request. */
+  nonce?: string;
+  now?: Date;
+}
+
+/**
+ * Sign a request with HTTP message signatures, RFC 9421, returning the headers to send with it.
+ *
+ * This is the same signature the registry already asks for, expressed in a header set a peer that
+ * has never read this protocol's code can check: `Signature-Input`, `Signature`, and a
+ * `Content-Digest` when there is a body. The `keyid` is the same `did#fragment` the other scheme uses,
+ * so a verifier resolves the key the same way either way.
+ */
+export async function signRfc9421Request(
+  options: Rfc9421RequestFields & { key: AgentKeyPair },
+): Promise<Record<string, string>> {
+  if (options.key.role !== "verification") {
+    throw new Error(`a request is signed with a verification key, got a ${options.key.role} key`);
+  }
+  return await signHttpRequest(
+    { method: options.method, url: options.url, headers: {}, body: options.body ?? null },
+    { keyid: `${options.signerDid}#${options.fragment}`, privateKeyJwk: options.key.privateKeyJwk as unknown as Record<string, unknown> },
+    { created: Math.floor((options.now ?? new Date()).getTime() / 1000), nonce: options.nonce ?? randomUUID() },
+  );
 }
 
 /** The JWS out of an Authorization header, or null when the header is not a signed request. */
