@@ -54,10 +54,12 @@ the predicate. The shared half is `circuits/signed_claim/`; each claim is a smal
 Why not verify the issuer's signature inside the circuit: Noir 1.1.0 ships secp256k1 and Poseidon2 and no
 Ed25519, and this protocol's issuers sign with Ed25519. The ADR records that with the evidence.
 
-Two claims in §7.3 are not written. `active-guild-member` needs the guild as a public output beside the
-proof, and `gratis-tier-gte` needs a score-to-tier mapping, which the papers this build holds do not give:
-`src/science.ts` says of the tiers that it names them "with no thresholds attached to them". Inventing
-those thresholds would be inventing the claim.
+All five are written and each proves and verifies in `test/signed-claim.test.ts`. Two were recorded here
+as not written, and the pattern above resolved both: `active-guild-member` takes the guild as a public
+input beside the root, and `gratis-tier-gte` compares the tier index the issuer attested rather than a
+score-to-tier mapping, which the papers this build holds do not give - `src/science.ts` says of the tiers
+that it names them "with no thresholds attached to them", and inventing those thresholds would be
+inventing the claim.
 
 A leaf carries five lanes: `id`, `kind`, the `severity` lane (a task's quality, an assessment's score, an
 incident's severity), `time`, and a `value` lane for the number a claim is about - an amount, a client, a
@@ -67,6 +69,34 @@ hashes as it did, and the log side and the circuit compute it with the same func
 The statement names the log on purpose. A verifier that holds the log's signed head for that window supplies
 the root it expects; a proof that commits to a different root is refused and the verdict names both. The
 entries never leave the prover, which is what KRS-006 §7.2 Def. 10 asks.
+
+## Every circuit, in one table
+
+Fifteen: nine that read the agent's own log, five that read an issuer's attestation, and the PUP absence
+proof. `signed_claim` is not a row because it is the shared half the five issuer-signed circuits are built
+on. The names and the public inputs are read from the circuits and from `src/circuit.ts`, not from a list
+kept by hand.
+
+| claim or proof | circuit | private | public | what it asserts |
+| --- | --- | --- | --- | --- |
+| `no-P0-incident` | `no_p0` | the window's entries | issuer, window start, window end; the log root is the output | no entry in the window carries P0 severity |
+| `tasks-gt-N` | `tasks_gt_n` | the same | the same, plus N | more than N completed tasks in the window |
+| `quality-gte-Q` | `quality_gte` | the same | the same, plus Q | at least one completed task, and the scores sum to at least Q times the task count |
+| `collab-count-gt-N` | `collab_gt_n` | the same | the same, plus N | more than N collaborations, ids pairwise distinct |
+| `domain-proficiency-gte` | `domain_prof_gte` | the same | the same, plus the domain and X | the latest assessment of that domain is at least X, and there is one |
+| `economic-value-gte-V` | `economic_value_gte` | the same | the same, plus V | the value settled in the window is at least V |
+| `success-rate-gte-R` | `success_rate_gte` | the same | the same, plus R | at least one task, and completed over completed plus failed is at least R |
+| `unique-clients-gt-N` | `unique_clients_gt_n` | the same | the same, plus N | more than N served clients, ids pairwise distinct |
+| `no-open-dispute` | `no_open_dispute` | the same | issuer, window start, window end; the log root is the output | every dispute opened in the window has its close in it |
+| `domain-proficiency-gte`, issuer-signed | `claim_proficiency` | the attestation and its path | issuer root, issuer, subject, score, instant | the attestation says proficiency at least the score, current at that instant |
+| `active-guild-member` | `claim_guild_member` | the attestation and its path | guild root, guild, subject, instant | the attestation says the membership is active |
+| `gratis-tier-gte` | `claim_gratis_tier` | the attestation and its path | issuer root, issuer, subject, tier, instant | the attested tier is at least the stated tier |
+| `uptime-gte-U` | `claim_uptime` | the attestation and its path | monitor root, monitor, subject, uptime, instant | the attestation says uptime at least U, and U is a percentage |
+| `human-verified` | `claim_human_verified` | the attestation and its path | provider root, provider, subject, instant | the attestation says the verification is current |
+| PUP absence (KRS-006 §5.3) | `pup_absence` | the entropy, the salt, and the two neighbouring register leaves with their paths | register root and size, nullifier, device key hash, both halves of the DID, the commitment | no earlier DID in the register comes from the same source, and the DID derives from the entropy |
+
+What none of the fifteen says: that a log or an issuer's set of attestations is complete, or that an entry
+is true. A proof commits to a root the verifier already trusts, and a log claim covers one window.
 
 ## Using it
 
