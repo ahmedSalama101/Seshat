@@ -95,15 +95,17 @@ transaction carries, so nothing is re-encoded on the way in.
 - `log.inclusion(index)` returns the proof, and `verifyLogInclusion(proof, head)` checks it against a
   head rather than against whatever root the proof names.
 - `cosignLogHead` and `verifyWitnesses` are the witness half, and the rule is mutual monitoring rather
-  than self-attestation: every cosignature carries the operator it belongs to, `verifyWitnesses` takes the
-  log's own operator and refuses cosignatures that belong to it, and a head is `independent` only when the
+  than self-attestation: a cosignature signs the head's digest together with the witness's DID and the
+  operator it belongs to, so neither can be relabelled after the fact, `verifyWitnesses` takes the log's
+  own operator and refuses cosignatures that belong to it, and a head is `independent` only when the
   verifier's threshold is met by other operators' witnesses. A cosignature from a witness the verifier
   holds no key for is not counted. The verdict's `strength` says `below-threshold` when too few other
   operators signed and `own-operator-only` when the only cosignature is the log operator's own, which is
   the answer for a log whose operator has no peers yet.
 - `src/witness-gossip.ts` is the other half of witnessing: `publishWitnessGossip` signs a statement about
   the head a witness cosigned and the head it saw before it, with the consistency proof between them;
-  `verifyWitnessGossip` checks it; `compareWitnessGossip` compares several and returns a `WitnessConflict`
+  `verifyWitnessGossip` checks it; `compareWitnessGossip` compares every statement, a witness's own two
+  included, and returns a `WitnessConflict`
   with both statements whole when they cannot both be true; `collectWitnessGossip` does that over a
   `GossipTransport` the caller supplies, refusing the log's own operator's witnesses and any statement
   whose signature does not verify. `publishConflict` and `verifyConflictNotice` carry a conflict on.

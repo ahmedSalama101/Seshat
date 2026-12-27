@@ -3651,9 +3651,11 @@ a head, and `verifyLogInclusion` refuses a proof whose size or root is not the h
 
 **Witnesses are mutual monitoring, not self-attestation.** A head on its own is one party's word, and a
 second signature by the same party does not make it two. So a witness key belongs to an operator and
-cosigns the logs of *other* operators: every cosignature carries the operator it belongs to, and
-`verifyWitnesses` takes the log's own operator and refuses any cosignature that belongs to it, naming the
-witnesses it refused instead of counting them.
+cosigns the logs of *other* operators: a cosignature signs the head's digest together with the witness's
+own DID and the operator it belongs to, so neither can be relabelled afterwards, and `verifyWitnesses`
+takes the log's own operator and refuses any cosignature that belongs to it, naming the witnesses it
+refused instead of counting them. Signing the head alone left the operator an unsigned field, and the same
+signature moved from `own-operator-only` to `independent` by editing one member of the message.
 
 **What a verifier asks for, and what it says when it does not get it.** A verifier states a threshold, and
 a head is `independent` only when the threshold is met by cosignatures from operators other than the
@@ -3674,7 +3676,8 @@ counted rather than treated as evidence about anybody.
 
 A verifier collects statements from several witnesses through a `GossipTransport` it supplies - this
 package opens no sockets, and the transport is where a real one would go - and `compareWitnessGossip`
-compares them. Two statements agree when they name the same head, or when the longer one carries a proof
+compares every statement, including two from the same witness: keeping only the newest per witness, by an
+instant the witness writes itself, discarded exactly the evidence one witness's fork produces. Two statements agree when they name the same head, or when the longer one carries a proof
 that it extends the shorter one. Everything else is a `WitnessConflict` with a named kind: two roots at one
 size, a longer head with no proof from the shorter one, a longer head whose proof does not hold, or two
 statements about different logs.

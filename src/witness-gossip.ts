@@ -142,8 +142,8 @@ function sideOf(message: WitnessGossip): ConflictSide {
 /** What a verifier concludes from a set of witness statements. */
 export interface GossipVerdict {
   consistent: boolean;
-  /** One head per witness: the newest each witness stands behind. */
-  heads: { witness: string; operator: string; head: TreeHeadPayload }[];
+  /** Every head that was compared, one per statement, with the instant each witness claimed for it. */
+  heads: { witness: string; operator: string; head: TreeHeadPayload; at: string }[];
   witnesses: string[];
   /** Every pair that disagreed, with both statements whole. Empty when the verdict is consistent. */
   conflicts: WitnessConflict[];
@@ -159,13 +159,18 @@ export interface GossipVerdict {
  * that something did.
  */
 export function compareWitnessGossip(messages: readonly WitnessGossip[]): GossipVerdict {
-  const newest = new Map<string, WitnessGossip>();
+  // Every statement is compared, not one per witness. Keeping only the newest per witness - by an `at`
+  // the witness writes itself - threw away exactly the evidence a fork produces: one witness reporting
+  // two different heads. A witness's own two statements are compared like anybody else's.
+  const seen = new Set<string>();
+  const current: WitnessGossip[] = [];
   for (const message of messages) {
-    const held = newest.get(message.witness);
-    if (held === undefined || Date.parse(message.at) >= Date.parse(held.at)) newest.set(message.witness, message);
+    const key = `${message.witness}\u0000${message.signature}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    current.push(message);
   }
-  const current = [...newest.values()];
-  const heads = current.map((message) => ({ witness: message.witness, operator: message.operator, head: { ...message.head } }));
+  const heads = current.map((message) => ({ witness: message.witness, operator: message.operator, head: { ...message.head }, at: message.at }));
   const conflicts: WitnessConflict[] = [];
   for (let i = 0; i < current.length; i += 1) {
     for (let j = i + 1; j < current.length; j += 1) {
@@ -181,6 +186,7 @@ export function compareWitnessGossip(messages: readonly WitnessGossip[]): Gossip
         });
         continue;
       }
+      const sameWitness = first.witness === second.witness ? " by the same witness" : "";
       if (first.head.tree_size === second.head.tree_size) {
         if (first.head.root === second.head.root) continue;
         conflicts.push({
@@ -188,7 +194,7 @@ export function compareWitnessGossip(messages: readonly WitnessGossip[]): Gossip
           kind: "fork-at-one-size",
           first: sideOf(first),
           second: sideOf(second),
-          reason: `two different roots at ${first.head.tree_size} entries`,
+          reason: `two different roots at ${first.head.tree_size} entries${sameWitness}`,
         });
         continue;
       }
@@ -204,7 +210,7 @@ export function compareWitnessGossip(messages: readonly WitnessGossip[]): Gossip
           kind: "fork-without-proof",
           first: sideOf(longer),
           second: sideOf(shorter),
-          reason: `the head at ${longer.head.tree_size} entries does not carry a proof from the one at ${shorter.head.tree_size}`,
+          reason: `the head at ${longer.head.tree_size} entries does not carry a proof from the one at ${shorter.head.tree_size}${sameWitness}`,
         });
         continue;
       }
@@ -214,12 +220,12 @@ export function compareWitnessGossip(messages: readonly WitnessGossip[]): Gossip
           kind: "fork-with-a-failing-proof",
           first: sideOf(longer),
           second: sideOf(shorter),
-          reason: `the proof from ${shorter.head.tree_size} to ${longer.head.tree_size} entries does not show the longer tree extends the shorter one`,
+          reason: `the proof from ${shorter.head.tree_size} to ${longer.head.tree_size} entries does not show the longer tree extends the shorter one${sameWitness}`,
         });
       }
     }
   }
-  const witnesses = heads.map((entry) => entry.witness).sort();
+  const witnesses = [...new Set(heads.map((entry) => entry.witness))].sort();
   return {
     consistent: conflicts.length === 0,
     heads,

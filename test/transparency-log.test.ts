@@ -22,6 +22,7 @@ import {
   checkpointTreeHead,
   consistencyPath,
   cosignLogHead,
+  cosignaturePayload,
   encodeAnchorData,
   generateAgentIdentity,
   sampleC1,
@@ -405,4 +406,37 @@ test("a checkpoint is due on entries, on time, or on whichever comes first", () 
   assert.equal(checkpointDue({ everyEntries: 10, everySeconds: 3600 }, last, { size: 200, at: soon.toISOString() }, soon).due, true);
   assert.equal(checkpointDue({ everyEntries: 10 }, null, { size: 1, at: soon.toISOString() }, soon).due, true);
   assert.throws(() => checkpointDue({}, last, { size: 1, at: soon.toISOString() }, soon), /at least one of/);
+});
+
+test("a cosignature cannot be relabelled to another operator or another witness", async () => {
+  // The review's attack: the operator was an unsigned field, so the same signature could be presented as
+  // a peer operator's and the verdict went from own-operator-only to independent with no new signature.
+  const operator = generateAgentIdentity();
+  const peer = generateAgentIdentity();
+  const witness = generateAgentIdentity();
+  const { payload } = await logOf(operator, 2);
+  const own = await cosignLogHead(payload, {
+    did: witness.did,
+    operator: operator.did,
+    keyId: `${witness.did}#${witness.keys.verification.keyId}`,
+    privateKeyJwk: witness.keys.verification.privateKeyJwk,
+  });
+  const keys = { [witness.did]: publicJwk(witness.keys.verification.privateKeyJwk) };
+  const honest = await verifyWitnesses(payload, [own], keys, { threshold: 1, operator: operator.did });
+  assert.equal(honest.ok, false);
+  assert.equal(honest.strength, "own-operator-only");
+
+  const relabelled = await verifyWitnesses(payload, [{ ...own, operator: peer.did }], keys, { threshold: 1, operator: operator.did });
+  assert.equal(relabelled.ok, false, "the same signature was accepted as another operator's word");
+  assert.equal(relabelled.strength, "below-threshold");
+  assert.equal(relabelled.signers.length, 0);
+  assert.equal(relabelled.refused.length, 0, "the relabelled one is not even the log's own operator: it is a signature that does not verify");
+
+  const otherWitness = generateAgentIdentity();
+  const relabelledWitness = await verifyWitnesses(payload, [{ ...own, witness: otherWitness.did }], { ...keys, [otherWitness.did]: publicJwk(otherWitness.keys.verification.privateKeyJwk) }, { threshold: 1, operator: operator.did });
+  assert.equal(relabelledWitness.signers.length, 0, "a cosignature names the witness that made it");
+
+  // The payload is what is signed, and it names all three.
+  assert.notEqual(cosignaturePayload(payload, witness.did, operator.did), cosignaturePayload(payload, witness.did, peer.did));
+  assert.notEqual(cosignaturePayload(payload, witness.did, operator.did), cosignaturePayload(payload, otherWitness.did, operator.did));
 });
