@@ -145,6 +145,10 @@ export function createA2aServer(options: A2aServerOptions): (request: IncomingMe
   const endpointPath = options.endpointPath ?? "/a2a";
   const now = options.now ?? (() => new Date());
   const tasks = new Map<string, A2aTask>();
+  // Message ids already handled, by caller. A signed request stays valid for the whole signature window,
+  // so without this the same bytes sent twice run the agent's handler twice and make two tasks out of one
+  // message (review finding 5). The key carries the caller so one party cannot spend another's id.
+  const handled = new Set<string>();
   const cardBody = JSON.stringify(options.card);
   const cardEtag = `"${createHash("sha256").update(cardBody).digest("base64url").slice(0, 32)}"`;
 
@@ -247,6 +251,11 @@ export function createA2aServer(options: A2aServerOptions): (request: IncomingMe
         return;
       }
       const incoming = params.message as A2aMessage;
+      const replayKey = `${callerDid}\u0000${incoming.message_id}`;
+      if (handled.has(replayKey)) {
+        rpcError(response, 400, envelope.id, INVALID_REQUEST, `this message was already sent: ${incoming.message_id}`);
+        return;
+      }
       let result: A2aSendResult;
       try {
         result = await options.handler(incoming, { did: callerDid, now: now() });
@@ -255,6 +264,9 @@ export function createA2aServer(options: A2aServerOptions): (request: IncomingMe
         return;
       }
       if ("task" in result) tasks.set(result.task.id, result.task);
+      // Recorded only after the handler returned: a message that failed changed nothing, and burning its
+      // id would stop the caller from trying again.
+      handled.add(replayKey);
       json(response, 200, { jsonrpc: JSONRPC, id: envelope.id, result });
       return;
     }

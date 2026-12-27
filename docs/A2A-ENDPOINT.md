@@ -20,6 +20,11 @@ URL shape.
 
 ## Authentication
 
+**One message id is handled once.** A signature stays valid for its window, so the same signed bytes can
+be sent again; `SendMessage` records the message id it handled, per caller, and refuses a repeat with
+"this message was already sent" rather than running the agent's handler twice and making two tasks out of
+one message. The id is recorded only after the handler returns, so a message that failed can be retried.
+
 A caller here has a DID and a key, so a request is checked as an RFC 9421 HTTP message signature and
 the DID the signature proves is who the message is from. An unsigned request is refused before the
 agent's handler runs, with `401` and `WWW-Authenticate: Signature realm="seshat-a2a",

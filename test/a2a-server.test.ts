@@ -181,3 +181,39 @@ test("a method this agent does not implement is method-not-found, not a crash", 
     assert.equal((answer.body.error as { code: number }).code, -32601);
   });
 });
+
+test("the same signed SendMessage twice runs the agent once", async () => {
+  // The review's attack: a signed request stays valid for the whole signature window, so the same bytes
+  // sent twice used to run the handler twice and create two tasks out of one message.
+  let runs = 0;
+  await withServer(
+    async () => {
+      runs += 1;
+      return { task: { id: `t-${runs}`, context_id: "c-1", status: { state: "TASK_STATE_SUBMITTED" as const } } };
+    },
+    async (base) => {
+      const first = await send(base, "SendMessage", { message: message("who are you") });
+      assert.equal(first.status, 200, JSON.stringify(first.body));
+      const replayed = await send(base, "SendMessage", { message: message("who are you") });
+      assert.equal(replayed.status, 400, JSON.stringify(replayed.body));
+      assert.match(JSON.stringify(replayed.body), /already sent/);
+      assert.equal(runs, 1, "the agent's handler ran twice for one message");
+    },
+  );
+});
+
+test("another message id is a different message", async () => {
+  let runs = 0;
+  await withServer(
+    async () => {
+      runs += 1;
+      return { task: { id: `t-${runs}`, context_id: "c-1", status: { state: "TASK_STATE_SUBMITTED" as const } } };
+    },
+    async (base) => {
+      assert.equal((await send(base, "SendMessage", { message: message("one") })).status, 200);
+      const other = { ...message("two"), message_id: "m-2" };
+      assert.equal((await send(base, "SendMessage", { message: other })).status, 200);
+      assert.equal(runs, 2, "a different message id is a different message");
+    },
+  );
+});
