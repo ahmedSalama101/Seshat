@@ -1,7 +1,10 @@
 """Run the explicit assertion in each upstream vector, not a guessed E2E test."""
 import argparse
+import base64
 import json
+import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .did import signing_input, validate_services, verify_document
 from .extensions import (bitstring, credentials_hash, credentials_object, decode_status, disclosure,
@@ -418,6 +421,36 @@ def run(v, *, strict=True):
         # same bytes, so it cannot move the id.
         expect(receipt_statement_id({**v["statement"]}) == v["expected"])
         return "receipt id derives from the canonical statement alone"
+    elif kind == "http-signature":
+        # RFC 9421's own example: the specification publishes the signature base and the signature over
+        # it, so a second implementation that builds the base the same way verifies the specification's
+        # signature rather than its own output. A base one byte out of place fails here.
+        def component(name):
+            url = urlparse(v["request"]["url"])
+            if name == "@method":
+                return v["request"]["method"].upper()
+            if name == "@path":
+                return url.path
+            if name == "@authority":
+                return url.netloc.lower()
+            if name == "@query":
+                return "?" + url.query if url.query else "?"
+            if name == "@target-uri":
+                return v["request"]["url"]
+            return " ".join(v["request"]["headers"][name.lower()].split())
+
+        components = [name.lower() for name in v["components"]]
+        lines = [f'"{name}": {component(name)}' for name in components]
+        parameters = ("(" + " ".join(f'"{name}"' for name in components) + ")"
+                      + f';created={v["created"]};keyid="{v["keyid"]}"')
+        lines.append(f'"@signature-params": {parameters}')
+        base = "\n".join(lines)
+        expect(base == v["expectedSignatureBase"], "the signature base differs from the specification's", base)
+        raw = re.fullmatch(r"[^=]+=:(.*):", v["signature"])
+        expect(raw is not None, "the signature field is not a byte sequence")
+        key = Ed25519PublicKey.from_public_bytes(unb64(v["publicKeyJwk"]["x"]))
+        key.verify(base64.b64decode(raw.group(1)), base.encode())
+        return "the specification's own signature verifies over the base this implementation builds"
     else:
         raise ValueError(f"Unknown kind: {kind}")
     return "matches expected output"

@@ -183,6 +183,26 @@ const checks = {
     }
     return problems;
   },
+  "http-signature": async (vector) => {
+    const problems = [];
+    const base = impl.signatureBase(vector.components, { ...vector.request, body: null }, {
+      created: vector.created,
+      keyid: vector.keyid,
+    });
+    if (base !== vector.expectedSignatureBase) {
+      problems.push(`the signature base is not the one the RFC signed:\n${base}`);
+    }
+    const verdict = await impl.verifyHttpRequest(
+      {
+        ...vector.request,
+        body: null,
+        headers: { ...vector.request.headers, "signature-input": vector.signatureInput, signature: vector.signature },
+      },
+      { resolveKey: (keyid) => (keyid === vector.keyid ? vector.publicKeyJwk : null), now: vector.created },
+    );
+    if (!verdict.valid) problems.push(`the specification's own signature did not verify: ${verdict.errors.join("; ")}`);
+    return problems;
+  },
   "oracle-distribution": (vector) => {
     const problems = [];
     for (const [index, item] of vector.cases.entries()) {

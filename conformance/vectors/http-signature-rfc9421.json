@@ -1,0 +1,32 @@
+{
+  "kind": "http-signature",
+  "note": "RFC 9421 Appendix B.2.6, the specification's own example: the signature base this implementation builds must be the base the RFC signed, and the RFC's published signature must verify with the RFC's published key. A base one byte out of place fails here even though it would look right.",
+  "source": "RFC 9421 Appendix B.2.6",
+  "publicKeyJwk": {
+    "kty": "OKP",
+    "crv": "Ed25519",
+    "x": "JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"
+  },
+  "created": 1618884473,
+  "keyid": "test-key-ed25519",
+  "components": [
+    "date",
+    "@method",
+    "@path",
+    "@authority",
+    "content-type",
+    "content-length"
+  ],
+  "request": {
+    "method": "POST",
+    "url": "https://example.com/foo",
+    "headers": {
+      "date": "Tue, 20 Apr 2021 02:07:55 GMT",
+      "content-type": "application/json",
+      "content-length": "18"
+    }
+  },
+  "signatureInput": "sig1=(\"date\" \"@method\" \"@path\" \"@authority\" \"content-type\" \"content-length\");created=1618884473;keyid=\"test-key-ed25519\"",
+  "signature": "sig1=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:",
+  "expectedSignatureBase": "\"date\": Tue, 20 Apr 2021 02:07:55 GMT\n\"@method\": POST\n\"@path\": /foo\n\"@authority\": example.com\n\"content-type\": application/json\n\"content-length\": 18\n\"@signature-params\": (\"date\" \"@method\" \"@path\" \"@authority\" \"content-type\" \"content-length\");created=1618884473;keyid=\"test-key-ed25519\""
+}
