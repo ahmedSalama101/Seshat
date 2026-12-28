@@ -34,7 +34,7 @@ The same thing in words:
 
 ## Install
 
-Node 20 or newer, and npm. Two runtime dependencies (`jose` and `@noble/curves`), no services, no accounts, no
+Node 22 or newer, and npm. Two runtime dependencies (`jose` and `@noble/curves`), no services, no accounts, no
 database to install.
 
 ```bash
@@ -655,7 +655,7 @@ npm run fuzz
 SESHAT_TEST_PUP=1 SESHAT_TEST_PUP_ACKNOWLEDGED=yes node --test dist/test/transparency-log.test.js
 ```
 
-CI runs the typecheck, the tests and the conformance vectors on Node 20, 22 and 24, the Python implementation on 3.10 and 3.12, the fuzzer on fixed seeds, an image build, and a `docker compose` run; a nightly job fuzzes with a wider set of seeds.
+CI runs the typecheck, the tests and the conformance vectors on Node 22 and 24 (Node 20 is end of life since 2026-04-30 and runs as a job that reports without gating), the Python implementation on 3.10 and 3.12, the fuzzer on fixed seeds, an image build, and a `docker compose` run; a nightly job fuzzes with a wider set of seeds.
 
 ## Deployment and operations
 
