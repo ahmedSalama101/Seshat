@@ -42,9 +42,24 @@ jobs:
       # The next step is the file, not the flag: `scripts/test-timing.mjs` reports, per file, the time
       # it spends exiting after its tests, which is where the leak shows.
       - name: Test
+        env:
+          # Two files at a time on a four-vCPU runner, because the stall this runner shows is a file killed at
+          # the per-test timeout with no test output, a different file each run, and four concurrent children
+          # leave no headroom when the tests inside them start children of their own. Halving the concurrency
+          # was tried before and moved the stall rather than removing it, so this is not offered as the fix:
+          # it is the setting that makes the timing step below readable, and the step below is the fix's input.
+          SESHAT_TEST_CONCURRENCY: 2
         run: |
-          echo "cpus: $(nproc), node sees: $(node -e 'console.log(require("node:os").availableParallelism())')"
+          echo "cpus: $(nproc), node sees: $(node -e 'console.log(require("node:os").availableParallelism())'), concurrency: ${SESHAT_TEST_CONCURRENCY}"
           npm test
+
+      # A file killed at 45 seconds says nothing about which file or why: the runner buffers a file's output
+      # until the file finishes, so the log shows a name and a duration and no test. This measures every file
+      # one at a time and prints the wall time, the time the file spent exiting after its tests, and what it
+      # left open, slowest first. It runs only when the suite failed, and it always exits 0.
+      - name: Which file stalled, and what it was holding
+        if: failure()
+        run: node scripts/test-timing.mjs
 
       # The count comes from the run above rather than from a second one: two full suites back to
       # back on one runner is what pushed node 20 past its per-test timeout on a file that takes a
