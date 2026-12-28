@@ -2024,6 +2024,31 @@ the statement names which guild, and `gratis-tier-gte` compares the tier index t
 than a score-to-tier mapping the papers this build holds do not give, which would have meant inventing the
 thresholds. All five prove and verify in `zk/test/signed-claim.test.ts`.
 
+**The seven the paper names, and the eight the build adds.** KRS-006 §7.3 (R-044) names seven claims:
+`tasks-gt-N`, `quality-gte-Q`, `no-P0-incident`, `domain-proficiency-gte`, `collab-count-gt-N`,
+`active-guild-member` and `gratis-tier-gte`. The table above answers fifteen. Eight of its rows are this
+build's, and they are named here so that a reader holding the paper and a reader holding this build can
+see the difference without diffing two documents:
+
+| what the build adds | why it is here | what it does not say |
+| --- | --- | --- |
+| `economic-value-gte-V` | C4 carries `total_economic_value_generated`, and a client asks about it before it hires; a claim is the only way to answer without disclosing the layer's clients and rates | that this client paid it, or that a rail settled it: the claim is the agent's own log |
+| `success-rate-gte-R` | the same layer carries completions and attempts, and a rate is the question a marketplace actually asks | which tasks failed, or why; one failed task in a large window can pass this and still be the fact a client wanted |
+| `unique-clients-gt-N` | repeat business is the thing a client is asking about when it asks for references | who any client is. Two claims over overlapping windows can be differenced to narrow a count, and this build does not prevent that - the windows are published with the proof |
+| `no-open-dispute` | the log records disputes, so their absence in a window is provable from the same root as the claims above | anything about a dispute opened after the window closes, or one recorded outside the log |
+| `domain-proficiency-gte`, answered from an attestation | the paper's own claim, answered a second way: a guild attests a proficiency the agent cannot evidence from its own log | anything the attesting guild did not say, and the circuit does not verify the guild's Ed25519 signature, as `docs/adr-signed-claims.md` records |
+| `uptime-gte-U` | a monitor watches an agent and signs what it saw, so availability is another party's statement rather than the agent's | availability in a window the monitor did not watch, and nothing about a monitor that was itself down |
+| `human-verified` | a provider that verified a person signs the fact, which is the only way an agent can carry it without carrying the person | which person, or what was verified beyond the flag; it is a bit, and it is worth exactly what the named provider's word is worth |
+| PUP absence (`pup_absence`) | KRS-006 §5.3 requires it, and it is not a claim in the paper's library: it is a proof over the uniqueness register, so it is listed here as the row it is rather than smuggled into the seven | that the register is complete, or that no earlier DID exists outside it. It says no earlier DID in this register comes from the same source |
+
+**Why the difference is written down rather than left to a diff.** A build that answers questions the
+paper does not ask is not a build that drifted: four of these are what a client asks for once the layer
+exists, one is the paper's claim answered from better evidence, one is a requirement outside the library,
+and the last two are other parties' attestations. What would be drift is answering them without saying
+so - a reader who compares the paper's seven against the build's fifteen and finds no explanation has to
+guess which is authoritative. The test that holds this (`test/claim-library-coverage.test.ts`) fails when
+a circuit is added without a row here, and when the paper's seven and `CLAIM_TYPES` stop agreeing.
+
 ### 12.20 The Agent Card: a projection, not a summary
 
 `AgentCard(a) = π_disclose(𝓘(a), F_card)` (R-049). The card is not a second document an agent maintains
