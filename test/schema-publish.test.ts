@@ -12,7 +12,7 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSyncForTest as spawnSync } from "./fixtures/io.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -462,16 +462,8 @@ test("the command publishes through the gate, and refuses a change short of the 
           "--keys",
           join(scratch, "keys.json"),
         ],
-        { encoding: "utf8", timeout: 30_000 },
+        { encoding: "utf8" },
       );
-      // A child that never returns would otherwise be killed by the runner's 45-second per-test timeout while
-      // the file's output is still buffered, which is a failure with no name and no line in the log. The child
-      // gets its own bound, so a stall is reported as the stall it is. On a loaded CI runner this is the one
-      // synchronous child in this file, and it is the only place the file can block without emitting a test.
-      if (result.error !== undefined) {
-        const code = (result.error as NodeJS.ErrnoException).code ?? result.error.message;
-        throw new Error(`the schema CLI did not finish within 30s (${code}); the run was killed before it could answer`);
-      }
       return { status: result.status, out: `${result.stdout}${result.stderr}` };
     };
 
