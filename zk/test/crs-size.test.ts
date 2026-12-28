@@ -63,11 +63,10 @@ test("the pin catches a changed byte in the directory it travels with", () => {
   }
 });
 
-test("the pin travels with the bytes, so replacing both is not caught - and that is why the committed copy is the anchor", () => {
-  // Stated as a test because it is the limit of what `checkCrs` can do from inside one directory: it compares
-  // the bytes to the `SHA256SUMS` sitting next to them, and a directory that carries both its own bytes and
-  // its own pins is consistent with itself. What a reader can check is the copy committed to this repository,
-  // which git can diff; nothing in the package can check where a directory came from.
+test("a directory that replaced its bytes and its SHA256SUMS together is refused, because the pins are in the code", () => {
+  // The pin is a constant in `src/crs.ts`, so a directory that carries different bytes and rewrites its own
+  // `SHA256SUMS` to match them is refused for the file it carries. That is the difference between a pin and a
+  // file that describes itself.
   const dir = mkdtempSync(join(tmpdir(), "seshat-crs-swap-"));
   try {
   for (const name of CRS_FILES) copyFileSync(join(crsDir, name), join(dir, name));
@@ -77,7 +76,9 @@ test("the pin travels with the bytes, so replacing both is not caught - and that
   writeFileSync(target, bytes);
   const replaced = CRS_FILES.map((name) => `${createHash("sha256").update(readFileSync(join(dir, name))).digest("hex")}  ${name}`).join("\n") + "\n";
   writeFileSync(join(dir, "SHA256SUMS"), replaced);
-  assert.equal(checkCrs(dir).ok, true, "checkCrs now catches a directory that replaced its bytes and its pins; update this test and the comment in src/crs.ts");
+  const swapped = checkCrs(dir);
+  assert.equal(swapped.ok, false, "a directory that replaced its bytes and its SHA256SUMS was accepted");
+  assert.match(swapped.problems.join(" "), /not the pins in this package/, "the refusal does not say the file disagrees with the code");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
