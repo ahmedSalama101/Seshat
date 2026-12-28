@@ -15,7 +15,7 @@
 
 import { fetchForTest as fetch, startRegistryForTest as startRegistryServer, listenForTest, closeServerForTest } from "./fixtures/io.js";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFileForTest as execFile } from "./fixtures/io.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -325,7 +325,7 @@ test("`seshat verify --registry` does not fetch the passport's status list from 
   const cli = join(process.cwd(), "dist", "src", "cli.js");
   const anchor = `did:seshat:${"2".repeat(64)}@${served.url}`;
   const exit = await new Promise<number>((resolve, reject) => {
-    execFile(process.execPath, [cli, "verify", file, "--registry", anchor], { timeout: 30_000, killSignal: "SIGKILL" }, (error) => {
+    execFile(process.execPath, [cli, "verify", file, "--registry", anchor], {}, (error) => {
       if (error === null) resolve(0);
       else if (typeof error.code === "number") resolve(error.code);
       else reject(error);

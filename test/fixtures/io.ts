@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Ahmed Salama
 
-import { spawn, spawnSync, type ChildProcess, type SpawnOptions, type SpawnSyncOptions } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess, type ExecFileException, type ExecFileOptions, type SpawnOptions, type SpawnSyncOptions } from "node:child_process";
 import { once } from "node:events";
 import type { Server, Socket } from "node:net";
 import { setPupProver, startRegistryServer, type RegistryServerOptions, type RunningRegistry } from "../../src/registry.js";
@@ -44,7 +44,14 @@ setPupProver(fixturePupProver, { fixture: true });
  * it here, once, means every request in the suite that names no deadline is measured against this number instead.
  */
 process.env.SESHAT_HTTP_TIMEOUT_MS ??= String(NETWORK_TIMEOUT_MS);
-const CLI_TIMEOUT_MS = 30_000;
+/**
+ * How long a child a test starts may run.
+ *
+ * The runner's per-test timeout is 45 seconds (`test/runner-timeout.test.ts` holds that number), so a child
+ * that never answers has to fail before that or the file is killed with its output still buffered and the log
+ * names a file instead of a command. Exported so the wrappers below are the only place the number lives.
+ */
+export const CLI_TIMEOUT_MS = 30_000;
 
 /** Bound the whole fetch, including reading its response body. Keep any caller's shorter signal. */
 export async function fetchForTest(input: string | URL | Request, init?: RequestInit, timeoutMs = NETWORK_TIMEOUT_MS): Promise<Response> {
@@ -206,6 +213,27 @@ const childCommands = new WeakMap<ChildProcess, string>();
 function killedForTimeout(result: { error?: Error | null; signal?: NodeJS.Signals | null; status?: number | null }): boolean {
   if ((result.error as NodeJS.ErrnoException | null | undefined)?.code === "ETIMEDOUT") return true;
   return result.signal === "SIGKILL" && result.status === null;
+}
+
+/** `execFileSync` with the same bound, for the one caller that shells out to git. */
+export function execFileSyncForTest(file: string, args: readonly string[], options: SpawnSyncOptions = {}): string {
+  const result = spawnSync(file, [...args], { encoding: "utf8", ...options, timeout: options.timeout ?? CLI_TIMEOUT_MS, killSignal: "SIGKILL" });
+  if (result.error !== undefined && (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT") {
+    throw new Error(`a child did not exit within ${options.timeout ?? CLI_TIMEOUT_MS}ms and was killed: ${commandLabel(file, args)}. A child that outlives its timeout is a hang in the child, not a failed assertion`);
+  }
+  return String(result.stdout);
+}
+
+/** `execFile` with the same bound and kill signal, for a caller that needs the asynchronous form. */
+export function execFileForTest(
+  file: string,
+  args: readonly string[],
+  options: ExecFileOptions,
+  callback: (error: ExecFileException | null, stdout: string, stderr: string) => void,
+): void {
+  execFile(file, [...args], { ...options, timeout: options?.timeout ?? CLI_TIMEOUT_MS, killSignal: "SIGKILL", encoding: "utf8" }, (error, stdout, stderr) => {
+    callback(error, String(stdout), String(stderr));
+  });
 }
 
 export const spawnForTest = ((file: string, args: readonly string[], options?: SpawnOptions) => {
