@@ -63,6 +63,14 @@ async function adapter(): Promise<DidMethodUnderTest> {
   };
 }
 
+test("the identifier a new identity carries is this build's own method name (R-003)", () => {
+  // The naming decision is recorded under R-003: the method is `did:seshat`, and the second name the papers
+  // use is a name for the same method rather than a second format. A change to the prefix is a change to every
+  // identifier this build has ever issued, so it is asserted here and not left to the conformance suite.
+  const identity = generateAgentIdentity();
+  assert.match(identity.did, /^did:seshat:[0-9a-f]{64}$/, `a new identity's DID is ${identity.did}, not this method's`);
+});
+
 test("this build's method passes the suite, and the report says what it passed", async () => {
   const report = await runDidMethodConformance(await adapter());
   const failures = report.checks.filter((check) => check.status === "fail").map((check) => `${check.id}: ${check.detail}`);

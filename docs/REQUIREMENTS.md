@@ -7,83 +7,83 @@ the test files that name the requirement or import that code. The file is genera
 not match what the generator would write, so a test that moves or disappears takes its requirement's row with
 it instead of leaving a sentence that reads fine.
 
-73 requirements: 63 guarded by a test, 7 partly waiting on something outside this repository, 3 unguarded.
+73 requirements: 66 guarded by a test, 7 partly waiting on something outside this repository, 0 unguarded.
 
 | Requirement | Status | Sections | Code | Tests |
 | --- | --- | --- | --- | --- |
-| R-003 | unguarded | 12.55 | `src/didion.ts` | - |
-| R-005 | guarded | 9.3 | - | `test/document-location.test.ts`<br>`test/passport.test.ts` |
-| R-006 | unguarded | 4.2 | - | - |
-| R-008 | guarded | 12.28 | `test/ownership.test.ts` | `test/passport.test.ts` |
-| R-015 | guarded | 12.56 | - | `test/base-model-disclosure.test.ts` |
-| R-021 | guarded | 18.0 | - | `test/cli-identity.test.ts`<br>`test/passport.test.ts` |
-| R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts` | `test/cli-issue-verify.test.ts`<br>`test/crosslayer.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
-| R-025 | unguarded | 18.2 | - | - |
-| R-027 | guarded | 9.3, 12.57 | `src/monitor.ts` | `test/live-feed.test.ts` |
-| R-028 | guarded | 12.21 | `src/issue.ts`<br>`src/chain.ts` | `test/chain.test.ts`<br>`test/lifecycle-transitions.test.ts`<br>`test/lifecycle.test.ts` |
-| R-030 | guarded | 12.32 | `src/guild.ts` | `test/guild.test.ts`<br>`test/onboarding.test.ts` |
-| R-031 | guarded | 12.21 | `src/issue.ts`<br>`src/chain.ts` | `test/lifecycle.test.ts`<br>`test/suspension-lift.test.ts` |
-| R-032 | guarded | 12.58, 12.47 | `test/registry-suspension.test.ts`<br>`src/source-status.ts` | `test/source-status.test.ts` |
-| R-033 | guarded | 12.1, 18.0 | - | `test/cli-identity.test.ts`<br>`test/passport.test.ts`<br>`test/security-review-crypto-state.test.ts`<br>`test/security-review-docs.test.ts` |
-| R-034 | guarded | 16.7 | - | `test/policy.test.ts`<br>`test/self-issued-layers.test.ts` |
-| R-035 | guarded | 9.3, 18.1 | - | `test/chain.test.ts`<br>`test/version-root.test.ts` |
-| R-036 | guarded | 12.26, 14.5 | - | `test/registry.test.ts`<br>`test/revocation-record.test.ts` |
-| R-037 | partial | 12.26, 12.34 | `src/revocation-feed.ts` | `test/revocation-feed-verify.test.ts`<br>`test/revocation-feed.test.ts`<br>`test/revocation-record.test.ts` |
+| R-003 | guarded | 12.55 | `src/didion.ts` | `test/did-method-conformance.test.ts` |
+| R-005 | guarded | 9.3 | `src/cli.ts` | `test/document-location.test.ts`<br>`test/passport.test.ts` |
+| R-006 | guarded | 4.2 | `src/issue.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
+| R-008 | guarded | 12.28 | `test/ownership.test.ts`<br>`src/didseshat.ts`<br>`src/identity.ts` | `test/crypto-hardening.test.ts`<br>`test/passport.test.ts`<br>`test/pup.test.ts`<br>`test/security-review-privacy-dos.test.ts`<br>`test/threshold.test.ts` |
+| R-015 | guarded | 12.56 | `src/base-model.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts` | `test/base-model-disclosure.test.ts`<br>`test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
+| R-021 | guarded | 18.0 | `src/renewal.ts` | `test/cli-identity.test.ts`<br>`test/passport.test.ts`<br>`test/renewal.test.ts` |
+| R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts`<br>`src/cli.ts`<br>`src/crosslayer.ts`<br>`src/sample.ts`<br>`src/verify.ts` | `test/cli-issue-verify.test.ts`<br>`test/crosslayer.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
+| R-025 | guarded | 18.2 | `src/verify.ts` | `test/crosslayer.test.ts` |
+| R-027 | guarded | 9.3, 12.57 | `src/monitor.ts`<br>`src/live-feed.ts` | `test/live-feed.test.ts` |
+| R-028 | guarded | 12.21 | `src/issue.ts`<br>`src/chain.ts`<br>`src/lifecycle.ts` | `test/chain.test.ts`<br>`test/lifecycle-transitions.test.ts`<br>`test/lifecycle.test.ts` |
+| R-030 | guarded | 12.32 | `src/guild.ts`<br>`src/onboarding.ts` | `test/guild.test.ts`<br>`test/onboarding.test.ts` |
+| R-031 | guarded | 12.21 | `src/issue.ts`<br>`src/chain.ts`<br>`src/lifecycle.ts` | `test/lifecycle.test.ts`<br>`test/suspension-lift.test.ts` |
+| R-032 | guarded | 12.58, 12.47 | `test/registry-suspension.test.ts`<br>`src/source-status.ts`<br>`src/registry-db.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts`<br>`test/source-status.test.ts` |
+| R-033 | guarded | 12.1, 18.0 | `src/identity.ts`<br>`src/issue.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts`<br>`src/work.ts` | `test/cli-identity.test.ts`<br>`test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/passport.test.ts`<br>`test/security-review-crypto-state.test.ts`<br>`test/security-review-docs.test.ts`<br>`test/threshold.test.ts` |
+| R-034 | guarded | 16.7 | `src/cli.ts`<br>`src/policy.ts`<br>`src/verify.ts` | `test/policy.test.ts`<br>`test/self-issued-layers.test.ts` |
+| R-035 | guarded | 9.3, 18.1 | `src/chain.ts`<br>`src/cli.ts` | `test/chain.test.ts`<br>`test/version-root.test.ts` |
+| R-036 | guarded | 12.26, 14.5 | `src/log.ts`<br>`src/registry-db.ts`<br>`src/registry.ts`<br>`src/revocation-record.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts`<br>`test/registry.test.ts`<br>`test/revocation-record.test.ts` |
+| R-037 | partial | 12.26, 12.34 | `src/revocation-feed.ts`<br>`src/revocation-record.ts`<br>`src/verify.ts` | `test/revocation-feed-verify.test.ts`<br>`test/revocation-feed.test.ts`<br>`test/revocation-record.test.ts` |
 | R-038 | partial | 12.34 | `src/revocation-feed.ts` | `test/revocation-feed.test.ts` |
-| R-039 | guarded | 12.26 | - | `test/due-process.test.ts` |
-| R-040 | guarded | 12.26 | - | `test/due-process.test.ts` |
-| R-041 | guarded | 12.26 | - | `test/due-process.test.ts` |
-| R-043 | guarded | 13.0 | `src/disclosure-policy.ts` | `test/disclosure-policy.test.ts` |
+| R-039 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
+| R-040 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
+| R-041 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
+| R-043 | guarded | 13.0 | `src/disclosure-policy.ts`<br>`src/presentation.ts` | `test/disclosure-policy.test.ts` |
 | R-044 | guarded | 12.19 | `zk/src/circuit.ts`<br>`src/claims.ts`<br>`zk/test/signed-claim.test.ts`<br>`test/claim-library-coverage.test.ts` | `test/claim-library-coverage.test.ts`<br>`test/claims.test.ts` |
-| R-045 | guarded | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts` | `zk/test/crs-size.test.ts`<br>`zk/test/zk.test.ts` |
+| R-045 | guarded | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/sybil.ts` | `zk/test/crs-size.test.ts`<br>`zk/test/zk.test.ts` |
 | R-047 | partial | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts` | `zk/test/crs-size.test.ts`<br>`zk/test/zk.test.ts` |
-| R-048 | guarded | 12.25 | - | `test/verification-log.test.ts` |
-| R-049 | guarded | 12.20 | - | `test/agent-card.test.ts` |
-| R-050 | guarded | 12.27, 12.53 | - | `test/l3-backup.test.ts`<br>`test/l3-registry.test.ts`<br>`test/l3.test.ts` |
-| R-051 | guarded | 12.22, 12.55 | `src/didion.ts` | `test/didion.test.ts`<br>`test/didweb.test.ts` |
-| R-052 | guarded | 12.22, 12.63 | `test/deactivation.test.ts`<br>`test/did-method-conformance.test.ts` | `test/did-method-conformance.test.ts`<br>`test/resolver-cache.test.ts` |
-| R-053 | guarded | 12.10, 12.27 | - | `test/oracle-service.test.ts`<br>`test/oracle.test.ts` |
-| R-054 | guarded | 12.54 | `src/didcomm.ts`<br>`test/didcomm-authcrypt.test.ts` | `test/didcomm-authcrypt.test.ts`<br>`test/didcomm-registry.test.ts`<br>`test/didcomm.test.ts` |
-| R-055 | guarded | 12.23 | - | `test/history.test.ts` |
-| R-057 | guarded | 12.18 | - | `test/oracle-service.test.ts`<br>`test/porting.test.ts` |
-| R-058 | guarded | 12.18, 12.27 | - | `test/oracle-service.test.ts`<br>`test/oracle.test.ts`<br>`test/porting.test.ts` |
-| R-059 | guarded | 12.21, 12.28, 12.64, 12.68 | `src/issue.ts`<br>`src/chain.ts`<br>`test/l3-backup.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/migration-wire.test.ts` | `test/federation-transfer.test.ts`<br>`test/migration-wire.test.ts`<br>`test/migration.test.ts` |
-| R-060 | guarded | 12.28 | `test/l3-backup.test.ts` | `test/score-convergence.test.ts` |
-| R-061 | guarded | 12.28 | `test/l3-backup.test.ts` | `test/migration.test.ts` |
-| R-062 | guarded | 12.28, 12.55, 12.68 | `test/l3-backup.test.ts`<br>`src/beliefs.ts`<br>`test/migration-wire.test.ts` | `test/beliefs.test.ts`<br>`test/migration.test.ts` |
-| R-063 | guarded | 12.60, 12.29 | `test/pup.test.ts`<br>`zk/test/zk.test.ts`<br>`zk/src/registry-proof.ts`<br>`zk/test/pup-registration.test.ts` | `test/deactivation.test.ts`<br>`test/device-binding.test.ts`<br>`test/fuzz-invariants.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts`<br>`test/pup.test.ts`<br>`test/registration-timeout.test.ts`<br>`test/registry-pup.test.ts`<br>`test/security-review-crypto-state.test.ts`<br>`test/security-review-economic.test.ts`<br>`test/sybil-pup.test.ts`<br>`test/transaction-rollback.test.ts`<br>`test/zk-loader.test.ts`<br>`zk/test/pup-circuit-sha3.test.ts`<br>`zk/test/pup-registration.test.ts`<br>`zk/test/pup-witness-inputs.test.ts`<br>`zk/test/zk.test.ts` |
-| R-066 | partial | 12.62, 12.61, 12.51 | `src/sybil.ts`<br>`zk/src/registry-proof.ts`<br>`src/zk-loader.ts`<br>`zk/test/pup-registration.test.ts` | `test/sybil-adversary.test.ts`<br>`test/sybil-pup.test.ts`<br>`test/sybil.test.ts`<br>`test/zk-loader.test.ts`<br>`zk/test/pup-registration.test.ts` |
-| R-067 | partial | 12.63 | `test/deactivation.test.ts`<br>`test/did-method-conformance.test.ts` | `test/did-method-conformance.test.ts` |
-| R-068 | guarded | 12.17 | - | `test/openid4vc.test.ts` |
-| R-069 | guarded | 12.17 | - | `test/openid4vc.test.ts` |
+| R-048 | guarded | 12.25 | `src/verification-log.ts` | `test/verification-log.test.ts` |
+| R-049 | guarded | 12.20 | `src/agent-card.ts` | `test/agent-card.test.ts` |
+| R-050 | guarded | 12.27, 12.53 | `src/l3.ts`<br>`src/oracle.ts`<br>`src/registry.ts`<br>`src/replication.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/l3-registry.test.ts`<br>`test/l3.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-standin-gate.test.ts` |
+| R-051 | guarded | 12.22, 12.55 | `src/didion.ts`<br>`src/didresolver.ts`<br>`src/didweb.ts` | `test/didion.test.ts`<br>`test/didweb.test.ts` |
+| R-052 | guarded | 12.22, 12.63 | `test/deactivation.test.ts`<br>`test/did-method-conformance.test.ts`<br>`src/didresolver.ts` | `test/did-method-conformance.test.ts`<br>`test/resolver-cache.test.ts` |
+| R-053 | guarded | 12.10, 12.27 | `src/oracle.ts` | `test/oracle-service.test.ts`<br>`test/oracle.test.ts` |
+| R-054 | guarded | 12.54 | `src/didcomm.ts`<br>`test/didcomm-authcrypt.test.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/didcomm-authcrypt.test.ts`<br>`test/didcomm-registry.test.ts`<br>`test/didcomm.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-standin-gate.test.ts` |
+| R-055 | guarded | 12.23 | `src/history.ts` | `test/history.test.ts` |
+| R-057 | guarded | 12.18 | `src/porting.ts` | `test/oracle-service.test.ts`<br>`test/porting.test.ts` |
+| R-058 | guarded | 12.18, 12.27 | `src/oracle-store.ts`<br>`src/oracle.ts`<br>`src/porting.ts` | `test/oracle-service.test.ts`<br>`test/oracle.test.ts`<br>`test/porting.test.ts` |
+| R-059 | guarded | 12.21, 12.28, 12.64, 12.68 | `src/issue.ts`<br>`src/chain.ts`<br>`test/l3-backup.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/migration-wire.test.ts`<br>`src/migration.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/migration.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-standin-gate.test.ts` |
+| R-060 | guarded | 12.28 | `test/l3-backup.test.ts`<br>`src/score-convergence.ts` | `test/score-convergence.test.ts` |
+| R-061 | guarded | 12.28 | `test/l3-backup.test.ts`<br>`src/migration.ts` | `test/migration.test.ts` |
+| R-062 | guarded | 12.28, 12.55, 12.68 | `test/l3-backup.test.ts`<br>`src/beliefs.ts`<br>`test/migration-wire.test.ts`<br>`src/migration.ts` | `test/beliefs.test.ts`<br>`test/migration.test.ts` |
+| R-063 | guarded | 12.60, 12.29 | `test/pup.test.ts`<br>`zk/test/zk.test.ts`<br>`zk/src/registry-proof.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/cli.ts`<br>`src/device-binding.ts`<br>`src/migration.ts`<br>`src/poseidon2.ts`<br>`src/pup-proof.ts`<br>`src/pup.ts`<br>`src/registry-db.ts`<br>`src/registry.ts`<br>`src/sybil-pup.ts`<br>`src/sybil.ts`<br>`src/zk-loader.ts`<br>`zk/src/pup-witness-inputs.ts` | `test/coverage-registry.test.ts`<br>`test/deactivation.test.ts`<br>`test/device-binding.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/fuzz-invariants.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts`<br>`test/pup.test.ts`<br>`test/registration-timeout.test.ts`<br>`test/registry-pup.test.ts`<br>`test/security-review-crypto-state.test.ts`<br>`test/security-review-economic.test.ts`<br>`test/sybil-pup.test.ts`<br>`test/transaction-rollback.test.ts`<br>`test/zk-loader.test.ts`<br>`zk/test/pup-circuit-sha3.test.ts`<br>`zk/test/pup-registration.test.ts`<br>`zk/test/pup-witness-inputs.test.ts`<br>`zk/test/zk.test.ts` |
+| R-066 | partial | 12.62, 12.61, 12.51 | `src/sybil.ts`<br>`zk/src/registry-proof.ts`<br>`src/zk-loader.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/sybil-pup.ts` | `test/sybil-adversary.test.ts`<br>`test/sybil-pup.test.ts`<br>`test/sybil.test.ts`<br>`test/zk-loader.test.ts`<br>`zk/test/pup-registration.test.ts` |
+| R-067 | partial | 12.63 | `test/deactivation.test.ts`<br>`test/did-method-conformance.test.ts`<br>`src/did-method-conformance.ts` | `test/did-method-conformance.test.ts` |
+| R-068 | guarded | 12.17 | `src/openid4vc.ts` | `test/openid4vc.test.ts` |
+| R-069 | guarded | 12.17 | `src/http-signature.ts`<br>`src/openid4vc.ts` | `test/http-signature.test.ts`<br>`test/openid4vc.test.ts` |
 | R-071 | guarded | 12.31 | `src/interoperability.ts` | `test/interoperability.test.ts` |
 | R-072 | guarded | 12.30 | `src/partner-readers.ts` | `test/partner-readers.test.ts` |
-| R-073 | guarded | 12.65 | `src/schema-publish.ts` | `test/governance.test.ts`<br>`test/schema-publish.test.ts` |
+| R-073 | guarded | 12.65 | `src/schema-publish.ts`<br>`src/cli.ts`<br>`src/governance.ts` | `test/governance.test.ts`<br>`test/schema-publish.test.ts` |
 | R-074 | guarded | 12.30 | `src/partner-readers.ts` | `test/partner-readers.test.ts` |
-| R-075 | guarded | 12.16 | - | `test/paper-blocks.test.ts` |
-| R-076 | guarded | 12.16 | - | `test/paper-blocks.test.ts` |
-| R-077 | guarded | 12.16 | - | `test/paper-blocks.test.ts` |
-| R-078 | guarded | 12.33, 18.2 | - | `test/specialisation.test.ts` |
-| R-079 | guarded | 12.15 | - | `test/trust-certificate.test.ts` |
-| R-080 | guarded | 12.15 | - | `test/trust-certificate.test.ts` |
+| R-075 | guarded | 12.16 | `src/schema.ts` | `test/onboarding.test.ts`<br>`test/paper-blocks.test.ts` |
+| R-076 | guarded | 12.16 | `src/schema.ts` | `test/onboarding.test.ts`<br>`test/paper-blocks.test.ts` |
+| R-077 | guarded | 12.16 | `src/schema.ts` | `test/onboarding.test.ts`<br>`test/paper-blocks.test.ts` |
+| R-078 | guarded | 12.33, 18.2 | `src/crosslayer.ts`<br>`src/guild.ts`<br>`src/schema.ts`<br>`src/specialisation.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/specialisation.test.ts`<br>`test/threshold.test.ts` |
+| R-079 | guarded | 12.15 | `src/schema.ts` | `test/onboarding.test.ts`<br>`test/trust-certificate.test.ts` |
+| R-080 | guarded | 12.15 | `src/schema.ts`<br>`src/trust.ts` | `test/onboarding.test.ts`<br>`test/trust-certificate.test.ts` |
 | R-081 | guarded | 12.44 | `src/science.ts` | `test/science.test.ts` |
-| R-082 | guarded | 12.16 | - | `test/paper-blocks.test.ts` |
-| R-083 | guarded | 12.16 | - | `test/paper-blocks.test.ts` |
+| R-082 | guarded | 12.16 | `src/schema.ts` | `test/onboarding.test.ts`<br>`test/paper-blocks.test.ts` |
+| R-083 | guarded | 12.16 | `src/schema.ts` | `test/onboarding.test.ts`<br>`test/paper-blocks.test.ts` |
 | R-084 | guarded | 12.41 | `src/ted.ts` | `test/ted.test.ts` |
-| R-085 | guarded | 12.40 | `src/flash-company.ts` | `test/flash-company.test.ts` |
+| R-085 | guarded | 12.40 | `src/flash-company.ts`<br>`src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/flash-company.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
 | R-086 | guarded | 12.49 | `src/retirement.ts` | `test/retirement.test.ts` |
-| R-088 | partial | 12.42, 12.66 | `src/transparency-log.ts`<br>`src/log.ts`<br>`src/witness-gossip.ts` | `test/anchor-receipt.test.ts`<br>`test/anchor-tx.test.ts`<br>`test/anchor.test.ts`<br>`test/delegation.test.ts`<br>`test/onchain-anchor.test.ts`<br>`test/transparency-log.test.ts`<br>`test/witness-gossip.test.ts` |
-| R-089 | guarded | 12.43, 12.53, 12.54 | `src/ial.ts`<br>`src/suspension.ts` | `test/exclusion-basis.test.ts`<br>`test/exclusion.test.ts`<br>`test/ial.test.ts` |
+| R-088 | partial | 12.42, 12.66 | `src/transparency-log.ts`<br>`src/log.ts`<br>`src/witness-gossip.ts`<br>`src/anchor-tx.ts`<br>`src/anchor.ts`<br>`src/delegation.ts`<br>`src/onchain-anchor.ts` | `test/anchor-receipt.test.ts`<br>`test/anchor-tx.test.ts`<br>`test/anchor.test.ts`<br>`test/delegation.test.ts`<br>`test/onchain-anchor.test.ts`<br>`test/transparency-log.test.ts`<br>`test/witness-gossip.test.ts` |
+| R-089 | guarded | 12.43, 12.53, 12.54 | `src/ial.ts`<br>`src/suspension.ts`<br>`src/exclusion.ts` | `test/exclusion-basis.test.ts`<br>`test/exclusion.test.ts`<br>`test/ial.test.ts` |
 | R-090 | guarded | 12.45 | `src/institutional.ts` | `test/institutional.test.ts` |
 | R-091 | guarded | 14.8 | - | `test/bootstrap-bound.test.ts` |
 | R-092 | guarded | 12.32, 14.8 | `src/guild.ts` | `test/guild.test.ts` |
 | R-093 | partial | 12.57, 12.46 | `src/monitor.ts`<br>`src/live-scheduler.ts`<br>`src/live-refresh.ts` | `test/live-refresh.test.ts`<br>`test/live-scheduler.test.ts`<br>`test/monitor.test.ts` |
-| R-094 | guarded | 12.67 | - | `test/creator-renewal.test.ts` |
+| R-094 | guarded | 12.67 | `src/issue.ts` | `test/creator-renewal.test.ts` |
 | R-095 | guarded | 12.36 | `src/succession.ts` | `test/succession.test.ts` |
-| R-096 | guarded | 12.56, 12.39 | - | `test/coverage-registry.test.ts`<br>`test/coverage.test.ts` |
-| R-097 | guarded | 12.37 | `src/degraded.ts` | `test/degradation-wiring.test.ts`<br>`test/degraded.test.ts` |
-| R-098 | guarded | 12.28 | `test/l3-backup.test.ts` | `test/ipfs-backup.test.ts`<br>`test/l3-backup.test.ts` |
-| R-099 | guarded | 12.35, 12.58, 12.59 | `src/transparency.ts`<br>`test/registry-suspension.test.ts` | `test/registry-suspension.test.ts`<br>`test/suspension-register.test.ts`<br>`test/transparency.test.ts` |
+| R-096 | guarded | 12.56, 12.39 | `src/coverage.ts`<br>`src/registry-db.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/coverage.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts` |
+| R-097 | guarded | 12.37 | `src/degraded.ts`<br>`src/verify.ts` | `test/degradation-wiring.test.ts`<br>`test/degraded.test.ts` |
+| R-098 | guarded | 12.28 | `test/l3-backup.test.ts`<br>`src/ipfs.ts`<br>`src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/ipfs-backup.test.ts`<br>`test/l3-backup.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
+| R-099 | guarded | 12.35, 12.58, 12.59 | `src/transparency.ts`<br>`test/registry-suspension.test.ts`<br>`src/log.ts`<br>`src/registry-db.ts`<br>`src/registry.ts`<br>`src/replication.ts`<br>`src/suspension-register.ts`<br>`src/verify.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts`<br>`test/registry-suspension.test.ts`<br>`test/suspension-register.test.ts`<br>`test/transparency.test.ts` |
 
 ## Partly waiting on something outside this repository
 
@@ -96,11 +96,3 @@ Each of these has its mechanism here, a test that guards it, and a named missing
 - **R-067**: a standards body that grants a DID method name: registration is not something a repository can do.
 - **R-088**: a ledger the operator does not run: anchors are published and checkable, and nothing here makes a third party order them.
 - **R-093**: an operator's scheduler: the protocol can say when a refresh is due and refuse a bad one, and cannot promise anyone ran it.
-
-## Unguarded
-
-These are named by the specification and no test names them or imports the code they point at.
-
-- **R-003**: 12.55 `did:ion`, and a resolver that answers more than one method (R-051).
-- **R-006**: 4.2 Presence, null and representation, member by member.
-- **R-025**: 18.2 Cross-layer consistency (R-023).

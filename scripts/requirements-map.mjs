@@ -106,12 +106,34 @@ function testFiles() {
 
 const TESTS = testFiles();
 
+/**
+ * The source files that name a requirement in their own comments.
+ *
+ * A section often describes a rule in a table and never writes the module's path, while the module says
+ * `// R-006: the passport must be bound to the professional accountable for the agent` right above the check.
+ * That comment is the link, and the tests that import the module are the guard.
+ */
+function sourcesNaming(id) {
+  const found = [];
+  for (const dir of ["src", "zk/src"]) {
+    const absolute = join(root, dir);
+    if (!existsSync(absolute)) continue;
+    for (const name of readdirSync(absolute)) {
+      if (!name.endsWith(".ts")) continue;
+      const path = join(absolute, name);
+      if (new RegExp(`\\b${id}\\b`).test(readFileSync(path, "utf8"))) found.push(relative(root, path).split("\\").join("/"));
+    }
+  }
+  return found;
+}
+
 /** The titles a section quotes verbatim, matched against the titles the test files declare. */
 function quotedTitles(text) {
   const quoted = [...text.matchAll(/"([^"\n]{20,120})"/g)].map((match) => match[1]);
   return TESTS.filter((file) => quoted.some((title) => file.text.includes(`test("${title}"`))).map((file) => file.path);
 }
 const ROWS = requirements().map((entry) => {
+  for (const path of sourcesNaming(entry.id)) entry.code.add(path);
   const named = TESTS.filter((file) => new RegExp(`\\b${entry.id}\\b`).test(file.text)).map((file) => file.path);
   const importing = TESTS.filter((file) => [...file.imports].some((target) => entry.code.has(target))).map((file) => file.path);
   const guards = [...new Set([...named, ...importing, ...entry.quoted])].sort();

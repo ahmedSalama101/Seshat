@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * Cross-layer consistency (KRS-006 R-023).
+ * Cross-layer consistency (R-023, R-025).
  *
  * Each layer is verified on its own. These tests hold the one check that compares the layers to
  * each other: a field a layer uses to name another party by DID must carry a DID. The passport is
