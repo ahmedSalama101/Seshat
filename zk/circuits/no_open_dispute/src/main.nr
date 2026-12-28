@@ -6,8 +6,10 @@
 //
 // A dispute opened is entry kind 7 and the same dispute closed is entry kind 8, both with the dispute's
 // id. "No open dispute" is therefore a set statement rather than a count: every opened dispute in the
-// window has a matching close. A window with no disputes at all satisfies it, which is the honest
-// reading - nothing is open because nothing was opened.
+// window has a matching close. A window with no disputes at all satisfies it, and so does a dispute
+// opened before the window and still open: the circuit reads the disputes opened inside the window, so an
+// older one is outside the statement rather than reported as closed. SPEC §12.19 says so in the table's
+// "what it does not say" column.
 use std::hash::poseidon2_permutation;
 
 global MAX: u32 = 16;
