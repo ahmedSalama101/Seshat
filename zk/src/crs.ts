@@ -25,10 +25,10 @@ import { fileURLToPath } from "node:url";
  *
  * The library defaults to 2^19 points, which is 16 MB of compressed BN254 G1 plus 4 MB of Grumpkin, and
  * would be a second download on a runtime without its native binary - bytes this package does not fetch.
- * What holds that is the pin, not a check of where the bytes came from: `checkCrs` hashes the three files in
- * the directory it is given against the `SHA256SUMS` in that same directory. It catches a file that is
- * missing, truncated or edited; it does not catch a directory whose bytes and pins were replaced together,
- * because the pin travels with the bytes. The copy committed here is the anchor a reader can diff.
+ * What holds that is a pin in the code: `PINNED_CRS_SHA256` carries the three digests as constants, and
+ * `checkCrs` hashes the files in the directory it is given against them. A directory that replaced its
+ * bytes and its `SHA256SUMS` together is refused for the `SHA256SUMS` it carries, and a file whose bytes
+ * moved is refused for its bytes. Changing what this package proves with takes a commit to this file.
  *
  * 2^17 is the size of the vendored string, and it is enough for every circuit here. The two log claims
  * quoted in `zk/README.md` are 5,241 and 5,535 gates, which is the easy half of that; the largest circuit
@@ -43,23 +43,48 @@ export const SRS_SIZE = 131072;
 /** The files both sides need, and the only three this package reads. */
 export const CRS_FILES = ["bn254_g1_compressed.dat", "bn254_g2.dat", "grumpkin_g1_v2.flat.dat"] as const;
 
+/**
+ * The digests of the three vendored files, in code.
+ *
+ * A pin that lives in a file next to the bytes it pins is not a pin: a directory that replaced both is
+ * consistent with itself, and `checkCrs` could say nothing about it. These three are constants, so changing
+ * what this package will prove with takes a commit to this file; `crs/SHA256SUMS` is the copy a maintainer's
+ * refresh tool rewrites, and `checkCrs` refuses a directory whose `SHA256SUMS` disagrees with these.
+ */
+export const PINNED_CRS_SHA256: Record<(typeof CRS_FILES)[number], string> = {
+  "bn254_g1_compressed.dat": "fad8203ae1fd103658d4bb33b2b4cf126a28352b5de4684737cff23cc15fb94b",
+  "bn254_g2.dat": "01797bfc4de5a96f0e516a9ea4537d18786dc30cb991aca4274c95822b69c32f",
+  "grumpkin_g1_v2.flat.dat": "64236c9455e75aeea77a94587ea607eed2e978d2609a421d66bf10bb9698b8fd",
+};
+
 /** The directory holding the vendored reference string, relative to the built package. */
 export function defaultCrsDir(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "..", "..", "crs");
 }
 
-/** The pinned hashes, read from `crs/SHA256SUMS`. */
+/**
+ * The pins this package will prove with: the constants in this file, checked against the `SHA256SUMS` that
+ * travels with the bytes.
+ *
+ * The file is read for one reason - to refuse a directory whose own statement about itself disagrees with
+ * the code - and never to decide what the pins are. A refresh that rewrites the file without changing these
+ * constants is a refresh this package does not accept.
+ */
 export function pinnedHashes(crsDir: string = defaultCrsDir()): Record<string, string> {
   const path = join(crsDir, "SHA256SUMS");
   if (!existsSync(path)) {
     throw new Error(`no SHA256SUMS in ${crsDir}: a reference string without a pinned hash is not one this package will prove with`);
   }
-  const pinned: Record<string, string> = {};
+  const stated: Record<string, string> = {};
   for (const line of readFileSync(path, "utf8").split("\n")) {
     const match = /^([0-9a-f]{64})\s+\*?(\S+)$/.exec(line.trim());
-    if (match) pinned[match[2]] = match[1];
+    if (match) stated[match[2]] = match[1];
   }
-  return pinned;
+  const disagree = Object.entries(PINNED_CRS_SHA256)
+    .filter(([name, digest]) => stated[name] !== undefined && stated[name] !== digest)
+    .map(([name, digest]) => `${name} is pinned to ${digest} in the code and to ${stated[name]} in ${path}`);
+  if (disagree.length > 0) throw new Error(`the pins in ${crsDir} are not the pins in this package: ${disagree.join("; ")}`);
+  return { ...PINNED_CRS_SHA256 };
 }
 
 /** What a prover checks before it proves: both files present, both hashes matching the pin. */

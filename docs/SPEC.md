@@ -4340,12 +4340,12 @@ load to a verified proof - 2,306 ms fetching the 8.2 MB of points, 294 ms the wi
 generation is met in Node and missed in the browser, which is where a claim is most likely to be generated.
 That is why R-047 is PARTIAL and not MET. The reference string is 2^17 points, and that is a decision
 rather than the library's default: 2^19 would be 16 MB of BN254 points plus 4 MB of Grumpkin ones, fetched
-on a runtime without the native binary - bytes this package does not fetch. What holds that is the pin
-rather than a check of where the bytes came from: `checkCrs` hashes the three files in the directory it is
-given against the `SHA256SUMS` in that same directory, so it catches a file that is missing, truncated or
-edited, and it does not catch a directory whose bytes and pins were replaced together, because the pin
-travels with the bytes. The copy committed in this repository is the anchor a reader can diff, and
-`zk/test/crs-size.test.ts` hashes the vendored bytes against it. The two log claims quoted in `zk/README.md` are 5,241 and 5,535
+on a runtime without the native binary - bytes this package does not fetch. What holds that is a pin in the code:
+`PINNED_CRS_SHA256` in `zk/src/crs.ts` carries the three digests as constants, `checkCrs` hashes the files
+in the directory it is given against them, and a `SHA256SUMS` that disagrees with those constants is a
+refusal - so a directory that replaced its bytes and its own `SHA256SUMS` together is caught for the file it
+carries, and changing what this package proves with takes a commit to that file. `zk/test/crs-size.test.ts`
+hashes the vendored bytes against the constants and proves the refusal. The two log claims quoted in `zk/README.md` are 5,241 and 5,535
 gates, which is the easy half of the argument; the largest circuit here is the uniqueness proof, and the
 evidence that it fits is a proof rather than arithmetic - `zk/test/pup-registration.test.ts` proves and
 verifies it at this size against the pinned bytes. The cost is stated where it bites: a circuit that outgrows
