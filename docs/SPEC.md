@@ -1993,6 +1993,15 @@ from an attestation an issuer signed, and the PUP absence proof. The names and t
 from the circuits themselves (`zk/src/circuit.ts`, `zk/circuits/*/src/main.nr`), not from a list kept by
 hand.
 
+**The library is the paper's seven; the other eight are statements, not `claim:` strings.** `src/claims.ts`
+is the library R-044 asks for, and `CLAIM_TYPES` holds exactly the paper's seven types. The eight rows this
+build adds are not in it, and asking for one through it fails by name: `parseClaimRequest` on
+`claim:economic-value-gte-1000` answers that it is not one of the claims the papers name, and `validateClaim`
+refuses a claim object whose type is not one of the seven. A verifier asks `@seshat/zk` for those eight
+instead, with the circuit's statement and its public inputs - a threshold, a window, an issuer - and gets a
+proof back. There is no string form for them because a statement whose inputs are typed numbers and DIDs is
+not something a request parser answers.
+
 | claim or proof | circuit | what the prover keeps private | what it publishes | what the proof establishes |
 | --- | --- | --- | --- | --- |
 | `no-P0-incident` | `no_p0` | the window's entries | log issuer, window start, window end, and the log root as output | no entry in the window carries P0 severity |
@@ -2035,7 +2044,7 @@ see the difference without diffing two documents:
 | `economic-value-gte-V` | C4 carries `total_economic_value_generated`, and a client asks about it before it hires; a claim is the only way to answer without disclosing the layer's clients and rates | that this client paid it, or that a rail settled it: the claim is the agent's own log |
 | `success-rate-gte-R` | the same layer carries completions and attempts, and a rate is the question a marketplace actually asks | which tasks failed, or why; one failed task in a large window can pass this and still be the fact a client wanted |
 | `unique-clients-gt-N` | repeat business is the thing a client is asking about when it asks for references | who any client is. Two claims over overlapping windows can be differenced to narrow a count, and this build does not prevent that - the windows are published with the proof |
-| `no-open-dispute` | the log records disputes, so their absence in a window is provable from the same root as the claims above | anything about a dispute opened after the window closes, or one recorded outside the log |
+| `no-open-dispute` | the log records disputes, so their absence in a window is provable from the same root as the claims above | anything about a dispute opened after the window closes, or one recorded outside the log, and it says nothing about an older one: a dispute opened before the window that is still open is not in the window, so this claim passes over it |
 | `domain-proficiency-gte`, answered from an attestation | the paper's own claim, answered a second way: a guild attests a proficiency the agent cannot evidence from its own log | anything the attesting guild did not say, and the circuit does not verify the guild's Ed25519 signature, as `docs/adr-signed-claims.md` records |
 | `uptime-gte-U` | a monitor watches an agent and signs what it saw, so availability is another party's statement rather than the agent's | availability in a window the monitor did not watch, and nothing about a monitor that was itself down |
 | `human-verified` | a provider that verified a person signs the fact, which is the only way an agent can carry it without carrying the person | which person, or what was verified beyond the flag; it is a bit, and it is worth exactly what the named provider's word is worth |
@@ -4228,8 +4237,11 @@ checks it against the multiplication rather than against a typed constant.
 `p1` belongs to proof of unique possession: the binding (SPEC §12.29) and the proving system both exist -
 `zk/src/registry-proof.ts` exports `provePupAbsence` and `registryPupVerifier`, `src/zk-loader.ts` loads them
 with no fallback, and `zk/test/pup-registration.test.ts` registers an agent with a real proof and refuses one
-whose public inputs moved. What is not measured is the `0.95` itself: it is the paper's assumption about how
-often the register catches a duplicate, and the register is only as complete as the registries that feed it.
+whose public inputs moved. `p1` itself has since been measured rather than quoted: §12.62 runs a simulated
+adversary against that mechanism, and at a mix where half the attempts reuse something the measured `p1` is
+0.7527, so the combination is `4.9e-4` instead of `1e-6` - about 490 times the target. What the paper's 0.95
+describes is an adversary that reuses something in almost every attempt, which is a fact about the adversary
+and not a property of the mechanism.
 `p2` belongs to the resource bound, which the passport enforces, but the rate at which it catches a real
 adversary is a fact about the adversary. `p3` is the network binding of §12.50, whose statistic is computed
 here; the 0.998 is still the paper's figure for how often that statistic catches a duplicate.
@@ -4237,8 +4249,9 @@ here; the 0.998 is still the paper's figure for how often that statistic catches
 **Which is why R-066 is PARTIAL rather than MET, and the reason is measurement, not a missing mechanism.**
 An earlier reading of this row said the proving system did not exist; it does, and the correction matters
 because a spec that reports a mechanism as missing is a spec a reader stops checking. What keeps the row
-partial is that `p1`, `p2` and `p3` are the paper's parameters rather than this build's measurements against
-an adversary, and the arithmetic of `1 - 10^-6` is only as good as they are. `src/sybil.ts` reports the three
+partial is that `p1` is measured in a simulation and not against a live adversary or a deployed register, and
+`p2` and `p3` are still the paper's figures rather than measurements here - so the arithmetic of `1 - 10^-6`
+is only as good as those two, and at a measured `p1` it is not `1 - 10^-6` at all (§12.62). `src/sybil.ts` reports the three
 mechanisms with that split rather than a single number.
 
 **What this cannot do.** It cannot defend the independence assumption either. The theorem assumes the three
@@ -4251,9 +4264,11 @@ says what a verifier gets: `π` and the truth of `s`, with no access to `φ`. §
 and §7.4 puts generation at the agent - the agent receives a request, computes a proof over its own layer,
 and presents it. `zk/` is that mechanism, as a package of its own, `@seshat/zk`.
 
-**Seven claims.** `claim:no-P0-incident`, `claim:tasks-gt-N`, `claim:quality-gte-Q`,
-`claim:collab-count-gt-N`, `claim:domain-proficiency-gte`, `claim:unique-clients-gt-N` and
-`claim:no-open-dispute` are the reference set: seven Noir circuits over Poseidon2, proved with
+**Seven circuits over the agent's own log.** `no-P0-incident`, `tasks-gt-N`, `quality-gte-Q`,
+`collab-count-gt-N`, `domain-proficiency-gte`, `unique-clients-gt-N` and `no-open-dispute` are the seven
+circuits that read a log root. They are not one library with one way of asking: five of them are also
+`claim:` types in `src/claims.ts`, and `unique-clients-gt-N` and `no-open-dispute` are asked as statements
+with public inputs, which is the split §12.19 states. Seven Noir circuits over Poseidon2, proved with
 `@aztec/bb.js` 5.3.0 and verified against a verification key committed beside the bytecode. They share one leaf and one root, so one log root answers
 the task count and the quality score together: a task entry carries its quality score in the leaf's
 `severity` lane, and the quality circuit compares the sum of the window's scores against `Q × count`
@@ -4323,8 +4338,12 @@ load to a verified proof - 2,306 ms fetching the 8.2 MB of points, 294 ms the wi
 generation is met in Node and missed in the browser, which is where a claim is most likely to be generated.
 That is why R-047 is PARTIAL and not MET. The reference string is 2^17 points, and that is a decision
 rather than the library's default: 2^19 would be 16 MB of BN254 points plus 4 MB of Grumpkin ones, fetched
-on a runtime without the native binary - bytes this package says it never fetches, since `checkCrs` refuses a
-directory that is not the vendored one. The two log claims quoted in `zk/README.md` are 5,241 and 5,535
+on a runtime without the native binary - bytes this package does not fetch. What holds that is the pin
+rather than a check of where the bytes came from: `checkCrs` hashes the three files in the directory it is
+given against the `SHA256SUMS` in that same directory, so it catches a file that is missing, truncated or
+edited, and it does not catch a directory whose bytes and pins were replaced together, because the pin
+travels with the bytes. The copy committed in this repository is the anchor a reader can diff, and
+`zk/test/crs-size.test.ts` hashes the vendored bytes against it. The two log claims quoted in `zk/README.md` are 5,241 and 5,535
 gates, which is the easy half of the argument; the largest circuit here is the uniqueness proof, and the
 evidence that it fits is a proof rather than arithmetic - `zk/test/pup-registration.test.ts` proves and
 verifies it at this size against the pinned bytes. The cost is stated where it bites: a circuit that outgrows

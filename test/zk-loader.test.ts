@@ -19,11 +19,19 @@ import { checkZkFiles, loadClientPupProver, loadRegistryPupVerifier, PUP_ARTIFAC
 
 const ZK = join(process.cwd(), "zk");
 
+/**
+ * The core package has no dependency on `zk/` on purpose, so its suite has to run in a checkout that does not
+ * contain the sibling package. These tests read its artifacts and its reference string, so they say they are
+ * skipped rather than failing with ENOENT; the ZK job is where they run.
+ */
+const zkPresent = existsSync(join(ZK, "artifacts", "pup_absence.json"));
+const withoutZk = zkPresent ? false : "the zk package is not present in this checkout";
+
 function scratch(): string {
   return mkdtempSync(join(tmpdir(), "seshat-zk-loader-"));
 }
 
-test("the reference string and the artifact are checked against their pins, and a moved byte is a refusal", async () => {
+test("the reference string and the artifact are checked against their pins, and a moved byte is a refusal", { skip: withoutZk }, async () => {
   const real = checkZkFiles({ root: ZK, artifact: join(ZK, "artifacts", "pup_absence.json"), crs: join(ZK, "crs") });
   assert.equal(real.ok, true, real.errors.join("; "));
 
@@ -81,7 +89,7 @@ test("a client refuses to build a registration without a prover, and the real on
   assert.equal(typeof verifier, "function");
 });
 
-test("an artifact whose bytes moved is refused for its own reason, with the reference string left alone", () => {
+test("an artifact whose bytes moved is refused for its own reason, with the reference string left alone", { skip: withoutZk }, () => {
   // The reference string here is the real one, pinned and untouched, so the only thing that can fail is the artifact:
   // a check that reported the reference string would be pointing at the wrong file (R-063, N9).
   const dir = scratch();
@@ -103,7 +111,7 @@ test("an artifact whose bytes moved is refused for its own reason, with the refe
   }
 });
 
-test("the committed artifact is the one the pin names", () => {
+test("the committed artifact is the one the pin names", { skip: withoutZk }, () => {
   const digest = createHash("sha256").update(readFileSync(join(ZK, "artifacts", "pup_absence.json"))).digest("hex");
   assert.equal(digest, PUP_ARTIFACT_SHA256, "the artifact in this tree is not the one src/zk-loader.ts pins: rebuild it and update the pin together");
 });

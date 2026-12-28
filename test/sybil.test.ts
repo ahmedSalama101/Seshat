@@ -9,7 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
   DETECTION_MECHANISMS,
@@ -61,13 +61,16 @@ test("the parameters are the paper's, and a probability outside [0, 1] is refuse
 });
 
 /**
- * The mechanism behind `p1` is in this repository, not merely declared in a table.
+ * The wiring behind `p1`: the core names the zk package's prover and verifier, and nothing else.
  *
- * The core package has no dependency on `zk/` on purpose, so this cannot import it. What it can do is hold
- * the two files that make the claim true: the prover and verifier the zk package exports, and the test that
- * registers an agent with a real proof and refuses one whose public inputs moved.
+ * This is a text check and says so. The core package has no dependency on `zk/` on purpose, so it cannot
+ * import the functions and this test cannot exercise them; what it holds is that the loader still asks for
+ * both. The behaviour - a registry that refuses to start without a verifier, a prover that loads, a
+ * registration with a real proof that is verified and one whose public inputs moved that is not - is tested
+ * where the code is: `test/zk-loader.test.ts` loads both functions and asserts the refusals, and
+ * `zk/test/pup-registration.test.ts` proves and verifies against the pinned reference string.
  */
-test("the proving system p1 names is exported by the zk package and proved in its own test", () => {
+test("the core's wiring names the zk package's prover and verifier, and their behaviour is tested where they live", { skip: !existsSync(new URL("../../zk/src/registry-proof.ts", import.meta.url)) ? "the zk package is not present in this checkout" : false }, () => {
   const root = new URL("../../", import.meta.url);
   const proof = readFileSync(new URL("zk/src/registry-proof.ts", root), "utf8");
   assert.match(proof, /export const provePupAbsence/, "the zk package exports no prover");

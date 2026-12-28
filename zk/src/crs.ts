@@ -24,8 +24,11 @@ import { fileURLToPath } from "node:url";
  * The number of points both sides ask the library for.
  *
  * The library defaults to 2^19 points, which is 16 MB of compressed BN254 G1 plus 4 MB of Grumpkin, and
- * would be a second download on a runtime without its native binary - bytes this package says it never
- * fetches (`checkCrs` refuses a directory that is not the vendored one).
+ * would be a second download on a runtime without its native binary - bytes this package does not fetch.
+ * What holds that is the pin, not a check of where the bytes came from: `checkCrs` hashes the three files in
+ * the directory it is given against the `SHA256SUMS` in that same directory. It catches a file that is
+ * missing, truncated or edited; it does not catch a directory whose bytes and pins were replaced together,
+ * because the pin travels with the bytes. The copy committed here is the anchor a reader can diff.
  *
  * 2^17 is the size of the vendored string, and it is enough for every circuit here. The two log claims
  * quoted in `zk/README.md` are 5,241 and 5,535 gates, which is the easy half of that; the largest circuit
