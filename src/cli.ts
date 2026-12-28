@@ -3105,6 +3105,14 @@ async function main(argv: string[]): Promise<number> {
   // point this verifier at 127.0.0.1 or at a cloud metadata address turns it into a request forger. The flag is the
   // only way to accept one, and `setAllowLocalRegistries` refuses it outright when NODE_ENV is production.
   if (args.flags.has("allow-local-registries")) setAllowLocalRegistries(true);
+  // `--help` answers before any command runs, at whatever depth it is written: `registry trustlist --help` used to
+  // reach the command and be told it was missing `--url`, which is the opposite of what a reader asking for help
+  // needs. It reads nothing and requires nothing, so it is checked before the flag checks below and before the
+  // dispatch.
+  if (args.flags.has("help") || args.positional.includes("--help") || args.positional.includes("-h")) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
   // An unknown flag is a typo, and a typo in a security flag is worse than a refusal: it used to
   // start the process with the flag ignored. Refuse instead, and name the flag.
   const known = new Set([...KNOWN_FLAGS, ...GLOBAL_FLAGS]);
