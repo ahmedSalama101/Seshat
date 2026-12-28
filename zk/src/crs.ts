@@ -23,9 +23,17 @@ import { fileURLToPath } from "node:url";
 /**
  * The number of points both sides ask the library for.
  *
- * The library defaults to 2^19 points, which is 16 MB of compressed BN254 G1 and would be a second
- * download on a runtime without its native binary. These circuits are 5,241 and 5,535 gates, so 2^17
- * points is four times what they need and keeps the reference string to the bytes vendored here.
+ * The library defaults to 2^19 points, which is 16 MB of compressed BN254 G1 plus 4 MB of Grumpkin, and
+ * would be a second download on a runtime without its native binary - bytes this package says it never
+ * fetches (`checkCrs` refuses a directory that is not the vendored one).
+ *
+ * 2^17 is the size of the vendored string, and it is enough for every circuit here. The two log claims
+ * quoted in `zk/README.md` are 5,241 and 5,535 gates, which is the easy half of that; the largest circuit
+ * in the package is the uniqueness proof, and the evidence that it fits is not arithmetic but a proof:
+ * `zk/test/pup-registration.test.ts` proves and verifies it at this size against the pinned bytes.
+ *
+ * The cost of the choice is stated where it bites: a circuit that outgrows 2^17 constraints cannot be
+ * proved without fetching a larger string, so it fails at proving time rather than silently.
  */
 export const SRS_SIZE = 131072;
 

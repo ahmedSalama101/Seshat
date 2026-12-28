@@ -4316,9 +4316,16 @@ with the reference string served from the package's own origin and Aztec unreach
 load to a verified proof - 2,306 ms fetching the 8.2 MB of points, 294 ms the witness, 1,041 ms the proof,
 41 ms the verification. KRS-000 FR-010.3's 100 ms for verification is met in both; FR-010.2's 800 ms for
 generation is met in Node and missed in the browser, which is where a claim is most likely to be generated.
-That is why R-047 is PARTIAL and not MET. The library defaults to 2^19 points, which is 16 MB of BN254
-points plus 4 MB of Grumpkin ones; the package asks for 2^17, which is what it vendors, so a runtime without
-the native binary reads the same bytes as one with it rather than downloading a larger set.
+That is why R-047 is PARTIAL and not MET. The reference string is 2^17 points, and that is a decision
+rather than the library's default: 2^19 would be 16 MB of BN254 points plus 4 MB of Grumpkin ones, fetched
+on a runtime without the native binary - bytes this package says it never fetches, since `checkCrs` refuses a
+directory that is not the vendored one. The two log claims quoted in `zk/README.md` are 5,241 and 5,535
+gates, which is the easy half of the argument; the largest circuit here is the uniqueness proof, and the
+evidence that it fits is a proof rather than arithmetic - `zk/test/pup-registration.test.ts` proves and
+verifies it at this size against the pinned bytes. The cost is stated where it bites: a circuit that outgrows
+2^17 constraints fails at proving time, because a larger string is not one this package will read.
+`zk/test/crs-size.test.ts` holds the number, the three pinned files and the artifact of every circuit, so a
+change to any of them is a deliberate edit rather than a drift.
 
 **What this cannot do.** It cannot prove a claim about a window longer than sixteen entries - the circuits
 hold sixteen slots and a longer window is refused rather than truncated, so a log proves a narrower window
