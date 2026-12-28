@@ -42,8 +42,8 @@ export const DETECTION_MECHANISMS = [
   {
     id: "p1",
     name: "proof of unique possession",
-    built_here: false,
-    why: "a ZK-SNARK over an entropy source and a hardware binding: the binding exists (SPEC §12.29), the proving system does not (R-045)",
+    built_here: true,
+    why: "a ZK-SNARK over an entropy source and a hardware binding, both built: `zk/src/registry-proof.ts` exports `provePupAbsence` and `registryPupVerifier`, `src/zk-loader.ts` loads them with no fallback so a registry refuses to start without a verifier, and `zk/test/pup-registration.test.ts` registers an agent with a real proof and refuses one whose public inputs moved. What is not measured is the 0.95: it is the paper's assumption about how often the register catches a duplicate, and the register is only as complete as the registries that feed it",
   },
   {
     id: "p2",

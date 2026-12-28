@@ -4224,17 +4224,22 @@ mechanisms this build actually has.
 their escape probabilities, and with the paper's own parameters the escape is `1e-6` to the digit. The test
 checks it against the multiplication rather than against a typed constant.
 
-**The parameters are not this build's measurements, and the row says so.** `p1` belongs to proof of unique
-possession: the binding exists (SPEC §12.29) and the proving system does not (R-045), so its 0.95 is the
-paper's assumption carried as one. `p2` belongs to the resource bound, which the passport enforces, but the
-rate at which it catches a real adversary is a fact about the adversary. `p3` is the network binding of
-§12.50, whose statistic is computed here; the 0.998 is still the paper's figure for how often that statistic
-catches a duplicate.
+**All three mechanisms are built here, and the parameters are still not this build's measurements.**
+`p1` belongs to proof of unique possession: the binding (SPEC §12.29) and the proving system both exist -
+`zk/src/registry-proof.ts` exports `provePupAbsence` and `registryPupVerifier`, `src/zk-loader.ts` loads them
+with no fallback, and `zk/test/pup-registration.test.ts` registers an agent with a real proof and refuses one
+whose public inputs moved. What is not measured is the `0.95` itself: it is the paper's assumption about how
+often the register catches a duplicate, and the register is only as complete as the registries that feed it.
+`p2` belongs to the resource bound, which the passport enforces, but the rate at which it catches a real
+adversary is a fact about the adversary. `p3` is the network binding of §12.50, whose statistic is computed
+here; the 0.998 is still the paper's figure for how often that statistic catches a duplicate.
 
-**Which is why R-066 is PARTIAL rather than MET.** Two of the three mechanisms exist in this build; the one
-that does not is the one carrying most of the confidence, and dropping it from the combination leaves
-`2e-5` escaping, twenty times the target. A build that reported `1 - 10^-6` without that split would be
-reporting a detection probability for a system that is not this one.
+**Which is why R-066 is PARTIAL rather than MET, and the reason is measurement, not a missing mechanism.**
+An earlier reading of this row said the proving system did not exist; it does, and the correction matters
+because a spec that reports a mechanism as missing is a spec a reader stops checking. What keeps the row
+partial is that `p1`, `p2` and `p3` are the paper's parameters rather than this build's measurements against
+an adversary, and the arithmetic of `1 - 10^-6` is only as good as they are. `src/sybil.ts` reports the three
+mechanisms with that split rather than a single number.
 
 **What this cannot do.** It cannot defend the independence assumption either. The theorem assumes the three
 mechanisms fail independently; testing that needs an adversary, not an argument.
