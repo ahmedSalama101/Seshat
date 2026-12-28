@@ -34,7 +34,7 @@ it instead of leaving a sentence that reads fine.
 | R-040 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
 | R-041 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
 | R-043 | guarded | 13.0 | `src/disclosure-policy.ts`<br>`src/presentation.ts` | `test/disclosure-policy.test.ts` |
-| R-044 | guarded | 12.19 | `zk/src/circuit.ts`<br>`src/claims.ts`<br>`zk/test/signed-claim.test.ts`<br>`test/claim-library-coverage.test.ts` | `test/claim-library-coverage.test.ts`<br>`test/claims.test.ts` |
+| R-044 | guarded | 12.19 | `zk/src/circuit.ts`<br>`zk/test/circuit-map.test.ts`<br>`src/claims.ts`<br>`zk/test/signed-claim.test.ts`<br>`test/claim-library-coverage.test.ts` | `test/claim-library-coverage.test.ts`<br>`test/claims.test.ts`<br>`zk/test/circuit-map.test.ts` |
 | R-045 | guarded | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/sybil.ts` | `zk/test/crs-size.test.ts`<br>`zk/test/zk.test.ts` |
 | R-047 | partial | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts` | `zk/test/crs-size.test.ts`<br>`zk/test/zk.test.ts` |
 | R-048 | guarded | 12.25 | `src/verification-log.ts` | `test/verification-log.test.ts` |

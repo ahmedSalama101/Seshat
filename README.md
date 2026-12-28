@@ -85,6 +85,14 @@ registry did
 judges a passport fetches its own card and trust list from the address it publishes. Without the flag it refuses its
 own address and every verdict comes back as an error. It is refused outright when `NODE_ENV` is `production`.
 
+**What the flag actually allows, before you put it on a server.** It is one switch, not a list of addresses: with it,
+loopback, link-local, private and `0.0.0.0` endpoints are all fetched. That includes the cloud metadata address, so a
+passport that names `http://169.254.169.254/...` is *attempted* and the request sits until it times out - it is not
+refused, and on a machine that has a metadata service the verifier has just been pointed at it. The refusal is
+skipped entirely rather than narrowed (`src/federation.ts`, `src/statuslist.ts`), which is why the flag is refused
+outright when `NODE_ENV` is `production`. Use it for a registry on this machine, not as a way to reach a host you
+could not otherwise reach.
+
 It then prints the status-list URL, the store, the rate limit, the trust list, and every route it serves; the [Registry API](#registry-api) table lists the routes.
 
 ### 2. Create an agent, reserve its bit, issue its passport
@@ -138,7 +146,7 @@ node dist/src/cli.js \
   --allow-local-registries
 ```
 
-`--allow-local-registries` is there because the registry is on this machine: a status list URL arrives inside the passport, and a verifier refuses a loopback, link-local or private address unless the operator says otherwise, because a credential must not be able to aim it at its own host or at a cloud metadata service. The same flag is refused outright when `NODE_ENV` is `production`.
+`--allow-local-registries` is there because the registry is on this machine: a status list URL arrives inside the passport, and a verifier refuses a loopback, link-local or private address unless the operator says otherwise, because a credential must not be able to aim it at its own host or at a cloud metadata service. The same flag is refused outright when `NODE_ENV` is `production`. The flag is one switch rather than a list: with it, a passport naming the cloud metadata address is fetched and will hang until the connection times out instead of being refused - see [What the flag actually allows](#what-the-flag-actually-allows-before-you-put-it-on-a-server).
 
 ```
 VERDICT  VALID — weak identity: nothing outside the agent vouches for it
