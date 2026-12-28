@@ -1993,13 +1993,15 @@ from an attestation an issuer signed, and the PUP absence proof. The names and t
 from the circuits themselves (`zk/src/circuit.ts`, `zk/circuits/*/src/main.nr`), not from a list kept by
 hand.
 
-**The library is the paper's seven; the other eight are statements, not `claim:` strings.** `src/claims.ts`
-is the library R-044 asks for, and `CLAIM_TYPES` holds exactly the paper's seven types. The eight rows this
-build adds are not in it, and asking for one through it fails by name: `parseClaimRequest` on
-`claim:economic-value-gte-1000` answers that it is not one of the claims the papers name, and `validateClaim`
-refuses a claim object whose type is not one of the seven. A verifier asks `@seshat/zk` for those eight
-instead, with the circuit's statement and its public inputs - a threshold, a window, an issuer - and gets a
-proof back. There is no string form for them because a statement whose inputs are typed numbers and DIDs is
+**The library is the paper's seven; seven of the other eight are statements, not `claim:` strings.**
+`src/claims.ts` is the library R-044 asks for, and `CLAIM_TYPES` holds exactly the paper's seven types. Of the
+eight rows this build adds, seven are not in it, and asking for one through it fails by name:
+`parseClaimRequest` on `claim:economic-value-gte-1000` answers that it is not one of the claims the papers
+name, and `validateClaim` refuses a claim object whose type is not one of the seven. The eighth row is the
+paper's own `domain-proficiency-gte` answered from an attestation, so the parser cannot tell the two apart: it
+returns that type, and what differs is the circuit a verifier asks for. All eight are asked of `@seshat/zk`
+with the circuit's statement and its public inputs - a threshold, a window, an issuer - and come back as a
+proof. There is no string form for the seven because a statement whose inputs are typed numbers and DIDs is
 not something a request parser answers.
 
 | claim or proof | circuit | what the prover keeps private | what it publishes | what the proof establishes |
@@ -4233,7 +4235,7 @@ mechanisms this build actually has.
 their escape probabilities, and with the paper's own parameters the escape is `1e-6` to the digit. The test
 checks it against the multiplication rather than against a typed constant.
 
-**All three mechanisms are built here, and the parameters are still not this build's measurements.**
+**All three mechanisms are built here, and `p2` and `p3` are still not this build's measurements.**
 `p1` belongs to proof of unique possession: the binding (SPEC §12.29) and the proving system both exist -
 `zk/src/registry-proof.ts` exports `provePupAbsence` and `registryPupVerifier`, `src/zk-loader.ts` loads them
 with no fallback, and `zk/test/pup-registration.test.ts` registers an agent with a real proof and refuses one

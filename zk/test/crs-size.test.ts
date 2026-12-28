@@ -16,7 +16,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -46,6 +46,7 @@ test("each of the three files hashes to its pin, and together they are the bytes
 
 test("the pin catches a changed byte in the directory it travels with", () => {
   const dir = mkdtempSync(join(tmpdir(), "seshat-crs-pin-"));
+  try {
   for (const name of CRS_FILES) copyFileSync(join(crsDir, name), join(dir, name));
   copyFileSync(join(crsDir, "SHA256SUMS"), join(dir, "SHA256SUMS"));
   assert.equal(checkCrs(dir).ok, true, "a faithful copy of the vendored bytes was refused");
@@ -57,6 +58,9 @@ test("the pin catches a changed byte in the directory it travels with", () => {
   const broken = checkCrs(dir);
   assert.equal(broken.ok, false, "a file whose first byte moved was accepted");
   assert.match(broken.problems.join(" "), /hashes to [0-9a-f]{64}, not the pinned/, "the refusal does not name the hash");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the pin travels with the bytes, so replacing both is not caught - and that is why the committed copy is the anchor", () => {
@@ -65,6 +69,7 @@ test("the pin travels with the bytes, so replacing both is not caught - and that
   // its own pins is consistent with itself. What a reader can check is the copy committed to this repository,
   // which git can diff; nothing in the package can check where a directory came from.
   const dir = mkdtempSync(join(tmpdir(), "seshat-crs-swap-"));
+  try {
   for (const name of CRS_FILES) copyFileSync(join(crsDir, name), join(dir, name));
   const target = join(dir, CRS_FILES[0]);
   const bytes = readFileSync(target);
@@ -73,6 +78,9 @@ test("the pin travels with the bytes, so replacing both is not caught - and that
   const replaced = CRS_FILES.map((name) => `${createHash("sha256").update(readFileSync(join(dir, name))).digest("hex")}  ${name}`).join("\n") + "\n";
   writeFileSync(join(dir, "SHA256SUMS"), replaced);
   assert.equal(checkCrs(dir).ok, true, "checkCrs now catches a directory that replaced its bytes and its pins; update this test and the comment in src/crs.ts");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("every circuit the package ships has an artifact and a verification key", () => {
