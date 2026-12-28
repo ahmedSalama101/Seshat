@@ -32,7 +32,7 @@ the federation tests, not by standing two registries up by hand.
 git checkout docs/spec-sentence-audit
 npm install
 npm run build
-node --test dist/test/security-review-docs.test.js     # 9 tests, 9 pass
+SESHAT_TEST_PUP=1 SESHAT_TEST_PUP_ACKNOWLEDGED=yes node --test dist/test/security-review-docs.test.js     # 9 tests, 9 pass
 npm test                                               # 277 tests, 277 pass
 ```
 

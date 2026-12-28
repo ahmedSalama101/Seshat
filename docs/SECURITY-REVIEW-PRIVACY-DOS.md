@@ -439,7 +439,7 @@ A clean area is a result only with the attacks that were tried.
 git checkout security-review-privacy-dos
 npm install
 npm test                        # 192 tests, 192 pass, including the 17 proofs of concept
-node --test dist/test/security-review-privacy-dos.test.js
+SESHAT_TEST_PUP=1 SESHAT_TEST_PUP_ACKNOWLEDGED=yes node --test dist/test/security-review-privacy-dos.test.js
 ```
 
 To see §1 for yourself, outside the suite (it takes ~2 s and about 1 GiB of memory):

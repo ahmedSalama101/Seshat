@@ -544,7 +544,7 @@ and why:
 git checkout security-review-economic
 npm install
 npm test                                        # 188 tests, 188 pass, including the 13 PoCs
-node --test dist/test/security-review-economic.test.js
+SESHAT_TEST_PUP=1 SESHAT_TEST_PUP_ACKNOWLEDGED=yes node --test dist/test/security-review-economic.test.js
 ```
 
 The proofs of concept are in test order, cheapest first: the price of `strong` (§1, §4), the tier
