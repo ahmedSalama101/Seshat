@@ -1989,9 +1989,11 @@ the claim exists to avoid, so it is the verifier's choice, and the verdict repor
 did rather than implying it did the stronger one.
 
 **The library, row by row.** Fifteen rows: nine claims answered from the agent's own log, five answered
-from an attestation an issuer signed, and the PUP absence proof. The names and the public inputs are read
-from the circuits themselves (`zk/src/circuit.ts`, `zk/circuits/*/src/main.nr`), not from a list kept by
-hand.
+from an attestation an issuer signed, and the PUP absence proof. The names and the public inputs come from a map
+kept by hand (`CircuitName` and `CIRCUIT_FOR_CLAIM` in `zk/src/circuit.ts`), and what makes it safe to keep by
+hand is a test: `zk/test/circuit-map.test.ts` compares the map to the directories under `zk/circuits` and to the
+public inputs each circuit declares, so a circuit added without a row, or a row pointing at a circuit that is not
+there, is a red build rather than a sentence that has quietly stopped being true.
 
 **The library is the paper's seven; seven of the other eight are statements, not `claim:` strings.**
 `src/claims.ts` is the library R-044 asks for, and `CLAIM_TYPES` holds exactly the paper's seven types. Of the
