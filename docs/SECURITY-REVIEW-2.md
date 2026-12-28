@@ -390,7 +390,7 @@ A clean area is a result only with the attacks that were tried.
 git checkout security-review-2
 npm install
 npm test                       # 175 tests, 175 pass, including the six PoCs
-node --test dist/test/security-review-2.test.js
+SESHAT_TEST_PUP=1 SESHAT_TEST_PUP_ACKNOWLEDGED=yes node --test dist/test/security-review-2.test.js
 ```
 
 To see §4a for yourself:

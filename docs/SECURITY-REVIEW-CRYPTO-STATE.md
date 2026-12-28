@@ -657,7 +657,7 @@ A clean area is a result only with the attacks that were tried.
 git checkout security-review-crypto-state
 npm install
 npm test                       # 183 tests, 183 pass, including the fourteen PoCs
-node --test dist/test/security-review-crypto-state.test.js
+SESHAT_TEST_PUP=1 SESHAT_TEST_PUP_ACKNOWLEDGED=yes node --test dist/test/security-review-crypto-state.test.js
 ```
 
 The PoCs are independent; each starts its own registry in a temporary directory and generates

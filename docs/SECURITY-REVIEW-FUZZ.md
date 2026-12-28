@@ -400,8 +400,8 @@ state: each one is a single bad conversion, not a race.
 git checkout security-review-fuzz
 npm install
 npm test                                  # 196 tests, 192 pass, 4 fail (the invariant file)
-node --test dist/test/security-review-fuzz.test.js            # 13 proofs of concept, all pass
-node --test dist/test/security-review-fuzz-invariants.test.js # 8 properties, 4 fail
+SESHAT_TEST_PUP=1 SESHAT_TEST_PUP_ACKNOWLEDGED=yes node --test dist/test/security-review-fuzz.test.js            # 13 proofs of concept, all pass
+SESHAT_TEST_PUP=1 SESHAT_TEST_PUP_ACKNOWLEDGED=yes node --test dist/test/security-review-fuzz-invariants.test.js # 8 properties, 4 fail
 ```
 
 To see the date defect on its own, without the library:
