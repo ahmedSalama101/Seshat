@@ -491,6 +491,8 @@ export {
   validateActionBody,
   verifyActionLog,
 } from "./action-log.js";
+export { DEFAULT_ANCHOR_INTERVAL_MS, ScheduledAnchoring } from "./anchoring-schedule.js";
+export type { AnchorTarget, AnchoredHead, ScheduledAnchoringOptions } from "./anchoring-schedule.js";
 export type { ActionEntry, ActionEntryBody, ActionKindSpec, ActionLogVerdict, ActionScore, AnchoredAppend, AnchoredAppendOptions, AppendActionOptions, VerifyActionLogOptions } from "./action-log.js";
 export { REPUTATION_RECORD_TYP, issueReputationRecord, verifyReputationRecord } from "./reputation-record.js";
 export {
