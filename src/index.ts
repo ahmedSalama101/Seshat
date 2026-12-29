@@ -495,6 +495,8 @@ export { DEFAULT_ANCHOR_INTERVAL_MS, ScheduledAnchoring } from "./anchoring-sche
 export type { AnchorTarget, AnchoredHead, ScheduledAnchoringOptions } from "./anchoring-schedule.js";
 export { DEFAULT_REFRESH_TICK_MS, readRefreshState, readTargets, REFRESH_WINDOW_SECONDS, RefreshDaemon, writeRefreshState } from "./refresh-daemon.js";
 export type { RefreshDaemonOptions, RefreshPass, RefreshState, RefreshTarget } from "./refresh-daemon.js";
+export { anchorCalldata, sendAnchor } from "./anchor-send.js";
+export type { AnchorSendConfig, AnchorSendResult } from "./anchor-send.js";
 export type { ActionEntry, ActionEntryBody, ActionKindSpec, ActionLogVerdict, ActionScore, AnchoredAppend, AnchoredAppendOptions, AppendActionOptions, VerifyActionLogOptions } from "./action-log.js";
 export { REPUTATION_RECORD_TYP, issueReputationRecord, verifyReputationRecord } from "./reputation-record.js";
 export {
