@@ -77,7 +77,7 @@ it instead of leaving a sentence that reads fine.
 | R-090 | guarded | 12.45 | `src/institutional.ts` | `test/institutional.test.ts` |
 | R-091 | guarded | 14.8 | - | `test/bootstrap-bound.test.ts` |
 | R-092 | guarded | 12.32, 14.8 | `src/guild.ts` | `test/guild.test.ts` |
-| R-093 | partial | 12.57, 12.46 | `src/monitor.ts`<br>`src/live-scheduler.ts`<br>`src/live-refresh.ts` | `test/live-refresh.test.ts`<br>`test/live-scheduler.test.ts`<br>`test/monitor.test.ts` |
+| R-093 | partial | 12.57, 12.46 | `src/monitor.ts`<br>`src/live-scheduler.ts`<br>`src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/live-refresh.test.ts`<br>`test/live-scheduler.test.ts`<br>`test/monitor.test.ts`<br>`test/refresh-daemon.test.ts` |
 | R-094 | guarded | 12.67 | `src/issue.ts` | `test/creator-renewal.test.ts` |
 | R-095 | guarded | 12.36 | `src/succession.ts` | `test/succession.test.ts` |
 | R-096 | guarded | 12.56, 12.39 | `src/coverage.ts`<br>`src/registry-db.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/coverage.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts` |
