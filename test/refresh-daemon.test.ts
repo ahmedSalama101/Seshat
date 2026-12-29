@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
+import { spawnForTest as spawn } from "./fixtures/io.js";
 import test from "node:test";
 import { RefreshDaemon, readRefreshState, REFRESH_WINDOW_SECONDS } from "../src/index.js";
 import type { C7LiveOperational } from "../src/index.js";
