@@ -106,7 +106,7 @@ export async function verifyTaskRecord(record: SignedTaskRecord, key: Counterpar
   }
   try {
     const publicKey = await importJWK(key.public_jwk, "EdDSA");
-    const { payload: signed } = await compactVerify(record.counterparty_signature, publicKey);
+    const { payload: signed } = await compactVerify(record.counterparty_signature, publicKey, { algorithms: ["EdDSA"] });
     return Buffer.from(signed).equals(Buffer.from(payload));
   } catch {
     return false;
