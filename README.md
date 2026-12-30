@@ -149,7 +149,8 @@ node dist/src/cli.js \
 `--allow-local-registries` is there because the registry is on this machine: a status list URL arrives inside the passport, and a verifier refuses a loopback, link-local or private address unless the operator says otherwise, because a credential must not be able to aim it at its own host or at a cloud metadata service. The same flag is refused outright when `NODE_ENV` is `production`. The flag is one switch rather than a list: with it, a passport naming the cloud metadata address is fetched and will hang until the connection times out instead of being refused - see [What the flag actually allows](#what-the-flag-actually-allows-before-you-put-it-on-a-server).
 
 ```
-VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+VERDICT  VALID (not fully checked) — weak identity: nothing outside the agent vouches for it
+         (not checked: registry-binding)
 SUBJECT  did:seshat:432cc09a…d45387
 AGENT    Quickstart Agent 1.0.0
 CREATOR  did:seshat:000000000…000000
