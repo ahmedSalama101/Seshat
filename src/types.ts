@@ -620,6 +620,15 @@ export interface LayerCredentialPayload {
 export interface PassportEnvelope {
   seshat_passport_version: string;
   passport_meta: PassportMeta;
+  /**
+   * The home registry's signed statement that this identifier is bound to this verification key and to this
+   * status index (R-003, R-009).
+   *
+   * Optional in the file and required for a checked verdict: a passport without one still parses, and a
+   * verifier that cannot check one says so rather than treating the passport's own C1 as evidence about
+   * itself.
+   */
+  registry_binding?: string;
   /** Layer -> compact JWS of that layer's credential. */
   credentials: Partial<Record<LayerKey, string>>;
   /** Issuer DID -> that issuer's own C1 credential, so its keys can be resolved offline. */

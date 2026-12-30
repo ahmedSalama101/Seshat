@@ -102,7 +102,8 @@ export async function verifyRegistryBinding(options: {
   registryPublicJwk: Record<string, unknown>;
   did: string;
   verificationKeyMultibase: string;
-  statusIndex: number;
+  /** The index the passport presents. Omitted when the passport declares no status entry to compare against. */
+  statusIndex?: number;
   at: Date;
 }): Promise<{ valid: boolean; reasons: string[]; claims: RegistryBindingClaims | null }> {
   let claims: RegistryBindingClaims;
@@ -124,7 +125,7 @@ export async function verifyRegistryBinding(options: {
   if (claims.verification_key_multibase !== options.verificationKeyMultibase) {
     reasons.push("the passport signs with a key the registry has not bound to this identifier");
   }
-  if (claims.status_index !== options.statusIndex) {
+  if (options.statusIndex !== undefined && claims.status_index !== options.statusIndex) {
     reasons.push(`the registry assigned index ${claims.status_index}, and this passport presents ${options.statusIndex}`);
   }
   if (options.at.getTime() >= Date.parse(claims.expires_at)) reasons.push(`the binding expired at ${claims.expires_at}`);
