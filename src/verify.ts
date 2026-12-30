@@ -1704,11 +1704,16 @@ async function verifyPassportUnguarded(
     }
     const home = doc.passport_meta?.issuing_registry;
     if (typeof home === "string") named.push(home);
+    // `did:seshat` is registry-backed, not self-certifying: it is not a weaker basis, it is the basis this whole
+    // system rests on, and the line above is skipped when every party shares it.
     const weak = distinct(named)
       .map((did) => identityBasis(did))
-      .filter((reading) => reading.basis !== "self-certifying");
+      .filter((reading) => reading.basis !== "self-certifying" && reading.basis !== "registry-backed");
     if (weak.length === 0) {
-      skip("identity-basis", "every party this passport names is self-certifying: the identifier itself says who holds the key");
+      skip(
+        "identity-basis",
+        "every party this passport names rests on the same basis, and none of them is domain-backed: did:seshat names the party through the registry that accepted its key",
+      );
     } else {
       skip(
         "identity-basis",

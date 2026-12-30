@@ -25,7 +25,10 @@ import {
 const NOW = new Date("2026-12-23T09:00:00.000Z");
 
 test("a self-certifying identifier says so, and a domain-backed one says something else", () => {
-  assert.equal(identityBasis("did:seshat:abc").basis, "self-certifying");
+  // `did:seshat` is not self-certifying: it commits to entropy, not to a key, and the registry is what says who
+  // holds the key. Calling it self-certifying was the F1 finding. (SECURITY: F1)
+  assert.equal(identityBasis("did:seshat:abc").basis, "registry-backed");
+  assert.match(identityBasis("did:seshat:abc").detail, /registry that accepted it/);
   assert.equal(identityBasis("did:key:z6Mk").basis, "self-certifying");
   const web = identityBasis("did:web:partner.example");
   assert.equal(web.basis, "domain-backed");
@@ -38,7 +41,7 @@ test("distinct keeps the first appearance and drops blanks", () => {
   assert.deepEqual(distinct(["a", "b", "a", "", "c"]), ["a", "b", "c"]);
 });
 
-test("a passport naming only self-certifying parties says so", async () => {
+test("a passport naming only parties on the same basis says so, and does not claim they are self-certifying", async () => {
   const agent = generateAgentIdentity();
   const passport = await assemblePassport({
     subjectDid: agent.did,
@@ -50,7 +53,8 @@ test("a passport naming only self-certifying parties says so", async () => {
   const verdict = await verifyPassport(passport, { now: NOW });
   const check = verdict.checks.find((entry) => entry.id === "identity-basis");
   assert.equal(check?.status, "skipped");
-  assert.match(check?.detail ?? "", /every party this passport names is self-certifying/);
+  assert.match(check?.detail ?? "", /every party this passport names rests on the same basis/);
+  assert.doesNotMatch(check?.detail ?? "", /self-certifying: the identifier itself says who holds the key/);
 });
 
 test("a passport naming a did:web says that party is domain-backed, and still verifies", async () => {
