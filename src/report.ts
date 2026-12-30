@@ -6,7 +6,9 @@ import type { LayerVerdict, VerifyPolicy, VerifyResult } from "./verify.js";
 
 const STATUS_LABEL: Record<VerifyResult["status"], string> = {
   valid: "VALID",
-  "valid-unchecked": "VALID (revocation unchecked)",
+  // Not "revocation unchecked": the verdict can be unchecked because revocation was not read, because no
+  // status list was reached, or because nothing tied the key to its identifier. The line under it says which.
+  "valid-unchecked": "VALID (not fully checked)",
   invalid: "INVALID",
 };
 

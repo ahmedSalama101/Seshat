@@ -138,38 +138,59 @@ export interface VerifyRequestOptions {
   /** Optional in-memory replay cache for standalone callers, with inclusive acceptance deadlines. */
   seenNonces?: Map<string, number>;
   /** Atomic nonce claim when the caller owns persistent replay protection. Takes priority over seenNonces. */
-  consumeNonce?: (key: string, deadline: number, now: number) => boolean;
+  consumeNonce?: (key: string, deadline: number, now: number, did?: string) => boolean;
   now?: Date;
   maxAgeSeconds?: number;
 }
 
 /** Called inside the registry's directory lock. A successful claim is durable before routing a write. */
-export function consumePersistedNonce(dir: string, key: string, deadline: number, now: number): boolean {
+/**
+ * How many unexpired nonces one identifier may hold, and how many the file holds in total.
+ *
+ * The store exists so a nonce cannot be spent twice, which means it has to be bounded or it is a way to fill a disk.
+ * Bounded wrongly, it is worse than that: a cap that refuses the whole store when it is reached lets anyone who can
+ * sign one request deny every other signed request on the registry. The cap is therefore per identifier, and the
+ * identifier that reaches it is the only one refused. (SECURITY: F7)
+ */
+const NONCE_CAP_PER_DID = 512;
+const NONCE_CAP_TOTAL = 65_536;
+
+export function consumePersistedNonce(dir: string, key: string, deadline: number, now: number, did = ""): boolean {
   const file = join(dir, "signed-request-nonces.json");
-  let entries: [string, number][] = [];
+  let entries: [string, number, string][] = [];
   let latest = now;
   try {
     const saved = JSON.parse(readFileSync(file, "utf8")) as { entries?: unknown; latest?: unknown };
     if (!Number.isSafeInteger(saved.latest) || !Array.isArray(saved.entries) ||
-        saved.entries.some((entry) => !Array.isArray(entry) || entry.length !== 2 ||
-          typeof entry[0] !== "string" || !Number.isSafeInteger(entry[1]))) {
+        saved.entries.some((entry) => !Array.isArray(entry) || (entry.length !== 2 && entry.length !== 3) ||
+          typeof entry[0] !== "string" || !Number.isSafeInteger(entry[1]) ||
+          (entry.length === 3 && typeof entry[2] !== "string"))) {
       throw new Error("the signed-request nonce store is unreadable");
     }
     latest = saved.latest as number;
-    entries = saved.entries as [string, number][];
+    // Entries written before the store knew whose nonce it was keep an empty owner: they still expire.
+    entries = (saved.entries as [string, number, string?][]).map(([k, expires, owner]) => [k, expires, owner ?? ""]);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   if (now < latest) throw new Error("the registry clock moved backwards; signed requests cannot be accepted yet");
-  const spent = new Map(entries.filter(([, expires]) => expires >= now));
+  const spent = new Map(entries.filter(([, expires]) => expires >= now).map(([k, expires, owner]) => [k, { expires, owner }] as const));
   if (spent.has(key)) return false;
-  if (spent.size >= 16_384) throw new Error("the signed-request nonce store is full; wait for entries to expire");
-  spent.set(key, deadline);
+  const mine = [...spent.values()].filter((entry) => entry.owner === did).length;
+  if (mine >= NONCE_CAP_PER_DID) {
+    throw new Error(
+      `${did === "" ? "this caller" : did} has ${mine} unexpired signed requests outstanding, the most one identifier may hold; the request is refused until they expire`,
+    );
+  }
+  if (spent.size >= NONCE_CAP_TOTAL) {
+    throw new Error("the registry holds as many unexpired signed requests as it will keep; the request is refused until some expire");
+  }
+  spent.set(key, { expires: deadline, owner: did });
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     const fd = openSync(tmp, "wx", 0o600);
     try {
-      writeFileSync(fd, JSON.stringify({ latest: now, entries: [...spent] }));
+      writeFileSync(fd, JSON.stringify({ latest: now, entries: [...spent].map(([k, entry]) => [k, entry.expires, entry.owner]) }));
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -255,7 +276,7 @@ export async function verifyRequestSignature(options: VerifyRequestOptions): Pro
     const nonceKey = hashOf({ did, nonce: claims.nonce });
     let accepted = true;
     if (options.consumeNonce !== undefined) {
-      accepted = options.consumeNonce(nonceKey, deadline, nowSeconds);
+      accepted = options.consumeNonce(nonceKey, deadline, nowSeconds, did);
     } else if (options.seenNonces !== undefined) {
       for (const [key, expires] of options.seenNonces) {
         if (expires < nowSeconds) options.seenNonces.delete(key);

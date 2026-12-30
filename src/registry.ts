@@ -1036,8 +1036,9 @@ function isAdmin(store: { adminToken: string }, request: { headers: { authorizat
   const presented = adminTokenFrom(request);
   const expected = store.adminToken;
   if (presented === null || expected.trim().length === 0) return false;
-  return presented === expected;
+  return tokenMatches(presented, expected);
 }
+
 
 export interface ReplicationOptions {
   /**
@@ -1714,6 +1715,111 @@ function rawBodyOf(request: IncomingMessage): Buffer | null {
   return rawBodies.get(request) ?? null;
 }
 
+/** The largest /verify body this registry reads. A passport that does not fit is not one it can check. (F6) */
+const VERIFY_MAX_BODY_BYTES = 256 * 1024;
+
+/**
+ * The first member name that appears twice in one object, or null.
+ *
+ * `JSON.parse` keeps the last of two members with the same name and says nothing, so a body that carries a forged
+ * `credentials` followed by the real one reads to every check downstream as the body with only the second one in it.
+ * Two parties that disagree about which member counts is the whole trick, so the body is refused rather than
+ * resolved: the answer here is "this document says two things", not "the last one wins". (SECURITY: F4)
+ */
+function duplicateMemberPath(text: string): string | null {
+  let i = 0;
+  const bad = (): never => {
+    throw new PassportError("request body is not valid JSON");
+  };
+  const ws = (): void => {
+    while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i += 1;
+  };
+  const string = (): string => {
+    const start = i;
+    i += 1;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === "\\") {
+        i += 2;
+        continue;
+      }
+      if (c === '"') {
+        i += 1;
+        return JSON.parse(text.slice(start, i)) as string;
+      }
+      i += 1;
+    }
+    return bad();
+  };
+  const value = (path: string): string | null => {
+    ws();
+    const c = text[i];
+    if (c === "{") {
+      i += 1;
+      const seen = new Set<string>();
+      ws();
+      if (text[i] === "}") {
+        i += 1;
+        return null;
+      }
+      for (;;) {
+        ws();
+        if (text[i] !== '"') return bad();
+        const key = string();
+        const here = path === "" ? key : `${path}.${key}`;
+        if (seen.has(key)) return here;
+        seen.add(key);
+        ws();
+        if (text[i] !== ":") return bad();
+        i += 1;
+        const nested = value(here);
+        if (nested !== null) return nested;
+        ws();
+        if (text[i] === ",") {
+          i += 1;
+          continue;
+        }
+        if (text[i] === "}") {
+          i += 1;
+          return null;
+        }
+        return bad();
+      }
+    }
+    if (c === "[") {
+      i += 1;
+      ws();
+      if (text[i] === "]") {
+        i += 1;
+        return null;
+      }
+      for (let n = 0; ; n += 1) {
+        const nested = value(`${path}[${n}]`);
+        if (nested !== null) return nested;
+        ws();
+        if (text[i] === ",") {
+          i += 1;
+          continue;
+        }
+        if (text[i] === "]") {
+          i += 1;
+          return null;
+        }
+        return bad();
+      }
+    }
+    if (c === '"') {
+      string();
+      return null;
+    }
+    const literal = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(i));
+    if (literal === null) return bad();
+    i += literal[0].length;
+    return null;
+  };
+  return value("");
+}
+
 async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -1729,8 +1835,13 @@ async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Prom
   }
   const raw = Buffer.concat(chunks);
   rawBodies.set(request, raw);
+  const text = raw.toString("utf8");
+  const duplicate = duplicateMemberPath(text);
+  if (duplicate !== null) {
+    throw new PassportError(`request body names ${duplicate} twice in one object; a document that says two things is refused`);
+  }
   try {
-    return JSON.parse(raw.toString("utf8")) as unknown;
+    return JSON.parse(text) as unknown;
   } catch {
     throw new PassportError("request body is not valid JSON");
   }
@@ -2718,8 +2829,8 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
   const guardDids = options.guardDids ?? [];
   const allowAdminToken = options.allowAdminToken ?? true;
   const requireSignedReservations = options.requireSignedReservations ?? true;
-  const consumeNonce = (key: string, deadline: number, now: number): boolean =>
-    withRegistryDirectoryLock(store.dir, () => consumePersistedNonce(store.dir, key, deadline, now));
+  const consumeNonce = (key: string, deadline: number, now: number, did?: string): boolean =>
+    withRegistryDirectoryLock(store.dir, () => consumePersistedNonce(store.dir, key, deadline, now, did ?? ""));
   let warnedAboutAdminToken = false;
 
   /** A registered caller can use only the verification key its card names for this instant. */
@@ -2877,6 +2988,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         `http-signature:${verdict.keyid}:${verdict.nonce}`,
         (verdict.created ?? nowSeconds) + REQUEST_MAX_AGE_SECONDS,
         nowSeconds,
+        callerDid ?? "",
       );
       if (!claimed) {
         return { ok: false, did: callerDid, via: "http-signature", problems: ["this nonce has already been used with this key"] };
@@ -3328,6 +3440,12 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         // Counters, for a person and for a scraper: JSON, and the same numbers as Prometheus text
         // when the caller asks for it. Per process, and monotonic until the process restarts.
         if (method === "GET" && path === "/metrics") {
+          // Counters name the registry, how big its store is and how much traffic it takes: reconnaissance for
+          // whoever is choosing a target, and nothing an anonymous reader needs. The operator holds the admin
+          // token, so the operator can read them. (SECURITY: F3)
+          if (!isAdmin(store, request)) {
+            return json(response, { status: 401, body: { error: "metrics require the admin token" } });
+          }
           const records = store.all();
           const body = {
             ...counters,
@@ -4763,7 +4881,10 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         }
 
         if (method === "POST" && path === "/verify") {
-          const body = (await readBody(request)) as {
+          // A passport is a few kilobytes. The work a verification does is proportional to the bytes it is handed,
+          // so an unbounded body is an unbounded amount of work for one request, and a caller pays nothing for it.
+          // The cap is enforced before parsing, and it is the route's own, not the server's general one. (SECURITY: F6)
+          const body = (await readBody(request, VERIFY_MAX_BODY_BYTES)) as {
             passport?: PassportEnvelope;
             equivocation_proofs?: EquivocationProof[];
             accepted_attesters?: unknown;

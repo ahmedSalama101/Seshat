@@ -104,6 +104,10 @@ export async function verifyRegistryBinding(options: {
   verificationKeyMultibase: string;
   /** The index the passport presents. Omitted when the passport declares no status entry to compare against. */
   statusIndex?: number;
+  /** The status list the passport points at. Omitted when it declares none. */
+  statusList?: string;
+  /** The home registry the passport names, so a binding signed by another registry is named rather than implied. */
+  registryDid?: string;
   at: Date;
 }): Promise<{ valid: boolean; reasons: string[]; claims: RegistryBindingClaims | null }> {
   let claims: RegistryBindingClaims;
@@ -127,6 +131,16 @@ export async function verifyRegistryBinding(options: {
   }
   if (options.statusIndex !== undefined && claims.status_index !== options.statusIndex) {
     reasons.push(`the registry assigned index ${claims.status_index}, and this passport presents ${options.statusIndex}`);
+  }
+  // The index only means something against the list it was assigned on: a passport that keeps the index and swaps
+  // the list would otherwise be checked against a list its bearer chose, and an all-zero list says everyone is fine.
+  if (options.statusList !== undefined && claims.status_list !== options.statusList) {
+    reasons.push(
+      `the registry assigned index ${claims.status_index} on ${claims.status_list}, and this passport points at ${options.statusList}`,
+    );
+  }
+  if (options.registryDid !== undefined && claims.registry_did !== options.registryDid) {
+    reasons.push(`this binding was issued by ${claims.registry_did}, not by ${options.registryDid}`);
   }
   if (options.at.getTime() >= Date.parse(claims.expires_at)) reasons.push(`the binding expired at ${claims.expires_at}`);
   if (options.at.getTime() < Date.parse(claims.issued_at)) reasons.push(`the binding starts at ${claims.issued_at}`);

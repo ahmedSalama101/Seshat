@@ -134,3 +134,33 @@ test("a key that is not the registry's cannot issue a binding", async () => {
   assert.equal(verdict.valid, false, "a binding signed by a key that is not the registry verified");
   assert.match(verdict.reasons.join(" "), /signature does not verify/);
 });
+
+test("the index is only the registry's index on the list the registry named (F5)", async () => {
+  const subject = generateAgentIdentity();
+  const honest = await binding({ did: subject.did, key: "z6MkExampleKey", index: 3 });
+  const base = {
+    compact: honest.compact,
+    registryPublicJwk: REGISTRY.keys.assertion.publicKeyJwk as Record<string, unknown>,
+    did: subject.did,
+    verificationKeyMultibase: "z6MkExampleKey",
+    at: NOW,
+  };
+
+  // The index and the list both travel with the passport, so a bearer can keep the index the registry assigned and
+  // point the check at a list it wrote itself. An all-zero list then says nobody was ever revoked.
+  const swappedList = await verifyRegistryBinding({ ...base, statusIndex: 3, statusList: "https://elsewhere.example/statuslist" });
+  assert.equal(swappedList.valid, false);
+  assert.ok(
+    swappedList.reasons.some((reason) => /assigned index 3 on .*statuslist, and this passport points at https:\/\/elsewhere/.test(reason)),
+    swappedList.reasons.join("; "),
+  );
+
+  // The list the registry did name, presented as a decimal string the way the wire carries it, is the same list.
+  const sameList = await verifyRegistryBinding({ ...base, statusIndex: 3, statusList: `${REGISTRY.did}/statuslist` });
+  assert.equal(sameList.valid, true, `the registry's own list was refused: ${sameList.reasons.join("; ")}`);
+
+  // A binding signed by one registry does not become another registry's by being presented at it.
+  const otherRegistry = await verifyRegistryBinding({ ...base, statusIndex: 3, registryDid: generateAgentIdentity().did });
+  assert.equal(otherRegistry.valid, false);
+  assert.ok(otherRegistry.reasons.some((reason) => /was issued by .*not by/.test(reason)), otherRegistry.reasons.join("; "));
+});

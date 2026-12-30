@@ -1172,9 +1172,13 @@ async function verifyPassportUnguarded(
     return result;
   }
   let subjectC1: C1CoreIdentity;
+  // The subject's own status entry, kept from the credential it came in: the registry binding below has to compare
+  // the index and the list the passport presents against the ones the registry signed.
+  let subjectStatus: CredentialStatus | null = null;
   try {
     const payload = decodeLayerCredential(c1Credential);
     subjectC1 = payload.layer as C1CoreIdentity;
+    subjectStatus = payload.credentialStatus ?? null;
   } catch (error) {
     fail(
       "envelope-format",
@@ -1437,16 +1441,21 @@ async function verifyPassportUnguarded(
   } else {
     const boundKey =
       (subjectC1.cryptographic_keys?.verification_key as { public_key_multibase?: string } | undefined)?.public_key_multibase ?? "";
-    const presentedIndex =
-      typeof (subjectC1 as { credentialStatus?: { statusListIndex?: unknown } }).credentialStatus?.statusListIndex === "number"
-        ? ((subjectC1 as { credentialStatus?: { statusListIndex?: number } }).credentialStatus?.statusListIndex as number)
-        : undefined;
+    // `statusListIndex` is a decimal string on the wire, so the number a registry signed has to be read out of it
+    // rather than compared as a string: "07" and 7 are the same index, and a comparison that never matches is a
+    // check that never runs.
+    const rawIndex = subjectStatus?.statusListIndex;
+    const parsedIndex = typeof rawIndex === "string" && /^\d+$/.test(rawIndex) ? Number(rawIndex) : undefined;
+    const presentedIndex = parsedIndex !== undefined && Number.isSafeInteger(parsedIndex) ? parsedIndex : undefined;
+    const presentedList = typeof subjectStatus?.statusListCredential === "string" ? subjectStatus.statusListCredential : undefined;
     const binding = await verifyRegistryBinding({
       compact: registryBinding,
       registryPublicJwk: pinnedRegistryKey,
       did: subjectDid,
       verificationKeyMultibase: boundKey,
       ...(presentedIndex === undefined ? {} : { statusIndex: presentedIndex }),
+      ...(presentedList === undefined ? {} : { statusList: presentedList }),
+      registryDid: signedHome,
       at: now,
     });
     if (binding.valid) {
