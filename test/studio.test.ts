@@ -109,7 +109,9 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     const allowed = await page(base);
     assert.match(allowed, /Allowed/);
     // The capability arrived as a fourth layer, the DID did not move, and the passport is strong.
-    assert.match(allowed, /valid · strong · 4 layers · revocation: status-lists pass/);
+    // Unchecked for the same reason the first page is: no home registry, no binding. The strength and the layer
+    // count are what this step is about and they are unchanged. (SECURITY: F1, F5)
+    assert.match(allowed, /valid-unchecked · strong · 4 layers · revocation: status-lists pass/);
 
     // 3. A price above the limit is refused before anything is signed.
     await tap(base, "/terms", { title: "Translate a product sheet", price: "900.00", days: "3" });
