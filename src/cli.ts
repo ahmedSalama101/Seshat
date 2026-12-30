@@ -253,7 +253,7 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    make a presentation: the layers you choose, with
                                                    the claims you choose opened (SD-JWT+KB)
   seshat present --presentation <file> --aud <did> (--nonce n | --allow-no-challenge)
-                 [--allow-self-issued <layer>[,<layer>]]
+                 [--allow-self-issued <layer>[,<layer>]] [--registry-key <did>=<file>]
   seshat chain verify <file...|dir> [--json]          a history of passport versions: ordered,
                                                    gap-free, one DID, with its Merkle root
   seshat statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once] [--json]
@@ -1163,29 +1163,7 @@ async function cmdVerify(args: Args): Promise<number> {
   // The registry's key, when the person verifying pins one: `--registry-key <did>=<file>` holds a JWK. A pinned key
   // is the strong form - it needs no network and no certificate - and when it is given it is the only anchor, so a
   // card fetched from the registry is never consulted beside it. (SECURITY: F1, F5)
-  const pinnedRegistryKeys: Record<string, Record<string, unknown>> = {};
-  const registryKeyFlag = args.flags.get("registry-key");
-  const registryKeyEntries = typeof registryKeyFlag === "string" ? [registryKeyFlag] : [];
-  for (const entry of registryKeyEntries) {
-    const [named, file] = entry.includes("=") ? entry.split("=", 2) : ["", entry];
-    if (!file) throw new Error("--registry-key takes <did>=<file.json> or <file.json>, a registry DID and its key file");
-    const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown> & { did?: unknown; c1_credential?: unknown };
-    // Two shapes, both of them the operator's own file: a bare JWK, or the registry's card as `/card` serves it.
-    // A card names the DID it belongs to, so a pin given as a card does not need the DID on the command line.
-    const did = named.startsWith("did:") ? named : typeof saved.did === "string" ? saved.did : "";
-    if (!did.startsWith("did:")) throw new Error(`${file} names no registry DID: pass <did>=${file}`);
-    if (typeof saved.kty === "string") {
-      pinnedRegistryKeys[did] = saved;
-    } else if (typeof saved.c1_credential === "string") {
-      const card = decodeLayerCredential(saved.c1_credential).layer as C1CoreIdentity;
-      pinnedRegistryKeys[did] = publicJwkFromMultibase(card.cryptographic_keys.assertion_key.public_key_multibase) as unknown as Record<
-        string,
-        unknown
-      >;
-    } else {
-      throw new Error(`${file} is neither a JWK nor a registry card: it has no "kty" and no "c1_credential"`);
-    }
-  }
+  const pinnedRegistryKeys = readPinnedRegistryKeys(args);
   let originCard: { did: string; c1_credential: string } | null = null;
   if (statusUrl) {
     // A list is signed by whoever maintains it, so a verifier that fetches one over HTTP
@@ -2935,6 +2913,39 @@ async function cmdStatuslist(args: Args): Promise<number> {
  * Making one needs the subject's key file, because the key bindings are signed with its verification
  * key. Checking one needs nothing but the file and the audience this verifier answers to.
  */
+/**
+ * The registry keys this operator pinned, from `--registry-key <did>=<file>`.
+ *
+ * Two shapes, both of them the operator's own file: a bare JWK, or the registry's card as `/card` serves it. A card
+ * names the DID it belongs to, so a pin given as a card does not need the DID on the command line. Shared by every
+ * command that reads a passport, because a key that is pinned in one place and not another is a check that runs only
+ * where somebody remembered. (SECURITY: F1, F5)
+ */
+function readPinnedRegistryKeys(args: Args): Record<string, Record<string, unknown>> {
+  const pinned: Record<string, Record<string, unknown>> = {};
+  const registryKeyFlag = args.flags.get("registry-key");
+  const registryKeyEntries = typeof registryKeyFlag === "string" ? [registryKeyFlag] : [];
+  for (const entry of registryKeyEntries) {
+    const [named, file] = entry.includes("=") ? entry.split("=", 2) : ["", entry];
+    if (!file) throw new Error("--registry-key takes <did>=<file.json> or <file.json>, a registry DID and its key file");
+    const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown> & { did?: unknown; c1_credential?: unknown };
+    const did = named.startsWith("did:") ? named : typeof saved.did === "string" ? saved.did : "";
+    if (!did.startsWith("did:")) throw new Error(`${file} names no registry DID: pass <did>=${file}`);
+    if (typeof saved.kty === "string") {
+      pinned[did] = saved;
+    } else if (typeof saved.c1_credential === "string") {
+      const card = decodeLayerCredential(saved.c1_credential).layer as C1CoreIdentity;
+      pinned[did] = publicJwkFromMultibase(card.cryptographic_keys.assertion_key.public_key_multibase) as unknown as Record<
+        string,
+        unknown
+      >;
+    } else {
+      throw new Error(`${file} is neither a JWK nor a registry card: it has no "kty" and no "c1_credential"`);
+    }
+  }
+  return pinned;
+}
+
 async function cmdPresent(args: Args): Promise<number> {
   const aud = flagString(args, "aud");
   const file = flagString(args, "presentation");
@@ -2946,9 +2957,13 @@ async function cmdPresent(args: Args): Promise<number> {
     if (!aud) throw new Error("present --presentation needs --aud: a presentation is made for a verifier, and checking it means naming yourself");
     const document = JSON.parse(readFileSync(resolve(file), "utf8")) as PresentationDocument;
     const selfIssued = selfIssuedLayers(args);
+    const pinned = readPinnedRegistryKeys(args);
     const result = await verifyPresentation(document, {
       aud,
       ...challengeOptions,
+      // A presentation carries the passport's registry binding, and a verifier that trusts one registry holds its key:
+      // without a way to say so here, every bound passport's presentation read INVALID from this command. (F1, F5)
+      ...(Object.keys(pinned).length > 0 ? { registryBindingKeys: pinned } : {}),
       allowUncheckedStatusList: true,
       allowUncheckedRevocation: flagBool(args, "allow-unchecked-revocation"),
       ...(selfIssued.length > 0 ? { allowSelfIssuedLayers: selfIssued } : {}),

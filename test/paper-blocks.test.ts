@@ -13,11 +13,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assemblePassport, generateAgentIdentity, sampleC1, sampleC2, sampleC4, sampleC7, SAMPLE_SCRIBE, verifyPassport, type AgentIdentity, type PassportEnvelope } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    ...(registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Parameters<typeof verifyPassport>[0], options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 
 async function cardFor(identity: AgentIdentity): Promise<string> {
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [
@@ -38,7 +65,7 @@ async function passportWith(extra: { c2?: Record<string, unknown>; c7?: Record<s
   const guild = generateAgentIdentity();
   const monitor = generateAgentIdentity();
   const registry = generateAgentIdentity();
-  return await assemblePassport({
+  return await assemble({
     subjectDid: agent.did,
     now: NOW,
     issuerCards: { [guild.did]: await cardFor(guild), [monitor.did]: await cardFor(monitor), [registry.did]: await cardFor(registry) },
@@ -69,7 +96,7 @@ const legal = {
 };
 
 test("a C2 legal compliance block is accepted by shape and reported as carried, not verified", async () => {
-  const verdict = await verifyPassport(await passportWith({ c2: { legal_compliance: legal } }), { now: NOW });
+  const verdict = await verifyBound(await passportWith({ c2: { legal_compliance: legal } }), { now: NOW });
   assert.equal(verdict.valid, true, JSON.stringify(verdict.errors));
   const check = verdict.checks.find((entry) => entry.id === "paper-blocks");
   assert.equal(check?.status, "skipped");
@@ -94,7 +121,7 @@ test("a KUBS certificate must name its evaluator as a DID, the one rule the pape
     (error: Error) => /evaluator_did/.test(JSON.stringify(error)),
   );
   const good = { ...kubs, certificate: { ...kubs.certificate, evaluator_did: generateAgentIdentity().did } };
-  const verdict = await verifyPassport(await passportWith({ c2: { kubs_scores: good } }), { now: NOW });
+  const verdict = await verifyBound(await passportWith({ c2: { kubs_scores: good } }), { now: NOW });
   assert.equal(verdict.valid, true, JSON.stringify(verdict.errors));
 });
 
@@ -107,7 +134,7 @@ test("a federated learning policy outside the unit range is refused", async () =
 });
 
 test("C7's environmental and cognitive-partnership blocks are accepted and named as carried", async () => {
-  const verdict = await verifyPassport(
+  const verdict = await verifyBound(
     await passportWith({
       c7: {
         environmental: { green_score: 0.8, carbon_value_index: 0.6, carbon_neutral: true, renewable_share: 0.9, lifetime_gross_emissions: 12, lifetime_net_emissions: 3 },
@@ -132,12 +159,12 @@ test("C7's environmental and cognitive-partnership blocks are accepted and named
 
 test("a passport carrying none of these blocks says so, rather than staying silent", async () => {
   const agent = generateAgentIdentity();
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: agent.did,
     now: NOW,
     layers: [{ layer: "C1_core_identity", payload: sampleC1(agent, SAMPLE_SCRIBE, NOW), issuerDid: agent.did, issuerRole: "agent", issuerKey: agent.keys.verification }],
   });
-  const verdict = await verifyPassport(passport, { now: NOW });
+  const verdict = await verifyBound(passport, { now: NOW });
   const check = verdict.checks.find((entry) => entry.id === "paper-blocks");
   assert.equal(check?.status, "skipped");
   assert.match(check?.detail ?? "", /no layer carries one of the papers' mandated blocks/);
