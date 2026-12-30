@@ -1025,7 +1025,7 @@ function adminTokenFrom(request: { headers: { authorization?: string } }): strin
  * Hashing first is what makes the comparison fixed-length: `timingSafeEqual` refuses buffers of
  * different lengths, and the length of a token is not the secret.
  */
-function tokenMatches(presented: string | null, expected: string): boolean {
+export function tokenMatches(presented: string | null, expected: string): boolean {
   if (presented === null) return false;
   return timingSafeEqual(
     createHash("sha256").update(presented).digest(),

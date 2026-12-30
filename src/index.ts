@@ -800,6 +800,7 @@ export { recoveryUse, type RecoveryUse } from "./recovery.js";
 export { formatPolicy, formatVerifyReport, summarize, trustTable } from "./report.js";
 export {
   didDocumentForRegistration,
+  tokenMatches,
   REGISTRY_ADMIN_FILE,
   REGISTRY_FILE,
   REGISTRY_KEYS_FILE,
@@ -821,6 +822,7 @@ export {
   type RegistryState,
   type RunningRegistry,
 } from "./registry.js";
+export { consumePersistedNonce } from "./registry-auth.js";
 export { SqliteRegistryStore } from "./registry-db.js";
 export { credentialTransportAllowed } from "./registry.js";
 export { signTaskRecord, verifyTaskRecord, verifiedTaskCount, taskRecordPayload } from "./task-record.js";
