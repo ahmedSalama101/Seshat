@@ -6238,3 +6238,127 @@ availability.
 This is not consensus, and it does not change the rules for equivocation evidence between different
 operators (section 18.5). One operator's replicas detect one operator's fork. A registry that serves
 two different checkpoints to two replicas is caught only if an operator compares what they received.
+
+## 22. Requirement index: where each numbered requirement lives
+
+The sections above are written by subject, and a reader who arrives with a requirement number has to find the subject first. This section is the other direction: one entry per requirement the specification numbers, naming the module that holds it. The ids are the specification's own and are stable; the map in `docs/REQUIREMENTS.md` is generated from this section and from the tests.
+
+### R-001 The seven-layer claim structure
+
+The passport is seven ordered layers, C1 to C7, and a layer the schema does not know is refused rather than carried. The layer set and its per-layer checks are in `src/schema.ts`; `src/types.ts` names them for the rest of the build.
+
+### R-002 The issuer each layer has
+
+Every layer carries the issuer role it belongs to, and a layer signed by a party the layer does not admit is not counted as that layer. The role table and the checks are in `src/schema.ts` and `src/verify.ts`.
+
+### R-004 Three keys in C1, and what each one is for
+
+C1 carries a verification key, an agreement key and an assertion key, and they are distinct: a DID document that reuses one key for two purposes is refused. `src/identity.ts` generates them and `src/did-discovery.ts` publishes them.
+
+### R-007 Key rotation, recorded
+
+A rotation writes `key_rotation_history` and `last_key_rotation`, so a signature made before a rotation still resolves and a verifier can see that it did. `src/identity.ts`.
+
+### R-009 The passport_meta block
+
+`passport_meta` carries the version, the schema DID, the instants, the issuing registry and the revocation status and registry. `src/schema.ts` checks the block and `src/issue.ts` writes it.
+
+### R-010 The quorum signature
+
+A passport may carry a quorum signature, and the quorum is the three of five the specification fixes rather than a number a caller chooses: configuration may narrow it and may not widen it. `src/quorum.ts` and `src/verify.ts`; §20 is the long form.
+
+### R-011 The chain over a passport's own history
+
+A passport carries the hash of the version it replaced, so its history is a chain rather than a claim, and a verifier can tell an edited history from an extended one. `src/chain.ts` walks the chain and `src/issue.ts` writes the link.
+
+### R-012 The ninety-day window
+
+A passport's default lifetime is a rolling ninety days, and a renewal writes a new window rather than extending the old one. `src/issue.ts`.
+
+### R-013 What a C2 credential carries
+
+A C2 credential carries its identifier, its issuer, the domain and subdomain, the proficiency score in [0, 1], the verified task count, the benchmark version, the assessment date and its expiry. `src/schema.ts`.
+
+### R-014 Capabilities and declared limitations
+
+C2 declares what the agent is for and what it is not: `not_suitable_for`, `known_biases` and `training_cutoff`. `src/schema.ts`.
+
+### R-016 What C3 carries
+
+C3 carries the GRATIS score and its quarterly history, the GUARD score, the incident counts, the rollback rates and the AgentHarm certification record. `src/schema.ts` checks each field and refuses a C3 without them.
+
+### R-017 What C4 carries
+
+C4 carries the MIZAN score and tier, the lifetime statistics, the compliance flag and any `ported_reputation` entries with the calibration method each was ported under. `src/schema.ts`.
+
+### R-018 What C5 carries
+
+C5 carries guild memberships with their role and membership credential, external certifications with the issuer's DID, and peer endorsements with a strength. `src/schema.ts`.
+
+### R-019 What C6 carries
+
+C6 carries the science certification flag and tier, contributions with a reproducibility score and a record reference, and hypotheses verified and refuted. The flag's field is `science_certification`; `kemet_science_certified` was its name before the rename and is accepted on read so an older credential still verifies, never written, and a layer that sets both to different answers is refused. `src/schema.ts`.
+
+### R-020 What C7 carries, and how fresh it is
+
+C7 carries its instant, availability, current load, available capacity, the current SLA and its routing hints, and a C7 older than five minutes is not current. `src/live-refresh.ts` holds the window and `src/refresh-daemon.ts` the process that keeps it.
+
+### R-022 Validity
+
+A passport is valid when every layer's issuer signature verifies, no layer is revoked or expired, the layers agree with each other, and C7 is inside its window. `src/verify.ts`; §12.2 is the long form.
+
+### R-024 Strength
+
+A passport is strong when C2, C3 and C4 are each issued by a party other than the agent, and a self-asserted layer is named as the reason it is not. `src/verify.ts`.
+
+### R-026 Offline verification
+
+Verification needs no call to the issuer: the credentials carry their own signatures and the status list is fetched, not the issuer asked. `src/verify.ts`.
+
+### R-029 Bootstrap order
+
+A bootstrap issues C1 only, and the DID is written before C1 exists, so an issuance whose anchor write fails is refused rather than issued unanchored. `src/issue.ts` and `src/anchor.ts`.
+
+### R-042 Rules do not run backwards
+
+A rule applies to the states that come after it. A schema document does not cover the credentials written before it existed, a delegation that has expired does not invalidate an action taken while it was live, and a key that was current still resolves a signature made then. `src/schema-publish.ts`, `src/delegation.ts` and `src/identity.ts`.
+
+### R-046 Disclosing named fields
+
+A holder can show named fields and withhold the rest, and the disclosure names the fields it shows rather than handing over the credential. `src/disclosure-policy.ts`, `src/claims.ts` and `src/presentation.ts`; §19 is the long form.
+
+### R-056 The verification budget
+
+Verification stays inside the budget the specification states: 340 ms mean and 890 ms p99 with the warm cache. `docs/PERFORMANCE.md` records the measurement and `test/verify-budget.test.ts` holds the line.
+
+### R-064 Reputation bounded by evidence
+
+A reputation is bounded by the verified tasks behind it, and every verified task has a signed record with its own instant and the counterparty's signature, so the bound is recomputed from records rather than taken as a number. `src/task-record.ts`.
+
+### R-065 Collaboration edges
+
+A verified collaboration is recorded as an edge with both ends named, so a network of duplicated links is detectable rather than invisible. `src/collaboration.ts`.
+
+### R-087 The passport as an asset
+
+A passport exposes an asset value and can move to a new owner with its memory, and the DID does not change when the owner does. `src/ownership.ts`; §12.28 is the long form.
+
+### R-102 Ratings from different scales, in one space
+
+A rating is placed in its own scale before anything compares it: a value with the range it was measured on becomes a fraction in [0, 1], a scale that runs the other way is read the other way, and a value outside its own range is refused rather than clipped. Calibration then weights sources, and one source reporting twice is one opinion, not two. `src/normalise.ts`.
+
+### R-103 A passport two parties hold together
+
+A joint passport binds a human and an agent with a scope, an end and a withdrawal the human signs, and an action is authorised only inside the scope, before the end and while the grant stands. `src/joint-passport.ts`.
+
+### R-104 Reputation per domain, composed rather than averaged
+
+A reputation is kept per domain, each domain computed from its own evidence, and a composite is a declared weighting over domains: a domain with no evidence is absent rather than zero, and a composite that names one is refused. `src/domain-reputation.ts`.
+
+### R-105 A passport that ends
+
+A temporary passport binds one agent to one peer for one purpose until one instant, signed by the agent's own key, and every one of those bounds is checked at verification rather than trusted from the token. `src/temporary-passport.ts`.
+
+### R-100 Human verification before launch
+
+An agent is not launched before the professional who created it has been verified, and the depth of that verification scales with the agent's price. `src/launch-gate.ts`.

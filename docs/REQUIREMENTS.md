@@ -7,20 +7,39 @@ the test files that name the requirement or import that code. The file is genera
 not match what the generator would write, so a test that moves or disappears takes its requirement's row with
 it instead of leaving a sentence that reads fine.
 
-73 requirements: 66 guarded by a test, 7 partly waiting on something outside this repository, 0 unguarded.
+104 requirements: 97 guarded by a test, 7 partly waiting on something outside this repository, 0 unguarded.
 
 | Requirement | Status | Sections | Code | Tests |
 | --- | --- | --- | --- | --- |
+| R-001 | guarded | R-001 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
+| R-002 | guarded | R-002 | `src/schema.ts`<br>`src/verify.ts` | `test/onboarding.test.ts` |
 | R-003 | guarded | 12.55 | `src/didion.ts` | `test/did-method-conformance.test.ts` |
+| R-004 | guarded | R-004 | `src/identity.ts`<br>`src/did-discovery.ts` | `test/did-discovery.test.ts` |
 | R-005 | guarded | 9.3 | `src/cli.ts` | `test/document-location.test.ts`<br>`test/passport.test.ts` |
 | R-006 | guarded | 4.2 | `src/issue.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
+| R-007 | guarded | R-007 | `src/identity.ts`<br>`src/didseshat.ts` | `test/crypto-hardening.test.ts`<br>`test/pup.test.ts`<br>`test/security-review-crypto-state.test.ts`<br>`test/security-review-privacy-dos.test.ts`<br>`test/threshold.test.ts` |
 | R-008 | guarded | 12.28 | `test/ownership.test.ts`<br>`src/didseshat.ts`<br>`src/identity.ts` | `test/crypto-hardening.test.ts`<br>`test/passport.test.ts`<br>`test/pup.test.ts`<br>`test/security-review-privacy-dos.test.ts`<br>`test/threshold.test.ts` |
+| R-009 | guarded | R-009 | `src/schema.ts`<br>`src/issue.ts` | `test/onboarding.test.ts` |
+| R-010 | guarded | R-010 | `src/verify.ts` | `test/paper-threshold.test.ts` |
+| R-011 | guarded | R-011 | `src/chain.ts`<br>`src/issue.ts` | `test/requirement-guards.test.ts` |
+| R-012 | guarded | R-012 | `src/issue.ts`<br>`src/renewal.ts` | `test/passport.test.ts`<br>`test/renewal.test.ts` |
+| R-013 | guarded | R-013 | `src/schema.ts` | `test/onboarding.test.ts` |
+| R-014 | guarded | R-014 | `src/schema.ts` | `test/onboarding.test.ts` |
 | R-015 | guarded | 12.56 | `src/base-model.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts` | `test/base-model-disclosure.test.ts`<br>`test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
+| R-016 | guarded | R-016 | `src/schema.ts` | `test/onboarding.test.ts`<br>`test/requirement-guards.test.ts` |
+| R-017 | guarded | R-017 | `src/schema.ts` | `test/onboarding.test.ts` |
+| R-018 | guarded | R-018 | `src/schema.ts` | `test/onboarding.test.ts` |
+| R-019 | guarded | R-019 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/requirement-guards.test.ts`<br>`test/threshold.test.ts` |
+| R-020 | guarded | R-020 | `src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/requirement-guards.test.ts` |
 | R-021 | guarded | 18.0 | `src/renewal.ts` | `test/cli-identity.test.ts`<br>`test/passport.test.ts`<br>`test/renewal.test.ts` |
+| R-022 | guarded | R-022 | `src/verify.ts` | `test/requirement-guards.test.ts` |
 | R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts`<br>`src/cli.ts`<br>`src/crosslayer.ts`<br>`src/sample.ts`<br>`src/verify.ts` | `test/cli-issue-verify.test.ts`<br>`test/crosslayer.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
+| R-024 | guarded | R-024 | `src/verify.ts` | `test/requirement-guards.test.ts` |
 | R-025 | guarded | 18.2 | `src/verify.ts` | `test/crosslayer.test.ts` |
+| R-026 | guarded | R-026 | `src/verify.ts`<br>`zk/src/verifier.ts` | `zk/test/zk.test.ts` |
 | R-027 | guarded | 9.3, 12.57 | `src/monitor.ts`<br>`src/live-feed.ts` | `test/live-feed.test.ts` |
 | R-028 | guarded | 12.21 | `src/issue.ts`<br>`src/chain.ts`<br>`src/lifecycle.ts` | `test/chain.test.ts`<br>`test/lifecycle-transitions.test.ts`<br>`test/lifecycle.test.ts` |
+| R-029 | guarded | R-029 | `src/issue.ts`<br>`src/anchor.ts`<br>`src/anchor-send.ts`<br>`src/anchor-tx.ts` | `test/anchor-live-record.test.ts`<br>`test/anchor-receipt.test.ts`<br>`test/anchor-send.test.ts`<br>`test/anchor-tx.test.ts`<br>`test/anchor.test.ts` |
 | R-030 | guarded | 12.32 | `src/guild.ts`<br>`src/onboarding.ts` | `test/guild.test.ts`<br>`test/onboarding.test.ts` |
 | R-031 | guarded | 12.21 | `src/issue.ts`<br>`src/chain.ts`<br>`src/lifecycle.ts` | `test/lifecycle.test.ts`<br>`test/suspension-lift.test.ts` |
 | R-032 | guarded | 12.58, 12.47 | `test/registry-suspension.test.ts`<br>`src/source-status.ts`<br>`src/registry-db.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts`<br>`test/source-status.test.ts` |
@@ -33,9 +52,11 @@ it instead of leaving a sentence that reads fine.
 | R-039 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
 | R-040 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
 | R-041 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
+| R-042 | guarded | R-042 | `src/schema-publish.ts`<br>`src/delegation.ts`<br>`src/identity.ts` | `test/requirement-guards.test.ts` |
 | R-043 | guarded | 13.0 | `src/disclosure-policy.ts`<br>`src/presentation.ts` | `test/disclosure-policy.test.ts` |
 | R-044 | guarded | 12.19 | `zk/src/circuit.ts`<br>`zk/test/circuit-map.test.ts`<br>`src/claims.ts`<br>`zk/test/signed-claim.test.ts`<br>`test/claim-library-coverage.test.ts` | `test/claim-library-coverage.test.ts`<br>`test/claims.test.ts`<br>`zk/test/circuit-map.test.ts` |
 | R-045 | guarded | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/sybil.ts` | `zk/test/crs-size.test.ts`<br>`zk/test/zk.test.ts` |
+| R-046 | guarded | R-046 | `src/disclosure-policy.ts`<br>`src/claims.ts`<br>`src/presentation.ts` | `test/requirement-guards.test.ts` |
 | R-047 | partial | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts` | `zk/test/crs-size.test.ts`<br>`zk/test/zk.test.ts` |
 | R-048 | guarded | 12.25 | `src/verification-log.ts` | `test/verification-log.test.ts` |
 | R-049 | guarded | 12.20 | `src/agent-card.ts` | `test/agent-card.test.ts` |
@@ -45,6 +66,7 @@ it instead of leaving a sentence that reads fine.
 | R-053 | guarded | 12.10, 12.27 | `src/oracle.ts` | `test/oracle-service.test.ts`<br>`test/oracle.test.ts` |
 | R-054 | guarded | 12.54 | `src/didcomm.ts`<br>`test/didcomm-authcrypt.test.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/didcomm-authcrypt.test.ts`<br>`test/didcomm-registry.test.ts`<br>`test/didcomm.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-standin-gate.test.ts` |
 | R-055 | guarded | 12.23 | `src/history.ts` | `test/history.test.ts` |
+| R-056 | guarded | R-056 | - | `test/requirement-guards.test.ts` |
 | R-057 | guarded | 12.18 | `src/porting.ts` | `test/oracle-service.test.ts`<br>`test/porting.test.ts` |
 | R-058 | guarded | 12.18, 12.27 | `src/oracle-store.ts`<br>`src/oracle.ts`<br>`src/porting.ts` | `test/oracle-service.test.ts`<br>`test/oracle.test.ts`<br>`test/porting.test.ts` |
 | R-059 | guarded | 12.21, 12.28, 12.64, 12.68 | `src/issue.ts`<br>`src/chain.ts`<br>`test/l3-backup.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/migration-wire.test.ts`<br>`src/migration.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/migration.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-standin-gate.test.ts` |
@@ -52,6 +74,8 @@ it instead of leaving a sentence that reads fine.
 | R-061 | guarded | 12.28 | `test/l3-backup.test.ts`<br>`src/migration.ts` | `test/migration.test.ts` |
 | R-062 | guarded | 12.28, 12.55, 12.68 | `test/l3-backup.test.ts`<br>`src/beliefs.ts`<br>`test/migration-wire.test.ts`<br>`src/migration.ts` | `test/beliefs.test.ts`<br>`test/migration.test.ts` |
 | R-063 | guarded | 12.60, 12.29 | `test/pup.test.ts`<br>`zk/test/zk.test.ts`<br>`zk/src/registry-proof.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/cli.ts`<br>`src/device-binding.ts`<br>`src/migration.ts`<br>`src/poseidon2.ts`<br>`src/pup-proof.ts`<br>`src/pup.ts`<br>`src/registry-db.ts`<br>`src/registry.ts`<br>`src/sybil-pup.ts`<br>`src/sybil.ts`<br>`src/zk-loader.ts`<br>`zk/src/pup-witness-inputs.ts` | `test/coverage-registry.test.ts`<br>`test/deactivation.test.ts`<br>`test/device-binding.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/fuzz-invariants.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts`<br>`test/pup.test.ts`<br>`test/registration-timeout.test.ts`<br>`test/registry-pup.test.ts`<br>`test/security-review-crypto-state.test.ts`<br>`test/security-review-economic.test.ts`<br>`test/sybil-pup.test.ts`<br>`test/transaction-rollback.test.ts`<br>`test/zk-loader.test.ts`<br>`zk/test/pup-circuit-sha3.test.ts`<br>`zk/test/pup-registration.test.ts`<br>`zk/test/pup-witness-inputs.test.ts`<br>`zk/test/zk.test.ts` |
+| R-064 | guarded | R-064 | `src/task-record.ts` | `test/requirement-guards.test.ts` |
+| R-065 | guarded | R-065 | `src/collaboration.ts` | `test/collaboration.test.ts` |
 | R-066 | partial | 12.62, 12.61, 12.51 | `src/sybil.ts`<br>`zk/src/registry-proof.ts`<br>`src/zk-loader.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/sybil-pup.ts` | `test/sybil-adversary.test.ts`<br>`test/sybil-pup.test.ts`<br>`test/sybil.test.ts`<br>`test/zk-loader.test.ts`<br>`zk/test/pup-registration.test.ts` |
 | R-067 | partial | 12.63 | `test/deactivation.test.ts`<br>`test/did-method-conformance.test.ts`<br>`src/did-method-conformance.ts` | `test/did-method-conformance.test.ts` |
 | R-068 | guarded | 12.17 | `src/openid4vc.ts` | `test/openid4vc.test.ts` |
@@ -72,6 +96,7 @@ it instead of leaving a sentence that reads fine.
 | R-084 | guarded | 12.41 | `src/ted.ts` | `test/ted.test.ts` |
 | R-085 | guarded | 12.40 | `src/flash-company.ts`<br>`src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/flash-company.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
 | R-086 | guarded | 12.49 | `src/retirement.ts` | `test/retirement.test.ts` |
+| R-087 | guarded | R-087 | `src/ownership.ts` | `test/ownership.test.ts` |
 | R-088 | partial | 12.42, 12.66 | `src/transparency-log.ts`<br>`src/log.ts`<br>`src/witness-gossip.ts`<br>`src/anchor-send.ts`<br>`src/anchor-tx.ts`<br>`src/anchor.ts`<br>`src/anchoring-schedule.ts`<br>`src/delegation.ts`<br>`src/onchain-anchor.ts` | `test/anchor-live-record.test.ts`<br>`test/anchor-receipt.test.ts`<br>`test/anchor-send.test.ts`<br>`test/anchor-tx-sign.test.ts`<br>`test/anchor-tx.test.ts`<br>`test/anchor.test.ts`<br>`test/anchoring-schedule.test.ts`<br>`test/credentialed-transport.test.ts`<br>`test/delegation.test.ts`<br>`test/fly-deploy.test.ts`<br>`test/onchain-anchor.test.ts`<br>`test/transparency-log.test.ts`<br>`test/witness-gossip.test.ts` |
 | R-089 | guarded | 12.43, 12.53, 12.54 | `src/ial.ts`<br>`src/suspension.ts`<br>`src/exclusion.ts` | `test/exclusion-basis.test.ts`<br>`test/exclusion.test.ts`<br>`test/ial.test.ts` |
 | R-090 | guarded | 12.45 | `src/institutional.ts` | `test/institutional.test.ts` |
@@ -84,6 +109,12 @@ it instead of leaving a sentence that reads fine.
 | R-097 | guarded | 12.37 | `src/degraded.ts`<br>`src/verify.ts` | `test/degradation-wiring.test.ts`<br>`test/degraded.test.ts` |
 | R-098 | guarded | 12.28 | `test/l3-backup.test.ts`<br>`src/ipfs.ts`<br>`src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/ipfs-backup.test.ts`<br>`test/l3-backup.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
 | R-099 | guarded | 12.35, 12.58, 12.59 | `src/transparency.ts`<br>`test/registry-suspension.test.ts`<br>`src/log.ts`<br>`src/registry-db.ts`<br>`src/registry.ts`<br>`src/replication.ts`<br>`src/suspension-register.ts`<br>`src/verify.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts`<br>`test/registry-suspension.test.ts`<br>`test/suspension-register.test.ts`<br>`test/transparency.test.ts` |
+| R-100 | guarded | 12.38, R-100 | `src/launch-gate.ts` | `test/launch-gate.test.ts` |
+| R-101 | guarded | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts` | `zk/test/crs-size.test.ts`<br>`zk/test/zk.test.ts` |
+| R-102 | guarded | R-102 | `src/normalise.ts` | `test/extension-requirements.test.ts` |
+| R-103 | guarded | 12.10, R-103 | `src/joint-passport.ts` | `test/extension-requirements.test.ts`<br>`test/requirement-guards.test.ts` |
+| R-104 | guarded | R-104 | `src/domain-reputation.ts` | `test/extension-requirements.test.ts` |
+| R-105 | guarded | R-105 | `src/temporary-passport.ts` | `test/extension-requirements.test.ts` |
 
 ## Partly waiting on something outside this repository
 
