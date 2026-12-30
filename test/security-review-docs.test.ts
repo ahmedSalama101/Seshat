@@ -484,7 +484,9 @@ test("a creator attestation cannot be proved by a card the presenter also suppli
     { ...passport, creator_attestation: forged },
     { revocations: emptyRevocationList(LATER), now: LATER },
   );
-  assert.equal(withoutCard.status, "valid");
+  // Unchecked because this passport names no home registry and carries no binding; what this test is about - that a
+  // card the presenter supplied cannot prove the attestation - is the check asserted on the next line. (F1, F5)
+  assert.equal(withoutCard.status, "valid-unchecked");
   assert.equal(withoutCard.checks.find((check) => check.id === "creator-binding")?.status, "skipped");
 
   const card = await issueLayerCredential({
@@ -500,7 +502,7 @@ test("a creator attestation cannot be proved by a card the presenter also suppli
     { ...passport, creator_attestation: forged, issuers: { [creatorDid]: card } },
     { revocations: emptyRevocationList(LATER), now: LATER },
   );
-  assert.equal(withCard.status, "valid");
+  assert.equal(withCard.status, "valid-unchecked");
   assert.equal(
     withCard.checks.find((check) => check.id === "creator-binding")?.status,
     "skipped",
