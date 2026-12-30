@@ -105,7 +105,9 @@ test("verify reaches a status list over TLS with the CA it was given", async () 
     assert.equal(issued.status, 0, issued.stdout + issued.stderr);
 
     const verified = seshat(["verify", passportPath, "--status-list-url", url, "--ca", cert, "--allow-local-registries"]);
-    assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+    // Exit 2: the list was reached over TLS, which is what this test is about, and the verdict is unchecked because
+    // nothing bound the key to its identifier. An unchecked verdict is not a pass. (SECURITY: F1, F5)
+    assert.equal(verified.status, 2, verified.stdout + verified.stderr);
     assert.match(verified.stdout, /status-lists\s+1 credential\(s\) checked against 1 status list\(s\)/);
   } finally {
     registry.kill("SIGTERM");

@@ -1075,7 +1075,7 @@ export interface FederatedVerifyOptions extends FederationFetchOptions {
   /** The registries this verifier trusts directly. */
   anchors: RegistryEndpoint[];
   /**
-   * The whole verification's deadline, in milliseconds of real time. Default 5000.
+   * The whole verification's deadline, in milliseconds of real time. Default 10000.
    *
    * Per-hop timeouts do not bound a run with several hops, and a hop that accepts and never answers costs its full
    * timeout. This is the number an operator sets when a request must not hold a worker. (SECURITY: F8)
@@ -1258,8 +1258,14 @@ export async function verifyFederatedPassport(
   }
 }
 
-/** How long a federated verification may take in real time before it gives up. (F8) */
-export const DEFAULT_FEDERATED_DEADLINE_MS = 5000;
+/**
+ * How long a federated verification may take in real time before it gives up. (F8)
+ *
+ * Ten seconds, not five: a legitimate walk of several hops against registries on a real network has to fit, and a
+ * deadline that refuses honest passports is a different bug from the one this closes. Ten bounds the attack at ten
+ * seconds for one request instead of the twenty-five it took, and the operator sets it to what their network needs.
+ */
+export const DEFAULT_FEDERATED_DEADLINE_MS = 10_000;
 
 async function runFederatedVerification(
   passport: PassportEnvelope,

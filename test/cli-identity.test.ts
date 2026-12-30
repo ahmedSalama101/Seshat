@@ -91,7 +91,10 @@ test("renew rotates a key and keeps the DID", async () => {
     const listPath = join(dir, "revocations.json");
     writeFileSync(listPath, JSON.stringify(emptyRevocationList(), null, 2));
     const verified = seshat(["verify", renewedPath, "--revocations", listPath, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
-    assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+    // Exit 2, not 0: this passport names no home registry, so its verdict is unchecked and an unchecked verdict is
+    // not a pass. What the test is about - the DID surviving the rotation and assertion-2 authenticating the update -
+    // is asserted below and unchanged. (SECURITY: F1, F5)
+    assert.equal(verified.status, 2, verified.stdout + verified.stderr);
     // The rotation retired assertion-1, so the update is authenticated by assertion-2.
     assert.match(verified.stdout, /PASS {2}update-proof .*assertion-2/);
   } finally {
