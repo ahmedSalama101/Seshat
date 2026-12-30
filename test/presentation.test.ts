@@ -264,10 +264,11 @@ test("a presentation preserves its subject's signed home registry", async () => 
   assert.equal(binding?.status, "skipped");
   assert.match(binding?.detail ?? "", /no binding|neither the passport nor|holds no key for it/);
   assert.equal(result.homeRegistry, home);
-  // The home registry survives the disclosure, which is what this test is about. The verdict is not valid: nothing
-  // tied this key to the identifier, and the boolean says so while the status keeps the word. (SECURITY: F1, F5)
+  // The home registry survives the disclosure, which is what this test is about. The presentation is not valid:
+  // nothing tied this key to the identifier, and a presentation is the same passport with fewer claims - so it is
+  // refused, and the check that was skipped names itself. (SECURITY: F1, F5)
   assert.equal(result.valid, false);
-  assert.equal(result.status, "valid-unchecked", result.errors.join("; "));
+  assert.equal(result.status, "invalid", result.errors.join("; "));
 });
 
 test("a presentation has no challenge only after explicit opt-in, which is visible in its report", async () => {
