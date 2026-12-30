@@ -60,9 +60,13 @@ async function boundPassportFor(
   listId: string,
   index: number,
   name = "Scribe",
+  homeRegistry?: string,
 ): Promise<PassportEnvelope> {
   return await assemblePassport({
     subjectDid: identity.did,
+    // A DID reserved at this registry is homed here, and the registry signs the binding that says so: without it the
+    // registry's own verdict about a passport it holds would be unchecked. (SECURITY: F1, F5)
+    ...(homeRegistry === undefined ? {} : { homeRegistry }),
     now: NOW,
     layers: [
       {
@@ -118,7 +122,13 @@ test("the server runs on the sqlite backend", { skip: sqliteUnavailable }, async
     const client = new RegistryClient(registry.url);
     const identity = generateAgentIdentity();
     const reserved = await client.reserve(identity.did, { identity: identity, now: NOW });
-    const passport = await boundPassportFor(identity, registry.listId, reserved.body.status_list_index as number);
+    const passport = await boundPassportFor(
+      identity,
+      registry.listId,
+      reserved.body.status_list_index as number,
+      "Scribe",
+      registry.registryDid,
+    );
     const document = await didDocumentForRegistration(passport, identity, NOW);
     const registered = await client.register({ passport, didDocument: document, identity });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
@@ -143,6 +153,7 @@ test("the browser surface lists records, verifies a passport, and escapes what i
       registry.listId,
       reserved.body.status_list_index as number,
       "<script>alert(1)</script>",
+      registry.registryDid,
     );
     const document = await didDocumentForRegistration(passport, identity, NOW);
     assert.equal((await client.register({ passport, didDocument: document, identity })).status, 201);

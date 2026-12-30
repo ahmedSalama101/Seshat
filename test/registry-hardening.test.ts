@@ -60,6 +60,9 @@ async function boundPassport(
   }
   return await assemblePassport({
     subjectDid: identity.did,
+    // A DID reserved here is homed here, and the registry signs the binding that says so: the registry's verdict
+    // about a passport it holds is checked rather than unchecked. (SECURITY: F1, F5)
+    homeRegistry: registry.registryDid,
     now: NOW,
     ...(options.validitySeconds ? { validForSeconds: options.validitySeconds } : {}),
     layers: [
@@ -95,6 +98,7 @@ test("a different passport from the same registered DID is refused, and the reas
     // The same DID, a different passport: a different issue time, so different credentials.
     const second = await assemblePassport({
       subjectDid: identity.did,
+      homeRegistry: registry.registryDid,
       now: new Date(NOW.getTime() + 60_000),
       layers: [
         {

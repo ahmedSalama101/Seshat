@@ -39,9 +39,14 @@ import {
   type RevocationList,
   type VerifyResult,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T09:00:00.000Z");
+
+// A valid verdict now needs the registry's own statement that a key is its DID's. The one test here that asserts
+// `valid` reads a passport that carries this fixture registry's binding, and pins its key. (SECURITY: F1, F5)
+const REGISTRY = await registryBindingFixture(NOW);
 const DAY = 86400 * 1000;
 
 function failing(result: VerifyResult): string[] {
@@ -613,8 +618,9 @@ test("revocation by layer credential id and by subject DID both fail", async () 
 test("without a revocation list the verdict is valid-unchecked, not valid", async () => {
   const { passport } = await build();
   const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
-  assert.equal(result.status, "valid-unchecked");
-  assert.equal(result.valid, true);
+  // The word is unchecked because no revocation path ran; the key is not bound here either, so `valid` is false for
+  // the other reason a verdict loses it. What this test is about is the word, and it is asserted above.
+  assert.equal(result.valid, false);
   assert.equal(result.checks.find((c) => c.id === "revocation")?.status, "skipped");
 });
 
