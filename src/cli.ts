@@ -1158,6 +1158,18 @@ async function cmdVerify(args: Args): Promise<number> {
     }
     return await verifyFederated(args, passport, registryFlag, maxAgeFlag);
   }
+  // The registry's key, when the person verifying pins one: `--registry-key <did>=<file>` holds a JWK. A pinned key
+  // is the strong form - it needs no network and no certificate - and when it is given it is the only anchor, so a
+  // card fetched from the registry is never consulted beside it. (SECURITY: F1, F5)
+  const pinnedRegistryKeys: Record<string, Record<string, unknown>> = {};
+  const registryKeyFlag = args.flags.get("registry-key");
+  const registryKeyEntries = typeof registryKeyFlag === "string" ? [registryKeyFlag] : [];
+  for (const entry of registryKeyEntries) {
+    const [did, file] = entry.includes("=") ? entry.split("=", 2) : ["", entry];
+    if (!did.startsWith("did:") || !file) throw new Error("--registry-key takes <did>=<file.json>, the DID and a JWK file");
+    pinnedRegistryKeys[did] = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  }
+  let originCard: { did: string; c1_credential: string } | null = null;
   if (statusUrl) {
     // A list is signed by whoever maintains it, so a verifier that fetches one over HTTP
     // also needs that issuer's card to check the signature. The registry publishes its own
@@ -1173,6 +1185,9 @@ async function cmdVerify(args: Args): Promise<number> {
     const card = JSON.parse(response.body) as { did?: string; c1_credential?: string };
     if (!card.did || !card.c1_credential) throw new Error(`${base}/card did not return a DID and a C1 credential`);
     passport.issuers = { ...(passport.issuers ?? {}), [card.did]: card.c1_credential };
+    // Kept apart from the passport's own issuers: this card came from the origin the person named, over TLS, and
+    // that is a different claim from one the presenter shipped.
+    originCard = { did: card.did, c1_credential: card.c1_credential };
   }
   // The registries this verifier knows: a passport that declares no home registry is checkable
   // only against one of these, because otherwise the presenter chose who may revoke it.
@@ -1206,6 +1221,28 @@ async function cmdVerify(args: Args): Promise<number> {
     ...(counterpart !== null ? { counterpartAttestations: counterpart.attestations } : {}),
     ...(knownRegistries.length > 0 ? { knownRegistries } : {}),
     ...(quorumGroups !== null ? { quorumGroups } : {}),
+    ...(Object.keys(pinnedRegistryKeys).length > 0 ? { registryBindingKeys: pinnedRegistryKeys } : {}),
+    ...(originCard !== null ? { registryCards: { [originCard.did]: originCard.c1_credential } } : {}),
+    ...(originCard !== null && Object.keys(pinnedRegistryKeys).length === 0 ? { registryBindingKeysFromCard: true } : {}),
+    ...(statusUrl && Object.keys(pinnedRegistryKeys).length === 0
+      ? {
+          // No pinned key, so the binding is asked of the registry the person pointed at, and checked with the card
+          // from that same origin. The verdict records that this is where the key came from.
+          registryBindingFetcher: async (input: { did: string; homeRegistry: string }) => {
+            const base = statusUrl.replace(/\/+$/, "");
+            const response = await httpRequest(`${base}/did/seshat/${input.did.slice("did:seshat:".length)}/binding`, {
+              accept: "application/json",
+              ...caFromFlags(args),
+            });
+            if (response.status === 404) return null;
+            if (response.status !== 200) {
+              throw new Error(`${base}/did/seshat/${input.did.slice("did:seshat:".length)}/binding returned ${response.status}`);
+            }
+            const body = JSON.parse(response.body) as { binding?: unknown };
+            return typeof body.binding === "string" ? body.binding : null;
+          },
+        }
+      : {}),
     ...(statusUrl
       // The CA reaches the status-list fetch too: a list the passport names over https, behind a
       // private authority, is the normal case for a verifier that was given one.

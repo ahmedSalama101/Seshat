@@ -275,6 +275,11 @@ export function assertVerdictUsable(
 export interface VerifyResult {
   status: VerifyStatus;
   valid: boolean;
+  /**
+   * Where the key that checked the registry binding came from: `pinned` when the caller supplied it, `origin` when
+   * it was fetched from the registry the caller named, absent when no binding was checked.
+   */
+  registry_binding_key_source?: "pinned" | "origin";
   strength: Strength;
   /** One line a person can read: what the passport is worth and why. */
   headline: string;
@@ -403,6 +408,28 @@ export interface VerifyOptions {
    * verdict says rather than assuming.
    */
   registryBindingKeys?: Record<string, Record<string, unknown>>;
+  /**
+   * Read the home registry's key from the card served at the origin the caller named, when no key is pinned.
+   *
+   * A pinned key is the strong form and needs no network. This is the weaker one, and it is only honest when the
+   * caller says so: the trust then rests on TLS to an origin the person chose, which is why the verdict records
+   * which of the two it used rather than leaving a reader to guess. (SECURITY: F1, F5)
+   */
+  registryBindingKeysFromCard?: boolean;
+  /**
+   * Cards this verifier fetched itself from the origin it named, by DID.
+   *
+   * Separate from `trustedCards` and from `passport.issuers` on purpose: a card that arrived with the passport is
+   * the presenter's word, and one the caller fetched over TLS from a registry it chose is the caller's.
+   */
+  registryCards?: Record<string, string>;
+  /**
+   * Fetch the home registry's binding for this DID, for a passport that carries none.
+   *
+   * The registry is the party that accepted the key, so it can be asked. A null answer means the registry holds no
+   * binding for this identifier; a throw means it could not be reached, which the verdict reports as its own reason.
+   */
+  registryBindingFetcher?: (input: { did: string; homeRegistry: string }) => Promise<string | null>;
   /**
    * Where the cards in `trustedCards` came from. Required for them to count: a card is worth what
    * its source is worth, so a caller must name the source rather than let membership in a map
@@ -1411,8 +1438,24 @@ async function verifyPassportUnguarded(
   // without a checkable binding is `valid-unchecked` and never `valid` (SECURITY: F1, F5).
   const signedHome = homeRegistry;
   const declaredHome = doc.passport_meta.issuing_registry ?? null;
-  const registryBinding = doc.registry_binding;
-  const pinnedRegistryKey = signedHome === null ? undefined : options.registryBindingKeys?.[signedHome];
+  const carriedBinding = doc.registry_binding;
+  let pinnedRegistryKey = signedHome === null ? undefined : options.registryBindingKeys?.[signedHome];
+  let keySource: "pinned" | "origin" | null = pinnedRegistryKey === undefined ? null : "pinned";
+  // The registry's card, when the caller allowed it, is the key a binding is checked against in the network case.
+  // It comes from the origin the caller named, never from the passport's own issuers, which the presenter wrote.
+  if (pinnedRegistryKey === undefined && signedHome !== null && options.registryBindingKeysFromCard === true) {
+    const card = options.registryCards?.[signedHome];
+    if (typeof card === "string") {
+      try {
+        const assertion = (decodeLayerCredential(card).layer as C1CoreIdentity).cryptographic_keys.assertion_key
+          .public_key_multibase;
+        pinnedRegistryKey = publicJwkFromMultibase(assertion) as unknown as Record<string, unknown>;
+        keySource = "origin";
+      } catch {
+        pinnedRegistryKey = undefined;
+      }
+    }
+  }
   if (signedHome === null && declaredHome === null) {
     skip(
       "registry-binding",
@@ -1428,17 +1471,32 @@ async function verifyPassportUnguarded(
       "registry-binding",
       `passport_meta names ${declaredHome ?? "no registry"} as the home registry, but C1 names ${signedHome}`,
     );
-  } else if (typeof registryBinding !== "string" || registryBinding === "") {
-    skip(
-      "registry-binding",
-      `the passport names ${signedHome} as its home registry and carries no binding signed by it: the key it signs with is not shown to belong to its identifier`,
-    );
-  } else if (pinnedRegistryKey === undefined) {
-    skip(
-      "registry-binding",
-      `the binding is signed by ${signedHome}, and this verifier holds no key for it: an uncheckable binding is not a checked one`,
-    );
   } else {
+    // Where the binding comes from: the passport's own envelope when it carries one, and otherwise the registry
+    // itself, asked at the address the caller named. A registry that cannot be reached is not a pass and not a
+    // failure of the passport: it is a check that did not run, and it says so by name.
+    let compact = typeof carriedBinding === "string" && carriedBinding !== "" ? carriedBinding : null;
+    let unreachable: string | null = null;
+    if (compact === null && options.registryBindingFetcher !== undefined) {
+      try {
+        compact = await options.registryBindingFetcher({ did: subjectDid, homeRegistry: signedHome });
+      } catch (error) {
+        unreachable = error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (compact === null) {
+      skip(
+        "registry-binding",
+        unreachable !== null
+          ? `the registry ${signedHome} could not be reached, so the binding that would tie this key to the identifier was not checked: ${unreachable}`
+          : `neither the passport nor ${signedHome} holds a binding for this identifier: nothing shows that the key it signs with belongs to it`,
+      );
+    } else if (pinnedRegistryKey === undefined) {
+      skip(
+        "registry-binding",
+        `the binding is signed by ${signedHome}, and this verifier holds no key for it: an uncheckable binding is not a checked one`,
+      );
+    } else {
     const boundKey =
       (subjectC1.cryptographic_keys?.verification_key as { public_key_multibase?: string } | undefined)?.public_key_multibase ?? "";
     // `statusListIndex` is a decimal string on the wire, so the number a registry signed has to be read out of it
@@ -1449,7 +1507,7 @@ async function verifyPassportUnguarded(
     const presentedIndex = parsedIndex !== undefined && Number.isSafeInteger(parsedIndex) ? parsedIndex : undefined;
     const presentedList = typeof subjectStatus?.statusListCredential === "string" ? subjectStatus.statusListCredential : undefined;
     const binding = await verifyRegistryBinding({
-      compact: registryBinding,
+      compact,
       registryPublicJwk: pinnedRegistryKey,
       did: subjectDid,
       verificationKeyMultibase: boundKey,
@@ -1458,6 +1516,7 @@ async function verifyPassportUnguarded(
       registryDid: signedHome,
       at: now,
     });
+    if (keySource !== null) result.registry_binding_key_source = keySource;
     if (binding.valid) {
       pass(
         "registry-binding",
@@ -1465,6 +1524,7 @@ async function verifyPassportUnguarded(
       );
     } else {
       fail("registry-binding", binding.reasons.join("; "));
+    }
     }
   }
 
