@@ -164,3 +164,35 @@ test("the index is only the registry's index on the list the registry named (F5)
   assert.equal(otherRegistry.valid, false);
   assert.ok(otherRegistry.reasons.some((reason) => /was issued by .*not by/.test(reason)), otherRegistry.reasons.join("; "));
 });
+
+test("a binding whose dates do not parse is refused, not waved through (F1, F5)", async () => {
+  const subject = generateAgentIdentity();
+  const honest = await binding({ did: subject.did, key: "z6MkExampleKey", index: 3 });
+  // `Date.parse` on a string that is not a date is NaN, and every comparison against NaN is false. A binding with an
+  // unreadable expiry would pass every check by being unreadable, which is the opposite of what an expiry is for.
+  const claims = JSON.parse(Buffer.from(honest.compact.split(".")[1] as string, "base64url").toString("utf8")) as Record<string, unknown>;
+  const resign = async (mutate: (claims: Record<string, unknown>) => void): Promise<string> => {
+    const copy = { ...claims };
+    mutate(copy);
+    const { CompactSign } = await import("jose");
+    const { signingKey } = await import("../src/keys.js");
+    return await new CompactSign(new TextEncoder().encode(JSON.stringify(copy)))
+      .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: `${REGISTRY.did}#assertion-1` })
+      .sign(await signingKey(REGISTRY.keys.assertion));
+  };
+  for (const [field, value] of [["expires_at", "soon"], ["issued_at", "whenever"]] as const) {
+    const compact = await resign((copy) => {
+      copy[field] = value;
+    });
+    const verdict = await verifyRegistryBinding({
+      compact,
+      registryPublicJwk: REGISTRY.keys.assertion.publicKeyJwk as Record<string, unknown>,
+      did: subject.did,
+      verificationKeyMultibase: "z6MkExampleKey",
+      statusIndex: 3,
+      at: NOW,
+    });
+    assert.equal(verdict.valid, false, `a binding with ${field} = ${JSON.stringify(value)} was accepted`);
+    assert.ok(verdict.reasons.some((reason) => reason.includes(field.replace("_", " ")) || /not a date/.test(reason)), verdict.reasons.join("; "));
+  }
+});

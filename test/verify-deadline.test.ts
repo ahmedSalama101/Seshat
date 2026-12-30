@@ -30,9 +30,12 @@ const NOW = new Date("2026-12-30T12:00:00.000Z");
 /** A passport that names a home registry, so the verifier has a walk to do. */
 async function passportHomedAt(home: string): Promise<PassportEnvelope> {
   const subject = generateAgentIdentity();
-  const c1 = { ...sampleC1(subject, SAMPLE_SCRIBE, NOW), seshat: { home_registry: home } } as ReturnType<typeof sampleC1>;
+  const c1 = sampleC1(subject, SAMPLE_SCRIBE, NOW);
   return await assemblePassport({
     subjectDid: subject.did,
+    // The home registry goes in the credential's wrapper, which is where `signedHomeRegistry` reads it: a layer-level
+    // member is not signed by the layer and is not what the verifier looks at.
+    homeRegistry: home,
     layers: [
       { layer: "C1_core_identity", payload: c1, issuerDid: subject.did, issuerRole: "agent", issuerKey: subject.keys.verification },
       {
@@ -114,4 +117,48 @@ test("the deadline is a ceiling, not a delay: a verification that finishes is no
     result.checks.some((check) => check.status === "fail" && /chain|home|reach/i.test(check.id + " " + check.detail)),
     `the verdict has to name the check that failed: ${JSON.stringify(result.checks)}`,
   );
+});
+
+test("the deadline aborts the work, not only the waiting", async () => {
+  // A timer that rejects leaves the fetch running: the slot is freed and the socket is not. The controller is what
+  // closes it, and the server can see the connection go.
+  let closed = false;
+  let hits = 0;
+  const server = createServer((request) => {
+    hits += 1;
+    // The socket going away is what "the work stopped" looks like from the other end.
+    request.socket.on("close", () => {
+      closed = true;
+    });
+    request.on("close", () => {
+      closed = true;
+    });
+    request.on("error", () => {
+      closed = true;
+    });
+    // Accept and never answer.
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const port = (server.address() as { port: number }).port;
+  const home = generateAgentIdentity().did;
+  try {
+    const passport = await passportHomedAt(home);
+    // Either shape is the same property: the run ends at its deadline (thrown) or the aborted hop fails first and the
+    // verdict says so. What this test is about is the socket.
+    try {
+      await verifyFederatedPassport(passport, {
+        anchors: [{ did: home, url: `http://127.0.0.1:${port}` }],
+        deadlineMs: 300,
+        requireHttps: false,
+      });
+    } catch {
+      // The deadline fired before the hop reported its failure.
+    }
+    // Give the abort a moment to reach the server's socket.
+    for (let i = 0; i < 40 && !closed; i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(hits > 0, "the verification never reached the anchor, so this test measured nothing");
+    assert.equal(closed, true, "the request was left running after the verification gave up");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

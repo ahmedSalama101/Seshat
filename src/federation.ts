@@ -513,6 +513,13 @@ export interface FederationFetchOptions {
    * a plain-http trust list entry is a refusal with a reason rather than a silent downgrade.
    */
   requireHttps?: boolean;
+  /**
+   * Cancels the whole verification's requests when the run gives up.
+   *
+   * A deadline that only stops waiting leaves the sockets and the work running: the slot is freed and the CPU is
+   * not, which is what an availability finding is about. (SECURITY: F8)
+   */
+  signal?: AbortSignal;
 }
 
 interface RawResponse {
@@ -528,6 +535,7 @@ async function request(url: string, accept: string, options: FederationFetchOpti
       ...(options.onRequest !== undefined ? { onRequest: options.onRequest } : {}),
       ...(options.ca !== undefined ? { ca: options.ca } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
   } catch (error) {
     throw new PassportError(`could not reach ${url}: ${error instanceof Error ? error.message : "?"}`);
@@ -609,6 +617,8 @@ export class RegistryDirectory {
     anchors: RegistryEndpoint[];
     maxChainDepth?: number;
     timeoutMs?: number;
+    /** Cancels every request this walk sends, when the run that owns it gives up. (SECURITY: F8) */
+    signal?: AbortSignal;
     /** PEM authorities to trust, for a registry whose TLS is signed by a private CA. */
     ca?: string | string[];
     /** Refuse a registry endpoint that is not HTTPS. */
@@ -650,6 +660,7 @@ export class RegistryDirectory {
     this.fetchOptions = {
       ...(options.ca !== undefined ? { ca: options.ca } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
       requireHttps: options.requireHttps !== false,
     };
     this.now = options.now ?? (() => new Date());
@@ -880,6 +891,7 @@ export class RegistryDirectory {
           ...(this.onRequest !== null ? { onRequest: () => this.onRequest?.("walk") } : {}),
           ...(this.fetchOptions.ca !== undefined ? { ca: this.fetchOptions.ca } : {}),
           ...(this.fetchOptions.timeoutMs !== undefined ? { timeoutMs: this.fetchOptions.timeoutMs } : {}),
+          ...(this.fetchOptions.signal !== undefined ? { signal: this.fetchOptions.signal } : {}),
         }),
       ],
     });
@@ -1244,17 +1256,23 @@ export async function verifyFederatedPassport(
   options: FederatedVerifyOptions,
 ): Promise<FederatedVerifyResult> {
   const deadlineMs = options.deadlineMs ?? DEFAULT_FEDERATED_DEADLINE_MS;
+  // One controller for the whole run: the timer aborts it, every request carries its signal, and the run's own
+  // completion aborts it too so nothing keeps running after the answer is given. Without this the deadline stopped
+  // the waiting and left the work: the slot freed while the sockets and the CPU stayed busy. (SECURITY: F8)
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
+      controller.abort();
       reject(new PassportError(`verification did not finish within ${deadlineMs}ms: the registries it had to reach did not answer in time`));
     }, deadlineMs);
     timer.unref?.();
   });
   try {
-    return await Promise.race([runFederatedVerification(passport, options), expired]);
+    return await Promise.race([runFederatedVerification(passport, { ...options, signal: controller.signal }), expired]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    controller.abort();
   }
 }
 

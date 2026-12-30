@@ -3230,6 +3230,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     started_at: new Date().toISOString(),
     requests: 0,
     in_flight: 0,
+    verifications_in_flight: 0,
     by_status: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 } as Record<string, number>,
     by_route: {} as Record<string, number>,
     rate_limited: 0,
@@ -3265,11 +3266,19 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     const startedAt = Date.now();
     counters.requests += 1;
     counters.in_flight += 1;
+    // A verification holds a slot for as long as it runs, and the slot is taken here rather than at the route: the
+    // check and the take have to happen with no await between them, or every concurrent request passes the check
+    // before any of them has taken a slot. `finish` gives it back exactly once. (SECURITY: F8)
+    let holdsVerificationSlot = false;
     let logged = false;
     const finish = (): void => {
       if (logged) return;
       logged = true;
       counters.in_flight -= 1;
+      if (holdsVerificationSlot) {
+        holdsVerificationSlot = false;
+        counters.verifications_in_flight -= 1;
+      }
       const status = response.statusCode;
       const bucket = `${Math.floor(status / 100)}xx`;
       counters.by_status[bucket] = (counters.by_status[bucket] ?? 0) + 1;
@@ -3499,6 +3508,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             for (const [key, value] of Object.entries(counters.by_route)) lines.push(`seshat_requests_route{route="${key}"} ${value}`);
             lines.push(`seshat_requests_total ${counters.requests}`);
             lines.push(`seshat_requests_in_flight ${counters.in_flight}`);
+            lines.push(`seshat_verifications_in_flight ${counters.verifications_in_flight}`);
             lines.push(`seshat_rate_limited_total ${counters.rate_limited}`);
             lines.push(`seshat_store_records ${records.length}`);
             lines.push(`seshat_store_revoked ${body.store.revoked}`);
@@ -4949,15 +4959,18 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           // A verification is the expensive route, and a rate limit that counts requests lets one client keep as many
           // of them in flight as it likes. The budget here is work in progress, not arrivals: past it the registry
           // answers 503 and keeps the capacity for callers who are waiting their turn. (SECURITY: F8)
-          if (counters.in_flight > MAX_CONCURRENT_VERIFICATIONS) {
+          if (counters.verifications_in_flight >= MAX_CONCURRENT_VERIFICATIONS) {
             return json(response, {
               status: 503,
               body: {
-                error: `this registry is verifying ${counters.in_flight - 1} other passport(s); try again shortly`,
+                error: `this registry is verifying ${counters.verifications_in_flight} passport(s), its limit; try again shortly`,
                 retry_after_seconds: 1,
               },
             });
           }
+          // Taken here, synchronously, before anything in this route can await.
+          counters.verifications_in_flight += 1;
+          holdsVerificationSlot = true;
           // A passport is a few kilobytes. The work a verification does is proportional to the bytes it is handed,
           // so an unbounded body is an unbounded amount of work for one request, and a caller pays nothing for it.
           // The cap is enforced before parsing, and it is the route's own, not the server's general one. (SECURITY: F6)

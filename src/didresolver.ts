@@ -579,6 +579,7 @@ export class HttpDidSource implements DidSource {
       ...(this.options.onRequest !== undefined ? { onRequest: this.options.onRequest } : {}),
       ...(this.options.ca !== undefined ? { ca: this.options.ca } : {}),
       ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}),
+      ...(this.options.signal !== undefined ? { signal: this.options.signal } : {}),
     });
     if (response.status === 404) return null;
     if (response.status < 200 || response.status >= 300) {

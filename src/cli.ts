@@ -1195,7 +1195,9 @@ async function cmdVerify(args: Args): Promise<number> {
     // Through the same request helper as every other call, so --ca reaches this one too: a list
     // served over TLS by a private authority is the case --ca exists for, and a bare fetch here
     // failed with "fetch failed" while the list fetch beside it was given the CA.
-    const response = await httpRequest(`${base}/card`, { accept: "application/json", ...caFromFlags(args) });
+    // No redirects: this card is the key the binding is checked against, and "the origin the user named" has to mean
+    // that origin. A redirect to another host would hand the pinning decision to whoever answers first. (F1, F5)
+    const response = await httpRequest(`${base}/card`, { accept: "application/json", maxRedirects: 0, ...caFromFlags(args) });
     if (response.status !== 200) {
       throw new Error(`${base}/card returned ${response.status}: the registry's card is needed to check its status list`);
     }
@@ -1249,6 +1251,8 @@ async function cmdVerify(args: Args): Promise<number> {
             const base = statusUrl.replace(/\/+$/, "");
             const response = await httpRequest(`${base}/did/seshat/${input.did.slice("did:seshat:".length)}/binding`, {
               accept: "application/json",
+              // The statement and the key both come from the one origin the person named, with no hop in between.
+              maxRedirects: 0,
               ...caFromFlags(args),
             });
             if (response.status === 404) return null;

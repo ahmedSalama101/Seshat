@@ -142,7 +142,19 @@ export async function verifyRegistryBinding(options: {
   if (options.registryDid !== undefined && claims.registry_did !== options.registryDid) {
     reasons.push(`this binding was issued by ${claims.registry_did}, not by ${options.registryDid}`);
   }
-  if (options.at.getTime() >= Date.parse(claims.expires_at)) reasons.push(`the binding expired at ${claims.expires_at}`);
-  if (options.at.getTime() < Date.parse(claims.issued_at)) reasons.push(`the binding starts at ${claims.issued_at}`);
+  // A date that does not parse is not a date, and `NaN` comparisons are all false: a binding with `"expires_at": "soon"`
+  // would otherwise pass every check by being unreadable. (F1, F5)
+  const expiresAt = Date.parse(claims.expires_at);
+  const issuedAt = Date.parse(claims.issued_at);
+  if (!Number.isFinite(expiresAt)) {
+    reasons.push(`the binding's expiry ${JSON.stringify(claims.expires_at)} is not a date`);
+  } else if (options.at.getTime() >= expiresAt) {
+    reasons.push(`the binding expired at ${claims.expires_at}`);
+  }
+  if (!Number.isFinite(issuedAt)) {
+    reasons.push(`the binding's issue time ${JSON.stringify(claims.issued_at)} is not a date`);
+  } else if (options.at.getTime() < issuedAt) {
+    reasons.push(`the binding starts at ${claims.issued_at}`);
+  }
   return { valid: reasons.length === 0, reasons, claims };
 }
