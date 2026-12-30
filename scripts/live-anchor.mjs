@@ -19,9 +19,8 @@
  */
 
 import { readFileSync } from "node:fs";
-import { secp256k1 } from "@noble/curves/secp256k1";
-import { keccak_256 } from "@noble/hashes/sha3.js";
 import { JsonRpcAnchor, encodeAnchorData, rpcFor } from "../dist/src/anchor.js";
+import { addressOf, anchorTransactionPlan, signTransaction } from "../dist/src/index.js";
 import { canonicalize, sha3_256Hex } from "../dist/src/canonical.js";
 
 const RPC_URL = process.env.SESHAT_ANCHOR_RPC ?? "https://sepolia.base.org";
@@ -33,33 +32,12 @@ if (KEY_FILE === undefined) {
   process.exit(2);
 }
 
-const secretKey = readFileSync(KEY_FILE, "utf8").trim().replace(/^0x/, "");
-const address = "0x" + Buffer.from(keccak_256(secp256k1.getPublicKey(secretKey, false).subarray(1))).subarray(12).toString("hex");
-
-function bytesOf(value) {
-  if (typeof value === "string") return Buffer.from(value.replace(/^0x/, ""), "hex");
-  if (Buffer.isBuffer(value)) return value;
-  if (value === 0n || value === 0) return Buffer.alloc(0);
-  let hex = BigInt(value).toString(16);
-  if (hex.length % 2 === 1) hex = "0" + hex;
-  return Buffer.from(hex, "hex");
-}
-
-function lengthPrefix(length, offset) {
-  if (length < 56) return Buffer.from([offset + length]);
-  const lengthBytes = bytesOf(BigInt(length));
-  return Buffer.concat([Buffer.from([offset + 55 + lengthBytes.length]), lengthBytes]);
-}
-
-function rlp(item) {
-  if (Array.isArray(item)) {
-    const body = Buffer.concat(item.map((entry) => rlp(entry)));
-    return Buffer.concat([lengthPrefix(body.length, 0xc0), body]);
-  }
-  const bytes = bytesOf(item);
-  if (bytes.length === 1 && bytes[0] < 0x80) return bytes;
-  return Buffer.concat([lengthPrefix(bytes.length, 0x80), bytes]);
-}
+// The library wants bytes, not the hex string: a string key is a type error in @noble/curves 2.x, and the
+// address it produced from one was not the address of the key.
+const secretKeyHex = readFileSync(KEY_FILE, "utf8").trim().replace(/^0x/, "");
+const secretKey = Buffer.from(secretKeyHex, "hex");
+if (secretKey.length !== 32) throw new Error(`${KEY_FILE} does not hold a 32-byte key`);
+const address = addressOf(secretKeyHex);
 
 async function rpc(method, params) {
   const response = await fetch(RPC_URL, {
@@ -83,18 +61,21 @@ const [nonce, gasPrice] = await Promise.all([rpc("eth_getTransactionCount", [add
 const maxPriorityFeePerGas = 1_000_000n;
 const maxFeePerGas = BigInt(gasPrice) * 2n + maxPriorityFeePerGas;
 
-const payload = Buffer.concat([
-  Buffer.from([0x02]),
-  rlp([BigInt(CHAIN_ID), BigInt(nonce), maxPriorityFeePerGas, maxFeePerGas, 120_000n, address, 0n, data, []]),
-]);
-const signature = Buffer.from(secp256k1.sign(keccak_256(payload), secretKey, { format: "recovered", prehash: false }));
-const raw = Buffer.concat([
-  payload,
-  rlp([BigInt(signature[64]), BigInt("0x" + signature.subarray(0, 32).toString("hex")), BigInt("0x" + signature.subarray(32, 64).toString("hex"))]),
-]);
+// One signer, in the package: the script does not keep a second copy of the signature layout, which is how the
+// two of them drifted from the library in the first place.
+const plan = anchorTransactionPlan({
+  record,
+  chainId: CHAIN_ID,
+  nonce: BigInt(nonce),
+  gasLimit: 120_000n,
+  maxFeePerGas,
+  maxPriorityFeePerGas,
+  from: address,
+});
+const { raw } = signTransaction(plan, secretKeyHex);
 
 process.stdout.write(`address ${address}\nrecord id ${record.id}\nrecord hash ${record.hash}\n`);
-const transaction = await rpc("eth_sendRawTransaction", ["0x" + raw.toString("hex")]);
+const transaction = await rpc("eth_sendRawTransaction", [raw]);
 process.stdout.write(`transaction ${transaction}\n`);
 
 let receipt = null;
