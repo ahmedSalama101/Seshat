@@ -3266,9 +3266,9 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     const startedAt = Date.now();
     counters.requests += 1;
     counters.in_flight += 1;
-    // A verification holds a slot for as long as it runs, and the slot is taken here rather than at the route: the
-    // check and the take have to happen with no await between them, or every concurrent request passes the check
-    // before any of them has taken a slot. `finish` gives it back exactly once. (SECURITY: F8)
+    // A verification holds a slot for as long as it runs, and `finish` gives it back exactly once - including when the
+    // caller's socket dies before a verdict is written, which is why the slot is released here rather than in the
+    // route. The take itself happens in the route, before anything there awaits. (SECURITY: F8)
     let holdsVerificationSlot = false;
     let logged = false;
     const finish = (): void => {
