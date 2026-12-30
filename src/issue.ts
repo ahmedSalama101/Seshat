@@ -15,6 +15,7 @@ import {
   LAYER_KEYS,
   SESHAT_SCHEMA_ID,
   SESHAT_VERSION,
+  SESHAT_VERSION_BOUND,
   SESHAT_VERSION_SELECTIVE,
   PASSPORT_FILE_VERSION,
   VC_CONTEXT,
@@ -207,6 +208,13 @@ export interface AssembleOptions {
   /** The subject's assertion key. Required when `previous` is set (R-033). */
   assertionKey?: AgentKeyPair;
   creatorAttestation?: string | null;
+  /**
+   * The home registry's signed binding for this passport's key and status index, carried in the envelope.
+   *
+   * A passport that carries one is written as 1.2: a verifier that does not implement that version refuses it by name
+   * rather than ignoring the member and reading the passport as checked. (SECURITY: F1, F5)
+   */
+  registryBinding?: string | null;
   /** Completion attestations to carry, each exactly as its issuer signed it. */
   attestations?: string[];
   revocationRegistry?: string | null;
@@ -376,9 +384,12 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
   }
 
   const meta: PassportMeta = {
-    seshat_version: Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
-      ? SESHAT_VERSION_SELECTIVE
-      : SESHAT_VERSION,
+    seshat_version:
+      typeof options.registryBinding === "string" && options.registryBinding !== ""
+        ? SESHAT_VERSION_BOUND
+        : Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
+          ? SESHAT_VERSION_SELECTIVE
+          : SESHAT_VERSION,
     schema_did: SESHAT_SCHEMA_ID,
     issued_at: new Date(Math.min(...issued)).toISOString(),
     last_updated: new Date(Math.max(...issued)).toISOString(),
@@ -400,6 +411,9 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
     attestations: options.attestations ?? [],
     update_proof: updateProof,
     creator_attestation: options.creatorAttestation ?? null,
+    ...(typeof options.registryBinding === "string" && options.registryBinding !== ""
+      ? { registry_binding: options.registryBinding }
+      : {}),
   };
 }
 

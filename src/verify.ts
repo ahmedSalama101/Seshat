@@ -46,6 +46,7 @@ import {
   ISSUER_ROLES,
   LAYER_KEYS,
   SESHAT_VERSION,
+  SESHAT_VERSION_BOUND,
   SESHAT_VERSION_SELECTIVE,
   VC_CONTEXT,
   type C1CoreIdentity,
@@ -1439,6 +1440,19 @@ async function verifyPassportUnguarded(
   const signedHome = homeRegistry;
   const declaredHome = doc.passport_meta.issuing_registry ?? null;
   const carriedBinding = doc.registry_binding;
+  // The version and the member have to agree, in both directions. A passport that carries a binding but says 1.0
+  // would be read by a verifier that knows only 1.0, which would ignore the member and call it checked; a passport
+  // that says 1.2 without the member claims a shape it does not have.
+  const declaredVersion = doc.passport_meta.seshat_version;
+  const carriesBinding = typeof carriedBinding === "string" && carriedBinding !== "";
+  if (carriesBinding && declaredVersion !== SESHAT_VERSION_BOUND) {
+    fail(
+      "registry-binding",
+      `this passport carries a registry binding and is written as ${JSON.stringify(declaredVersion)}: a binding is carried only in a ${SESHAT_VERSION_BOUND} passport, so a verifier that does not implement ${SESHAT_VERSION_BOUND} refuses it instead of ignoring the member`,
+    );
+  } else if (!carriesBinding && declaredVersion === SESHAT_VERSION_BOUND) {
+    fail("registry-binding", `this passport is written as ${SESHAT_VERSION_BOUND} and carries no registry binding`);
+  }
   let pinnedRegistryKey = signedHome === null ? undefined : options.registryBindingKeys?.[signedHome];
   let keySource: "pinned" | "origin" | null = pinnedRegistryKey === undefined ? null : "pinned";
   // The registry's card, when the caller allowed it, is the key a binding is checked against in the network case.

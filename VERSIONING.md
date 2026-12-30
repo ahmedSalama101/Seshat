@@ -11,16 +11,23 @@ change looks like a breaking one, or the reverse.
 
 | Wire version | Where it lives | Changes when |
 | --- | --- | --- |
-| `urn:seshat:schema:passport:v1.0` | `seshat_version` in every passport: `1.0` without selective layers, `1.1` with one | the passport document's shape changes incompatibly |
+| `urn:seshat:schema:passport:v1.0` | `seshat_version` in every passport: `1.0` plain, `1.1` with a selective layer, `1.2` with a registry binding | the passport document's shape changes incompatibly |
 | `seshat-tier-v1`, `seshat-tier-v2` | `seshat.commitment_version` in a tier credential | the commitment's derivation changes |
 | `seshat_work_version` | a work agreement or a payment receipt | the work objects' shape changes |
 | `seshat-tiers-v1` | `seshat.tier_scheme` | the tier vocabulary changes |
 | conformance vector ids | `conformance/*.json` | a computation changes; the old vector stays |
 | `did:seshat` method | `docs/DID-METHOD-SESHAT.md` | the DID document or resolution rules change |
 
-Release 1.0.0 writes schema `v1.0` and passport wire version `1.0`, or `1.1` when a layer is
-selective. A verifier should trust the wire version in the artifact, and only fall back to the
-package version for "which build produced this".
+Release 1.0.0 writes schema `v1.0` and passport wire version `1.0`, `1.1` when a layer is
+selective, or `1.2` when the passport carries its home registry's binding. A verifier should trust
+the wire version in the artifact, and only fall back to the package version for "which build
+produced this".
+
+**A version a verifier does not implement is refused by name, never ignored.** That rule is why the
+binding has a version at all: a verifier that skipped an unknown member would read a passport whose
+key nobody bound and call it checked, which is a quieter failure than a refusal. The same rule makes
+the reverse honest - a `1.0` passport with no binding still verifies on this build, as
+`valid-unchecked`, because nothing in it tied the key to the identifier.
 
 ## The 1.0 rename
 

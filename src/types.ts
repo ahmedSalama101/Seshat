@@ -31,6 +31,14 @@ export const SESHAT_VERSION = "1.0";
  * disclosable claims it cannot see and call it verified.
  */
 export const SESHAT_VERSION_SELECTIVE = "1.1";
+/**
+ * The version a passport is written as when it carries its home registry's binding.
+ *
+ * A verifier that does not know this version refuses it by name. That is the point: the binding is what ties the
+ * passport's key to its identifier, and a verifier that ignores the member would read the passport as if it had been
+ * checked. A passport that is silently less checked is worse than one that is refused. (SECURITY: F1, F5)
+ */
+export const SESHAT_VERSION_BOUND = "1.2";
 
 /** Opaque schema label. Verifiers MUST NOT dereference it. */
 export const SESHAT_SCHEMA_ID = "urn:seshat:schema:passport:v1.0";
