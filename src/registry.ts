@@ -1111,6 +1111,13 @@ export interface RegistryServerOptions {
    */
   metricsToken?: string;
   /**
+   * How long a federated verification may take before this registry gives up on it, in milliseconds.
+   *
+   * A request that holds a worker while a registry it must reach accepts the socket and never answers is a way to
+   * spend the registry's capacity from outside. Unset uses the verifier's default. (SECURITY: F8)
+   */
+  verifyDeadlineMs?: number;
+  /**
    * DIDs that may act as this registry's operator, and DIDs it recognises as guards. A signed
    * request from one of these carries the authority the shared admin token used to carry on its own,
    * and unlike the token it says which party acted (docs/REGISTRY-CLIENT-AUTH-DESIGN.md).
@@ -1723,6 +1730,9 @@ const rawBodies = new WeakMap<IncomingMessage, Buffer>();
 function rawBodyOf(request: IncomingMessage): Buffer | null {
   return rawBodies.get(request) ?? null;
 }
+
+/** How many verifications one process runs at once before it starts answering 503. (F8) */
+const MAX_CONCURRENT_VERIFICATIONS = 8;
 
 /** The largest /verify body this registry reads. A passport that does not fit is not one it can check. (F6) */
 const VERIFY_MAX_BODY_BYTES = 256 * 1024;
@@ -4936,6 +4946,18 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         }
 
         if (method === "POST" && path === "/verify") {
+          // A verification is the expensive route, and a rate limit that counts requests lets one client keep as many
+          // of them in flight as it likes. The budget here is work in progress, not arrivals: past it the registry
+          // answers 503 and keeps the capacity for callers who are waiting their turn. (SECURITY: F8)
+          if (counters.in_flight > MAX_CONCURRENT_VERIFICATIONS) {
+            return json(response, {
+              status: 503,
+              body: {
+                error: `this registry is verifying ${counters.in_flight - 1} other passport(s); try again shortly`,
+                retry_after_seconds: 1,
+              },
+            });
+          }
           // A passport is a few kilobytes. The work a verification does is proportional to the bytes it is handed,
           // so an unbounded body is an unbounded amount of work for one request, and a caller pays nothing for it.
           // The cap is enforced before parsing, and it is the route's own, not the server's general one. (SECURITY: F6)
@@ -5056,6 +5078,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               },
               {
                 anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
+                ...(options.verifyDeadlineMs !== undefined ? { deadlineMs: options.verifyDeadlineMs } : {}),
                 ...(options.maxTrustChainDepth !== undefined ? { maxChainDepth: options.maxTrustChainDepth } : {}),
                 ...(options.ca !== undefined ? { ca: options.ca } : {}),
                 ...(options.requireHttps ? { requireHttps: true } : {}),
@@ -5134,7 +5157,13 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         // body is what was too big. A 500 tells a caller to retry, which turns one bad request
         // into a loop (SECURITY-REVIEW-2 6).
         if (error instanceof PassportError) {
-          const status = /too large/i.test(error.message) ? 413 : 400;
+          // A verification that ran out of time is the server giving up on work it will not finish, not a malformed
+          // request: 504, with the reason the verifier gave. (SECURITY: F8)
+          const status = /too large/i.test(error.message)
+            ? 413
+            : /did not finish within|deadline/i.test(error.message)
+              ? 504
+              : 400;
           if (status === 413) {
             // The client is still sending. Answering 413 and leaving the connection open leaves the
             // rest of that body to be read as the next request on a keep-alive socket, which wedges
@@ -5338,6 +5367,13 @@ export interface OnlineFederationOptions {
   /** The registries this verifier trusts directly. For the registry itself, that is itself. */
   anchors: RegistryEndpoint[];
   /**
+   * The whole federated verification's deadline, in milliseconds. Unset uses the verifier's default.
+   *
+   * A passport homed elsewhere makes this registry send requests, and a registry that accepts a socket and never
+   * answers must not be able to hold this one's worker for a per-hop timeout per hop. (SECURITY: F8)
+   */
+  deadlineMs?: number;
+  /**
    * The registries this one publishes in its own trust list. Their equivocation evidence counts
    * here: a registry that accepts a peer's registrations also accepts its log (SECURITY-REVIEW-2 1).
    */
@@ -5430,19 +5466,50 @@ export async function verifyOnline(
 ): Promise<OnlineVerdict> {
   const home = passport.passport_meta?.issuing_registry ?? null;
 
+  // The cheap check comes first. C1 and the layers are local work; the federated walk is outbound requests, and a
+  // passport that does not verify must not buy one. Without this, an unauthenticated caller spends a registry's
+  // outbound requests with a body that was never going to pass, and the walk - not the passport - is the expensive
+  // part. (SECURITY: F8)
+  const offline = await verifyPassport(passport, {
+    statusLists: fetcher,
+    now,
+    knownRegistries: policy.knownRegistries ?? [store.registryDid],
+    ...(policy.maxStatusListAgeSeconds !== undefined
+      ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
+      : {}),
+    ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
+  });
+
   // A passport homed somewhere else is not this registry's to judge on its own records. Either
   // its home is reachable through a trust list this registry accepts, or it does not pass.
   if (home !== null && home !== store.registryDid) {
+    if (offline.status === "invalid") {
+      return {
+        valid: false,
+        evidence: { checked: 0, refused: false, checks: [] },
+        offline,
+        registry: {
+          subject_registered: false,
+          subject_contested: false,
+          subject_revoked: false,
+          subject_deactivated: false,
+          subject_bound: false,
+          credentials_match: false,
+          home_registry: home,
+          issuers: [],
+          unknown_issuers: [],
+          cards_added: [],
+        },
+        federation: {
+          home_registry: home,
+          home_url: null,
+          chain: [],
+          checks: [{ id: "offline", status: "fail", detail: offline.errors.join("; ") || "the passport does not verify" }],
+          errors: offline.errors.length > 0 ? offline.errors : ["the passport does not verify"],
+        },
+      };
+    }
     if (!federation) {
-      const offline = await verifyPassport(passport, {
-        statusLists: fetcher,
-        now,
-        knownRegistries: policy.knownRegistries ?? [store.registryDid],
-        ...(policy.maxStatusListAgeSeconds !== undefined
-          ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
-          : {}),
-        ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
-      });
       return {
         valid: false,
         evidence: { checked: 0, refused: false, checks: [] },
@@ -5481,6 +5548,7 @@ export async function verifyOnline(
     const statusListOrigins = new Set<string>();
     const federated: FederatedVerifyResult = await verifyFederatedPassport(passport, {
       statusListOrigins,
+      ...(federation.deadlineMs !== undefined ? { deadlineMs: federation.deadlineMs } : {}),
       anchors: federation.anchors,
       ...(federation.maxChainDepth !== undefined ? { maxChainDepth: federation.maxChainDepth } : {}),
       seenSerials: federation.seenSerials ?? seenSerials,
@@ -5604,7 +5672,7 @@ export async function verifyOnline(
   }
   if (registryCard) trustedCards[store.registryDid] = registryCard;
 
-  const offline = await verifyPassport(enriched, {
+  const offlineFinal = await verifyPassport(enriched, {
     trustedCards,
     trustedCardSource: "registry-record" as const,
     statusLists: fetcher,
@@ -5675,7 +5743,7 @@ export async function verifyOnline(
   // denial of service (SECURITY-REVIEW-2 5, and the same lesson as its finding 1). It is reported,
   // and the operator decides.
   const valid =
-    offline.valid &&
+    offlineFinal.valid &&
     !evidence.refused &&
     subjectRecord !== null &&
     !subjectRecord.revoked &&
@@ -5691,7 +5759,9 @@ export async function verifyOnline(
       refused: evidence.refused,
       checks: evidence.checks,
     },
-    offline,
+    // The enriched verdict: the same passport with the cards this registry knows filled in, which is the offline
+    // check that matches what the registry actually did. The cheap pre-check above stays a gate, not the answer.
+    offline: offlineFinal,
     registry: {
       subject_registered: subjectRecord !== null,
       subject_contested: subjectContested,

@@ -1075,6 +1075,13 @@ export interface FederatedVerifyOptions extends FederationFetchOptions {
   /** The registries this verifier trusts directly. */
   anchors: RegistryEndpoint[];
   /**
+   * The whole verification's deadline, in milliseconds of real time. Default 5000.
+   *
+   * Per-hop timeouts do not bound a run with several hops, and a hop that accepts and never answers costs its full
+   * timeout. This is the number an operator sets when a request must not hold a worker. (SECURITY: F8)
+   */
+  deadlineMs?: number;
+  /**
    * Extra registries whose equivocation evidence this verifier accepts, on top of the anchors and
    * the chain it walks. A proof from anywhere else proves nothing (SECURITY-REVIEW-2 1).
    */
@@ -1224,7 +1231,37 @@ export function signedHomeRegistry(passport: PassportEnvelope): string | null {
  * The offline verdict is not softened by the federation checks, and the federation checks are
  * not softened by it: a passport needs both, and each failure is reported separately.
  */
+/**
+ * Verify against the federated chain, within one deadline for the whole thing.
+ *
+ * A per-hop timeout bounds one request; it does not bound a verification. Five hops at five seconds each is twenty-five
+ * seconds of a worker for one unauthenticated request, and a registry whose socket accepts and never answers is
+ * enough to produce it. The deadline here is over the whole run, in real time, and it is the caller's to set.
+ * (SECURITY: F8)
+ */
 export async function verifyFederatedPassport(
+  passport: PassportEnvelope,
+  options: FederatedVerifyOptions,
+): Promise<FederatedVerifyResult> {
+  const deadlineMs = options.deadlineMs ?? DEFAULT_FEDERATED_DEADLINE_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new PassportError(`verification did not finish within ${deadlineMs}ms: the registries it had to reach did not answer in time`));
+    }, deadlineMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([runFederatedVerification(passport, options), expired]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** How long a federated verification may take in real time before it gives up. (F8) */
+export const DEFAULT_FEDERATED_DEADLINE_MS = 5000;
+
+async function runFederatedVerification(
   passport: PassportEnvelope,
   options: FederatedVerifyOptions,
 ): Promise<FederatedVerifyResult> {
@@ -1252,7 +1289,8 @@ export async function verifyFederatedPassport(
       counts[purpose] += 1;
     },
     ...(options.maxChainDepth !== undefined ? { maxChainDepth: options.maxChainDepth } : {}),
-    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    // A hop may not outlive the run that contains it.
+    timeoutMs: Math.min(options.timeoutMs ?? 5000, options.deadlineMs ?? DEFAULT_FEDERATED_DEADLINE_MS),
     ...(options.ca !== undefined ? { ca: options.ca } : {}),
     ...(options.requireHttps ? { requireHttps: true } : {}),
     ...(options.seenSerials ? { seenSerials: options.seenSerials } : {}),
