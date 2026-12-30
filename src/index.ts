@@ -823,6 +823,8 @@ export {
 } from "./registry.js";
 export { SqliteRegistryStore } from "./registry-db.js";
 export { credentialTransportAllowed } from "./registry.js";
+export { signTaskRecord, verifyTaskRecord, verifiedTaskCount, taskRecordPayload } from "./task-record.js";
+export type { TaskRecordBody, SignedTaskRecord, CounterpartyKey } from "./task-record.js";
 export {
   CHECKPOINT_TYPE,
   CHECKPOINT_FILE,

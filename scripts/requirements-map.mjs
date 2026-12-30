@@ -66,7 +66,7 @@ function sections() {
 function requirements() {
   const byId = new Map();
   for (const section of sections()) {
-    for (const match of section.text.matchAll(/\bR-0\d{2}\b/g)) {
+    for (const match of section.text.matchAll(/\bR-\d{3}\b/g)) {
       const id = match[0];
       const entry = byId.get(id) ?? { id, sections: new Set(), code: new Set(), quoted: new Set() };
       entry.sections.add(section.heading);
