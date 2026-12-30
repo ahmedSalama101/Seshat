@@ -25,6 +25,8 @@ primary_region = "fra"
   # so the probe is that URL and not an https one.
   SESHAT_HEALTHCHECK_URL = "http://127.0.0.1:8080/ready"
   # Where the C7 refresh keeps its layers and its state, both on the volume.
+  # The URL the registry puts in its own identifiers: status list, trust list, home registry.
+  SESHAT_PUBLIC_URL = "https://seshat-registry.fly.dev"
   SESHAT_C7_DIR = "/data/c7"
   SESHAT_C7_INTERVAL = "30"
 
