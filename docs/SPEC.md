@@ -6343,6 +6343,22 @@ A verified collaboration is recorded as an edge with both ends named, so a netwo
 
 A passport exposes an asset value and can move to a new owner with its memory, and the DID does not change when the owner does. `src/ownership.ts`; §12.28 is the long form.
 
+### R-102 Ratings from different scales, in one space
+
+A rating is placed in its own scale before anything compares it: a value with the range it was measured on becomes a fraction in [0, 1], a scale that runs the other way is read the other way, and a value outside its own range is refused rather than clipped. Calibration then weights sources, and one source reporting twice is one opinion, not two. `src/normalise.ts`.
+
+### R-103 A passport two parties hold together
+
+A joint passport binds a human and an agent with a scope, an end and a withdrawal the human signs, and an action is authorised only inside the scope, before the end and while the grant stands. `src/joint-passport.ts`.
+
+### R-104 Reputation per domain, composed rather than averaged
+
+A reputation is kept per domain, each domain computed from its own evidence, and a composite is a declared weighting over domains: a domain with no evidence is absent rather than zero, and a composite that names one is refused. `src/domain-reputation.ts`.
+
+### R-105 A passport that ends
+
+A temporary passport binds one agent to one peer for one purpose until one instant, signed by the agent's own key, and every one of those bounds is checked at verification rather than trusted from the token. `src/temporary-passport.ts`.
+
 ### R-100 Human verification before launch
 
 An agent is not launched before the professional who created it has been verified, and the depth of that verification scales with the agent's price. `src/launch-gate.ts`.

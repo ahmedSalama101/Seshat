@@ -825,6 +825,14 @@ export { SqliteRegistryStore } from "./registry-db.js";
 export { credentialTransportAllowed } from "./registry.js";
 export { signTaskRecord, verifyTaskRecord, verifiedTaskCount, taskRecordPayload } from "./task-record.js";
 export type { TaskRecordBody, SignedTaskRecord, CounterpartyKey } from "./task-record.js";
+export { normaliseRating, calibrateRatings } from "./normalise.js";
+export type { RawRating, NormalisedRating } from "./normalise.js";
+export { reputationByDomain, compositeReputation } from "./domain-reputation.js";
+export type { DomainReputation, DomainEvidence } from "./domain-reputation.js";
+export { issueJointPassport, revokeJointPassport, verifyJointPassport } from "./joint-passport.js";
+export type { JointPassportClaims, JointRevocationClaims, JointScope } from "./joint-passport.js";
+export { issueTemporaryPassport, verifyTemporaryPassport } from "./temporary-passport.js";
+export type { TemporaryPassportClaims } from "./temporary-passport.js";
 export {
   CHECKPOINT_TYPE,
   CHECKPOINT_FILE,

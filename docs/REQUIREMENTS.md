@@ -7,7 +7,7 @@ the test files that name the requirement or import that code. The file is genera
 not match what the generator would write, so a test that moves or disappears takes its requirement's row with
 it instead of leaving a sentence that reads fine.
 
-101 requirements: 94 guarded by a test, 7 partly waiting on something outside this repository, 0 unguarded.
+104 requirements: 97 guarded by a test, 7 partly waiting on something outside this repository, 0 unguarded.
 
 | Requirement | Status | Sections | Code | Tests |
 | --- | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ it instead of leaving a sentence that reads fine.
 | R-016 | guarded | R-016 | `src/schema.ts` | `test/onboarding.test.ts`<br>`test/requirement-guards.test.ts` |
 | R-017 | guarded | R-017 | `src/schema.ts` | `test/onboarding.test.ts` |
 | R-018 | guarded | R-018 | `src/schema.ts` | `test/onboarding.test.ts` |
-| R-019 | guarded | R-019 | `src/schema.ts` | `test/onboarding.test.ts`<br>`test/requirement-guards.test.ts` |
+| R-019 | guarded | R-019 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/requirement-guards.test.ts`<br>`test/threshold.test.ts` |
 | R-020 | guarded | R-020 | `src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/requirement-guards.test.ts` |
 | R-021 | guarded | 18.0 | `src/renewal.ts` | `test/cli-identity.test.ts`<br>`test/passport.test.ts`<br>`test/renewal.test.ts` |
 | R-022 | guarded | R-022 | `src/verify.ts` | `test/requirement-guards.test.ts` |
@@ -111,7 +111,10 @@ it instead of leaving a sentence that reads fine.
 | R-099 | guarded | 12.35, 12.58, 12.59 | `src/transparency.ts`<br>`test/registry-suspension.test.ts`<br>`src/log.ts`<br>`src/registry-db.ts`<br>`src/registry.ts`<br>`src/replication.ts`<br>`src/suspension-register.ts`<br>`src/verify.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-register-legacy.test.ts`<br>`test/pup-standin-gate.test.ts`<br>`test/registry-suspension.test.ts`<br>`test/suspension-register.test.ts`<br>`test/transparency.test.ts` |
 | R-100 | guarded | 12.38, R-100 | `src/launch-gate.ts` | `test/launch-gate.test.ts` |
 | R-101 | guarded | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts` | `zk/test/crs-size.test.ts`<br>`zk/test/zk.test.ts` |
-| R-103 | guarded | 12.10 | - | `test/requirement-guards.test.ts` |
+| R-102 | guarded | R-102 | `src/normalise.ts` | `test/extension-requirements.test.ts` |
+| R-103 | guarded | 12.10, R-103 | `src/joint-passport.ts` | `test/extension-requirements.test.ts`<br>`test/requirement-guards.test.ts` |
+| R-104 | guarded | R-104 | `src/domain-reputation.ts` | `test/extension-requirements.test.ts` |
+| R-105 | guarded | R-105 | `src/temporary-passport.ts` | `test/extension-requirements.test.ts` |
 
 ## Partly waiting on something outside this repository
 
