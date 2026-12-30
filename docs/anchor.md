@@ -205,4 +205,11 @@ a worst-case cost of 357,032,000,000 wei, which is about 0.00000036 ETH: the anc
 calldata transaction to the writer's own address, with no contract and no value.
 
 `node scripts/live-anchor.mjs` is the write itself. It needs `SESHAT_ANCHOR_KEY_FILE` and an address with
-balance; without both it exits with a message rather than guessing.
+balance; without both it exits with a message rather than guessing. It signs with the package's own signer
+(`signTransaction` in `src/anchor-tx.ts`) rather than with a copy of the signature layout kept in the script:
+the copy is what drifted, and it produced a transaction the node refused as undecodable. `@noble/curves` 2.x
+returns a recovered signature as `[recovery, r, s]`, so the recovery byte is the first of the 65 and not the
+last, and the signed transaction is one RLP list of twelve fields, not the nine-field payload followed by a
+three-field list. `test/anchor-tx-sign.test.ts` decodes the raw bytes the way a node does and recovers the
+signer's address from `(r, s, yParity)` over the payload hash, so a layout change fails there rather than on a
+chain.

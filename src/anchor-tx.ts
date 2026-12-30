@@ -85,35 +85,59 @@ export function rlpEncode(item: string | Buffer | bigint | number | readonly unk
   return Buffer.concat([lengthPrefix(bytes.length, 0x80), bytes]);
 }
 
-/** The unsigned EIP-1559 payload: `0x02` and the RLP of the fields, which is what gets hashed. */
-export function unsignedPayload(plan: TransactionPlan): Buffer {
-  return Buffer.concat([
-    Buffer.from([0x02]),
-    rlpEncode([
-      BigInt(plan.chainId),
-      plan.nonce,
-      plan.maxPriorityFeePerGas,
-      plan.maxFeePerGas,
-      plan.gasLimit,
-      plan.to,
-      plan.value,
-      plan.data,
-      [...plan.accessList],
-    ]),
-  ]);
+/** The nine fields of a type-2 transaction, in the order the type fixes. */
+function transactionFields(plan: TransactionPlan): readonly unknown[] {
+  return [
+    BigInt(plan.chainId),
+    plan.nonce,
+    plan.maxPriorityFeePerGas,
+    plan.maxFeePerGas,
+    plan.gasLimit,
+    plan.to,
+    plan.value,
+    plan.data,
+    [...plan.accessList],
+  ];
 }
 
-/** Sign it, and hand back the raw transaction and the hash the chain will know it by. */
+/** The unsigned EIP-1559 payload: `0x02` and the RLP of the fields, which is what gets hashed. */
+export function unsignedPayload(plan: TransactionPlan): Buffer {
+  return Buffer.concat([Buffer.from([0x02]), rlpEncode(transactionFields(plan))]);
+}
+
+/**
+ * Sign it, and hand back the raw transaction and the hash the chain will know it by.
+ *
+ * The signature's layout is the library's, not ours: `@noble/curves` 2.x returns `format: "recovered"` as
+ * `[recovery, r, s]` - 65 bytes with the recovery byte **first**. Reading byte 64 as the recovery id, which is
+ * what this did, produced a yParity of whatever the last byte of `s` happened to be and an `r` shifted by one
+ * byte, and a node answers that with "failed to decode signed transaction". The recovery byte is checked to be
+ * 0 or 1 before it is used, so a future layout change is a refusal here rather than a transaction a node
+ * rejects.
+ */
 export function signTransaction(plan: TransactionPlan, secretKeyHex: string): { raw: string; hash: string } {
   const secretKey = Buffer.from(secretKeyHex.trim().replace(/^0x/, ""), "hex");
+  if (secretKey.length !== 32) throw new PassportError(`a signing key is 32 bytes, got ${secretKey.length}`);
   const payload = unsignedPayload(plan);
   const signature = Buffer.from(secp256k1.sign(keccak_256(payload), secretKey, { format: "recovered", prehash: false }));
+  if (signature.length !== 65) {
+    throw new PassportError(`the signer returned ${signature.length} bytes for a recovered signature, and this code reads 65: [recovery, r, s]`);
+  }
+  const recovery = signature[0] as number;
+  if (recovery !== 0 && recovery !== 1) {
+    throw new PassportError(`the signature's recovery byte is ${recovery}, and an EIP-1559 yParity is 0 or 1`, [
+      "the library's recovered format puts the recovery byte first; a different layout would make every yParity garbage",
+    ]);
+  }
+  // The signed transaction is one list of twelve fields, not the payload list followed by a second one: the
+  // signature extends the fields the payload hashed, so the whole thing is re-encoded around them.
   const raw = Buffer.concat([
-    payload,
+    Buffer.from([0x02]),
     rlpEncode([
-      BigInt(signature[64] as number),
-      BigInt("0x" + signature.subarray(0, 32).toString("hex")),
-      BigInt("0x" + signature.subarray(32, 64).toString("hex")),
+      ...transactionFields(plan),
+      BigInt(recovery),
+      BigInt("0x" + signature.subarray(1, 33).toString("hex")),
+      BigInt("0x" + signature.subarray(33, 65).toString("hex")),
     ]),
   ]);
   return { raw: "0x" + raw.toString("hex"), hash: "0x" + Buffer.from(keccak_256(raw)).toString("hex") };

@@ -11,6 +11,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { keccak_256 } from "@noble/hashes/sha3.js";
 import {
   NETWORK_PROFILES,
   addressOf,
@@ -79,5 +81,31 @@ test("the unsigned payload is an EIP-1559 transaction and signing it is determin
   assert.equal(first.raw, second.raw, "the same plan and key produced different bytes");
   assert.equal(first.hash, second.hash);
   assert.match(first.raw, /^0x02[0-9a-f]+$/);
-  assert.ok(first.raw.startsWith("0x" + payload.toString("hex")), "the signed transaction does not begin with its own payload");
+
+  // The signed transaction is one list of twelve fields - the payload's nine, then yParity, r and s - so its
+  // bytes cannot begin with the unsigned payload, which is a nine-field list of its own. This test asserted
+  // exactly that until the signer was fixed, which is the bug it was meant to catch: the bytes were checked
+  // against the encoder that made them and never against the shape a node decodes. The twelve fields are
+  // rebuilt here from the library's own signature and compared to what the module returned.
+  const signature = Buffer.from(
+    secp256k1.sign(keccak_256(payload), Buffer.from(key.slice(2), "hex"), { format: "recovered", prehash: false }),
+  );
+  const expected = Buffer.concat([
+    Buffer.from([0x02]),
+    rlpEncode([
+      BigInt(plan.chainId),
+      plan.nonce,
+      plan.maxPriorityFeePerGas,
+      plan.maxFeePerGas,
+      plan.gasLimit,
+      plan.to,
+      plan.value,
+      plan.data,
+      [],
+      BigInt(signature[0] as number),
+      BigInt("0x" + signature.subarray(1, 33).toString("hex")),
+      BigInt("0x" + signature.subarray(33, 65).toString("hex")),
+    ]),
+  ]);
+  assert.equal(first.raw, "0x" + expected.toString("hex"), "the signed transaction is not the twelve fields of a type-2 transaction");
 });
