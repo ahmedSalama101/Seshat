@@ -38,16 +38,20 @@ const NOW = new Date("2026-12-23T09:00:00.000Z");
 const REGISTRY = await registryBindingFixture(NOW);
 const BINDING_KEYS = REGISTRY.registryBindingKeys;
 
-/**
- * The passport these tests present.
- *
- * A selective presentation is an SD-JWT envelope, which this build writes as 1.1, and a registry binding is carried
- * only in a 1.2 passport: there is no member for one here. So these passports are unbound, the passport-level verdict
- * inside the presentation is `valid-unchecked`, and what the tests hold is the presentation's own reading - which is
- * the subject of this file.
- */
+/** Assemble a passport whose key the fixture registry bound, so the presentation it makes can verify. */
 async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
-  return await assemblePassport(options);
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    ...(options.registryBinding !== undefined || registryBinding === undefined ? {} : { registryBinding }),
+  });
 }
 
 /** The verifier this file uses: the real one, with the fixture registry's key pinned. */
@@ -61,6 +65,9 @@ const OPTIONS = {
   allowUncheckedStatusList: true,
   allowUncheckedRevocation: true,
   allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
+  // The presentation carries the passport's registry binding, so the verifier is given the key it is checked with -
+  // which is what a relying party that trusts one registry holds. (SECURITY: F1, F5)
+  registryBindingKeys: BINDING_KEYS,
 } as const;
 
 async function selectivePassport(): Promise<{ identity: AgentIdentity; passport: PassportEnvelope }> {
