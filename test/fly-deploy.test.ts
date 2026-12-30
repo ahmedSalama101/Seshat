@@ -63,6 +63,13 @@ test("nothing sleeps: the machine stays up, and the health check reads /ready ra
   assert.ok(fly.includes('SESHAT_HEALTHCHECK_URL = "http://127.0.0.1:8080/ready"'), "the image's own probe does not follow the server");
 });
 
+test("the registry is told its public URL, and a serve lock from a previous boot is cleared", () => {
+  assert.match(fly, /SESHAT_PUBLIC_URL = "https:\/\/seshat-registry\.fly\.dev"/, "fly.toml does not set the registry's public URL");
+  assert.ok(supervisor.includes('"--public-url"'), "the supervisor never passes --public-url, so the status list URL is a loopback address");
+  assert.ok(supervisor.includes("registry.serve.lock"), "the supervisor does not clear a serve lock left by a previous boot");
+  assert.ok(supervisor.indexOf("rmSync(serveLock") < supervisor.indexOf("startRegistry();"), "the lock is cleared after the registry starts");
+});
+
 test("the refresh runs in the same machine as the registry, which is the only machine a volume reaches", () => {
   assert.ok(supervisor.includes("scripts/c7-refresh.mjs"), "the supervisor does not start the C7 refresh");
   assert.ok(/^COPY scripts\/c7-refresh\.mjs /m.test(dockerfile), "the image does not carry the refresh");

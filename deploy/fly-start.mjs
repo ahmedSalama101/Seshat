@@ -21,13 +21,33 @@
  */
 
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 
 const c7Dir = process.env.SESHAT_C7_DIR ?? "/data/c7";
 const c7Interval = process.env.SESHAT_C7_INTERVAL ?? "30";
 const c7State = process.env.SESHAT_C7_STATE ?? `${c7Dir}/.refresh-state.json`;
 
 mkdirSync(c7Dir, { recursive: true });
+
+/**
+ * A serve lock that outlived the machine that wrote it.
+ *
+ * `registry.serve.lock` names the pid serving the directory, and a registry refuses to start while that pid is
+ * alive. On a laptop that is right: the pid is from this boot, so a live pid is a live registry. In a container a
+ * pid is from *this* boot only, and pid 629 exists on every boot - so a lock written by the previous machine reads
+ * as a live registry for ever and the registry refuses to start after any restart. It did exactly that on the first
+ * deployment here, and the volume had to be recreated to get past it.
+ *
+ * A Fly volume is attached to one machine at a time, so on this host a lock that predates this process is stale by
+ * construction. The supervisor is the only thing that starts the registry here, and it removes that one file before
+ * starting it. The check that protects a directory shared by two live processes is not weakened: there is no second
+ * process, because the platform does not allow one.
+ */
+const serveLock = "/data/registry.serve.lock";
+if (existsSync(serveLock)) {
+  rmSync(serveLock, { force: true });
+  log(`removed a serve lock left by a previous boot (${serveLock})`);
+}
 
 function log(message) {
   process.stdout.write(`fly-start: ${message}\n`);
@@ -39,11 +59,13 @@ let refreshRestarts = 0;
 const MAX_REFRESH_RESTARTS = 20;
 
 function startRegistry() {
-  const registry = spawn(
-    process.execPath,
-    ["dist/src/cli.js", "registry", "serve", "--dir", "/data", "--port", "8080", "--host", "0.0.0.0", "--log-json"],
-    { stdio: "inherit", env: process.env },
-  );
+  // The URL the registry puts in its own identifiers. Without it the registry derives one from the request, and
+  // the first thing it does is answer `/health` with `http://127.0.0.1:8080/statuslist` - a status list URL no
+  // verifier outside this machine can fetch, baked into every passport this registry speaks for.
+  const publicUrl = process.env.SESHAT_PUBLIC_URL;
+  const args = ["dist/src/cli.js", "registry", "serve", "--dir", "/data", "--port", "8080", "--host", "0.0.0.0", "--log-json"];
+  if (publicUrl !== undefined && publicUrl !== "") args.push("--public-url", publicUrl);
+  const registry = spawn(process.execPath, args, { stdio: "inherit", env: process.env });
   registry.on("exit", (code, signal) => {
     log(`registry exited (code ${code ?? "null"}, signal ${signal ?? "none"})`);
     stopRefresh();
