@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Ahmed Salama
+
+/**
+ * The registry's statement that this key and this status index belong to this identifier (R-003, R-009).
+ *
+ * `did:seshat` is `sha3-256(agent_entropy)`, which is the papers' own definition and is deliberately not a
+ * commitment to a key: the identifier commits to entropy, the keys rotate, and the document that names the keys is
+ * resolved rather than computed. That leaves a hole a verifier has to close rather than wish away - a passport
+ * carries its own C1, so "the key in this passport signed this passport" is a statement the passport makes about
+ * itself. Anyone can mint a DID and sign a C1 for it, and a revoked DID can sign a fresh C1 pointing at a status
+ * index nobody revoked.
+ *
+ * The papers' answer is the registry: the identifier's home registry is what speaks for it. This module is that
+ * sentence as a signed object. The registry signs the identifier, the verification key it is bound to, and the
+ * status index it assigned, and a verifier that holds the registry's key can check all three without trusting the
+ * passport about any of them.
+ *
+ * What this does not do: it does not make an unresolvable identifier trustworthy. A verifier with no pinned key for
+ * the home registry cannot check the binding, and the honest answer there is `unknown` - not `valid`, and not a
+ * guess at which registry might be right.
+ */
+
+import { CompactSign, compactVerify } from "jose";
+import { PassportError } from "./issue.js";
+import { signingKey } from "./keys.js";
+import { keyIdFor } from "./didseshat.js";
+import type { AgentKeyPair } from "./types.js";
+
+/** What the registry says about one identifier. */
+export interface RegistryBindingClaims {
+  typ: "seshat-registry-binding";
+  /** The identifier this statement is about. */
+  did: string;
+  /** The verification key the identifier is bound to, as the DID document publishes it. */
+  verification_key_multibase: string;
+  /** The key id that multibase belongs to, so a reader does not have to guess the fragment. */
+  verification_key_id: string;
+  /** The index the home registry assigned this identifier on its status list. */
+  status_index: number;
+  /** The status list the index belongs to. */
+  status_list: string;
+  /** The registry that issued this statement. */
+  registry_did: string;
+  issued_at: string;
+  expires_at: string;
+}
+
+/** Issue one. Only the registry's own key can, which is the whole point. */
+export async function issueRegistryBinding(options: {
+  registryDid: string;
+  registryKey: AgentKeyPair;
+  did: string;
+  verificationKeyMultibase: string;
+  verificationKeyId: string;
+  statusIndex: number;
+  statusList: string;
+  now?: Date;
+  expiresAt: Date;
+}): Promise<{ compact: string; claims: RegistryBindingClaims }> {
+  if (options.registryKey.role !== "assertion" && options.registryKey.role !== "verification") {
+    throw new PassportError(`a registry binding is signed by the registry's own key, got a ${options.registryKey.role} key`);
+  }
+  if (!Number.isInteger(options.statusIndex) || options.statusIndex < 0) {
+    throw new PassportError(`a status index is a whole number from zero, got ${JSON.stringify(options.statusIndex)}`);
+  }
+  if (typeof options.verificationKeyMultibase !== "string" || options.verificationKeyMultibase === "") {
+    throw new PassportError("a registry binding names the verification key it binds, and this one names none");
+  }
+  const now = options.now ?? new Date();
+  if (options.expiresAt.getTime() <= now.getTime()) {
+    throw new PassportError("a registry binding that expires before it is issued binds nothing");
+  }
+  const claims: RegistryBindingClaims = {
+    typ: "seshat-registry-binding",
+    did: options.did,
+    verification_key_multibase: options.verificationKeyMultibase,
+    verification_key_id: options.verificationKeyId,
+    status_index: options.statusIndex,
+    status_list: options.statusList,
+    registry_did: options.registryDid,
+    issued_at: now.toISOString(),
+    expires_at: options.expiresAt.toISOString(),
+  };
+  const key = await signingKey(options.registryKey);
+  const compact = await new CompactSign(new TextEncoder().encode(JSON.stringify(claims)))
+    .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: keyIdFor(options.registryDid, options.registryKey.keyId) })
+    .sign(key);
+  return { compact, claims };
+}
+
+/**
+ * Check a binding against what the passport actually presents.
+ *
+ * Every mismatch is a refusal with its own name: the binding is about another identifier, it names another key than
+ * the one the passport signs with, it covers another status index than the one the passport claims, it has expired,
+ * or the registry's signature does not verify. A verifier that cannot tell those apart cannot tell an attack from a
+ * stale passport.
+ */
+export async function verifyRegistryBinding(options: {
+  compact: string;
+  registryPublicJwk: Record<string, unknown>;
+  did: string;
+  verificationKeyMultibase: string;
+  statusIndex: number;
+  at: Date;
+}): Promise<{ valid: boolean; reasons: string[]; claims: RegistryBindingClaims | null }> {
+  let claims: RegistryBindingClaims;
+  try {
+    const { payload } = await compactVerify(options.compact, options.registryPublicJwk, { algorithms: ["EdDSA"] });
+    claims = JSON.parse(new TextDecoder().decode(payload)) as RegistryBindingClaims;
+  } catch (error) {
+    return {
+      valid: false,
+      reasons: [`the registry's signature does not verify: ${error instanceof Error ? error.message : String(error)}`],
+      claims: null,
+    };
+  }
+  if (claims.typ !== "seshat-registry-binding") {
+    return { valid: false, reasons: [`this is a ${JSON.stringify(claims.typ)}, not a registry binding`], claims: null };
+  }
+  const reasons: string[] = [];
+  if (claims.did !== options.did) reasons.push(`this binding is about ${claims.did}, not ${options.did}`);
+  if (claims.verification_key_multibase !== options.verificationKeyMultibase) {
+    reasons.push("the passport signs with a key the registry has not bound to this identifier");
+  }
+  if (claims.status_index !== options.statusIndex) {
+    reasons.push(`the registry assigned index ${claims.status_index}, and this passport presents ${options.statusIndex}`);
+  }
+  if (options.at.getTime() >= Date.parse(claims.expires_at)) reasons.push(`the binding expired at ${claims.expires_at}`);
+  if (options.at.getTime() < Date.parse(claims.issued_at)) reasons.push(`the binding starts at ${claims.issued_at}`);
+  return { valid: reasons.length === 0, reasons, claims };
+}

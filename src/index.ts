@@ -832,6 +832,8 @@ export type { DomainReputation, DomainEvidence } from "./domain-reputation.js";
 export { issueJointPassport, revokeJointPassport, verifyJointPassport } from "./joint-passport.js";
 export type { JointPassportClaims, JointRevocationClaims, JointScope } from "./joint-passport.js";
 export { issueTemporaryPassport, verifyTemporaryPassport } from "./temporary-passport.js";
+export { issueRegistryBinding, verifyRegistryBinding } from "./registry-binding.js";
+export type { RegistryBindingClaims } from "./registry-binding.js";
 export type { TemporaryPassportClaims } from "./temporary-passport.js";
 export {
   CHECKPOINT_TYPE,
