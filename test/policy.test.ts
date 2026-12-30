@@ -13,6 +13,7 @@
  *      back to a requirement is a decision nobody can act on.
  */
 
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { spawnSyncForTest as spawnSync } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -42,6 +43,12 @@ import {
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport these tests hand to a policy carries one from this fixture
+// registry, and every verification pins its key, so what each test decides is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
 const HOUR = 3600;
 
 interface Fixture {
@@ -108,6 +115,8 @@ async function fixture(options: { now?: Date; omit?: string[]; noStatus?: boolea
 
   const passport = await assemblePassport({
     subjectDid: subject.did,
+    homeRegistry: REGISTRY.registryDid,
+    registryBinding: await REGISTRY.bindingForKey(subject.did, subject.keys.verification.publicKeyMultibase),
     layers,
     issuerCards: trustedCards,
     now,
@@ -119,6 +128,7 @@ async function fixture(options: { now?: Date; omit?: string[]; noStatus?: boolea
 /** Verify with the cards a verifier chose, which is what makes the layers role-attested. */
 async function verdictFor(fx: Fixture, options: { now?: Date; attested?: boolean } = {}): Promise<VerifyResult> {
   return await verifyPassport(fx.passport, {
+    registryBindingKeys: BINDING_KEYS,
     revocations: emptyRevocationList(options.now ?? NOW),
     now: options.now ?? NOW,
     trustedCards: fx.trustedCards,
@@ -132,9 +142,9 @@ async function verdictFor(fx: Fixture, options: { now?: Date; attested?: boolean
 test("a policy that states no requirement accepts a passport that verifies", async () => {
   const fx = await fixture();
   const verdict = await verdictFor(fx);
-  // Unchecked because this fixture's passport names no home registry and carries no binding; the policy question
-  // this test asks - that a policy stating nothing accepts a verdict that passed - is unchanged. (F1, F5)
-  assert.equal(verdict.status, "valid-unchecked", verdict.errors.join("; "));
+  // The fixture's passport carries the registry's binding, so this verdict is checked: what the policy question
+  // needs is a verdict that passed, and this one did.
+  assert.equal(verdict.status, "valid", verdict.errors.join("; "));
   const decision = evaluateAcceptancePolicy(verdict, {}, { now: NOW });
   assert.equal(decision.decision, "accept");
   assert.deepEqual(decision.violations, []);
@@ -150,6 +160,7 @@ test("a policy can only narrow: an invalid passport is refused whatever the poli
     passport_meta: { ...fx.passport.passport_meta, passport_hash: "0".repeat(64) },
   };
   const verdict = await verifyPassport(broken, {
+    registryBindingKeys: BINDING_KEYS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: fx.trustedCards,
@@ -241,7 +252,7 @@ test("a role the credential does not carry is refused, and the mandated one is a
 
 test("a minimum trust level refuses a peer-attested layer and accepts a role-attested one", async () => {
   const fx = await fixture();
-  const peer = await verifyPassport(fx.passport, { revocations: emptyRevocationList(NOW), now: NOW });
+  const peer = await verifyPassport(fx.passport, { revocations: emptyRevocationList(NOW), now: NOW, registryBindingKeys: BINDING_KEYS });
   const peerLayer = peer.layers.find((layer) => layer.layer === "C2_technical_qualifications");
   assert.equal(peerLayer?.trust, "peer-attested", "the passport's own cards cannot make a layer role-attested");
 
@@ -267,6 +278,7 @@ test("a credential older than the policy allows is refused, and a fresh one is a
   const fx = await fixture({ now: old });
   // The passport is internally consistent at the old instant; the verifier is asked about it now.
   const verdict = await verifyPassport(fx.passport, {
+    registryBindingKeys: BINDING_KEYS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: fx.trustedCards,
@@ -318,17 +330,19 @@ test("requiring revocation to be checked refuses valid-unchecked and accepts a c
     now: NOW,
     trustedCards: fx.trustedCards,
     trustedCardSource: "own-list",
+    // The key is pinned, so the verdict is unchecked for the one reason this test is about: no revocation path ran.
+    registryBindingKeys: BINDING_KEYS,
   });
   assert.equal(unchecked.status, "valid-unchecked", unchecked.errors.join("; "));
   const refused = evaluateAcceptancePolicy(unchecked, { requireRevocationChecked: true }, { now: NOW });
   assert.equal(refused.decision, "reject");
   assert.equal(refused.violations[0]?.rule, "requireRevocationChecked");
 
-  // With a list read, the revocation rule is satisfied. The verdict is still `valid-unchecked`, and for a
-  // different reason: nothing bound this passport's key to its identifier. What this test is about - the policy
-  // refusing an unread revocation path and accepting a read one - is asserted on the field that says so.
+  // With a list read, the revocation rule is satisfied. The passport carries the registry's binding, so this verdict
+  // is checked rather than unchecked: what this test is about - the policy refusing an unread revocation path and
+  // accepting a read one - is asserted on the field that says so.
   const checked = await verdictFor(fx);
-  assert.equal(checked.status, "valid-unchecked", checked.errors.join("; "));
+  assert.equal(checked.status, "valid", checked.errors.join("; "));
   assert.equal(checked.revocation_consulted, true, "a list was read, so revocation was consulted");
   const accepted = evaluateAcceptancePolicy(checked, { requireRevocationChecked: true }, { now: NOW });
   assert.equal(accepted.decision, "accept");
@@ -442,6 +456,19 @@ function runCli(args: string[]): { status: number | null; stdout: string; stderr
   return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", timeout: 30_000 });
 }
 
+/**
+ * The registry's key on disk, and the flag that pins it.
+ *
+ * The command line verifies the passport it is handed, and a passport whose key no registry bound is `valid-unchecked`
+ * with `valid` false - which a policy reads as a refusal. So the CLI is given the key, the way an operator who trusts
+ * one registry would. (SECURITY: F1, F5)
+ */
+function registryKeyFlag(dir: string): string[] {
+  const keyPath = join(dir, "registry-key.json");
+  writeFileSync(keyPath, JSON.stringify(REGISTRY.assertionJwk));
+  return ["--registry-key", `${REGISTRY.registryDid}=${keyPath}`];
+}
+
 test("the CLI accepts a passport that meets the policy, and exits 0", async () => {
   const fx = await fixture();
   const dir = mkdtempSync(join(tmpdir(), "seshat-policy-"));
@@ -453,7 +480,7 @@ test("the CLI accepts a passport that meets the policy, and exits 0", async () =
 
     // Without the cards the verifier chose, the layers are peer-attested and the policy refuses:
     // that is the whole point of the source rule, and it makes the next run meaningful.
-    const refused = runCli(["verify", passportPath, "--policy", policyPath]);
+    const refused = runCli(["verify", passportPath, "--policy", policyPath, ...registryKeyFlag(dir)]);
     assert.equal(refused.status, 3, `${refused.stdout}${refused.stderr}`);
     assert.match(refused.stdout, /^DECISION {2}REJECT any-valid \(1 of 3 rule\(s\) failed\)$/m);
     assert.match(refused.stdout, /minStrength: the passport is weak/);
@@ -471,7 +498,7 @@ test("the CLI exits 3 for a policy refusal and 0 when the policy is met", async 
     const policyPath = join(dir, "policy.json");
     writeFileSync(policyPath, JSON.stringify({ layers: [{ layer: "C1_core_identity", minTrust: "self-asserted" }] }));
 
-    const accepted = runCli(["verify", passportPath, "--policy", policyPath]);
+    const accepted = runCli(["verify", passportPath, "--policy", policyPath, ...registryKeyFlag(dir)]);
     assert.equal(accepted.status, 0, `${accepted.stdout}${accepted.stderr}`);
     assert.match(accepted.stdout, /^DECISION {2}ACCEPT \(\d+ rule\(s\) checked\)$/m);
 
@@ -479,7 +506,7 @@ test("the CLI exits 3 for a policy refusal and 0 when the policy is met", async 
     // by the layer it names.
     const strictPath = join(dir, "strict.json");
     writeFileSync(strictPath, JSON.stringify({ name: "needs C5", layers: [{ layer: "C5_affiliations" }] }));
-    const rejected = runCli(["verify", passportPath, "--policy", strictPath]);
+    const rejected = runCli(["verify", passportPath, "--policy", strictPath, ...registryKeyFlag(dir)]);
     assert.equal(rejected.status, 3, `${rejected.stdout}${rejected.stderr}`);
     assert.match(rejected.stdout, /layers\.C5_affiliations: C5_affiliations is required by this policy and is not present/);
   } finally {
@@ -499,7 +526,7 @@ test("a freshness requirement is refused when nothing was read, with exit 3", as
     // merely fail the decision; here there is no list to be stale.
     const policyPath = join(dir, "fresh.json");
     writeFileSync(policyPath, JSON.stringify({ name: "fresh", maxStatusListAgeSeconds: 60 }));
-    const run = runCli(["verify", passportPath, "--policy", policyPath]);
+    const run = runCli(["verify", passportPath, "--policy", policyPath, ...registryKeyFlag(dir)]);
     assert.equal(run.status, 3, `${run.stdout}${run.stderr}`);
     assert.match(run.stdout, /DECISION {2}REJECT fresh/);
     assert.match(run.stdout, /maxStatusListAgeSeconds: no status list was read/);
@@ -516,7 +543,7 @@ test("a policy the CLI cannot read is an error, not a verdict", async () => {
     writeFileSync(passportPath, JSON.stringify(fx.passport));
     const badPath = join(dir, "bad.json");
     writeFileSync(badPath, JSON.stringify({ minimumStrength: "strong" }));
-    const run = runCli(["verify", passportPath, "--policy", badPath]);
+    const run = runCli(["verify", passportPath, "--policy", badPath, ...registryKeyFlag(dir)]);
     assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
     assert.match(run.stderr, /unknown field "minimumStrength"/);
   } finally {
@@ -532,9 +559,11 @@ test("the JSON output carries the decision beside the verdict", async () => {
     writeFileSync(passportPath, JSON.stringify(fx.passport));
     const policyPath = join(dir, "policy.json");
     writeFileSync(policyPath, JSON.stringify({ name: "json-check", layers: [{ layer: "C1_core_identity" }] }));
-    const run = runCli(["verify", passportPath, "--policy", policyPath, "--json"]);
+    const run = runCli(["verify", passportPath, "--policy", policyPath, "--json", ...registryKeyFlag(dir)]);
     assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
     const parsed = JSON.parse(run.stdout) as { decision?: { decision?: string; policy_name?: string }; status?: string };
+    // The passport carries the registry's binding and the CLI was given its key, so the word is unchecked for the
+    // other reason a verdict earns it: no revocation path ran.
     assert.equal(parsed.status, "valid-unchecked", "the verdict is unchanged");
     assert.equal(parsed.decision?.decision, "accept");
     assert.equal(parsed.decision?.policy_name, "json-check");
@@ -575,6 +604,8 @@ test("a policy can require C2 and C3 to be issuer-signed, and fails closed on a 
   // protocol's answer, and refused by this policy, which is the relying party's.
   const selfIssued = await assemblePassport({
     subjectDid: fx.subject.did,
+    homeRegistry: REGISTRY.registryDid,
+    registryBinding: await REGISTRY.bindingForKey(fx.subject.did, fx.subject.keys.verification.publicKeyMultibase),
     now: NOW,
     issuerCards: fx.trustedCards,
     layers: [
@@ -599,6 +630,7 @@ test("a policy can require C2 and C3 to be issuer-signed, and fails closed on a 
   // step after that: a passport the verifier accepted still does not answer a policy that asks for
   // an issuer other than the agent.
   const selfVerdict = await verifyPassport(selfIssued, {
+    registryBindingKeys: BINDING_KEYS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: fx.trustedCards,

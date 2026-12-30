@@ -31,6 +31,8 @@ export interface RegistryBindingFixture {
   registryBindingKeys: Record<string, Record<string, unknown>>;
   /** The status list a binding issued here names. */
   statusList: string;
+  /** The registry's assertion key as a JWK, for a command line that takes `--registry-key <did>=<file>`. */
+  assertionJwk: Record<string, unknown>;
   /** The compact binding for one identity's verification key. */
   bindingFor(identity: AgentIdentity, options?: { statusIndex?: number; statusList?: string; expiresAt?: Date }): Promise<string>;
   /**
@@ -51,6 +53,7 @@ export async function registryBindingFixture(now: Date): Promise<RegistryBinding
   const fixture: RegistryBindingFixture = {
     registryDid,
     registryBindingKeys: { [registryDid]: publicJwkFromMultibase(assertion.publicKeyMultibase) as unknown as Record<string, unknown> },
+    assertionJwk: publicJwkFromMultibase(assertion.publicKeyMultibase) as unknown as Record<string, unknown>,
     statusList,
     async bindingForKey(did, verificationKeyMultibase, options = {}) {
       const { compact } = await issueRegistryBinding({
