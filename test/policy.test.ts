@@ -132,7 +132,9 @@ async function verdictFor(fx: Fixture, options: { now?: Date; attested?: boolean
 test("a policy that states no requirement accepts a passport that verifies", async () => {
   const fx = await fixture();
   const verdict = await verdictFor(fx);
-  assert.equal(verdict.status, "valid", verdict.errors.join("; "));
+  // Unchecked because this fixture's passport names no home registry and carries no binding; the policy question
+  // this test asks - that a policy stating nothing accepts a verdict that passed - is unchanged. (F1, F5)
+  assert.equal(verdict.status, "valid-unchecked", verdict.errors.join("; "));
   const decision = evaluateAcceptancePolicy(verdict, {}, { now: NOW });
   assert.equal(decision.decision, "accept");
   assert.deepEqual(decision.violations, []);
@@ -322,10 +324,18 @@ test("requiring revocation to be checked refuses valid-unchecked and accepts a c
   assert.equal(refused.decision, "reject");
   assert.equal(refused.violations[0]?.rule, "requireRevocationChecked");
 
+  // With a list read, the revocation rule is satisfied. The verdict is still `valid-unchecked`, and for a
+  // different reason: nothing bound this passport's key to its identifier. What this test is about - the policy
+  // refusing an unread revocation path and accepting a read one - is asserted on the field that says so.
   const checked = await verdictFor(fx);
-  assert.equal(checked.status, "valid");
+  assert.equal(checked.status, "valid-unchecked", checked.errors.join("; "));
+  assert.equal(checked.revocation_consulted, true, "a list was read, so revocation was consulted");
   const accepted = evaluateAcceptancePolicy(checked, { requireRevocationChecked: true }, { now: NOW });
   assert.equal(accepted.decision, "accept");
+  assert.ok(
+    !accepted.violations.some((violation) => violation.rule === "requireRevocationChecked"),
+    "the revocation rule is not among the violations of a verdict that read a list",
+  );
 });
 
 test("a policy can require that a credential declares where it can be revoked", async () => {

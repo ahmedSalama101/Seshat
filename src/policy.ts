@@ -240,10 +240,17 @@ export function evaluateAcceptancePolicy(
 
   if (policy.requireRevocationChecked === true) {
     rules += 1;
-    if (verdict.status === "valid-unchecked") {
-      reject("requireRevocationChecked", "the verdict is valid-unchecked: a declared status entry was not checked");
-    } else if (!verdict.policy.revocation_paths.local_list && !verdict.policy.revocation_paths.status_lists) {
-      reject("requireRevocationChecked", "no revocation path ran, so this policy's requirement was not met");
+    // The rule is about revocation, so it reads the revocation fields rather than the verdict word. A verdict can be
+    // `valid-unchecked` because nothing tied the key to its identifier, and that is a different question from this
+    // one; answering it here would refuse a passport that did check revocation, for a reason this policy never asked
+    // about. (SECURITY: F1, F5)
+    if (!verdict.revocation_consulted) {
+      reject(
+        "requireRevocationChecked",
+        verdict.status === "valid-unchecked"
+          ? "the verdict is valid-unchecked and no revocation path was consulted: a declared status entry was not checked"
+          : "no revocation path ran, so this policy's requirement was not met",
+      );
     }
   }
 
