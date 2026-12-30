@@ -95,12 +95,14 @@ async function chainOfThree(): Promise<{ identity: AgentIdentity; versions: Pass
     c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Scribe 2.0" }, new Date(NOW.getTime() + HOUR)),
     identity,
     now: new Date(NOW.getTime() + HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   const third = await renewPassport({
     previous: second,
     c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Scribe 3.0" }, new Date(NOW.getTime() + 2 * HOUR)),
     identity,
     now: new Date(NOW.getTime() + 2 * HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   return { identity, versions: [first, second, third] };
 }
@@ -189,6 +191,7 @@ test("a chain refuses a version that moves the passport backwards a stage", asyn
     c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Second" }, new Date(NOW.getTime() + HOUR)),
     identity,
     now: new Date(NOW.getTime() + HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   // A successor that carries only C1 is a move back from ACTIVE to BOOTSTRAP, whatever its hashes say.
   const renewed = await renewPassport({
@@ -196,6 +199,7 @@ test("a chain refuses a version that moves the passport backwards a stage", asyn
     c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Back" }, new Date(NOW.getTime() + 2 * HOUR)),
     identity,
     now: new Date(NOW.getTime() + 2 * HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   const backwards: PassportEnvelope = {
     ...renewed,
@@ -229,25 +233,17 @@ test("a reissued credential set with the same payload is a revision, and the cha
     c1,
     identity,
     now: new Date(NOW.getTime() + HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
 
   // The same claims under new bytes: one payload version, two credential revisions.
   assert.equal(versionHash(revised).hash, versionHash(first).hash, "the payload did not change");
   assert.notEqual(credentialsHash(revised), credentialsHash(first), "the credentials did");
 
-  // The update proof that authorises it links the version to itself, which is what a revision is.
-  //
-  // The renewed passport carries no registry binding: `renewPassport` re-assembles the envelope from the layers and
-  // has no member for one, so the registry's statement about the key is not carried into the new version. Nothing
-  // failed here - the verdict is `valid-unchecked` because nothing showed the key belongs to the identifier - and the
-  // boolean says so. The chain is what this test is about, and it is asserted below.
+  // The update proof that authorises it links the version to itself, which is what a revision is. The renewal
+  // carries the registry's fresh binding, so the version it produces is checked like any other.
   const verified = await verifyBound(revised, { now: new Date(NOW.getTime() + HOUR) });
-  assert.equal(verified.status, "valid-unchecked", verified.errors.join("; "));
-  assert.equal(verified.valid, false);
-  assert.ok(
-    verified.checks.some((check) => check.id === "registry-binding" && check.status === "skipped"),
-    JSON.stringify(verified.checks),
-  );
+  assert.equal(verified.valid, true, verified.errors.join("; "));
 
   const verdict = verifyPassportChain([first, revised]);
   assert.equal(verdict.valid, true, verdict.problems.join("; "));
@@ -417,6 +413,7 @@ test("a recovery key appended after issuance breaks the chain", async () => {
     },
     identity,
     now: later,
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
 
   const verdict = verifyPassportChain([first, second]);
@@ -430,6 +427,7 @@ test("a recovery key appended after issuance breaks the chain", async () => {
     c1: sampleC1(identity, SAMPLE_SCRIBE, later),
     identity,
     now: later,
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   assert.equal(verifyPassportChain([first, clean]).valid, true);
 });

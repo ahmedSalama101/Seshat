@@ -77,6 +77,7 @@ test("the document the registry published is carried into a new version that lin
     c1: { ...c1, did_document_url: published },
     identity,
     now: NOW,
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
 
   const renewedC1 = decodeLayerCredential(renewed.credentials.C1_core_identity as string).layer as C1CoreIdentity;
@@ -85,25 +86,23 @@ test("the document the registry published is carried into a new version that lin
   assert.equal(renewed.passport_meta.previous_version_hash, passport.passport_meta.passport_hash);
   assert.notEqual(renewed.passport_meta.passport_hash, passport.passport_meta.passport_hash);
 
-  // And it still verifies, which is the only thing that makes carrying the link worth a version.
-  //
-  // The renewed version carries no registry binding: `renewPassport` re-assembles the envelope and has no member for
-  // one, so the registry's statement about the key does not survive a renewal. Nothing failed here - the verdict is
-  // `valid-unchecked` and `valid` is false because nothing showed the key belongs to the identifier - and that gap
-  // belongs to the renewal path, not to this test. What this test holds is that the link survives a new version.
+  // And it still verifies, which is the only thing that makes carrying the link worth a version. The renewal
+  // carries the registry's fresh binding, so the new version is checked like the one it replaces.
   const verdict = await verifyBound(renewed, { now: NOW });
-  assert.equal(verdict.status, "valid-unchecked", verdict.errors?.join("; "));
-  assert.equal(verdict.valid, false);
-  assert.ok(
-    verdict.checks.some((check) => check.id === "registry-binding" && check.status === "skipped"),
-    JSON.stringify(verdict.checks),
-  );
+  assert.equal(verdict.valid, true, verdict.errors?.join("; "));
 });
 
 test("a location that is not a fetchable URL is refused rather than carried (R-005)", async () => {
   const { identity, passport, c1 } = await issued();
   await assert.rejects(
-    () => renewPassport({ previous: passport, c1: { ...c1, did_document_url: "/did/seshat/abc" }, identity, now: NOW }),
+    async () =>
+      renewPassport({
+        previous: passport,
+        c1: { ...c1, did_document_url: "/did/seshat/abc" },
+        identity,
+        now: NOW,
+        registryBinding: await REGISTRY.bindingFor(identity),
+      }),
     (error: unknown) =>
       error instanceof Error &&
       /did_document_url/.test(error.message + JSON.stringify((error as { details?: string[] }).details ?? [])),
