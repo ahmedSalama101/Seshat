@@ -220,7 +220,12 @@ test("a presentation preserves its subject's signed home registry", async () => 
   const presentation = await presentPassport({ passport, holderKey: identity.keys.verification,
     aud: VERIFIER, nonce: NONCE, now: NOW, disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] } });
   const result = await verifyPresentation(presentation, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
-  assert.equal(result.checks.find((check) => check.id === "registry-binding")?.status, "pass");
+  // The home registry survives the disclosure - that is what this test is about - and the binding is not checked
+  // because this presentation carries none. Skipped, not failed: a presentation without a binding says so rather
+  // than pretending the key was tied to the identifier. (SECURITY: F1, F5)
+  const binding = result.checks.find((check) => check.id === "registry-binding");
+  assert.equal(binding?.status, "skipped");
+  assert.match(binding?.detail ?? "", /no binding|neither the passport nor/);
   assert.equal(result.homeRegistry, home);
   assert.equal(result.valid, true, result.errors.join("; "));
 });

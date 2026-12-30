@@ -136,6 +136,7 @@ import {
   startOracleServer,
 } from "./index.js";
 import { hashOf } from "./canonical.js";
+import { publicJwkFromMultibase } from "./didseshat.js";
 import { loadClientPupProver, loadRegistryPupVerifier } from "./zk-loader.js";
 import { publishSchemaDocument } from "./schema-publish.js";
 import type { Population } from "./governance.js";
@@ -267,7 +268,7 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
   seshat tier verify --credential <f> --authority <passport> [--worker <passport>]
                  [--trusted-authority <passport>] [--tier <tier>]
                  [--attestation <f>] [--nonce <nonce>]
-                 [--status-lists <dir> | --status-list-url <url>]
+                 [--status-lists <dir> | --status-list-url <url>] [--registry-key <did>=<file>]
                  [--max-status-list-age <dur>] [--allow-unchecked-revocation]
       Without --trusted-authority the authority's card came with the credential, so the verifier
       can say the key is the authority's and not who the authority is: the authority is reported
@@ -480,6 +481,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "source",
   "state",
   "status",
+  "registry-key",
   "status-entry-out",
   "status-index",
   "status-list",
@@ -1165,9 +1167,24 @@ async function cmdVerify(args: Args): Promise<number> {
   const registryKeyFlag = args.flags.get("registry-key");
   const registryKeyEntries = typeof registryKeyFlag === "string" ? [registryKeyFlag] : [];
   for (const entry of registryKeyEntries) {
-    const [did, file] = entry.includes("=") ? entry.split("=", 2) : ["", entry];
-    if (!did.startsWith("did:") || !file) throw new Error("--registry-key takes <did>=<file.json>, the DID and a JWK file");
-    pinnedRegistryKeys[did] = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const [named, file] = entry.includes("=") ? entry.split("=", 2) : ["", entry];
+    if (!file) throw new Error("--registry-key takes <did>=<file.json> or <file.json>, a registry DID and its key file");
+    const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown> & { did?: unknown; c1_credential?: unknown };
+    // Two shapes, both of them the operator's own file: a bare JWK, or the registry's card as `/card` serves it.
+    // A card names the DID it belongs to, so a pin given as a card does not need the DID on the command line.
+    const did = named.startsWith("did:") ? named : typeof saved.did === "string" ? saved.did : "";
+    if (!did.startsWith("did:")) throw new Error(`${file} names no registry DID: pass <did>=${file}`);
+    if (typeof saved.kty === "string") {
+      pinnedRegistryKeys[did] = saved;
+    } else if (typeof saved.c1_credential === "string") {
+      const card = decodeLayerCredential(saved.c1_credential).layer as C1CoreIdentity;
+      pinnedRegistryKeys[did] = publicJwkFromMultibase(card.cryptographic_keys.assertion_key.public_key_multibase) as unknown as Record<
+        string,
+        unknown
+      >;
+    } else {
+      throw new Error(`${file} is neither a JWK nor a registry card: it has no "kty" and no "c1_credential"`);
+    }
   }
   let originCard: { did: string; c1_credential: string } | null = null;
   if (statusUrl) {
@@ -1224,10 +1241,10 @@ async function cmdVerify(args: Args): Promise<number> {
     ...(Object.keys(pinnedRegistryKeys).length > 0 ? { registryBindingKeys: pinnedRegistryKeys } : {}),
     ...(originCard !== null ? { registryCards: { [originCard.did]: originCard.c1_credential } } : {}),
     ...(originCard !== null && Object.keys(pinnedRegistryKeys).length === 0 ? { registryBindingKeysFromCard: true } : {}),
-    ...(statusUrl && Object.keys(pinnedRegistryKeys).length === 0
+    ...(statusUrl
       ? {
-          // No pinned key, so the binding is asked of the registry the person pointed at, and checked with the card
-          // from that same origin. The verdict records that this is where the key came from.
+          // The binding is asked of the registry the person pointed at. With a pinned key it is checked against that
+          // key; without one, against the card from the same origin, and the verdict records which.
           registryBindingFetcher: async (input: { did: string; homeRegistry: string }) => {
             const base = statusUrl.replace(/\/+$/, "");
             const response = await httpRequest(`${base}/did/seshat/${input.did.slice("did:seshat:".length)}/binding`, {
