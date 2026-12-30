@@ -27,6 +27,9 @@ primary_region = "fra"
   # Where the C7 refresh keeps its layers and its state, both on the volume.
   # The URL the registry puts in its own identifiers: status list, trust list, home registry.
   SESHAT_PUBLIC_URL = "https://seshat-registry.fly.dev"
+  # Fly terminates TLS at its edge, so the registry sees plain HTTP from the platform's proxy. The proxy is the
+  # machine's only ingress, and naming it is what lets a credentialed request count as protected (R-088).
+  SESHAT_TRUSTED_PROXY = "172.16.0.0/12"
   SESHAT_C7_DIR = "/data/c7"
   SESHAT_C7_INTERVAL = "30"
 

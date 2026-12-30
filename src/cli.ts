@@ -2115,6 +2115,9 @@ async function cmdRegistryServe(args: Args): Promise<number> {
     ...(hostFlag !== null ? { host: hostFlag } : {}),
     ...(publicUrlFlag !== null ? { publicBaseUrl: publicUrlFlag.replace(/\/+$/, "") } : {}),
     ...(rateLimit !== undefined ? { rateLimit } : {}),
+    // The same list the rate limiter uses, and it is passed even when the limiter is off: a credentialed request
+    // behind a TLS-terminating proxy is believed on the proxy's word, and `--no-rate-limit` must not turn that off.
+    ...(trustedProxies.length > 0 ? { trustedProxies } : {}),
     ...(flagBool(args, "allow-unsigned-reservations") ? { requireSignedReservations: false } : {}),
     ...(trust.length > 0 ? { trust } : {}),
     ...(depthFlag !== null ? { maxTrustChainDepth: Number(depthFlag) } : {}),

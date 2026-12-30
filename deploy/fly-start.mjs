@@ -65,6 +65,11 @@ function startRegistry() {
   const publicUrl = process.env.SESHAT_PUBLIC_URL;
   const args = ["dist/src/cli.js", "registry", "serve", "--dir", "/data", "--port", "8080", "--host", "0.0.0.0", "--log-json"];
   if (publicUrl !== undefined && publicUrl !== "") args.push("--public-url", publicUrl);
+  // The proxies whose word about the client's leg is believed. Fly terminates TLS at its edge, so every request
+  // this registry sees arrived over plain HTTP from the platform's proxy, and a credentialed request is refused
+  // unless that proxy is named here. The machine's only ingress is that proxy.
+  const trustedProxy = process.env.SESHAT_TRUSTED_PROXY;
+  if (trustedProxy !== undefined && trustedProxy !== "") args.push("--trusted-proxy", trustedProxy);
   const registry = spawn(process.execPath, args, { stdio: "inherit", env: process.env });
   registry.on("exit", (code, signal) => {
     log(`registry exited (code ${code ?? "null"}, signal ${signal ?? "none"})`);

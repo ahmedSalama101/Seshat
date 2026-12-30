@@ -67,6 +67,8 @@ test("the registry is told its public URL, and a serve lock from a previous boot
   assert.match(fly, /SESHAT_PUBLIC_URL = "https:\/\/seshat-registry\.fly\.dev"/, "fly.toml does not set the registry's public URL");
   assert.ok(supervisor.includes('"--public-url"'), "the supervisor never passes --public-url, so the status list URL is a loopback address");
   assert.ok(supervisor.includes("registry.serve.lock"), "the supervisor does not clear a serve lock left by a previous boot");
+  assert.match(fly, /SESHAT_TRUSTED_PROXY = "172\.16\.0\.0\/12"/, "fly.toml does not name the proxy in front of the registry");
+  assert.ok(supervisor.includes('"--trusted-proxy"'), "the supervisor never passes --trusted-proxy, so credentialed requests are refused");
   assert.ok(supervisor.indexOf("rmSync(serveLock") < supervisor.indexOf("startRegistry();"), "the lock is cleared after the registry starts");
 });
 
