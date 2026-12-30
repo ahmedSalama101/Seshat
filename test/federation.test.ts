@@ -1058,8 +1058,10 @@ test("a passport with forty junk issuers cannot turn the verifier into an amplif
     const padded: PassportEnvelope = { ...passport.passport, credentials: credentials as PassportEnvelope["credentials"] };
     // Counted where it matters: at the registries, not in the verifier's own bookkeeping. The
     // before-build can be measured this way too, which is the point.
-    const served = async (registry: { url: string }): Promise<number> => {
-      const response = await fetch(`${registry.url}/metrics`);
+    // `/metrics` requires the admin token now: counters are reconnaissance for whoever picks a target. These
+    // readers are the operator's, so they present it. (SECURITY: F3)
+    const served = async (registry: { url: string; store: { adminToken: string } }): Promise<number> => {
+      const response = await fetch(`${registry.url}/metrics`, { headers: { authorization: `Bearer ${registry.store.adminToken}` } });
       const body = (await response.json()) as { requests?: number };
       return body.requests ?? 0;
     };
@@ -1563,8 +1565,8 @@ test("the reported request counters are the requests the registries served", asy
     const b = await fed.start();
     const a = await fed.start([endpointOf(b)]);
     // The registry's own counter, including the request that reads it.
-    const servedBy = async (registry: { url: string }): Promise<{ total: number; routes: Record<string, number> }> => {
-      const response = await fetch(`${registry.url}/metrics`);
+    const servedBy = async (registry: { url: string; store: { adminToken: string } }): Promise<{ total: number; routes: Record<string, number> }> => {
+      const response = await fetch(`${registry.url}/metrics`, { headers: { authorization: `Bearer ${registry.store.adminToken}` } });
       const body = (await response.json()) as { requests?: number; by_route?: Record<string, number> };
       return { total: body.requests ?? 0, routes: body.by_route ?? {} };
     };

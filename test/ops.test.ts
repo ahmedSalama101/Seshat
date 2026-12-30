@@ -255,7 +255,9 @@ test("every request gets a request id and one structured record, and the counter
     const mintedId = minted.headers.get("x-request-id");
     assert.match(String(mintedId), /^[0-9a-f-]{36}$/);
 
-    const metrics = (await (await fetch(`${registry.url}/metrics`)).json()) as {
+    // `/metrics` requires the admin token now, and this reader is the operator. (SECURITY: F3)
+    const admin = { authorization: `Bearer ${registry.store.adminToken}` };
+    const metrics = (await (await fetch(`${registry.url}/metrics`, { headers: admin })).json()) as {
       requests: number;
       by_route: Record<string, number>;
       by_status: Record<string, number>;
@@ -277,12 +279,12 @@ test("every request gets a request id and one structured record, and the counter
 
     // A 404 is counted and logged as a warn, and the route is the route, not the id.
     await fetch(`${registry.url}/registry/${DID}`);
-    const after = (await (await fetch(`${registry.url}/metrics`)).json()) as { by_status: Record<string, number> };
+    const after = (await (await fetch(`${registry.url}/metrics`, { headers: admin })).json()) as { by_status: Record<string, number> };
     assert.equal(after.by_status["4xx"], 1);
     assert.ok(lines.some((line) => line.route === "/registry/<did>" && line.status === 404 && line.level === "warn"));
 
     // Prometheus text when asked for it, with the same numbers.
-    const text = await (await fetch(`${registry.url}/metrics`, { headers: { accept: "text/plain" } })).text();
+    const text = await (await fetch(`${registry.url}/metrics`, { headers: { ...admin, accept: "text/plain" } })).text();
     assert.match(text, /seshat_requests_total \d+/);
     assert.match(text, /seshat_requests_route\{route="\/health"\} 2/);
   } finally {
