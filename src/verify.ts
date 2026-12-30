@@ -2340,14 +2340,18 @@ async function verifyPassportUnguarded(
     }
   }
 
+  // An unchecked verdict says so in its first word. The strength words follow it, because strength is a claim about
+  // what vouches for the identity, and a reader who sees only "VALID" has been told the check passed when part of
+  // it did not run. (SECURITY: F1, F5)
+  const verdictWord = result.status === "invalid" ? "INVALID" : result.status === "valid-unchecked" ? "VALID (not fully checked)" : "VALID";
   if (result.status === "invalid") {
     result.headline = "INVALID";
   } else if (result.strength === "strong") {
-    result.headline = "VALID — strong identity";
+    result.headline = `${verdictWord} — strong identity`;
   } else if (result.strength === "role-attested") {
-    result.headline = "VALID — role-attested identity: the attesting parties' own standing was not checked";
+    result.headline = `${verdictWord} — role-attested identity: the attesting parties' own standing was not checked`;
   } else {
-    result.headline = "VALID — weak identity: nothing outside the agent vouches for it";
+    result.headline = `${verdictWord} — weak identity: nothing outside the agent vouches for it`;
   }
   if (result.degradation !== undefined && result.degradation.mode === "refused") {
     result.headline = `INVALID — refused: ${result.degradation.headline}`;
