@@ -822,6 +822,7 @@ export {
   type RunningRegistry,
 } from "./registry.js";
 export { SqliteRegistryStore } from "./registry-db.js";
+export { credentialTransportAllowed } from "./registry.js";
 export {
   CHECKPOINT_TYPE,
   CHECKPOINT_FILE,

@@ -1182,6 +1182,15 @@ export interface RegistryServerOptions {
   /** Per-client request limit. Pass `false` to turn it off. Default 120 a minute. */
   rateLimit?: RateLimitOptions | false;
   /**
+   * The proxies in front of this registry, by address or IPv4 range: the same list `--trusted-proxy` fills.
+   *
+   * Two things read it. The rate limiter keys on the client the proxy names, and a credentialed request that
+   * arrived over plain HTTP counts as protected when the proxy in front of it says the client's leg was HTTPS -
+   * because a platform that terminates TLS at its edge never hands this process the encrypted socket, and the
+   * only thing that can speak for that leg is the proxy. An address outside this list speaks for nothing.
+   */
+  trustedProxies?: string[];
+  /**
    * How many bits one block of the status list holds. The list grows in whole blocks as indices
    * are handed out, so a registry that has been running for years still publishes a list that
    * carries every index it ever assigned. Default 131072, a multiple of 8.
@@ -1412,6 +1421,41 @@ export function clientKey(
     if (!trustedProxies.some((proxy) => addressInRange(hop, proxy))) return normalizeAddress(hop);
   }
   return normalizeAddress(chain[0] ?? peer);
+}
+
+/**
+ * Whether a request carrying credentials arrived over a transport that protects them.
+ *
+ * Three ways to be allowed, and one way to look allowed without being it:
+ *
+ * - the socket itself is TLS, which is a registry serving its own certificate;
+ * - both ends of the socket are loopback, which is a registry behind a proxy on the same machine;
+ * - the peer is a configured trusted proxy **and** that proxy says the client's leg was HTTPS.
+ *
+ * The last one is what a platform that terminates TLS at its edge needs, and it is the one that can be forged:
+ * `X-Forwarded-Proto` is a header any client can write, so it is believed only when the connection carrying it
+ * comes from an address in `--trusted-proxy`. A peer outside that list claiming HTTPS is exactly the case this
+ * function exists to refuse, and it is tested that way.
+ */
+export function credentialTransportAllowed(input: {
+  tls: boolean;
+  localAddress?: string | undefined;
+  remoteAddress?: string | undefined;
+  forwardedProto?: string | string[] | undefined;
+  trustedProxies: readonly string[];
+}): boolean {
+  if (input.tls) return true;
+  const loopback = [input.localAddress, input.remoteAddress].every(
+    (address) => address !== undefined && isLoopbackAddress(address),
+  );
+  if (loopback) return true;
+  const peer = input.remoteAddress;
+  if (peer === undefined) return false;
+  const trusted = input.trustedProxies.map(parseTrustedProxy);
+  if (!trusted.some((proxy) => addressInRange(peer, proxy))) return false;
+  const header = Array.isArray(input.forwardedProto) ? input.forwardedProto[0] : input.forwardedProto;
+  const first = typeof header === "string" ? header.split(",")[0]?.trim().toLowerCase() : undefined;
+  return first === "https";
 }
 
 /**
@@ -3180,10 +3224,14 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         // Forwarded headers say nothing about the transport this connection used. An off-host
         // proxy must connect over TLS too; a local proxy may use loopback as its internal hop.
         const tls = (request.socket as { encrypted?: boolean }).encrypted === true;
-        const loopback = [request.socket?.localAddress, request.socket?.remoteAddress].every(
-          (address) => address !== undefined && isLoopbackAddress(address),
-        );
-        if (!tls && !loopback && hasCredentialHeaders(request.headers)) {
+        const transportProtected = credentialTransportAllowed({
+          tls,
+          localAddress: request.socket?.localAddress,
+          remoteAddress: request.socket?.remoteAddress,
+          forwardedProto: request.headers["x-forwarded-proto"],
+          trustedProxies: options.trustedProxies ?? (options.rateLimit === false ? [] : options.rateLimit?.trustedProxies) ?? [],
+        });
+        if (!transportProtected && hasCredentialHeaders(request.headers)) {
           return json(response, { status: 403, body: { error: "credentialed requests require HTTPS except on literal loopback" } });
         }
         // `--require-https` was parsed, validated and passed along, and then never consulted: a
