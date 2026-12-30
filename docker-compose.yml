@@ -28,7 +28,6 @@ services:
       # is marked unhealthy while it is serving perfectly. The CA is the one mounted below.
       NODE_EXTRA_CA_CERTS: /tls/fullchain.pem
     command:
-      - dist/src/cli.js
       - registry
       - serve
       - --dir

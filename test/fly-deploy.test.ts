@@ -32,6 +32,14 @@ test("the command Fly runs is a file the image copies, and the registry command 
   // The registry flags the supervisor runs are the image's CMD, read from the Dockerfile rather than retyped.
   const cmd = /^CMD (\[[^\]]+\])/m.exec(dockerfile)?.[1];
   assert.ok(cmd, "the Dockerfile has a CMD");
+  // The entrypoint must dispatch a script path to node, or the Fly process command becomes a CLI argument.
+  const entrypoint = /^ENTRYPOINT (\[[^\]]+\])/m.exec(dockerfile)?.[1];
+  assert.ok(entrypoint, "the Dockerfile has an ENTRYPOINT");
+  const entrypointFile = (JSON.parse(entrypoint as string) as string[])[0] as string;
+  assert.ok(existsSync(join(process.cwd(), entrypointFile)), `the entrypoint ${entrypointFile} is not in the repository`);
+  assert.ok(/^COPY deploy\/fly-entrypoint\.sh /m.test(dockerfile), "the image does not copy its entrypoint");
+  const dispatcher = read(entrypointFile);
+  assert.match(dispatcher, /\*\.mjs\|\*\.js\|\*\.cjs\) exec node/, "the entrypoint does not run a script path under node");
   const flags = (JSON.parse(cmd as string) as string[]).filter((part) => part.startsWith("--"));
   for (const flag of flags) {
     assert.ok(supervisor.includes(`"${flag}"`), `fly-start.mjs does not run the registry with ${flag}`);
