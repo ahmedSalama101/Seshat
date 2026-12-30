@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ahmed Salama
+#
+# The registry on Fly.io: one app, one machine, one volume, and the C7 refresh running beside the
+# registry on that same machine.
+#
+# `app` is set by `fly launch`/`fly apps create` and by `fly deploy --app`; it is not invented here,
+# because an app name is taken globally and the name in this file is only the one this deployment uses.
+#
+# One machine and not two: the refresh writes the C7 layer files that live in the registry's own
+# directory, and a Fly volume is attached to exactly one machine. A second machine would need its own
+# copy of that directory, which is a second registry's worth of state rather than a monitor.
+#
+# `auto_stop_machines = false` and `min_machines_running = 1`: a registry that sleeps is a registry that
+# answers nothing, and the refresh only runs while the machine is up.
+
+app = "seshat-registry"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # The probe follows the server. The container serves plain HTTP on 8080 behind Fly's TLS terminator,
+  # so the probe is that URL and not an https one.
+  SESHAT_HEALTHCHECK_URL = "http://127.0.0.1:8080/ready"
+  # Where the C7 refresh keeps its layers and its state, both on the volume.
+  SESHAT_C7_DIR = "/data/c7"
+  SESHAT_C7_INTERVAL = "30"
+
+[processes]
+  # `deploy/fly-start.mjs` runs the registry and the refresh in one machine: it starts both, restarts the
+  # refresh if it exits, and stops everything when the registry does.
+  app = "deploy/fly-start.mjs"
+
+[mounts]
+  source = "seshat_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/ready"
+
+[[vm]]
+  # The proving system is the reason this is not the smallest machine: verifying a proof of unique
+  # possession loads a 152 MB wasm build and an 8.1 MB reference string.
+  size = "shared-cpu-2x"
+  memory = "1gb"
