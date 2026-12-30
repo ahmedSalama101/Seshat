@@ -5470,24 +5470,33 @@ export async function verifyOnline(
   // passport that does not verify must not buy one. Without this, an unauthenticated caller spends a registry's
   // outbound requests with a body that was never going to pass, and the walk - not the passport - is the expensive
   // part. (SECURITY: F8)
-  const offline = await verifyPassport(passport, {
-    statusLists: fetcher,
+  // The gate is structural: signatures, hashes, shapes and dates, with the passport's own cards trusted and every
+  // layer allowed to be self-issued. Issuer trust is exactly what the walk would change, so a gate that judged it
+  // would refuse a passport for a fact the walk has not been allowed to establish yet. What it still refuses is a
+  // body whose credentials do not verify at all, which is what an unauthenticated caller sends.
+  const cheapGate = await verifyPassport(passport, {
     now,
-    knownRegistries: policy.knownRegistries ?? [store.registryDid],
-    ...(policy.maxStatusListAgeSeconds !== undefined
-      ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
-      : {}),
-    ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
+    trustedCards: { ...(passport.issuers ?? {}) },
+    trustedCardSource: "own-list" as const,
+    allowSelfIssuedLayers: [
+      "C1_core_identity",
+      "C2_technical_qualifications",
+      "C3_security_record",
+      "C4_economic_reputation",
+      "C5_affiliations",
+      "C6_scientific_record",
+      "C7_live_operational",
+    ],
   });
 
   // A passport homed somewhere else is not this registry's to judge on its own records. Either
   // its home is reachable through a trust list this registry accepts, or it does not pass.
   if (home !== null && home !== store.registryDid) {
-    if (offline.status === "invalid") {
+    if (cheapGate.status === "invalid") {
       return {
         valid: false,
         evidence: { checked: 0, refused: false, checks: [] },
-        offline,
+        offline: cheapGate,
         registry: {
           subject_registered: false,
           subject_contested: false,
@@ -5504,8 +5513,8 @@ export async function verifyOnline(
           home_registry: home,
           home_url: null,
           chain: [],
-          checks: [{ id: "offline", status: "fail", detail: offline.errors.join("; ") || "the passport does not verify" }],
-          errors: offline.errors.length > 0 ? offline.errors : ["the passport does not verify"],
+          checks: [{ id: "offline", status: "fail", detail: cheapGate.errors.join("; ") || "the passport does not verify" }],
+          errors: cheapGate.errors.length > 0 ? cheapGate.errors : ["the passport does not verify"],
         },
       };
     }
@@ -5513,7 +5522,7 @@ export async function verifyOnline(
       return {
         valid: false,
         evidence: { checked: 0, refused: false, checks: [] },
-        offline,
+        offline: cheapGate,
         registry: {
           subject_registered: false,
           subject_contested: false,
