@@ -922,7 +922,17 @@ test("a replica verification request keeps its labelled checkpoint through a con
     assert.fail("the replica did not reach the expected test state");
   }
   try {
-    await waitFor(async () => (await (await fetch(`${replica.url}/metrics`)).json() as { in_flight: number }).in_flight >= 2);
+    // `/metrics` requires the admin token now: counters name the store and its traffic, which is reconnaissance for
+    // whoever is picking a target. This test reads it as an observability hook, so it presents the token an operator
+    // would - and a read-only replica has none, which is a gap this test found rather than a fact it needs: the
+    // operator of a replica has no way to read its counters. Open question for the design, not settled here.
+    // (SECURITY: F3)
+    await waitFor(async () => {
+      const metrics = await (await fetch(`${replica.url}/metrics`, {
+        headers: { authorization: `Bearer ${replica.store.adminToken}` },
+      })).json() as { in_flight: number };
+      return metrics.in_flight >= 2;
+    });
     response = next;
     await waitFor(async () => {
       const record = await (await fetch(`${replica.url}/registry/${identity.did}`)).json() as { revoked?: boolean };
