@@ -13,13 +13,13 @@ it instead of leaving a sentence that reads fine.
 | --- | --- | --- | --- | --- |
 | R-001 | guarded | R-001 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
 | R-002 | guarded | R-002 | `src/schema.ts`<br>`src/verify.ts` | `test/onboarding.test.ts` |
-| R-003 | guarded | 12.55 | `src/didion.ts` | `test/did-method-conformance.test.ts` |
+| R-003 | guarded | 12.55 | `src/didion.ts`<br>`src/registry-binding.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/did-method-conformance.test.ts`<br>`test/registry-binding.test.ts`<br>`test/threshold.test.ts` |
 | R-004 | guarded | R-004 | `src/identity.ts`<br>`src/did-discovery.ts` | `test/did-discovery.test.ts` |
 | R-005 | guarded | 9.3 | `src/cli.ts` | `test/document-location.test.ts`<br>`test/passport.test.ts` |
 | R-006 | guarded | 4.2 | `src/issue.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
 | R-007 | guarded | R-007 | `src/identity.ts`<br>`src/didseshat.ts` | `test/crypto-hardening.test.ts`<br>`test/pup.test.ts`<br>`test/security-review-crypto-state.test.ts`<br>`test/security-review-privacy-dos.test.ts`<br>`test/threshold.test.ts` |
 | R-008 | guarded | 12.28 | `test/ownership.test.ts`<br>`src/didseshat.ts`<br>`src/identity.ts` | `test/crypto-hardening.test.ts`<br>`test/passport.test.ts`<br>`test/pup.test.ts`<br>`test/security-review-privacy-dos.test.ts`<br>`test/threshold.test.ts` |
-| R-009 | guarded | R-009 | `src/schema.ts`<br>`src/issue.ts` | `test/onboarding.test.ts` |
+| R-009 | guarded | R-009 | `src/schema.ts`<br>`src/issue.ts`<br>`src/registry-binding.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/registry-binding.test.ts`<br>`test/threshold.test.ts` |
 | R-010 | guarded | R-010 | `src/verify.ts` | `test/paper-threshold.test.ts` |
 | R-011 | guarded | R-011 | `src/chain.ts`<br>`src/issue.ts` | `test/requirement-guards.test.ts` |
 | R-012 | guarded | R-012 | `src/issue.ts`<br>`src/renewal.ts` | `test/passport.test.ts`<br>`test/renewal.test.ts` |
