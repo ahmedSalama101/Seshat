@@ -6297,7 +6297,7 @@ C5 carries guild memberships with their role and membership credential, external
 
 ### R-019 What C6 carries
 
-C6 carries the science certification flag and tier, contributions with a reproducibility score and a record reference, and hypotheses verified and refuted. `src/schema.ts`.
+C6 carries the science certification flag and tier, contributions with a reproducibility score and a record reference, and hypotheses verified and refuted. The flag's field is `science_certification`; `kemet_science_certified` was its name before the rename and is accepted on read so an older credential still verifies, never written, and a layer that sets both to different answers is refused. `src/schema.ts`.
 
 ### R-020 What C7 carries, and how fresh it is
 

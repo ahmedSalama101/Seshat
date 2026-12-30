@@ -750,7 +750,18 @@ function checkC6(c: Checker, value: unknown, path: string): void {
   const layer = c.obj(value, path);
   if (!layer) return;
 
-  c.bool(layer.kemet_science_certified, `${path}.kemet_science_certified`);
+  // The paper calls this `science_certification` (R-019). The old name is accepted on read so a credential
+  // issued under it still verifies, and a layer that sets both to different answers is refused rather than
+  // resolved by whichever the checker happens to read first.
+  const paperName = (layer as { science_certification?: unknown }).science_certification;
+  const legacyName = (layer as { kemet_science_certified?: unknown }).kemet_science_certified;
+  if (paperName !== undefined && legacyName !== undefined && paperName !== legacyName) {
+    c.fail(`${path}.science_certification`, "science_certification and its former name kemet_science_certified disagree");
+  } else if (paperName !== undefined) {
+    c.bool(paperName, `${path}.science_certification`);
+  } else {
+    c.bool(legacyName, `${path}.kemet_science_certified`);
+  }
   if (layer.science_tier !== null) {
     c.oneOf(layer.science_tier, `${path}.science_tier`, ["observer", "contributor", "lead", "pioneer"]);
   }

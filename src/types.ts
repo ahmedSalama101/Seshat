@@ -476,7 +476,16 @@ export interface FlashCompanyEntry {
 export type ScienceTier = "observer" | "contributor" | "lead" | "pioneer";
 
 export interface C6ScientificRecord {
-  kemet_science_certified: boolean;
+  /** The paper's name for the flag (R-019). */
+  science_certification: boolean;
+  /**
+   * The name this field had before it was renamed to the paper's.
+   *
+   * Accepted on read and never written: a credential issued under the old name still verifies, so the rename
+   * broke nothing, and nothing new carries it. `src/schema.ts` refuses a layer that sets both to different
+   * values, because a layer that says yes and no has no answer.
+   */
+  kemet_science_certified?: boolean;
   science_tier: ScienceTier | null;
   contributions: {
     contribution_id: string;

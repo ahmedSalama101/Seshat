@@ -44,11 +44,20 @@ test("R-016: a C3 whose AgentHarm record is malformed is refused", () => {
   assert.equal(validateLayerPayload("C3_security_record", missingPassed).ok, false, "a C3 without the AgentHarm pass flag was accepted");
 });
 
-test("R-019: a C6 whose science certification is not a boolean is refused", () => {
+test("R-019: the science certification is the paper's field, the old name still verifies, and neither may be a string", () => {
   const good = sampleC6(SAMPLE_SCRIBE, new Date("2026-12-30T12:00:00.000Z"));
+  assert.equal(good.science_certification, false, "the sample does not write the paper's field name");
   assert.equal(validateLayerPayload("C6_scientific_record", good).ok, true, "the well-formed C6 was refused");
-  const notABoolean = { ...good, kemet_science_certified: "yes" };
+
+  // A credential issued before the rename carries the old name, and it still verifies.
+  const { science_certification: _renamed, ...rest } = good as unknown as Record<string, unknown>;
+  const legacy = { ...rest, kemet_science_certified: true };
+  assert.equal(validateLayerPayload("C6_scientific_record", legacy).ok, true, "a C6 under the old field name no longer verifies");
+
+  const notABoolean = { ...good, science_certification: "yes" };
   assert.equal(validateLayerPayload("C6_scientific_record", notABoolean).ok, false, "a C6 whose certification flag is a string was accepted");
+  const contradictory = { ...good, science_certification: true, kemet_science_certified: false };
+  assert.equal(validateLayerPayload("C6_scientific_record", contradictory).ok, false, "a C6 that says both yes and no was accepted");
 });
 
 test("R-024: strength needs a layer somebody other than the agent signed", async () => {

@@ -245,7 +245,7 @@ export function sampleC5(profile: SampleProfile, now: Date = new Date()): C5Affi
 
 export function sampleC6(profile: SampleProfile, now: Date = new Date()): C6ScientificRecord {
   return {
-    kemet_science_certified: false,
+    science_certification: false,
     science_tier: "contributor",
     contributions: [
       {
