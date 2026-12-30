@@ -64,14 +64,18 @@ export function formatVerifyReport(result: VerifyResult, options: { verbose?: bo
   // The word at the top carries the unchecked fact rather than leaving it to the line below: a
   // verdict that says VALID on one line and "lists skipped yes" three rows down reads as a clean
   // passport to anyone skimming (twelfth pass).
-  const headline =
-    result.status === "valid-unchecked"
-      ? `${STATUS_LABEL["valid-unchecked"]} — ${result.headline.replace(/^VALID — /, "")}`
-      : result.status === "invalid"
-        ? STATUS_LABEL.invalid
-        : result.headline;
+  // The verdict word is in the headline already, including the unchecked fact, so it is printed once. Prefixing it
+  // again produced "VALID (not fully checked) — VALID (not fully checked) — weak identity".
+  const headline = result.status === "invalid" ? STATUS_LABEL.invalid : result.headline;
   lines.push(`VERDICT  ${headline}`);
-  if (result.status === "valid-unchecked") lines.push("         (revocation was not checked: no list supplied)");
+  if (result.status === "valid-unchecked") {
+    // What was not checked, by name: revocation and the registry binding are different gaps, and a reader deciding
+    // what to do next needs to know which one this is. (SECURITY: F1, F5)
+    const notChecked = result.checks
+      .filter((check) => check.status === "skipped" && ["revocation", "status-lists", "registry-binding"].includes(check.id))
+      .map((check) => check.id);
+    lines.push(`         (not checked: ${notChecked.length > 0 ? notChecked.join(", ") : "no reason recorded"})`);
+  }
   if (result.subject) {
     lines.push(`SUBJECT  ${result.subject.did}`);
     lines.push(`AGENT    ${result.subject.agent_name ?? "?"} ${result.subject.agent_version ?? "?"}`);

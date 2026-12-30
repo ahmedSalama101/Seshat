@@ -226,12 +226,17 @@ async function workerWithStatus(options: { revokedIndex?: number; listPresent?: 
   return { issuer, worker, listId, list, passport, fetcher };
 }
 
-test("a passport whose status lists check out verifies as valid, not valid-unchecked", async () => {
+test("a passport whose status lists check out is not unchecked for want of a revocation path", async () => {
   const { passport, fetcher } = await workerWithStatus();
   const result = await verifyPassport(passport, { statusLists: fetcher, now: NOW });
-  assert.equal(result.status, "valid", result.errors.join("\n"));
+  // The subject of this test is the status-list path, and that is what it asserts: the lists were read and passed,
+  // so the verdict is not unchecked for want of one. It is unchecked for the other reason - this passport names no
+  // home registry and carries no binding - which the check says in its own words. (SECURITY: F1, F5)
+  assert.equal(result.status, "valid-unchecked", result.errors.join("\n"));
   assert.equal(result.valid, true);
   assert.ok(result.checks.some((check) => check.id === "status-lists" && check.status === "pass"));
+  assert.equal(result.revocation_consulted, true);
+  assert.equal(result.checks.find((check) => check.id === "registry-binding")?.status, "skipped");
 });
 
 test("a declared status entry that was never read leaves the passport unchecked, whatever the local list says", async () => {
@@ -252,7 +257,7 @@ test("a declared status entry that was never read leaves the passport unchecked,
   assert.match(policy, /^STATUS {6}local revocation list checked, status lists no, lists skipped yes$/m, policy);
   assert.match(
     formatVerifyReport(result).split("\n")[0] ?? "",
-    /^VERDICT {2}VALID \(revocation unchecked\)/,
+    /^VERDICT {2}VALID \(not fully checked\)/,
     "the word at the top says so too",
   );
 });

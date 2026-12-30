@@ -1103,6 +1103,14 @@ export interface RegistryServerOptions {
    */
   replication?: ReplicationOptions;
   /**
+   * The token an operator reads `/metrics` with, when this registry has no admin token to read them with.
+   *
+   * A read-only replica administers nothing, so it holds no admin token and could not authenticate anyone. This is
+   * a token for reading counters and nothing else: it authorises no route, names no DID, and is compared in constant
+   * time like any other. Unset means `/metrics` is 401 for everyone, which is the safe default. (SECURITY: F3)
+   */
+  metricsToken?: string;
+  /**
    * DIDs that may act as this registry's operator, and DIDs it recognises as guards. A signed
    * request from one of these carries the authority the shared admin token used to carry on its own,
    * and unlike the token it says which party acted (docs/REGISTRY-CLIENT-AUTH-DESIGN.md).
@@ -3442,10 +3450,24 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         // when the caller asks for it. Per process, and monotonic until the process restarts.
         if (method === "GET" && path === "/metrics") {
           // Counters name the registry, how big its store is and how much traffic it takes: reconnaissance for
-          // whoever is choosing a target, and nothing an anonymous reader needs. The operator holds the admin
-          // token, so the operator can read them. (SECURITY: F3)
-          if (!isAdmin(store, request)) {
-            return json(response, { status: 401, body: { error: "metrics require the admin token" } });
+          // whoever is choosing a target, and nothing an anonymous reader needs. The operator reads them with the
+          // admin token, or with the metrics token where the registry has no admin token to offer - a read-only
+          // replica. Neither token appears in the response. (SECURITY: F3)
+          const metricsToken = options.metricsToken;
+          const presented = adminTokenFrom(request);
+          const byAdmin = (() => {
+            try {
+              return isAdmin(store, request);
+            } catch {
+              // A replica has no admin token to compare against; that is not an error here, it is the reason the
+              // metrics token exists.
+              return false;
+            }
+          })();
+          const byMetricsToken =
+            typeof metricsToken === "string" && metricsToken.length > 0 && presented !== null && tokenMatches(presented, metricsToken);
+          if (!byAdmin && !byMetricsToken) {
+            return json(response, { status: 401, body: { error: "metrics require the admin token, or the metrics token where one is set" } });
           }
           const records = store.all();
           const body = {
