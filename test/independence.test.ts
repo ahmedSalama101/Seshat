@@ -34,8 +34,37 @@ import {
   type PassportEnvelope,
   type WorkAgreement,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    // A caller that bound its key to another registry keeps its own binding: overriding it would sign nothing that
+    // matches the home it named, and the refusal would read as a bad signature rather than a mismatched registry.
+    ...(options.registryBinding !== undefined || registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const DAY = 86400 * 1000;
 
 interface Party {
@@ -45,7 +74,7 @@ interface Party {
 
 async function party(): Promise<Party> {
   const identity = generateAgentIdentity();
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [
@@ -97,7 +126,7 @@ test("a passport on its own says independence was not examined, and says what wo
   const attestation = await attestationFor(client, worker, "task-1");
   const passport = attachAttestation(worker.passport, attestation, { cards: cardsFromPassports(client.passport) });
 
-  const result = await verifyPassport(passport, { now: NOW });
+  const result = await verifyBound(passport, { now: NOW });
   assert.equal(result.work.independence.checked, false);
   assert.equal(result.work.independence.loops, 0);
   assert.match(result.work.independence.reason, /no counterparty attestations were supplied/);
@@ -121,7 +150,7 @@ test("supplied counterparty attestations with no loop turn the field to checked 
   // back to this worker.
   const unrelated = await attestationFor(client, stranger, "task-2");
 
-  const result = await verifyPassport(passport, {
+  const result = await verifyBound(passport, {
     now: NOW,
     counterpartAttestations: [unrelated],
     trustedCards: cardsFromPassports(client.passport),
@@ -150,7 +179,7 @@ test("a three-party cycle is found, discounted, and reported as a loop", async (
   const bPassport = attachAttestation(b.passport, aToB, { cards: cardsFromPassports(a.passport) });
   // The other two sides' cards, from their own records: an attestation whose signer the verifier
   // cannot name proves nothing, so the loop is only visible with the cards as well as the bytes.
-  const result = await verifyPassport(bPassport, {
+  const result = await verifyBound(bPassport, {
     now: NOW,
     counterpartAttestations: [bToC, cToA],
     trustedCards: cardsFromPassports(a.passport, b.passport, c.passport),
@@ -176,13 +205,13 @@ test("a policy can require that independence was examined, and refuse when it wa
   const attestation = await attestationFor(client, worker, "task-1");
   const passport = attachAttestation(worker.passport, attestation, { cards: cardsFromPassports(client.passport) });
 
-  const alone = await verifyPassport(passport, { now: NOW });
+  const alone = await verifyBound(passport, { now: NOW });
   const refused = evaluateAcceptancePolicy(alone, { requireIndependence: true }, { now: NOW });
   assert.equal(refused.decision, "reject");
   assert.equal(refused.violations[0]?.rule, "requireIndependence");
   assert.match(refused.violations[0]?.detail ?? "", /was not examined/);
 
-  const examined = await verifyPassport(passport, {
+  const examined = await verifyBound(passport, {
     now: NOW,
     counterpartAttestations: [attestation],
     trustedCards: cardsFromPassports(client.passport),
@@ -201,7 +230,7 @@ test("a policy that requires independence refuses a record whose attestations fo
   const cToA = await attestationFor(c, a, "c-a");
   const bPassport = attachAttestation(b.passport, aToB, { cards: cardsFromPassports(a.passport) });
 
-  const verdict = await verifyPassport(bPassport, {
+  const verdict = await verifyBound(bPassport, {
     now: NOW,
     counterpartAttestations: [bToC, cToA],
     trustedCards: cardsFromPassports(a.passport, b.passport, c.passport),

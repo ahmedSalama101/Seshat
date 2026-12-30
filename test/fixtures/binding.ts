@@ -33,6 +33,13 @@ export interface RegistryBindingFixture {
   statusList: string;
   /** The compact binding for one identity's verification key. */
   bindingFor(identity: AgentIdentity, options?: { statusIndex?: number; statusList?: string; expiresAt?: Date }): Promise<string>;
+  /**
+   * The same binding, from the DID and the key multibase alone.
+   *
+   * A test that has a passport's C1 in hand but not the identity that signed it can still bind its key: the C1
+   * carries both the DID and the verification key, which is everything the registry signs over.
+   */
+  bindingForKey(did: string, verificationKeyMultibase: string, options?: { statusIndex?: number; statusList?: string; expiresAt?: Date }): Promise<string>;
 }
 
 /** A registry that can bind a key to a DID, for tests that need a passport a verifier will call valid. */
@@ -41,18 +48,17 @@ export async function registryBindingFixture(now: Date): Promise<RegistryBinding
   const registryDid = registry.did;
   const statusList = `${registryDid}/statuslist`;
   const assertion = registry.keys.assertion;
-  return {
+  const fixture: RegistryBindingFixture = {
     registryDid,
     registryBindingKeys: { [registryDid]: publicJwkFromMultibase(assertion.publicKeyMultibase) as unknown as Record<string, unknown> },
     statusList,
-    async bindingFor(identity, options = {}) {
-      const verification = identity.keys.verification;
+    async bindingForKey(did, verificationKeyMultibase, options = {}) {
       const { compact } = await issueRegistryBinding({
         registryDid,
         registryKey: assertion,
-        did: identity.did,
-        verificationKeyMultibase: verification.publicKeyMultibase,
-        verificationKeyId: keyIdFor(identity.did, verification.keyId),
+        did,
+        verificationKeyMultibase,
+        verificationKeyId: `${did}#${verificationKeyMultibase}`,
         statusIndex: options.statusIndex ?? 0,
         statusList: options.statusList ?? statusList,
         now,
@@ -60,5 +66,10 @@ export async function registryBindingFixture(now: Date): Promise<RegistryBinding
       });
       return compact;
     },
+    async bindingFor(identity, options = {}) {
+      const verification = identity.keys.verification;
+      return await fixture.bindingForKey(identity.did, verification.publicKeyMultibase, options);
+    },
   };
+  return fixture;
 }

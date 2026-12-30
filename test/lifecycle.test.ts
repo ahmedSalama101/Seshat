@@ -25,11 +25,40 @@ import {
   verifyPassport,
   type PassportEnvelope,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    // A caller that bound its key to another registry keeps its own binding: overriding it would sign nothing that
+    // matches the home it named, and the refusal would read as a bad signature rather than a mismatched registry.
+    ...(options.registryBinding !== undefined || registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 
 async function cardFor(identity: ReturnType<typeof generateAgentIdentity>): Promise<string> {
-  const own = await assemblePassport({
+  const own = await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [
@@ -50,7 +79,7 @@ async function passport(layers: "c1" | "c1c2" | "full"): Promise<PassportEnvelop
   const guild = generateAgentIdentity();
   const registry = generateAgentIdentity();
   const build = async (extra: { layer: string; payload: unknown; issuer: typeof agent; role: string }[]) =>
-    await assemblePassport({
+    await assemble({
       subjectDid: agent.did,
       now: NOW,
       issuerCards: { [guild.did]: await cardFor(guild), [registry.did]: await cardFor(registry) },
@@ -116,7 +145,7 @@ test("every state is in the table, and only the paper's moves are allowed", () =
 
 test("reading a state changes no verdict: an ACTIVE passport still verifies", async () => {
   const full = await passport("full");
-  const verdict = await verifyPassport(full, { now: NOW });
+  const verdict = await verifyBound(full, { now: NOW });
   assert.equal(verdict.valid, true, JSON.stringify(verdict.errors));
   assert.equal(readLifecycle(full).state, "ACTIVE");
 });

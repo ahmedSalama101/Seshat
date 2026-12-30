@@ -992,6 +992,11 @@ export async function admitMigration(options: AdmitMigrationOptions): Promise<{ 
     trustedCards: options.cards,
     trustedCardSource: "own-list",
     allowUncheckedRevocation: true,
+    // An admission is a registration at the destination, and the destination issues the binding for a DID it holds.
+    // The passport arriving here cannot carry one from the destination yet - the DID is not in its register - so
+    // requiring one would refuse every honest migration. This is the same closed loop as the registration route, and
+    // the same exception: a reader of a passport still expects a binding. (SECURITY: F1, F5)
+    expectRegistryBinding: false,
     ...options.passportOptions,
   });
   const passportValid = passportCheck.valid;

@@ -23,6 +23,8 @@ import {
   cardsFromPassports,
   createWorkAgreement,
   generateAgentIdentity,
+  issueRegistryBinding,
+  publicJwkFromMultibase,
   issueCalibrationCredential,
   issueCompletionAttestation,
   issueExportCredential,
@@ -68,9 +70,34 @@ export function terms(client: AgentIdentity, worker: AgentIdentity): WorkTerms {
   };
 }
 
-export async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
+/**
+ * A passport for one party, homed at a registry when one is named.
+ *
+ * The destination's gate (R-061) verifies the agent's passport before it admits anything, and a passport whose key
+ * no registry bound is `valid-unchecked` - not valid. So the agent's passport is homed at the source registry, which
+ * signs the binding, and `admit` pins that key.
+ */
+export async function passportFor(identity: AgentIdentity, home?: AgentIdentity): Promise<PassportEnvelope> {
+  const registryBinding =
+    home === undefined
+      ? undefined
+      : (
+          await issueRegistryBinding({
+            registryDid: home.did,
+            registryKey: home.keys.assertion,
+            did: identity.did,
+            verificationKeyMultibase: identity.keys.verification.publicKeyMultibase,
+            verificationKeyId: `${identity.did}#${identity.keys.verification.publicKeyMultibase}`,
+            statusIndex: 0,
+            statusList: `${home.did}/statuslist`,
+            now: WORK_AT,
+            expiresAt: new Date(WORK_AT.getTime() + 90 * 86400 * 1000),
+          })
+        ).compact;
   return await assemblePassport({
     subjectDid: identity.did,
+    ...(home === undefined ? {} : { homeRegistry: home.did }),
+    ...(registryBinding === undefined ? {} : { registryBinding }),
     now: WORK_AT,
     layers: [
       {
@@ -113,7 +140,7 @@ export async function migration(): Promise<Migration> {
   const sourceRegistry = generateAgentIdentity();
   const destinationRegistry = generateAgentIdentity();
 
-  const passport = await passportFor(agent);
+  const passport = await passportFor(agent, sourceRegistry);
   const passports = await Promise.all([client, witness, sourceRegistry, destinationRegistry].map((identity) => passportFor(identity)));
   const cards = cardsFromPassports(passport, ...passports);
 
@@ -278,6 +305,11 @@ export async function admit(m: Migration, overrides: Partial<Parameters<typeof a
     destination: signer(m.destinationRegistry),
     destinationNetwork: { did: m.destination.network.did, name: "Beta" },
     now: ADMIT_AT,
+    passportOptions: {
+      registryBindingKeys: {
+        [m.sourceRegistry.did]: publicJwkFromMultibase(m.sourceRegistry.keys.assertion.publicKeyMultibase) as unknown as Record<string, unknown>,
+      },
+    },
     ...overrides,
   });
 }

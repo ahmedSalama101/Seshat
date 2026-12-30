@@ -24,12 +24,36 @@ import {
   sampleC1,
   sampleC2,
   SAMPLE_SCRIBE,
+  verifyPassport,
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/**
+ * The passport these tests present.
+ *
+ * A selective presentation is an SD-JWT envelope, which this build writes as 1.1, and a registry binding is carried
+ * only in a 1.2 passport: there is no member for one here. So these passports are unbound, the passport-level verdict
+ * inside the presentation is `valid-unchecked`, and what the tests hold is the presentation's own reading - which is
+ * the subject of this file.
+ */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  return await assemblePassport(options);
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const VERIFIER = "did:seshat:verifier";
 const NONCE = "challenge-for-the-openid4vc-tests";
 const OPTIONS = {
@@ -41,7 +65,7 @@ const OPTIONS = {
 
 async function selectivePassport(): Promise<{ identity: AgentIdentity; passport: PassportEnvelope }> {
   const identity = generateAgentIdentity();
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [

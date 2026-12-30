@@ -797,6 +797,28 @@ export class RegistryDirectory {
     }
   }
 
+  /**
+   * The registry's signed statement that a key belongs to one of its DIDs, or null when it holds none.
+   *
+   * A verifier that reached the home registry holds its card, which is the key this is checked against, so the walk
+   * that established where the identity lives can also check whose key it is. Without this, an honest passport homed
+   * at a reachable registry came back `valid-unchecked` - the binding was never asked for - and `valid` was false.
+   * (SECURITY: F1, F5)
+   */
+  async binding(endpoint: RegistryEndpoint, did: string): Promise<string | null> {
+    this.checkTransport(endpoint);
+    const id = did.startsWith("did:seshat:") ? did.slice("did:seshat:".length) : null;
+    if (id === null) return null;
+    const response = await this.get(`${endpoint.url}/did/seshat/${id}/binding`, "application/json", "walk");
+    if (response.status !== 200) return null;
+    try {
+      const body = JSON.parse(response.text) as { binding?: unknown };
+      return typeof body.binding === "string" && body.binding !== "" ? body.binding : null;
+    } catch {
+      return null;
+    }
+  }
+
   async card(endpoint: RegistryEndpoint): Promise<RegistryCard> {
     this.checkTransport(endpoint);
     const response = await this.get(`${endpoint.url}/card`, "application/json", "walk");
@@ -1734,7 +1756,22 @@ async function runFederatedVerification(
   }
 
   const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}), ...cards } };
+  // The home registry's card is the key a binding is checked against, and the home registry is where the binding is
+  // published. Both are in hand by the time the walk ends, so the walk answers "whose key is this" as well as "where
+  // does this identity live" - a passport the walk reached its home for is not left unchecked about its key.
+  const homeEndpoint =
+    home !== null && homeUrl !== null ? registryEndpoint(home, homeUrl) : null;
+  const bindingOptions =
+    homeCard !== null && homeEndpoint !== null
+      ? {
+          registryBindingKeysFromCard: true as const,
+          registryCards: { [homeCard.did]: homeCard.c1_credential },
+          registryBindingFetcher: async (input: { did: string; homeRegistry: string }): Promise<string | null> =>
+            input.homeRegistry === homeEndpoint.did ? await directory.binding(homeEndpoint, input.did) : null,
+        }
+      : {};
   const offline = await verifyPassport(enriched, {
+    ...bindingOptions,
     statusLists:
       options.statusLists === undefined
         ? new HttpStatusListFetcher({
