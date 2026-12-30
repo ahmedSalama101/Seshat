@@ -46,6 +46,11 @@ COPY --from=build /app/zk/artifacts ./zk/artifacts
 COPY --from=build /app/zk/crs ./zk/crs
 COPY --from=build /app/zk/node_modules ./zk/node_modules
 COPY --from=build /app/zk/package.json ./zk/package.json
+# The C7 refresh and the supervisor that runs it beside the registry. Both are plain scripts that read the
+# compiled output above, so they are copied rather than built, and `deploy/fly-start.mjs` is what a host that
+# runs one process per machine starts (see fly.toml).
+COPY scripts/c7-refresh.mjs ./scripts/c7-refresh.mjs
+COPY deploy/fly-start.mjs ./deploy/fly-start.mjs
 ENV SESHAT_ZK_ROOT=/app/zk
 ENV SESHAT_CRS_DIR=/app/zk/crs
 USER seshat
@@ -62,5 +67,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch(process.env.SESHAT_HEALTHCHECK_URL).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # --require-https behind a proxy that terminates TLS; the registry still refuses plain HTTP for
 # anything but the probe paths, and the probe uses /ready over the loopback.
-ENTRYPOINT ["node", "dist/src/cli.js"]
-CMD ["registry", "serve", "--dir", "/data", "--port", "8080", "--host", "0.0.0.0", "--log-json"]
+# `node` is the entrypoint rather than the CLI itself, because a host that runs one process per machine
+# overrides the command and not the entrypoint: `fly.toml` names `deploy/fly-start.mjs`, which starts this same
+# command and the refresh beside it. docker-compose.yml overrides the command and names the CLI in full.
+ENTRYPOINT ["node"]
+CMD ["dist/src/cli.js", "registry", "serve", "--dir", "/data", "--port", "8080", "--host", "0.0.0.0", "--log-json"]

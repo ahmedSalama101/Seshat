@@ -378,3 +378,29 @@ off, which is the right default, and that flag is the documented way to turn the
 - **No automatic certificate renewal.** The certificate is a file you mount.
 - **No log shipping.** `--log-json` writes to stdout; whatever collects stdout is your choice.
 - **No metrics history.** `/metrics` is a snapshot of counters since this process started.
+
+## On Fly.io
+
+`fly.toml` and `deploy/fly-start.mjs` are the whole of it: one app in `fra`, the repository's own `Dockerfile`,
+a volume at `/data`, and one machine that runs the registry and the five-minute C7 refresh together.
+
+```bash
+fly apps create <app>
+fly volumes create seshat_data --region fra --size 1
+fly deploy --app <app>
+```
+
+One machine and not two, because the refresh writes the C7 layer files that live in the registry's own
+directory and a Fly volume is attached to exactly one machine. `deploy/fly-start.mjs` is the supervisor that
+makes that one machine run both: it starts `registry serve` exactly as the image's `CMD` does and
+`scripts/c7-refresh.mjs` against `$SESHAT_C7_DIR` (default `/data/c7`), restarts the refresh if it exits, and
+stops both on `SIGTERM`. `auto_stop_machines = false` and `min_machines_running = 1` keep the machine up,
+because a sleeping machine runs no refresh and answers no registry.
+
+Fly terminates TLS at its proxy and forwards to port 8080, so the container serves plain HTTP behind
+`force_https = true` and the health check reads `/ready` on that port. The registry's own TLS flags are for a
+deployment that terminates TLS itself; this one does not.
+
+`test/fly-deploy.test.ts` holds the config to the image: the command Fly runs is a file the image copies, the
+published port is the port the supervisor listens on, the volume is the directory the registry keeps, and the
+machine is told to stay up.
