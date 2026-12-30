@@ -40,8 +40,35 @@ import {
   type WorkAgreement,
   type WorkTerms,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    ...(registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const DAY = 86400 * 1000;
 
 interface Parties {
@@ -69,7 +96,7 @@ function terms(client: AgentIdentity, worker: AgentIdentity): WorkTerms {
 }
 
 async function passportFor(identity: AgentIdentity, guild: IssuingParty): Promise<PassportEnvelope> {
-  return await assemblePassport({
+  return await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [
@@ -412,13 +439,13 @@ test("a verified attestation lands in the passport and the work record says so",
   });
   const at = new Date(NOW.getTime() + 3 * DAY);
 
-  const before = await verifyPassport(p.workerPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
+  const before = await verifyBound(p.workerPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(before.valid, true);
   assert.equal(before.work.present, 0);
   assert.equal(before.strength, "weak");
 
   const updated = attachAttestation(p.workerPassport, attestation, { cards: cardsFromPassports(p.clientPassport) });
-  const after = await verifyPassport(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
+  const after = await verifyBound(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: at, trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(after.valid, true, after.errors.join("\n"));
   assert.equal(after.work.present, 1);
   assert.equal(after.work.valid, 1);
@@ -443,7 +470,7 @@ test("a self-issued attestation does not lift the work record", async () => {
     p.worker.did,
   );
   const updated = attachAttestation(p.workerPassport, forged);
-  const after = await verifyPassport(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, trustedCards: p.cards, trustedCardSource: "own-list" });
+  const after = await verifyBound(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(after.valid, false);
   assert.equal(after.work.valid, 0);
   assert.equal(after.work.bestTrust, null);
@@ -497,9 +524,11 @@ test("renewing a passport keeps its attestations", async () => {
     c1: sampleC1(p.worker, SAMPLE_SCRIBE, new Date(NOW.getTime() + 30 * DAY)),
     identity: p.worker,
     now: new Date(NOW.getTime() + 30 * DAY),
+    // A renewal of a bound passport carries the registry's fresh binding: dropping it is refused by name.
+    registryBinding: await REGISTRY.bindingFor(p.worker),
   });
   assert.equal(renewed.attestations?.length, 1);
-  const verdict = await verifyPassport(renewed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: new Date(NOW.getTime() + 30 * DAY), trustedCards: p.cards, trustedCardSource: "own-list" });
+  const verdict = await verifyBound(renewed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: new Date(NOW.getTime() + 30 * DAY), trustedCards: p.cards, trustedCardSource: "own-list" });
   assert.equal(verdict.valid, true, verdict.errors.join("\n"));
   assert.equal(verdict.work.valid, 1);
 });

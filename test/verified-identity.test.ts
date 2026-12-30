@@ -26,12 +26,39 @@ import {
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    ...(registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 
 /** A passport for one identity, carrying whatever extra C1 members the case needs. */
 async function passportFor(identity: AgentIdentity, extra: Record<string, unknown> = {}): Promise<PassportEnvelope> {
-  return await assemblePassport({
+  return await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [
@@ -111,7 +138,7 @@ async function world(options: { ownerMember?: "owner_did" | "creator_did"; claim
 
 test("a credential from a configured provider verifies the human behind the agent", async () => {
   const w = await world();
-  const verdict = await verifyPassport(w.agent, { now: NOW, ownerPassport: w.owner, identityProviders: w.providers });
+  const verdict = await verifyBound(w.agent, { now: NOW, ownerPassport: w.owner, identityProviders: w.providers });
   assert.equal(verdict.valid, true, JSON.stringify(verdict.errors));
   const check = verdict.checks.find((entry) => entry.id === "owner-identity");
   assert.equal(check?.status, "pass");
@@ -125,7 +152,7 @@ test("a credential from a configured provider verifies the human behind the agen
 
 test("with no owner_did the creator is read as the owner, and the verdict says which it used", async () => {
   const w = await world({ ownerMember: "creator_did" });
-  const verdict = await verifyPassport(w.agent, { now: NOW, ownerPassport: w.owner, identityProviders: w.providers });
+  const verdict = await verifyBound(w.agent, { now: NOW, ownerPassport: w.owner, identityProviders: w.providers });
   assert.equal(verdict.owner?.did, w.ownerDid);
   assert.equal(verdict.owner?.source, "creator_did");
   const link = verdict.checks.find((entry) => entry.id === "owner-link");
@@ -134,7 +161,7 @@ test("with no owner_did the creator is read as the owner, and the verdict says w
 
 test("an owner nobody supplied still verifies, and the verdict says the link was not walked", async () => {
   const w = await world();
-  const verdict = await verifyPassport(w.agent, { now: NOW });
+  const verdict = await verifyBound(w.agent, { now: NOW });
   assert.equal(verdict.valid, true);
   const check = verdict.checks.find((entry) => entry.id === "owner-identity");
   assert.equal(check?.status, "skipped");
@@ -149,7 +176,7 @@ test("an owner with no credential verifies, at the lower strength", async () => 
   const human = generateAgentIdentity();
   const ownerWithout = await passportFor(human);
   const owned = await passportFor(generateAgentIdentity(), { owner_did: human.did });
-  const verdict = await verifyPassport(owned, { now: NOW, ownerPassport: ownerWithout, identityProviders: w.providers });
+  const verdict = await verifyBound(owned, { now: NOW, ownerPassport: ownerWithout, identityProviders: w.providers });
   assert.equal(verdict.valid, true);
   const check = verdict.checks.find((entry) => entry.id === "owner-identity");
   assert.equal(check?.status, "skipped");
@@ -159,7 +186,7 @@ test("an owner with no credential verifies, at the lower strength", async () => 
 
 test("a credential from a provider the verifier did not configure establishes nothing", async () => {
   const w = await world();
-  const verdict = await verifyPassport(w.agent, { now: NOW, ownerPassport: w.owner });
+  const verdict = await verifyBound(w.agent, { now: NOW, ownerPassport: w.owner });
   assert.equal(verdict.valid, false);
   const check = verdict.checks.find((entry) => entry.id === "owner-identity");
   assert.equal(check?.status, "fail");
@@ -173,7 +200,7 @@ test("a credential about somebody else is not evidence about this owner", async 
   const human = generateAgentIdentity();
   const owner = await passportFor(human, { verified_identity: { jws } });
   const agent = await passportFor(generateAgentIdentity(), { owner_did: human.did });
-  const verdict = await verifyPassport(agent, { now: NOW, ownerPassport: owner, identityProviders: w.providers });
+  const verdict = await verifyBound(agent, { now: NOW, ownerPassport: owner, identityProviders: w.providers });
   assert.equal(verdict.valid, false);
   assert.match(verdict.checks.find((entry) => entry.id === "owner-identity")?.detail ?? "", /is about .* and the owner is/);
 });
@@ -188,7 +215,7 @@ test("a forged signature or a wrong typ is refused", async () => {
   for (const [name, jws] of cases) {
     const owner = await passportFor(human, { verified_identity: { jws } });
     const agent = await passportFor(generateAgentIdentity(), { owner_did: human.did });
-    const verdict = await verifyPassport(agent, { now: NOW, ownerPassport: owner, identityProviders: w.providers });
+    const verdict = await verifyBound(agent, { now: NOW, ownerPassport: owner, identityProviders: w.providers });
     assert.equal(verdict.valid, false, `${name} must not verify`);
     assert.equal(verdict.checks.find((entry) => entry.id === "owner-identity")?.status, "fail", name);
   }
@@ -220,6 +247,6 @@ test("owner_did must be a bare DID, not a DID URL", async () => {
     (error: Error) => /owner_did/.test(JSON.stringify(error)),
   );
   const good = await passportFor(identity, { owner_did: generateAgentIdentity().did });
-  const verdict = await verifyPassport(good, { now: NOW });
+  const verdict = await verifyBound(good, { now: NOW });
   assert.equal(verdict.valid, true, JSON.stringify(verdict.errors));
 });
