@@ -5476,6 +5476,12 @@ export async function verifyOnline(
   // body whose credentials do not verify at all, which is what an unauthenticated caller sends.
   const cheapGate = await verifyPassport(passport, {
     now,
+    // The status lists are part of what a passport's credentials say, and a list this registry can read is read:
+    // leaving the fetcher out would refuse a credential for a list nobody tried to reach.
+    statusLists: fetcher,
+    knownRegistries: policy.knownRegistries ?? [store.registryDid],
+    ...(policy.maxStatusListAgeSeconds !== undefined ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds } : {}),
+    ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
     trustedCards: { ...(passport.issuers ?? {}) },
     trustedCardSource: "own-list" as const,
     allowSelfIssuedLayers: [
@@ -5492,7 +5498,23 @@ export async function verifyOnline(
   // A passport homed somewhere else is not this registry's to judge on its own records. Either
   // its home is reachable through a trust list this registry accepts, or it does not pass.
   if (home !== null && home !== store.registryDid) {
-    if (cheapGate.status === "invalid") {
+    // A list this gate could not reach is not a structural failure: the walk is where a list's origin becomes
+    // reachable, so judging it here would refuse the passport for the thing the walk exists to establish. What the
+    // gate refuses is a credential whose signature, hash, shape or dates do not hold.
+    const structuralFailure =
+      // `layer-credentials` is a roll-up of the per-layer checks below it, so it is not counted twice: a credential
+      // that fails only because its status list was unreachable is not a structural failure.
+      cheapGate.checks.some(
+        (check) =>
+          check.status === "fail" &&
+          check.id !== "status-lists" &&
+          check.id !== "revocation" &&
+          check.id !== "layer-credentials",
+      ) ||
+      cheapGate.layers.some(
+        (layer) => layer.present && layer.checks.some((check) => check.status === "fail" && check.id !== "status-list"),
+      );
+    if (structuralFailure) {
       return {
         valid: false,
         evidence: { checked: 0, refused: false, checks: [] },
@@ -5693,7 +5715,7 @@ export async function verifyOnline(
     ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
     attestedIssuers: attestedSet,
   });
-  const subjectDid = offline.subject?.did ?? "";
+  const subjectDid = offlineFinal.subject?.did ?? "";
   // The subject's own card is resolved from C1, so it is not a card the registry supplied.
   const added = cardsAdded.filter((did) => did !== subjectDid);
   const subjectRecord = subjectDid ? store.get(subjectDid) : null;
@@ -5705,7 +5727,7 @@ export async function verifyOnline(
   const subjectBound = typeof subjectRecord?.credentials_hash === "string" && subjectRecord.credentials_hash !== "";
   const credentialsMatch = subjectBound && subjectRecord?.credentials_hash === credentialsHash(passport);
 
-  const issuers = offline.layers
+  const issuers = offlineFinal.layers
     .filter((layer) => layer.present && typeof layer.issuer === "string")
     .map((layer) => layer.issuer as string)
     .filter((did, index, all) => all.indexOf(did) === index)
@@ -5722,7 +5744,7 @@ export async function verifyOnline(
       };
     });
   const strongIssuers = new Set(
-    offline.layers
+    offlineFinal.layers
       .filter((layer) => layer.present && typeof layer.issuer === "string" && (STRONG_LAYERS as readonly string[]).includes(layer.layer))
       .map((layer) => layer.issuer as string),
   );
