@@ -45,7 +45,41 @@ const daemon = new RefreshDaemon({
   },
 });
 
-daemon.start();
+/**
+ * One pass, printed.
+ *
+ * `RefreshDaemon.tick` returns what it did - what it refreshed, what it skipped, what failed - and `start()` calls
+ * it without telling anybody. That was the whole of this script's log: two lines at startup and nothing after, so
+ * a pass that refreshed nothing and a pass that failed on every layer looked the same from outside. It happened
+ * here: a layer file owned by another user failed every write with EACCES for a minute, and the only record was
+ * silence.
+ *
+ * So the loop is this script's, one tick at a time, and every pass that did something is one line: what moved, and
+ * what could not be moved and why. A quiet pass stays quiet - a heartbeat every 30 seconds is not a log, it is a
+ * log with the signal buried in it.
+ */
+async function pass() {
+  let result;
+  try {
+    result = await daemon.tick();
+  } catch (error) {
+    process.stderr.write(`refresh pass failed: ${error instanceof Error ? error.message : String(error)}\n`);
+    return;
+  }
+  for (const id of result.refreshed) process.stdout.write(`c7-refresh: refreshed ${id}\n`);
+  for (const failure of result.failed) process.stderr.write(`c7-refresh: could not refresh ${failure.id}: ${failure.error}\n`);
+}
+
+let running = false;
+const timer = setInterval(() => {
+  if (running) return;
+  running = true;
+  void pass().finally(() => {
+    running = false;
+  });
+}, intervalSeconds * 1000);
+timer.unref();
+void pass();
 // `start` unrefs its timer on purpose, so the library does not hold a process open. This script's job is to stay
 // open, so it holds its own reference and clears it on the way out.
 const keepAlive = setInterval(() => {}, 1 << 30);
@@ -55,7 +89,7 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, () => {
     if (stopping) return;
     stopping = true;
-    daemon.stop();
+    clearInterval(timer);
     clearInterval(keepAlive);
     process.stdout.write(`c7-refresh: ${signal}, stopping after the pass in flight\n`);
   });
