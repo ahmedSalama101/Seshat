@@ -22,6 +22,7 @@
  */
 
 import { CompactSign, compactVerify } from "jose";
+import { canonicalize, duplicateMemberName } from "./canonical.js";
 import { PassportError } from "./issue.js";
 import { signingKey } from "./keys.js";
 import { keyIdFor } from "./didseshat.js";
@@ -83,7 +84,9 @@ export async function issueRegistryBinding(options: {
     expires_at: options.expiresAt.toISOString(),
   };
   const key = await signingKey(options.registryKey);
-  const compact = await new CompactSign(new TextEncoder().encode(JSON.stringify(claims)))
+  // RFC 8785 canonical form, the same rule every other signed object in this project follows: one value, one
+  // serialisation, so a signature over these claims cannot be read as a different statement by another parser.
+  const compact = await new CompactSign(new TextEncoder().encode(canonicalize(claims)))
     .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: keyIdFor(options.registryDid, options.registryKey.keyId) })
     .sign(key);
   return { compact, claims };
@@ -109,11 +112,31 @@ export async function verifyRegistryBinding(options: {
   /** The home registry the passport names, so a binding signed by another registry is named rather than implied. */
   registryDid?: string;
   at: Date;
+  /**
+   * Clock skew allowed on `issued_at`, in seconds. Defaults to 60.
+   *
+   * A registry signs when it answers and the verifier dates its run when it started, so the two clocks are always a
+   * little apart - the same allowance every other verifier in this project makes. Without it, an honest binding is
+   * refused for being issued a millisecond after the run that reads it began.
+   */
+  clockSkewSeconds?: number;
 }): Promise<{ valid: boolean; reasons: string[]; claims: RegistryBindingClaims | null }> {
   let claims: RegistryBindingClaims;
   try {
     const { payload } = await compactVerify(options.compact, options.registryPublicJwk, { algorithms: ["EdDSA"] });
-    claims = JSON.parse(new TextDecoder().decode(payload)) as RegistryBindingClaims;
+    const text = new TextDecoder().decode(payload);
+    // Two parsers, one statement: a payload that names a member twice is refused rather than read as whatever the
+    // last one said (RFC 8785, the rule the rest of this project applies to signed bytes).
+    const duplicate = duplicateMemberName(text);
+    if (duplicate !== null) {
+      return { valid: false, reasons: [`the binding names ${duplicate} twice in one object`], claims: null };
+    }
+    claims = JSON.parse(text) as RegistryBindingClaims;
+    // And the bytes are the canonical form of what they say, so the signature covers one representation and not
+    // whichever one a reader happens to reconstruct.
+    if (canonicalize(claims) !== text) {
+      return { valid: false, reasons: ["the binding's bytes are not its canonical form, so what was signed is ambiguous"], claims: null };
+    }
   } catch (error) {
     return {
       valid: false,
@@ -153,8 +176,10 @@ export async function verifyRegistryBinding(options: {
   }
   if (!Number.isFinite(issuedAt)) {
     reasons.push(`the binding's issue time ${JSON.stringify(claims.issued_at)} is not a date`);
-  } else if (options.at.getTime() < issuedAt) {
-    reasons.push(`the binding starts at ${claims.issued_at}`);
+  } else if (options.at.getTime() + (options.clockSkewSeconds ?? 60) * 1000 < issuedAt) {
+    // A binding dated later than this run by more than the allowance is refused; a millisecond of skew is not a
+    // forgery, and refusing it made every honest binding on the network path invalid.
+    reasons.push(`the binding starts at ${claims.issued_at}, later than this verification`);
   }
   return { valid: reasons.length === 0, reasons, claims };
 }

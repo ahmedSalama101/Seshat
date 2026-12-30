@@ -2410,6 +2410,11 @@ export async function registerPassport(
     // This registry's own list, and the registries on its trust list, are lists a verifier
     // here can check a home-less passport against (SECURITY-REVIEW-CRYPTO-STATE 8).
     knownRegistries: [context.store.registryDid, ...context.trustedRegistries.map((entry) => entry.did)],
+    // Registration is what creates the binding, so no passport can carry one here: this DID is not in the register
+    // yet and the binding endpoint answers 404 for it. This is the only place a skipped binding is not a doubtful
+    // identity, and the only caller that passes false - every reader of a passport, including this registry's own
+    // `/verify`, expects one. (SECURITY: F1, F5)
+    expectRegistryBinding: false,
   });
   if (!verdict.valid) {
     return respond({
@@ -3550,26 +3555,13 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           const did = `did:seshat:${id}`;
           const record = store.get(did);
           if (!record) return json(response, { status: 404, body: { error: "notFound", did } });
-          const verificationKey = (decodeLayerCredential(record.c1_credential).layer as C1CoreIdentity)
-            .cryptographic_keys.verification_key.public_key_multibase;
-          const keyId =
-            (record.did_document.verificationMethod ?? []).find((method) => method.publicKeyMultibase === verificationKey)?.id ??
-            `${did}#${verificationKey}`;
-          const issuedAt = new Date();
-          const binding = await issueRegistryBinding({
-            registryDid: store.registryDid,
-            registryKey: store.identity.keys.assertion,
-            did,
-            verificationKeyMultibase: verificationKey,
-            verificationKeyId: keyId,
-            statusIndex: record.status_list_index,
-            statusList: listId(),
-            now: issuedAt,
-            expiresAt: new Date(issuedAt.getTime() + 90 * 86400 * 1000),
-          });
+          // The registry's own clock, the same one the rest of the route reads: a binding dated by a second clock is
+          // a binding a verifier that started its run a moment ago reads as issued in its future.
+          const compact = await bindingForRecord(store, did, listId(), clock());
+          const claims = JSON.parse(Buffer.from(String(compact).split(".")[1] as string, "base64url").toString("utf8")) as unknown;
           return json(response, {
             status: 200,
-            body: { did, binding: binding.compact, claims: binding.claims },
+            body: { did, binding: compact, claims },
           });
         }
 
@@ -4999,6 +4991,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               clock(),
               registryCard,
               {
+                statusListId: listId(),
                 ...(options.maxStatusListAgeSeconds !== undefined
                   ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
                   : {}),
@@ -5083,6 +5076,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               clock(),
               registryCard,
               {
+                statusListId: listId(),
                 ...(options.maxStatusListAgeSeconds !== undefined
                   ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
                   : {}),
@@ -5452,6 +5446,39 @@ export interface OnlineVerdict {
  * here — and, when the passport is homed at another registry, the federation checks that
  * decide whether that registry is acceptable here.
  */
+/**
+ * The binding this registry issues for one of its own DIDs, or null when it holds no record for it.
+ *
+ * One implementation for the endpoint that publishes it and for the verification that checks it, so a registry
+ * verifying its own passport reads exactly the bytes it would serve to anyone else. (SECURITY: F1, F5)
+ */
+async function bindingForRecord(
+  store: RegistryBackend,
+  did: string,
+  statusList: string,
+  now: Date = new Date(),
+): Promise<string | null> {
+  const record = store.get(did);
+  if (record === null) return null;
+  const verificationKey = (decodeLayerCredential(record.c1_credential).layer as C1CoreIdentity).cryptographic_keys
+    .verification_key.public_key_multibase;
+  const keyId =
+    (record.did_document.verificationMethod ?? []).find((method) => method.publicKeyMultibase === verificationKey)?.id ??
+    `${did}#${verificationKey}`;
+  const binding = await issueRegistryBinding({
+    registryDid: store.registryDid,
+    registryKey: store.identity.keys.assertion,
+    did,
+    verificationKeyMultibase: verificationKey,
+    verificationKeyId: keyId,
+    statusIndex: record.status_list_index,
+    statusList,
+    now,
+    expiresAt: new Date(now.getTime() + 90 * 86400 * 1000),
+  });
+  return binding.compact;
+}
+
 export async function verifyOnline(
   store: RegistryBackend,
   fetcher: StatusListFetcher,
@@ -5474,6 +5501,13 @@ export async function verifyOnline(
     acceptedAttesters?: string[];
     /** The registries whose status lists this registry will check a home-less passport against. */
     knownRegistries?: string[];
+    /**
+     * Whether this verdict is expected to have a checkable registry binding. True for `/verify` and the UI; false
+     * only for the admission path, which calls `verifyPassport` directly rather than through here.
+     */
+    expectRegistryBinding?: boolean;
+    /** The status list this registry publishes, so a binding it issues itself names the right one. */
+    statusListId?: string;
   } = {},
   federation?: OnlineFederationOptions,
 ): Promise<OnlineVerdict> {
@@ -5487,7 +5521,27 @@ export async function verifyOnline(
   // layer allowed to be self-issued. Issuer trust is exactly what the walk would change, so a gate that judged it
   // would refuse a passport for a fact the walk has not been allowed to establish yet. What it still refuses is a
   // body whose credentials do not verify at all, which is what an unauthenticated caller sends.
+  //
+  // What it therefore does not refuse is a forged passport that is consistent with itself: a DID nobody registered,
+  // seven layers signed by the passport's own keys, and no check failing. That is by construction - structure is all
+  // this gate judges - so the cost an attacker can buy here is one walk and one verification slot, bounded by the
+  // verification's deadline and by the work budget on `/verify`, and the answer it gets is a verdict about the
+  // passport's shape, not about who the subject is. (SECURITY: F8)
+  // What this registry can say about a binding without asking anyone: its own key, from its own card, and the
+  // binding it issues itself for a DID it holds. A passport homed here is checked against both, so `/verify` stops
+  // reporting "binding skipped" for the one registry that can actually answer. (SECURITY: F1, F5)
+  const bindingOptions = {
+    ...(registryCard !== undefined
+      ? { registryBindingKeysFromCard: true, registryCards: { [store.registryDid]: registryCard } }
+      : {}),
+    registryBindingFetcher: async (input: { did: string; homeRegistry: string }): Promise<string | null> =>
+      input.homeRegistry === store.registryDid && policy.statusListId !== undefined
+        ? bindingForRecord(store, input.did, policy.statusListId, now)
+        : null,
+    ...(policy.expectRegistryBinding !== undefined ? { expectRegistryBinding: policy.expectRegistryBinding } : {}),
+  };
   const cheapGate = await verifyPassport(passport, {
+    ...bindingOptions,
     now,
     // The status lists are part of what a passport's credentials say, and a list this registry can read is read:
     // leaving the fetcher out would refuse a credential for a list nobody tried to reach.
@@ -5717,6 +5771,7 @@ export async function verifyOnline(
   if (registryCard) trustedCards[store.registryDid] = registryCard;
 
   const offlineFinal = await verifyPassport(enriched, {
+    ...bindingOptions,
     trustedCards,
     trustedCardSource: "registry-record" as const,
     statusLists: fetcher,

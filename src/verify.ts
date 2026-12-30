@@ -432,6 +432,15 @@ export interface VerifyOptions {
    */
   registryBindingFetcher?: (input: { did: string; homeRegistry: string }) => Promise<string | null>;
   /**
+   * Whether this verdict is expected to have a checkable registry binding. True by default.
+   *
+   * It is false in exactly one place: a registry deciding whether to *admit* a passport. The binding is what the
+   * registry issues once it holds the record, so requiring one before admission is a closed loop - the DID is not in
+   * the register yet, and `GET /did/seshat/<id>/binding` answers 404 for it. Every other caller, including this
+   * registry's own `/verify`, leaves it true, and a skipped binding there is not a valid verdict. (SECURITY: F1, F5)
+   */
+  expectRegistryBinding?: boolean;
+  /**
    * Where the cards in `trustedCards` came from. Required for them to count: a card is worth what
    * its source is worth, so a caller must name the source rather than let membership in a map
    * stand in for one (INTEROP report, docs-versus-code lens 1). Absent means the cards are the
@@ -1529,6 +1538,7 @@ async function verifyPassportUnguarded(
       ...(presentedList === undefined ? {} : { statusList: presentedList }),
       registryDid: signedHome,
       at: now,
+      clockSkewSeconds: skew,
     });
     if (keySource !== null) result.registry_binding_key_source = keySource;
     if (binding.valid) {
@@ -2326,8 +2336,15 @@ async function verifyPassportUnguarded(
     result.errors.push("revocation was required to be checked, and it was not");
   }
   result.revocation_consulted = revocationChecked || statusListsChecked || feedChecked;
-  result.valid = !anyFail && !refusedUnchecked;
-  result.status = result.valid ? (unchecked ? "valid-unchecked" : "valid") : "invalid";
+  // `valid` is the field a caller reads without reading the word next to it, so it may not say true about a passport
+  // whose key was never shown to belong to its identifier: the binding check is the one that answers "whose key is
+  // this", and without it a forged passport is exactly as well-formed as an honest one. The verdict keeps the word
+  // `valid-unchecked` - it is not `invalid`, nothing was found wrong - and `valid` says false so the boolean and the
+  // word cannot disagree. This is the only case where the two part company: a revocation path that did not run is a
+  // weaker verdict, not a doubtful identity. (SECURITY: F1, F5)
+  const checked = !anyFail && !refusedUnchecked;
+  result.valid = checked && !(bindingUnchecked && options.expectRegistryBinding !== false);
+  result.status = !checked ? "invalid" : unchecked ? "valid-unchecked" : "valid";
 
   // R-097: what verification is worth when the world is on fire, decided here and not next to the path.
   // A caller that says nothing about its services gets nothing new; a caller that does gets a verdict

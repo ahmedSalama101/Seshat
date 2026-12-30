@@ -268,7 +268,7 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
   seshat tier verify --credential <f> --authority <passport> [--worker <passport>]
                  [--trusted-authority <passport>] [--tier <tier>]
                  [--attestation <f>] [--nonce <nonce>]
-                 [--status-lists <dir> | --status-list-url <url>] [--registry-key <did>=<file>]
+                 [--status-lists <dir> | --status-list-url <url>]
                  [--max-status-list-age <dur>] [--allow-unchecked-revocation]
       Without --trusted-authority the authority's card came with the credential, so the verifier
       can say the key is the authority's and not who the authority is: the authority is reported
@@ -2686,6 +2686,14 @@ async function cmdTierIssue(args: Args): Promise<number> {
 }
 
 async function cmdTierVerify(args: Args): Promise<number> {
+  // A tier credential is not a passport: it carries no registry binding, so there is no key for `--registry-key` to be
+  // about. Taking the flag and ignoring it was worse than not having it - a security flag that answers nothing reads
+  // as a check that ran. It is refused by name instead. (SECURITY: F1)
+  if (args.flags.has("registry-key")) {
+    throw new Error(
+      "--registry-key pins the key a passport's registry binding is checked against, and a tier credential carries no registry binding: use `seshat verify --registry-key` for a passport",
+    );
+  }
   const credentialPath = requireFlag(args, "credential");
   const authorityPath = requireFlag(args, "authority");
   const workerPath = flagString(args, "worker");
