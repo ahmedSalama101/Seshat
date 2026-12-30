@@ -26,6 +26,7 @@
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import type { RevocationAuthority } from "./revocation-record.js";
 import { issueSuspensionRegister } from "./suspension-register.js";
+import { issueRegistryBinding } from "./registry-binding.js";
 import {
   deviceNullifier,
   entropyCommitment,
@@ -3498,6 +3499,38 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         // recorded here belongs to the registry, and injecting it into a signed document
         // would break its proof. A caller that asks for a resolution result gets the
         // standard shape instead, with `didDocumentMetadata.deactivated` beside it.
+        // The registry's own statement about a DID: the key it accepted and the status bit it assigned, signed with
+        // the registry's key. A DID document is signed by the subject, so it proves the subject said something; this
+        // is the registry saying it, which is what a verifier that was told to read this registry can check.
+        // (SECURITY: F1, F5)
+        if (method === "GET" && path.startsWith("/did/seshat/") && path.endsWith("/binding")) {
+          const id = path.slice("/did/seshat/".length, -"/binding".length);
+          const did = `did:seshat:${id}`;
+          const record = store.get(did);
+          if (!record) return json(response, { status: 404, body: { error: "notFound", did } });
+          const verificationKey = (decodeLayerCredential(record.c1_credential).layer as C1CoreIdentity)
+            .cryptographic_keys.verification_key.public_key_multibase;
+          const keyId =
+            (record.did_document.verificationMethod ?? []).find((method) => method.publicKeyMultibase === verificationKey)?.id ??
+            `${did}#${verificationKey}`;
+          const issuedAt = new Date();
+          const binding = await issueRegistryBinding({
+            registryDid: store.registryDid,
+            registryKey: store.identity.keys.assertion,
+            did,
+            verificationKeyMultibase: verificationKey,
+            verificationKeyId: keyId,
+            statusIndex: record.status_list_index,
+            statusList: listId(),
+            now: issuedAt,
+            expiresAt: new Date(issuedAt.getTime() + 90 * 86400 * 1000),
+          });
+          return json(response, {
+            status: 200,
+            body: { did, binding: binding.compact, claims: binding.claims },
+          });
+        }
+
         if (method === "GET" && path.startsWith("/did/seshat/")) {
           const id = path.slice("/did/seshat/".length);
           const record = store.get(`did:seshat:${id}`);
