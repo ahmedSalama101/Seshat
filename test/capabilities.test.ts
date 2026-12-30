@@ -27,9 +27,17 @@ import {
   type Capability,
   type PassportEnvelope,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
+
 const NOW = new Date("2026-12-19T10:00:00.000Z");
+
+// A valid verdict now needs the registry's own statement that a key is its DID's. One registry for the file: every
+// passport here carries a binding it signed, and every verification pins its key, so a test about a capability limit
+// is not also a test about whose key it is.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
 
 const LIMITS: Capability[] = [
   { capability: "payments.refund", limits: [{ kind: "amount", max: "5000.00", currency: "EUR" }] },
@@ -106,6 +114,8 @@ async function passportWith(capabilities: Capability[]): Promise<PassportEnvelop
   const identity = generateAgentIdentity();
   return await assemblePassport({
     subjectDid: identity.did,
+    homeRegistry: REGISTRY.registryDid,
+    registryBinding: await REGISTRY.bindingFor(identity),
     now: NOW,
     layers: [
       {
@@ -134,7 +144,7 @@ async function passportWith(capabilities: Capability[]): Promise<PassportEnvelop
 }
 
 test("a verified passport carries its capability list and the trust of the layer that stated it", async () => {
-  const verdict = await verifyPassport(await passportWith(LIMITS), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyPassport(await passportWith(LIMITS), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, registryBindingKeys: BINDING_KEYS });
   assert.equal(verdict.capabilities.present, true);
   assert.equal(verdict.capabilities.entries.length, 4);
   // The issuer is the subject in this fixture, so the layer is self-asserted: the reading says so
@@ -162,13 +172,13 @@ test("a passport with no capability list reads as present: false, not as unlimit
       },
     ],
   });
-  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, registryBindingKeys: BINDING_KEYS });
   assert.equal(verdict.capabilities.present, false);
   assert.deepEqual(verdict.capabilities.entries, []);
 });
 
 test("a policy can require a capability, and reads the limit from the passport", async () => {
-  const verdict = await verifyPassport(await passportWith(LIMITS), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyPassport(await passportWith(LIMITS), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, registryBindingKeys: BINDING_KEYS });
   // The passport's C2 is self-issued, so the policy has to say it means to trust the agent's own
   // declaration. Without that, the requirement is not answered at all (see the test below).
   const policy = parseAcceptancePolicy({
@@ -196,7 +206,7 @@ test("a capability requirement with an amount but no currency is refused when th
 });
 
 test("the policy requirement cannot raise a limit the passport does not state", async () => {
-  const verdict = await verifyPassport(await passportWith([{ capability: "payments.refund" }]), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyPassport(await passportWith([{ capability: "payments.refund" }]), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, registryBindingKeys: BINDING_KEYS });
   const policy = parseAcceptancePolicy({
     requireCapability: { capability: "payments.refund", amount: "1.00", currency: "EUR", minTrust: "self-asserted" },
   });
@@ -206,7 +216,7 @@ test("the policy requirement cannot raise a limit the passport does not state", 
 });
 
 test("a self-issued capability list does not answer a requirement unless the policy says so", async () => {
-  const verdict = await verifyPassport(await passportWith(LIMITS), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyPassport(await passportWith(LIMITS), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, registryBindingKeys: BINDING_KEYS });
   // No minTrust: the list is the agent's own declaration, and an agent can mint whatever limits it
   // likes, so the default refuses rather than accepting the agent's word about itself.
   const implicit = parseAcceptancePolicy({ requireCapability: { capability: "payments.refund", amount: "1.00", currency: "EUR" } });

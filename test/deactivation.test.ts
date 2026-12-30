@@ -23,11 +23,13 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   assemblePassport,
+  decodeLayerCredential,
   didDocumentForRegistration,
   generateAgentIdentity,
   HttpDidSource,
   HttpStatusListFetcher,
   SeshatResolver,
+  publicJwkFromMultibase,
   RegistryClient,
   SAMPLE_SCRIBE,
   sampleC1,
@@ -110,6 +112,28 @@ async function registryCard(url: string): Promise<{ did: string; c1_credential: 
   return (await response.json()) as { did: string; c1_credential: string };
 }
 
+/**
+ * The registry's assertion key, as a verifier that pinned it would hold it.
+ *
+ * A passport whose registry binding was checked is the only one that reads `valid` now, and the key to check it with
+ * is the registry's own - the card publishes it. This is what a relying party that trusts one registry does, and it
+ * keeps these assertions about deactivation rather than about whose key the passport carries.
+ */
+/** The binding as a relying party reads it: the registry publishes it at `/did/seshat/<id>/binding`. */
+function bindingFetcherFor(registry: RunningRegistry) {
+  return async (input: { did: string; homeRegistry: string }): Promise<string | null> => {
+    if (input.homeRegistry !== registry.registryDid) return null;
+    const response = await fetch(`${registry.url}/did/seshat/${input.did.slice("did:seshat:".length)}/binding`);
+    if (!response.ok) return null;
+    return ((await response.json()) as { binding?: string }).binding ?? null;
+  };
+}
+
+function bindingKeysFrom(c1Credential: string): Record<string, Record<string, unknown>> {
+  const layer = decodeLayerCredential(c1Credential).layer as { did: string; cryptographic_keys: { assertion_key: { public_key_multibase: string } } };
+  return { [layer.did]: publicJwkFromMultibase(layer.cryptographic_keys.assertion_key.public_key_multibase) as unknown as Record<string, unknown> };
+}
+
 test("deactivation takes an agent out of circulation, and nothing still says yes", async () => {
   await withRegistry(async (registry, dir) => {
     const client = new RegistryClient(registry.url);
@@ -126,6 +150,8 @@ test("deactivation takes an agent out of circulation, and nothing still says yes
     const withCard: PassportEnvelope = { ...entry.passport, issuers: { [card.did]: card.c1_credential } };
     const offlineBefore = await verifyPassport(withCard, {
       statusLists: new HttpStatusListFetcher(),
+      registryBindingKeys: bindingKeysFrom(card.c1_credential),
+      registryBindingFetcher: bindingFetcherFor(registry),
       now: NOW,
     });
     assert.equal(offlineBefore.valid, true, offlineBefore.errors.join("\n"));
@@ -156,6 +182,8 @@ test("deactivation takes an agent out of circulation, and nothing still says yes
     //    published status list, also says no — the bit is set and the check fails closed.
     const offlineAfter = await verifyPassport(withCard, {
       statusLists: new HttpStatusListFetcher(),
+      registryBindingKeys: bindingKeysFrom(card.c1_credential),
+      registryBindingFetcher: bindingFetcherFor(registry),
       now: NOW,
     });
     assert.equal(offlineAfter.valid, false);
@@ -225,6 +253,8 @@ test("a deactivated DID keeps its place in the status list, and a second call is
     const firstWithCard: PassportEnvelope = { ...first.passport, issuers: { [card.did]: card.c1_credential } };
     const stillValid = await verifyPassport(firstWithCard, {
       statusLists: new HttpStatusListFetcher(),
+      registryBindingKeys: bindingKeysFrom(card.c1_credential),
+      registryBindingFetcher: bindingFetcherFor(registry),
       now: NOW,
     });
     assert.equal(stillValid.valid, true, stillValid.errors.join("\n"));
