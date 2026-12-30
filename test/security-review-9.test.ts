@@ -199,7 +199,10 @@ test("five hundred unauthorised registrations against one DID do not fill the lo
     const contests = (log.entries ?? []).filter((row) => row.entry?.type === "contest");
     assert.equal(contests.length, 1, `the log took ${contests.length} contest entries for one DID`);
 
-    const metrics = (await (await fetch(`${registry.url}/metrics`)).json()) as {
+    // `/metrics` requires the admin token now: counters are reconnaissance for whoever picks a target. (SECURITY: F3)
+    const metrics = (await (await fetch(`${registry.url}/metrics`, {
+      headers: { authorization: `Bearer ${registry.store.adminToken}` },
+    })).json()) as {
       contests?: { recorded?: number; deduped?: number; suppressed?: number };
       store?: { log_entries?: number };
     };
