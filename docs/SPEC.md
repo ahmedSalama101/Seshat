@@ -3661,6 +3661,12 @@ log's head hash, its length, the ledger it was published to when an operator nam
 `anchorCommitment` is the 32-byte value a chain transaction would carry: the hash of those claims, so the record
 on chain names the head, the length and the DID and holds none of the log's content.
 
+**This path has been exercised once, on a testnet.** One anchor transaction was signed, sent and mined on Base
+Sepolia - `0x6cf41ec85a8029d3afd16d236d1a097bee07fae0cbc55595cac0efe8e95d61a7`, block 78479706, status success,
+27,000 gas - and the record was read back from the chain's own bytes. That is evidence for the path and not for
+the property: R-088 stays PARTIAL because what it waits on is a ledger the operator does not run and a third
+party that orders the anchors, and a write to a public testnet supplies neither.
+
 **Anyone holding the record can check a log against it.** `verifyActionLogAnchor` checks the subject's signature,
 that the log's length and head are the anchored ones, and that the log's own chain holds entry by entry. Three
 tamperings are caught and named separately: a rewritten entry (it does not hash to the value it carries), a

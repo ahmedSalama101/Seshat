@@ -191,9 +191,31 @@ The USDC addresses are the ones the chains themselves answer for: `symbol()` ret
 `decimals()` returns 6 on both, read from each network rather than copied from a list. The chain ids were
 read the same way (`eth_chainId` returns `0x14a34` and `0x2105`).
 
-**Base mainnet is prepared, not enabled.** No transaction has been sent to it from this build. The live
-test stays skipped and says it needs a funded address; a real write needs an address with ETH and an
-explicit decision about the amount, and neither exists here.
+**Base mainnet is prepared, not enabled.** No transaction has been sent to it from this build. A real write
+needs an address with ETH and an explicit decision about the amount, and neither exists here.
+
+### The write that reached a chain
+
+One anchor write has been made, on Base Sepolia, from a clean checkout of `main` with the key supplied through
+`SESHAT_ANCHOR_KEY_FILE`:
+
+| | |
+| --- | --- |
+| network | Base Sepolia, chain id 84532 |
+| transaction | `0x6cf41ec85a8029d3afd16d236d1a097bee07fae0cbc55595cac0efe8e95d61a7` |
+| block | 78479706 |
+| status | success, 27,000 gas |
+| from, to | `0x1eeafd8e22063573e4626b037216695893d46725`, itself |
+| record | `did-registration:live-1798617809583`, digest `5cce6ece26962e0221581a5be8757d8f63c5482728d7274b1f132229f5632e84` |
+
+The script's own read-back fetched the transaction from the chain, decoded its calldata and printed
+`verify MATCH` for that record, so the bytes on chain are the record that was written. `test/anchor-live-record.test.ts`
+holds the transaction as `test/fixtures/base-sepolia-anchor-tx.json` and checks it the way a reader of the chain
+would: the calldata decodes to the record, the record re-encodes to the same bytes, the transaction went to the
+writer's own address with no value, and - when `SESHAT_ANCHOR_RPC` names a chain - the chain still holds those
+bytes in that block. An earlier attempt from this build was refused by the node as `failed to decode signed
+transaction`; that refusal is what the signer fix in `src/anchor-tx.ts` addressed, and a mined transaction that
+decodes is the evidence it is gone.
 
 ### The dry run
 
