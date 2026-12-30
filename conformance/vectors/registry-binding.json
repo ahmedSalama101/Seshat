@@ -1,0 +1,30 @@
+{
+  "kind": "registry-binding",
+  "note": "verify `binding` as a compact EdDSA JWS over the UTF-8 bytes of its payload, with `public_key_jwk`. The payload is the JSON object `claims`, member for member. A verifier accepts it for the identifier, key, status index and status list it names, and refuses it when the passport presents another identifier, another key, another index or another list, when `registry_did` is not the home registry it checked against, or after `expires_at`",
+  "binding": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImRpZDpzZXNoYXQ6N2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZiNhc3NlcnRpb24tMSJ9.eyJkaWQiOiJkaWQ6c2VzaGF0OjZmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYiLCJleHBpcmVzX2F0IjoiMjAyNy0wMy0zMFQwMDowMDowMC4wMDBaIiwiaXNzdWVkX2F0IjoiMjAyNi0xMi0zMFQwMDowMDowMC4wMDBaIiwicmVnaXN0cnlfZGlkIjoiZGlkOnNlc2hhdDo3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmN2Y3ZjdmIiwic3RhdHVzX2luZGV4IjowLCJzdGF0dXNfbGlzdCI6Imh0dHBzOi8vcmVnaXN0cnkuZXhhbXBsZS9zdGF0dXNsaXN0IiwidHlwIjoic2VzaGF0LXJlZ2lzdHJ5LWJpbmRpbmciLCJ2ZXJpZmljYXRpb25fa2V5X2lkIjoiZGlkOnNlc2hhdDo2ZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmMGYwZjBmI3ZlcmlmaWNhdGlvbi0xIiwidmVyaWZpY2F0aW9uX2tleV9tdWx0aWJhc2UiOiJ6Nk1rdEpRaTRvS1MzS0ZETENlWFJOTEY4RUZKbjFnTThQblhmdnBSczZBWVk3aXMifQ.URxFt1zXllkG52UBJyjJrXx_zRG6x_TtFcf4DuTrZfEGZowPW5z6Fq92D_5USE3ZbhGzLmZDSH01J1HosNuYCg",
+  "claims": {
+    "typ": "seshat-registry-binding",
+    "did": "did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "verification_key_multibase": "z6MktJQi4oKS3KFDLCeXRNLF8EFJn1gM8PnXfvpRs6AYY7is",
+    "verification_key_id": "did:seshat:6f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f#verification-1",
+    "status_index": 0,
+    "status_list": "https://registry.example/statuslist",
+    "registry_did": "did:seshat:7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
+    "issued_at": "2026-12-30T00:00:00.000Z",
+    "expires_at": "2027-03-30T00:00:00.000Z"
+  },
+  "public_key_jwk": {
+    "crv": "Ed25519",
+    "x": "zb8vdUHqGnTX2ThNX_xP9caTYFfcFPbOmCgPSSvS6Pw",
+    "kty": "OKP"
+  },
+  "registry_did": "did:seshat:7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
+  "at": "2026-12-30T12:00:00.000Z",
+  "refuse": {
+    "another_did": "did:seshat:0000000000000000000000000000000000000000000000000000000000000000",
+    "another_index": 1,
+    "another_list": "https://elsewhere.example/statuslist",
+    "another_registry": "did:seshat:1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c",
+    "after_expiry": "2027-04-01T00:00:00.000Z"
+  }
+}

@@ -871,6 +871,57 @@ checks["did-resolution-deactivated"] = (vector) => {
   return problems;
 };
 
+checks["registry-binding"] = async (vector) => {
+  const problems = [];
+  const [header, body, signature] = String(vector.binding).split(".");
+  const signingInput = Buffer.from(`${header}.${body}`, "utf8");
+  const key = createPublicKey({ key: vector.public_key_jwk, format: "jwk" });
+  if (!verify(null, signingInput, key, Buffer.from(signature ?? "", "base64url"))) {
+    problems.push("the binding does not verify under the registry's key");
+  }
+  const claims = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+  if (JSON.stringify(claims) !== JSON.stringify(vector.claims)) {
+    // Member order is not part of the statement; what the binding says is.
+    const same = (a, b) => JSON.stringify(Object.keys(a).sort().map((k) => [k, a[k]])) === JSON.stringify(Object.keys(b).sort().map((k) => [k, b[k]]));
+    if (!same(claims, vector.claims)) problems.push("the payload is not the claims the vector records");
+  }
+  // The same statement, checked against what a passport could present instead of what it says.
+  const { verifyRegistryBinding } = await import("../dist/src/registry-binding.js");
+  const honest = await verifyRegistryBinding({
+    compact: vector.binding,
+    registryPublicJwk: vector.public_key_jwk,
+    did: vector.claims.did,
+    verificationKeyMultibase: vector.claims.verification_key_multibase,
+    statusIndex: vector.claims.status_index,
+    statusList: vector.claims.status_list,
+    registryDid: vector.registry_did,
+    at: new Date(vector.at),
+  });
+  if (!honest.valid) problems.push(`the honest binding was refused: ${honest.reasons.join("; ")}`);
+  const refusals = [
+    ["another identifier", { did: vector.refuse.another_did }],
+    ["another status index", { statusIndex: vector.refuse.another_index }],
+    ["another status list", { statusList: vector.refuse.another_list }],
+    ["another registry", { registryDid: vector.refuse.another_registry }],
+    ["after its expiry", { at: new Date(vector.refuse.after_expiry) }],
+  ];
+  for (const [label, override] of refusals) {
+    const verdict = await verifyRegistryBinding({
+      compact: vector.binding,
+      registryPublicJwk: vector.public_key_jwk,
+      did: vector.claims.did,
+      verificationKeyMultibase: vector.claims.verification_key_multibase,
+      statusIndex: vector.claims.status_index,
+      statusList: vector.claims.status_list,
+      registryDid: vector.registry_did,
+      at: new Date(vector.at),
+      ...override,
+    });
+    if (verdict.valid) problems.push(`the binding is accepted with ${label}`);
+  }
+  return problems;
+};
+
 checks["did-document-rotation"] = async (vector) => {
   const problems = [];
   const document = vector.document;

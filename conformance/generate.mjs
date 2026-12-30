@@ -199,6 +199,47 @@ writeFileSync(
   )}\n`,
 );
 
+// 2b. The registry's binding: the statement that ties a key and a status index to an identifier.
+//
+// `did:seshat` commits to entropy, not to a key, so "the key in this passport signed this passport" is the passport's
+// own claim. The registry is what says which key belongs to the identifier, and this vector is that sentence: a
+// compact JWS over the claims below, signed with the registry's own key.
+const registryDid = "did:seshat:7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f";
+const bindingClaims = {
+  typ: "seshat-registry-binding",
+  did: DID,
+  verification_key_multibase: publicKeyMultibase,
+  verification_key_id: `${DID}#verification-1`,
+  status_index: 0,
+  status_list: "https://registry.example/statuslist",
+  registry_did: registryDid,
+  issued_at: "2026-12-30T00:00:00.000Z",
+  expires_at: "2027-03-30T00:00:00.000Z",
+};
+writeFileSync(
+  join(dir, "registry-binding.json"),
+  `${JSON.stringify(
+    {
+      kind: "registry-binding",
+      note: "verify `binding` as a compact EdDSA JWS over the UTF-8 bytes of its payload, with `public_key_jwk`. The payload is the JSON object `claims`, member for member. A verifier accepts it for the identifier, key, status index and status list it names, and refuses it when the passport presents another identifier, another key, another index or another list, when `registry_did` is not the home registry it checked against, or after `expires_at`",
+      binding: jws(bindingClaims, `${registryDid}#assertion-1`, "JWT"),
+      claims: bindingClaims,
+      public_key_jwk: publicJwk,
+      registry_did: registryDid,
+      at: "2026-12-30T12:00:00.000Z",
+      refuse: {
+        another_did: "did:seshat:0000000000000000000000000000000000000000000000000000000000000000",
+        another_index: 1,
+        another_list: "https://elsewhere.example/statuslist",
+        another_registry: "did:seshat:1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c1b2c",
+        after_expiry: "2027-04-01T00:00:00.000Z",
+      },
+    },
+    null,
+    2,
+  )}\n`,
+);
+
 // 3. Status list bit encoding: GZIP of the bitstring, base64url, no padding.
 const bits = new Uint8Array(16);
 for (const index of [0, 4, 127]) bits[index >> 3] |= 0x80 >> (index & 7);
