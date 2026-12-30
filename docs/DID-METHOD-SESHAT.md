@@ -1,6 +1,10 @@
 # The `did:seshat` DID Method
 
-Version 0.1 — 14 December 2026
+Version 0.2 — 30 December 2026
+
+Change in 0.2: §2.2 is new. The method now says what ties a key to an identifier - the home registry's signed
+binding - and what a verifier does without one. An unbound passport verifies as `valid-unchecked`, never as `valid`.
+
 Status: specified and implemented in this repository; submitted for listing in the W3C DID
 Extensions registry as https://github.com/w3c/did-extensions/pull/788, not yet merged.
 Reference implementation: `src/didresolver.ts`, `src/didseshat.ts`.
@@ -52,7 +56,48 @@ be able to rotate while the identifier stays the same, and an agent has no DNS n
 The consequence is stated plainly because it is the method's main limitation: **a
 `did:seshat` identifier is not self-certifying.** Given only the identifier, nobody can
 compute the keys that should answer for it, or check that a document is the right one. That
-is what resolution sources and, later, the registry are for (§5, §6).
+is what resolution sources and the registry are for (§5, §6).
+
+### 2.2 What does commit to the key: the registry's binding
+
+Because the identifier says nothing about the key, "the key in this passport signed this passport" is a
+statement the passport makes about itself: anyone can mint a DID and sign a C1 for it, and a revoked DID can
+sign a fresh C1 pointing at a status index nobody revoked. The party that says which key belongs to an
+identifier is the identifier's home registry, and it says it in a signed object, the **registry binding**:
+
+```json
+{
+  "typ": "seshat-registry-binding",
+  "did": "did:seshat:8f14…c67",
+  "verification_key_multibase": "z6Mk…",
+  "verification_key_id": "did:seshat:8f14…c67#verification-1",
+  "status_index": 0,
+  "status_list": "https://registry.example/statuslist",
+  "registry_did": "did:seshat:1b2c…",
+  "issued_at": "2026-12-30T18:00:00.000Z",
+  "expires_at": "2027-03-30T18:00:00.000Z"
+}
+```
+
+It is served at `GET /did/seshat/<id>/binding` and signed with the registry's own assertion key. A verifier
+checks it against the key it accepted and refuses the passport when the identifier, the key, the status index
+or the status list disagree with what the passport presents.
+
+**Where the trust in that signature comes from.** The root of trust is a key the verifier holds out of band:
+`registryBindingKeys` in the library, `--registry-key <did>=<file>` on the command line. A registry DID
+resolved to a URL is an address to fetch from, not evidence of who answers there; the URL is a name, and the
+pinned key is the anchor.
+
+A verifier that has no pinned key for the home registry has a second, weaker route: it may fetch the
+registry's card from the origin it was told to read and check the binding against the key in that card. That
+trust rests on TLS to an address the person verifying chose, and the verdict says so by recording
+`registry_binding_key_source: "origin"` rather than `"pinned"`. A key is never taken from the passport itself.
+
+**What an unbound passport is.** Not `valid`. A passport with no binding anywhere - an older passport, or a
+home registry that cannot be reached - verifies as `valid-unchecked`, and the verdict names what did not run.
+An unchecked verdict is not a pass: the command line exits 2 for it, and a policy that requires a bound key
+refuses it. A binding that is present and contradicts the passport is a failure, with the disagreement named,
+and it never falls back to trusting the passport's own fields.
 
 ## 3. DID document
 
