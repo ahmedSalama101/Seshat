@@ -47,7 +47,7 @@ const OUTSIDE = {
  * requirement that waits on the world from one that waits on us. Both are partial; only one is anyone else's.
  */
 const PENDING = {
-  "R-101": "a transparent proving system: this build's proofs rest on a pinned reference string, and no transparent system is implemented or vendored here. This is work in this repository that has not been done yet, not a part that waits on someone outside it",
+  "R-101": "a transparent proving system whose proofs fit: the one candidate that keeps these Noir circuits (ProveKit, WHIR) was built and measured in SPEC 12.52 and refused on proof size - 404 KB against a 300 KB bar set before the run - so what is missing is not a system to try but a transparent system small enough to travel. Work here, evaluated, not adopted",
 };
 
 const SPEC = readFileSync(specPath, "utf8");
