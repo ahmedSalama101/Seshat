@@ -45,7 +45,10 @@ test("a passport with no binding is written as 1.0 and verifies as unchecked, no
   assert.equal(passport.registry_binding, undefined);
   const verdict = await verifyPassport(passport, { now: NOW, allowSelfIssuedLayers: ["C2_technical_qualifications"] });
   assert.equal(verdict.status, "valid-unchecked", JSON.stringify(verdict.errors));
-  assert.equal(verdict.valid, true, "unchecked is not a refusal: a 1.0 passport still verifies");
+  // Not valid: a 1.0 passport carries no binding, and a verdict whose key is not shown to belong to its identifier
+  // is unchecked rather than valid. The word is not `invalid` - nothing was found wrong - and that is the line this
+  // test holds. (SECURITY: F1, F5)
+  assert.equal(verdict.valid, false);
 });
 
 test("a passport that carries a binding is written as 1.2", async () => {

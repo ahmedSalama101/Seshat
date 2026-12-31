@@ -1858,10 +1858,12 @@ async function cmdCapability(args: Args): Promise<number> {
     ...(amount !== null ? { amount: { value: amount, currency: currency as string } } : {}),
     ...(count !== null ? { count: Number(count) } : {}),
   });
-  // The exit code follows the verdict, not only the answer. A capability list in a passport that did
-  // not verify is a claim by nobody, and a caller that scripts `seshat capability` and reads the exit
-  // code was told "allowed" about it.
-  const answered = verdict.valid;
+  // The exit code follows the verdict, not only the answer. A capability list in a passport that did not verify is a
+  // claim by nobody, and a caller that scripts `seshat capability` and reads the exit code was told "allowed" about
+  // it. A verdict that is unchecked is a different thing: the list is the issuer's, and what was not established is
+  // whose key the passport carries - which the line below prints, so the answer is given with its caveat beside it
+  // rather than withheld. (SECURITY: F1, F5)
+  const answered = verdict.status !== "invalid";
   if (flagBool(args, "json")) {
     process.stdout.write(`${JSON.stringify({ passport: verdict.status, answered, layerTrust: verdict.capabilities.layerTrust, decision }, null, 2)}\n`);
     return answered && decision.allowed ? 0 : 1;
