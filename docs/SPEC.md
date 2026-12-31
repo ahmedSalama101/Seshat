@@ -3985,6 +3985,12 @@ one. What it can do is have the suite ready, because registering a method means 
 requirements a method has to satisfy, and a suite written after the registration is a suite written to fit
 whatever the implementation turned out to do.
 
+**The adapter a deployment hands over.** `src/did-method-seshat.ts` is that adapter for this method:
+`seshatMethodUnderTest` takes the DID the deployment holds and the resolver it uses, and refuses two ways of making
+the suite meaningless - a known DID that is not `did:seshat`, and an "unknown" DID that is the known one, which the
+suite would resolve and report as a pass. The submission is the report that run produces, against the deployment's
+own resolver rather than a fixture's.
+
 `runDidMethodConformance` takes an adapter - a method name, one DID it holds, one it does not, one string that is
 not a DID, a resolve function and optionally a deactivate - and runs ten checks, each naming the requirement it
 comes from: the identifier matches the generic DID syntax and names the method under test; a resolution result
