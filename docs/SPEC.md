@@ -3675,6 +3675,16 @@ Sepolia - `0x6cf41ec85a8029d3afd16d236d1a097bee07fae0cbc55595cac0efe8e95d61a7`, 
 the property: R-088 stays PARTIAL because what it waits on is a ledger the operator does not run and a third
 party that orders the anchors, and a write to a public testnet supplies neither.
 
+**And the path walked end to end, without a chain.** `scripts/delegation-reference.mjs` runs the whole thing
+against the real modules - grant, action, attribution, scope creep, log, anchor, verification - and then tampers
+four ways. Run at 2026-12-31T09:12Z it attributed the in-scope action to the delegate, refused `treasury:commit`
+with the suspension signal, chained two entries, anchored head `f62a8aaf...` at length 2 with commitment
+`96655fd4...`, and refused all four tamperings with a named reason: a rewritten entry (it does not hash to the
+value it carries), a shortened log (1 entry against the anchor's 2), an entry added after the anchor (3 against
+2), and an anchor about another subject's log (the subject check, not a missing key). `caught: 4`, `missed: 0`.
+What it does not supply is the ledger: a script running on the operator's own machine is still the operator's own
+machine, so this walks the path and leaves R-088 where it was.
+
 **Anyone holding the record can check a log against it.** `verifyActionLogAnchor` checks the subject's signature,
 that the log's length and head are the anchored ones, and that the log's own chain holds entry by entry. Three
 tamperings are caught and named separately: a rewritten entry (it does not hash to the value it carries), a
