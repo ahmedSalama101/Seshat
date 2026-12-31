@@ -1337,6 +1337,9 @@ async function runFederatedVerification(
     ...(options.maxChainDepth !== undefined ? { maxChainDepth: options.maxChainDepth } : {}),
     // A hop may not outlive the run that contains it.
     timeoutMs: Math.min(options.timeoutMs ?? 5000, options.deadlineMs ?? DEFAULT_FEDERATED_DEADLINE_MS),
+    // The run's own cancellation, carried into every request the walk makes. Without it the deadline refused the
+    // verdict and the walk kept going: a verification that ended while its sockets did not. (SECURITY: F8)
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
     ...(options.ca !== undefined ? { ca: options.ca } : {}),
     ...(options.requireHttps ? { requireHttps: true } : {}),
     ...(options.seenSerials ? { seenSerials: options.seenSerials } : {}),

@@ -268,7 +268,9 @@ test("a presentation preserves its subject's signed home registry", async () => 
   // nothing tied this key to the identifier, and a presentation is the same passport with fewer claims - so it is
   // refused, and the check that was skipped names itself. (SECURITY: F1, F5)
   assert.equal(result.valid, false);
-  assert.equal(result.status, "invalid", result.errors.join("; "));
+  // Unchecked, not invalid: nothing was found wrong, and nothing showed whose key it is. The presentation keeps the
+  // passport's word and the boolean says it is not a valid verdict. (SECURITY: F1, F5)
+  assert.equal(result.status, "valid-unchecked", result.errors.join("; "));
 });
 
 test("a presentation has no challenge only after explicit opt-in, which is visible in its report", async () => {

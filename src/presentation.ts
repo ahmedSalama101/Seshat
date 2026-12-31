@@ -301,14 +301,19 @@ async function checkPresentation(
 
   const base = await verifyPassport(envelope, { ...options, presentation: true, allowPartialDisclosure: true });
   const failed = presentationChecks.filter((check) => check.status === "fail");
-  const valid = base.valid && base.status !== "invalid" && failed.length === 0;
+  // A presentation is refused when the passport it carries is invalid or when one of its own checks failed. A
+  // passport that is unchecked - nothing found wrong, nothing shown to bind its key - makes the presentation
+  // unchecked too: `valid` is false, and the word keeps saying what was not established. Collapsing the two would
+  // call an honest 1.1 passport a forgery. (SECURITY: F1, F5)
+  const refused = base.status === "invalid" || failed.length > 0;
+  const valid = !refused && base.valid;
   return {
     ...base,
     valid,
-    status: valid ? base.status : "invalid",
-    headline: valid ? base.headline : "INVALID",
-    strength: valid ? base.strength : "weak",
-    strengthRule: valid ? base.strengthRule : null,
+    status: refused ? "invalid" : base.status,
+    headline: refused ? "INVALID" : base.headline,
+    strength: refused ? "weak" : base.strength,
+    strengthRule: refused ? null : base.strengthRule,
     errors: [...base.errors, ...failed.map((check) => `${check.id}: ${check.detail}`)],
     presentationChecks,
   };

@@ -162,3 +162,41 @@ test("the deadline aborts the work, not only the waiting", async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("after the deadline the walk sends nothing more: the refusal ends the requests too", async () => {
+  setAllowLocalRegistries(true);
+  let hits = 0;
+  const sockets = new Set<Socket>();
+  const server = createServer((request) => {
+    // Every request that arrives is counted, and none is answered: the shape of a registry that accepted and stopped.
+    hits += 1;
+    request.resume();
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const port = (server.address() as { port: number }).port;
+  const home = generateAgentIdentity().did;
+  try {
+    const passport = await passportHomedAt(home);
+    try {
+      await verifyFederatedPassport(passport, {
+        anchors: [{ did: home, url: `http://127.0.0.1:${port}` }],
+        deadlineMs: 400,
+        requireHttp: false,
+        requireHttps: false,
+      } as Parameters<typeof verifyFederatedPassport>[1]);
+    } catch {
+      // The deadline is a refusal; what it must also be is the end of the work.
+    }
+    const atRefusal = hits;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(hits, atRefusal, `the walk sent ${hits - atRefusal} more request(s) after the verification was refused`);
+  } finally {
+    allowLocalRegistries();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
