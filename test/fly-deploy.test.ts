@@ -89,6 +89,11 @@ test("the supervisor can seed the directory the refresh watches, and the image c
     "the supervisor does not say when the refresh has nothing to keep fresh, so an empty volume looks like a monitor with nothing to report",
   );
   assert.match(supervisor, /scripts\/c7-seed\.mjs/, "the supervisor names no seeding script");
+  assert.match(
+    supervisor,
+    /!name\.startsWith\("\."\)/,
+    "the supervisor's layer count takes every .json file, and .refresh-state.json is one: a volume holding only the state of a previous boot would look like a volume with a layer",
+  );
   assert.ok(existsSync(join(process.cwd(), "scripts", "c7-seed.mjs")), "the seeding script the supervisor names is not in the repository");
   assert.match(dockerfile, /COPY scripts\/c7-seed\.mjs/, "the image does not copy the seeding script the supervisor runs");
 });

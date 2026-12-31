@@ -31,7 +31,10 @@ mkdirSync(c7Dir, { recursive: true });
 
 /** The layers the refresh is responsible for: the JSON files in its directory, and nothing else. */
 function c7Layers() {
-  return readdirSync(c7Dir).filter((name) => name.endsWith(".json"));
+  // `.refresh-state.json` is the loop's own bookkeeping and lives in this directory: a count that took every
+  // `.json` file would report a layer that is not one, and would decide not to seed a volume whose only file is
+  // the state left by a previous boot.
+  return readdirSync(c7Dir).filter((name) => !name.startsWith(".") && name.endsWith(".json"));
 }
 
 /**

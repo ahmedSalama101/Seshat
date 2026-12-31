@@ -83,3 +83,23 @@ test("a name that is not a did:seshat identifier is refused, and nothing is writ
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the state file the refresh keeps in the same directory is not counted as a layer", () => {
+  const dir = directory();
+  try {
+    // A volume whose only file is the state left by a previous boot has no layer, and a seed that counted the
+    // state as one would decide there was nothing to do.
+    writeFileSync(join(dir, ".refresh-state.json"), `${JSON.stringify({ "some-target": "2026-12-30T00:00:00.000Z" }, null, 2)}\n`);
+    const result = seed(["--dir", dir, "--did", DID]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /wrote /, "the seed read the state file as a layer and did nothing");
+    assert.match(result.stdout, /1 layer\(s\) in /, result.stdout);
+
+    // And the refresh reads one target, with nothing failed: the state file is not a layer it cannot parse.
+    const read = readTargets(dir);
+    assert.equal(read.targets.length, 1, JSON.stringify(read.targets.map((target) => target.id)));
+    assert.deepEqual(read.failed, [], "the refresh reported the state file as a layer it could not read");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
