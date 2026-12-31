@@ -4346,6 +4346,14 @@ with the reference string served from the package's own origin and Aztec unreach
 load to a verified proof - 2,306 ms fetching the 8.2 MB of points, 294 ms the witness, 1,041 ms the proof,
 41 ms the verification. KRS-000 FR-010.3's 100 ms for verification is met in both; FR-010.2's 800 ms for
 generation is met in Node and missed in the browser, which is where a claim is most likely to be generated.
+**What the browser's generation costs, and what it cannot cost.** The 800 ms is for generation, and generation
+cannot skip the points: 294 ms of witness and 1,041 ms of proof are 1,335 ms with the points already in a cache,
+and 3,641 ms when they are fetched, against a target of 800. The lazy loader changes *when* the points are fetched,
+not whether generation pays for them, so R-047 stays PARTIAL and those are the numbers it stays partial on. What the
+loader does change is the other path: a page that only verifies needs no reference string at all - a proof verifies
+with the cache pointed at an empty directory (`zk/test/crs-fetch.test.ts`) - and the library's browser path fetched
+8.2 MB at import, before anything had asked for a proof. That 2,306 ms is what a verify-only page no longer pays.
+
 That is why R-047 is PARTIAL and not MET. The reference string is 2^17 points, and that is a decision
 rather than the library's default: 2^19 would be 16 MB of BN254 points plus 4 MB of Grumpkin ones, fetched
 on a runtime without the native binary - bytes this package does not fetch. What holds that is a pin in the code:

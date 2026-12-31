@@ -12,6 +12,8 @@
 
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -91,5 +93,37 @@ test("a file the origin does not serve is a refusal, not a smaller reference str
     await assert.rejects(() => fetchPinnedCrs(`http://127.0.0.1:${port}`), /was not served: .* answered 404/);
   } finally {
     server.close();
+  }
+});
+
+test("R-047: a verifier needs none of the points, and the loader is the only thing that fetches", async () => {
+  // The requirement's 800 ms is for generation, which cannot skip the points. What the loader changed is the other
+  // path: verification needs no reference string at all, and a page that only verifies should fetch nothing. The
+  // proof is made first, with the cache where it normally is; then the cache is pointed at an empty directory and
+  // the same proof is verified with a fetch counter in place.
+  const window = { entries: [{ id: "5001", kind: 1 as const, severity: 0 as const, time: 1_700_000_100 }], start: 1_700_000_000, end: 1_700_100_000 };
+  const statement = { claim: "no-P0-incident" as const, issuerField: "12345", issuer: "did:seshat:crs-fetch", windowStart: 1_700_000_000, windowEnd: 1_700_100_000 };
+  const { proveClaim } = await import("../src/prover.js");
+  const { verifyClaim, closeVerifier } = await import("../src/verifier.js");
+  const proof = await proveClaim(window, statement);
+
+  const empty = mkdtempSync(join(tmpdir(), "seshat-no-crs-"));
+  const previous = process.env.SESHAT_ZK_CRS;
+  process.env.SESHAT_ZK_CRS = empty;
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    throw new Error("verification reached the network");
+  }) as typeof globalThis.fetch;
+  try {
+    const verdict = await verifyClaim(proof, { expectedRoot: proof.root });
+    assert.equal(verdict.verified, true, verdict.reason);
+    assert.equal(calls, 0, "verification fetched something");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (previous === undefined) delete process.env.SESHAT_ZK_CRS;
+    else process.env.SESHAT_ZK_CRS = previous;
+    await closeVerifier();
   }
 });
