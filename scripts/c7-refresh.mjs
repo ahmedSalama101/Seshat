@@ -17,6 +17,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { RefreshDaemon } from "../dist/src/index.js";
 
 function argument(name, fallback) {
@@ -66,7 +67,18 @@ async function pass() {
     process.stderr.write(`refresh pass failed: ${error instanceof Error ? error.message : String(error)}\n`);
     return;
   }
-  for (const id of result.refreshed) process.stdout.write(`c7-refresh: refreshed ${id}\n`);
+  // The instant is in the line because the line is the schedule's record: "refreshed X" says a write happened and
+  // leaves a reader to open the file to learn when, and the state file beside it already says when. An operator
+  // reading a log for a five-minute schedule is reading it for the times.
+  for (const id of result.refreshed) {
+    let at = "";
+    try {
+      at = JSON.parse(readFileSync(join(dir, `${id}.json`), "utf8")).timestamp ?? "";
+    } catch {
+      at = "";
+    }
+    process.stdout.write(`c7-refresh: refreshed ${id}${at === "" ? "" : ` at ${at}`}\n`);
+  }
   for (const failure of result.failed) process.stderr.write(`c7-refresh: could not refresh ${failure.id}: ${failure.error}\n`);
 }
 

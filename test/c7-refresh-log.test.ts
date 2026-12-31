@@ -16,7 +16,7 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -62,4 +62,32 @@ test("a layer it cannot write is named on stderr, not passed over in silence", a
 
   assert.match(stderr, /could not refresh locked: /, `the failed write was not reported; stdout was ${JSON.stringify(stdout)}`);
   assert.equal(stdout.includes("refreshed locked"), false, "a layer that could not be written was reported as refreshed");
+});
+
+test("a pass that refreshes a layer prints the instant it refreshed it, not only the name", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "c7-refresh-"));
+  writeFileSync(join(dir, "due.json"), `${JSON.stringify(LAYER, null, 2)}\n`);
+
+  const child = spawn(process.execPath, [SCRIPT, "--dir", dir, "--state", join(dir, ".state.json"), "--interval", "5"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  child.stdout?.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString();
+  });
+
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline && !/refreshed due at /.test(stdout)) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  child.kill("SIGTERM");
+  await waitForChildForTest(child);
+
+  const line = /c7-refresh: refreshed due at (\S+)/.exec(stdout);
+  assert.ok(line, `the line did not carry the instant; stdout was ${JSON.stringify(stdout)}`);
+  // The instant in the log is the one in the layer and the one in the state file: three records, one number.
+  const layer = JSON.parse(readFileSync(join(dir, "due.json"), "utf8")) as { timestamp: string };
+  assert.equal(line[1], layer.timestamp, "the log says a different instant from the layer it wrote");
+  const state = JSON.parse(readFileSync(join(dir, ".state.json"), "utf8")) as Record<string, string>;
+  assert.equal(state.due, layer.timestamp, "the state file says a different instant from the layer");
 });

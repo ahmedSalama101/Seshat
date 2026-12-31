@@ -37,7 +37,6 @@ const OUTSIDE = {
   "R-066": "a deployed register with a live adversary: the parameters are measured in simulation here, not against real duplicates",
   "R-067": "a standards body that grants a DID method name: registration is not something a repository can do",
   "R-088": "a ledger the operator does not run: anchors are published and checkable, and nothing here makes a third party order them",
-  "R-093": "an operator's scheduler: the protocol can say when a refresh is due and refuse a bad one, and cannot promise anyone ran it",
 };
 
 /**
