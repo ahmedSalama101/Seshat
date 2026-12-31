@@ -2084,3 +2084,49 @@ test("a thin federated verification prints what it rested on, and none of it rea
     await fed.close();
   }
 });
+
+test("a passport homed at a registry the walk reached is valid, because the walk checked its binding", async () => {
+  const fed = federation();
+  try {
+    // A holds the agent; B is the registry that walks to it, so it is B that carries A on its trust list.
+    const a = await fed.start();
+    const b = await fed.start([endpointOf(a)]);
+    const cardA = (await (await fetch(`${a.url}/card`)).json()) as { did: string; c1_credential: string };
+    const clientA = new RegistryClient(a.url);
+    const identity = generateAgentIdentity();
+    const reserved = await clientA.reserve(identity.did, { identity, now: NOW });
+    const passport = await assemblePassport({
+      subjectDid: identity.did,
+      now: NOW,
+      homeRegistry: cardA.did,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+          issuerDid: identity.did,
+          issuerRole: "agent",
+          issuerKey: identity.keys.verification,
+          credentialStatus: statusEntry(a.listId, reserved.body.status_list_index as number),
+        },
+      ],
+    });
+    assert.equal(
+      (await clientA.register({ passport, didDocument: await didDocumentForRegistration(passport, identity, NOW), identity })).status,
+      201,
+    );
+
+    // B does not hold this DID: it walks to A through its trust list, and the walk is where the binding is checked -
+    // A's card is the key and A publishes the statement. That answer has to reach the verdict, or B reads a passport
+    // it just established the home of as unchecked. (SECURITY: F1, F5)
+    const verdict = (await new RegistryClient(b.url).verify(passport)) as {
+      valid: boolean;
+      offline: { checks: { id: string; status: string; detail: string }[]; valid: boolean };
+    };
+    const binding = verdict.offline.checks.find((check) => check.id === "registry-binding");
+    assert.equal(binding?.status, "pass", JSON.stringify(binding));
+    assert.match(binding?.detail ?? "", /by its own signature/);
+    assert.equal(verdict.offline.valid, true, "a passport whose home the walk reached is valid at the registry that walked");
+  } finally {
+    await fed.close();
+  }
+});
