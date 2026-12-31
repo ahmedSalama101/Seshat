@@ -862,6 +862,15 @@ const LAYER_CHECKERS: Record<Exclude<LayerKey, "C1_core_identity">, (c: Checker,
 /** Validate one layer's payload against the schema for that layer. */
 export function validateLayerPayload(layer: LayerKey, value: unknown): ValidationResult {
   const c = new Checker();
+  // A name the schema does not know is refused here, not left to the dispatch below: a layer that is not one
+  // of the seven has no checker, so the lookup would throw a TypeError out of an exported function whose whole
+  // contract is a result. A caller that hands this function a name it read out of a document would get an
+  // exception where the schema promised a refusal (R-001). The message is the one `validateLayers` uses, so a
+  // reader sees the same sentence whichever door the bad name came through.
+  if (!(LAYER_KEYS as readonly string[]).includes(layer)) {
+    c.fail(layer, "is not a passport layer (C1..C7)");
+    return { ok: false, issues: c.issues };
+  }
   if (layer === "C1_core_identity") {
     checkC1(c, value, layer);
   } else {

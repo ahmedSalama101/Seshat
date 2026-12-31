@@ -11,7 +11,7 @@ it instead of leaving a sentence that reads fine.
 
 | Requirement | Status | Sections | Code | Tests |
 | --- | --- | --- | --- | --- |
-| R-001 | guarded | R-001 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/threshold.test.ts` |
+| R-001 | guarded | R-001 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/onboarding.test.ts`<br>`test/requirement-guards.test.ts`<br>`test/threshold.test.ts` |
 | R-002 | guarded | R-002 | `src/schema.ts`<br>`src/verify.ts` | `test/onboarding.test.ts` |
 | R-003 | guarded | 12.55 | `src/didion.ts`<br>`src/registry-binding.ts`<br>`src/types.ts` | `test/did-discovery.test.ts`<br>`test/did-method-conformance.test.ts`<br>`test/registry-binding.test.ts`<br>`test/threshold.test.ts` |
 | R-004 | guarded | R-004 | `src/identity.ts`<br>`src/did-discovery.ts` | `test/did-discovery.test.ts` |
