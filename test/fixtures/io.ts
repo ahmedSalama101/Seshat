@@ -224,6 +224,31 @@ export function execFileSyncForTest(file: string, args: readonly string[], optio
   return String(result.stdout);
 }
 
+/**
+ * `execFileSyncForTest` for a caller that needs the exit status and stderr as well as stdout.
+ *
+ * Same bound, same kill signal: a test that asserts a child *refused* something needs the status, and a test that
+ * reaches for `spawnSync` itself to get it is a test that starts a child with no ceiling.
+ */
+export function execFileSyncResultForTest(
+  file: string,
+  args: readonly string[],
+  options: SpawnSyncOptions = {},
+): { stdout: string; stderr: string; status: number | null } {
+  const result = spawnSync(file, [...args], {
+    encoding: "utf8",
+    ...options,
+    timeout: options.timeout ?? CLI_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+  });
+  if (result.error !== undefined && (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT") {
+    throw new Error(
+      `a child did not exit within ${options.timeout ?? CLI_TIMEOUT_MS}ms and was killed: ${commandLabel(file, args)}. A child that outlives its timeout is a hang in the child, not a failed assertion`,
+    );
+  }
+  return { stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? ""), status: result.status };
+}
+
 /** `execFile` with the same bound and kill signal, for a caller that needs the asynchronous form. */
 export function execFileForTest(
   file: string,

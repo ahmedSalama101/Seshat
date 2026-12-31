@@ -20,14 +20,46 @@
  * It writes one line per event to stdout, so `fly logs` is the record of what happened rather than a guess.
  */
 
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 
 const c7Dir = process.env.SESHAT_C7_DIR ?? "/data/c7";
 const c7Interval = process.env.SESHAT_C7_INTERVAL ?? "30";
 const c7State = process.env.SESHAT_C7_STATE ?? `${c7Dir}/.refresh-state.json`;
 
 mkdirSync(c7Dir, { recursive: true });
+
+/** The layers the refresh is responsible for: the JSON files in its directory, and nothing else. */
+function c7Layers() {
+  return readdirSync(c7Dir).filter((name) => name.endsWith(".json"));
+}
+
+/**
+ * The refresh refreshes what is in this directory and invents none, which is right for a monitor: it is not the
+ * party that decides a subject exists. The consequence on a fresh volume is an empty directory, a loop that runs
+ * healthy and does no work, and a deployment that looks like a monitor with nothing to report. So the boot says
+ * which of the two it is, and seeds one layer when the deployment names a subject to seed for.
+ */
+function seedC7() {
+  const did = process.env.SESHAT_C7_SEED_DID;
+  const layers = c7Layers();
+  if (layers.length > 0) {
+    if (did !== undefined && did !== "") log(`c7: ${layers.length} layer(s) in ${c7Dir}; SESHAT_C7_SEED_DID is not seeding over them`);
+    return;
+  }
+  if (did === undefined || did === "") {
+    log(
+      `c7: ${c7Dir} holds no layer, so the refresh has nothing to keep fresh. Seed one with ` +
+        `\`node scripts/c7-seed.mjs --dir ${c7Dir} --did <did>\`, or set SESHAT_C7_SEED_DID and restart.`,
+    );
+    return;
+  }
+  const seeded = spawnSync(process.execPath, ["scripts/c7-seed.mjs", "--dir", c7Dir, "--did", did], {
+    stdio: "inherit",
+    env: process.env,
+  });
+  log(`c7: seeded ${did} into ${c7Dir} (exit ${seeded.status ?? "null"}); ${c7Layers().length} layer(s) now`);
+}
 
 /**
  * A serve lock that outlived the machine that wrote it.
@@ -113,5 +145,6 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
 }
 
 log(`registry on 8080, c7 refresh watching ${c7Dir} every ${c7Interval}s, state in ${c7State}`);
+seedC7();
 startRegistry();
 startRefresh();

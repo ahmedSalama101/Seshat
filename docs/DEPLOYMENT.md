@@ -401,6 +401,26 @@ Fly terminates TLS at its proxy and forwards to port 8080, so the container serv
 `force_https = true` and the health check reads `/ready` on that port. The registry's own TLS flags are for a
 deployment that terminates TLS itself; this one does not.
 
+**The refresh refreshes what is in its directory and invents none.** That is the right shape for a monitor - it is
+not the party that decides a subject exists - and it has a consequence on a fresh volume: `/data/c7` is empty, the
+loop starts, and it has nothing to keep fresh. The machine is healthy and does no work, which looks exactly like a
+monitor with nothing to report. The supervisor says which of the two it is at boot, and a deployment that names a
+subject seeds one layer:
+
+```bash
+# in the machine, or from an image that has the script
+node scripts/c7-seed.mjs --dir /data/c7 --did did:seshat:<64 hex>
+
+# or at boot: seed only when the directory is empty, and never over a layer that is there
+fly secrets set SESHAT_C7_SEED_DID=did:seshat:<64 hex> --app <app>
+```
+
+The layer a seed writes comes from the package's sample builder, so its values are the sample's: it is a starting
+point for the refresh loop, not a measurement of the subject. A deployment that means its C7 to say something about
+a real subject replaces it with the layer its monitor issues. `scripts/c7-seed.mjs` refuses to overwrite a layer
+that is already there unless `--force` is given, because the file in that directory may be the only record of a
+subject's liveness.
+
 `test/fly-deploy.test.ts` holds the config to the image: the command Fly runs is a file the image copies, the
 published port is the port the supervisor listens on, the volume is the directory the registry keeps, and the
 machine is told to stay up.

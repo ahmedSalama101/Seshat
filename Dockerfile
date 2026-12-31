@@ -50,6 +50,7 @@ COPY --from=build /app/zk/package.json ./zk/package.json
 # compiled output above, so they are copied rather than built, and `deploy/fly-start.mjs` is what a host that
 # runs one process per machine starts (see fly.toml).
 COPY scripts/c7-refresh.mjs ./scripts/c7-refresh.mjs
+COPY scripts/c7-seed.mjs ./scripts/c7-seed.mjs
 COPY deploy/fly-start.mjs ./deploy/fly-start.mjs
 COPY deploy/fly-entrypoint.sh ./deploy/fly-entrypoint.sh
 ENV SESHAT_ZK_ROOT=/app/zk
