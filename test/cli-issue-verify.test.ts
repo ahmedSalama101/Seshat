@@ -27,7 +27,7 @@ import {
   type PassportEnvelope,
 } from "../src/index.js";
 
-test("issue then verify from the terminal, with all three exit codes", async () => {
+test("issue then verify from the terminal: unchecked is exit 2, invalid is exit 1, and a bound passport is exit 0", async () => {
   const dir = workspace();
   try {
     assert.equal(seshat(["keygen", "--out", dir]).status, 0);
@@ -71,8 +71,14 @@ test("issue then verify from the terminal, with all three exit codes", async () 
       "--known-registry",
       list.issuerDid,
     ]);
-    assert.equal(verified.status, 0, verified.stdout + verified.stderr);
-    assert.match(verified.stdout, /VERDICT {2}VALID — weak identity/);
+    // Exit 2, not 0: this passport names no home registry, so the verdict is unchecked and an unchecked verdict is
+    // not a pass. Exit 0 now needs a passport whose key a registry bound, which `issue` alone cannot produce - the
+    // registry path covers it, and so does the retest harness. (SECURITY: F1, F5)
+    assert.equal(verified.status, 2, verified.stdout + verified.stderr);
+    // This passport names no home registry, so nothing ties its key to its identifier and the word says so. The
+    // rest of this test - exit codes, layer trust, the report's counts - is unchanged. (SECURITY: F1, F5)
+    assert.match(verified.stdout, /VERDICT {2}VALID \(not fully checked\) — weak identity/);
+    assert.match(verified.stdout, /\(not checked: .*registry-binding/);
     // A card that travelled with the passport is the presenter's word: `did:seshat` commits to
     // entropy and not to a key, so the CLI cannot tie the guild's card to the guild's DID. The
     // layer is peer-attested offline; a caller passing `trustedCards` (or the registry path) is
@@ -305,7 +311,10 @@ test("a thin verification prints what it rested on, in counts an operator can re
 
     const run = seshat(["verify", passportPath, "--allow-unchecked-revocation", "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(run.status, 2, run.stdout + run.stderr);
-    assert.match(run.stdout, /VERDICT {2}VALID \(revocation unchecked\) — weak identity/);
+    // The word names the gap without naming one cause for all of them: a verdict can be unchecked because revocation
+    // was not read or because nothing tied the key to its identifier, and the line under it says which. (F1, F5)
+    assert.match(run.stdout, /VERDICT {2}VALID \(not fully checked\) — weak identity/);
+    assert.match(run.stdout, /\(not checked: .*registry-binding/);
     assert.match(run.stdout, /^ANCHOR {6}none$/m);
     assert.match(run.stdout, /^ATTESTERS {3}none \(source none\)$/m);
     assert.match(run.stdout, /^POLICY {6}chain depth none, freshness none, oldest list none, rollback memory none$/m);

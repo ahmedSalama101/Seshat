@@ -24,12 +24,40 @@ import {
   sampleC1,
   sampleC2,
   SAMPLE_SCRIBE,
+  verifyPassport,
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the presentation it makes can verify. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    ...(options.registryBinding !== undefined || registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const VERIFIER = "did:seshat:verifier";
 const NONCE = "challenge-for-the-openid4vc-tests";
 const OPTIONS = {
@@ -37,11 +65,14 @@ const OPTIONS = {
   allowUncheckedStatusList: true,
   allowUncheckedRevocation: true,
   allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
+  // The presentation carries the passport's registry binding, so the verifier is given the key it is checked with -
+  // which is what a relying party that trusts one registry holds. (SECURITY: F1, F5)
+  registryBindingKeys: BINDING_KEYS,
 } as const;
 
 async function selectivePassport(): Promise<{ identity: AgentIdentity; passport: PassportEnvelope }> {
   const identity = generateAgentIdentity();
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [

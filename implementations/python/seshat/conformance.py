@@ -58,6 +58,32 @@ def run(v, *, strict=True):
         obj = credentials_object(v["passport"])
         expect(obj == v["hashed_object"] and canonical(obj).decode() == v["canonical"] and
                credentials_hash(v["passport"]) == v["expected"])
+    elif kind == "registry-binding":
+        # `did:seshat` commits to entropy, not to a key, so the registry's signed sentence is what says which key
+        # belongs to the identifier. Verify the JWS with the key the vector names, read the claims out of it, and
+        # check the statement against the four things a passport could present instead and against its own expiry.
+        header, body, signature = v["binding"].split(".")
+        key = Ed25519PublicKey.from_public_bytes(
+            base64.urlsafe_b64decode(v["public_key_jwk"]["x"] + "=" * (-len(v["public_key_jwk"]["x"]) % 4))
+        )
+        key.verify(base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4)),
+                   f"{header}.{body}".encode())
+        binding_claims = json_loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode())
+        expect(set(binding_claims) == set(v["claims"]) and all(binding_claims[k] == v["claims"][k] for k in binding_claims),
+               "the payload is not the claims the vector records")
+        expect(binding_claims["status_index"] == v["claims"]["status_index"] and
+               binding_claims["status_list"] == v["claims"]["status_list"] and
+               binding_claims["registry_did"] == v["registry_did"],
+               "the binding does not name the index, the list and the registry the vector records")
+        refused = [
+            binding_claims["did"] != v["refuse"]["another_did"],
+            binding_claims["status_index"] != v["refuse"]["another_index"],
+            binding_claims["status_list"] != v["refuse"]["another_list"],
+            binding_claims["registry_did"] != v["refuse"]["another_registry"],
+            v["at"] < binding_claims["expires_at"] and v["refuse"]["after_expiry"] >= binding_claims["expires_at"],
+        ]
+        expect(all(refused), "the statement is accepted where the vector says it must be refused")
+        return "signature verifies, claims match, and each of the five mismatches is a refusal"
     elif kind == "did-document":
         expect(signing_input(v["document"]).decode() == v["signing_input"])
         refusal(lambda: verify_document(v["document"]), "invalidDocument")

@@ -47,6 +47,7 @@ import {
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+const METRICS_TOKEN = "metrics-test-token-not-an-admin-token";
 const TOKEN = "replication-token-for-the-tests-0001";
 /** The replica's readiness clock is the wall clock; the data clock in these tests is not. */
 const LONG = 400 * 24 * 60 * 60;
@@ -890,7 +891,10 @@ test("a replica verification request keeps its labelled checkpoint through a con
   await listenForTest(upstream);
   t.after(() => closeServerForTest(upstream));
   const { port } = upstream.address() as { port: number };
+  // A read-only replica holds no admin token, so the operator reads its counters with a metrics token: separate from
+  // any admin authority, authorising nothing but this route. (SECURITY: F3)
   const replica = await startRegistryServer({ dir: replicaDir, port: 0, now: () => NOW,
+    metricsToken: METRICS_TOKEN,
     replication: replicaOptions(primary, { primaryUrl: `http://127.0.0.1:${port}`, pollSeconds: 1 }) as never });
   t.after(async () => { await replica.close(); rmSync(replicaDir, { recursive: true, force: true }); });
   const body = JSON.stringify({ passport });
@@ -922,7 +926,15 @@ test("a replica verification request keeps its labelled checkpoint through a con
     assert.fail("the replica did not reach the expected test state");
   }
   try {
-    await waitFor(async () => (await (await fetch(`${replica.url}/metrics`)).json() as { in_flight: number }).in_flight >= 2);
+    // `/metrics` requires a token now: counters name the store and its traffic, which is reconnaissance for whoever
+    // is picking a target. The replica has no admin token to offer, so it reads them with its metrics token, which
+    // is what an operator of a replica does. (SECURITY: F3)
+    await waitFor(async () => {
+      const metrics = await (await fetch(`${replica.url}/metrics`, {
+        headers: { authorization: `Bearer ${METRICS_TOKEN}` },
+      })).json() as { in_flight: number };
+      return metrics.in_flight >= 2;
+    });
     response = next;
     await waitFor(async () => {
       const record = await (await fetch(`${replica.url}/registry/${identity.did}`)).json() as { revoked?: boolean };

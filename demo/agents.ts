@@ -429,7 +429,10 @@ export async function runDemo(): Promise<number> {
     ["Scribe's passport is valid but weak", cartographerSees.status !== "invalid" && cartographerSees.strength === "weak"],
     ["a guild-signed C2 outranks a self-signed one", withCards.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust === "role-attested" && cartographerSees.layers.find((l) => l.layer === "C2_technical_qualifications")?.trust === "self-asserted"],
     ["rotation keeps the DID", renewedC1.did === cartographer.did],
-    ["the renewed passport still verifies", renewedResult.status === "valid"],
+    // Not `valid`: the demo's passport names no home registry, so nothing ties its key to its identifier and the
+    // verdict is `valid-unchecked`. What this line is about - that renewing keeps the passport verifiable at all -
+    // is the difference between `valid-unchecked` and `invalid`. (SECURITY: F1, F5)
+    ["the renewed passport still verifies", renewedResult.status === "valid-unchecked"],
     ["tampered layer rejected", tamperedResult.status === "invalid"],
     ["revoked passport rejected", revokedResult.status === "invalid"],
     ["no revocation list means valid-unchecked", noList.status === "valid-unchecked"],

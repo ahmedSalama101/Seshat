@@ -22,6 +22,7 @@ import {
   verifyPassport,
   type PassportEnvelope,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
@@ -38,13 +39,21 @@ function justification(overrides: Record<string, unknown> = {}): Record<string, 
   };
 }
 
-async function passportWith(block: Record<string, unknown> | undefined): Promise<{ passport: PassportEnvelope; issuer: string }> {
+async function passportWith(
+  block: Record<string, unknown> | undefined,
+): Promise<{ passport: PassportEnvelope; issuer: string; keys: Record<string, Record<string, unknown>> }> {
   const identity = generateAgentIdentity();
+  // A valid verdict now needs the registry's own statement that this key is this DID's: without it the verdict is
+  // `valid-unchecked` and `valid` is false, whatever the layer checks say. This test is about the disclosure block,
+  // so it carries a real binding and the verdict it reads is the one it always read.
+  const registry = await registryBindingFixture(NOW);
   const c2 = structuredClone(sampleC2(SAMPLE_SCRIBE, NOW, identity.did)) as unknown as Record<string, unknown>;
   if (block === undefined) delete c2.base_model_disclosure;
   else c2.base_model_disclosure = block;
   const passport = await assemblePassport({
     subjectDid: identity.did,
+    homeRegistry: registry.registryDid,
+    registryBinding: await registry.bindingFor(identity),
     now: NOW,
     layers: [
       {
@@ -63,24 +72,24 @@ async function passportWith(block: Record<string, unknown> | undefined): Promise
       },
     ],
   });
-  return { passport, issuer: identity.did };
+  return { passport, issuer: identity.did, keys: registry.registryBindingKeys };
 }
 
 async function checkOf(block: Record<string, unknown> | undefined): Promise<{ status: string; detail: string; valid: boolean; issuer: string }> {
-  const { passport, issuer } = await passportWith(block);
-  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const { passport, issuer, keys } = await passportWith(block);
+  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, registryBindingKeys: keys });
   const check = verdict.checks.find((entry) => entry.id === "base-model");
   assert.ok(check !== undefined, "the verdict carries a base-model check");
   return { status: check.status, detail: check.detail, valid: verdict.valid, issuer };
 }
 
 test("the sample passport discloses its base model and the check passes naming it", async () => {
-  const { passport } = await passportWith({
+  const { passport, keys } = await passportWith({
     base_model: "seshat-reference-8b",
     fine_tuning_domains: ["contract-law-arabic"],
     disclosure: { kind: "disclosed", model: "seshat-reference-8b" },
   });
-  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, registryBindingKeys: keys });
   const check = verdict.checks.find((entry) => entry.id === "base-model");
   assert.equal(check?.status, "pass");
   assert.match(check?.detail ?? "", /seshat-reference-8b/);
@@ -118,15 +127,22 @@ test("a justified refusal passes, and the check says what it rests on", async ()
     fine_tuning_domains: [],
     disclosure: { kind: "confidential-justified", justification: justification({ asserted_by: identity.did }) },
   };
+  const registry = await registryBindingFixture(NOW);
   const passport = await assemblePassport({
     subjectDid: identity.did,
+    homeRegistry: registry.registryDid,
+    registryBinding: await registry.bindingFor(identity),
     now: NOW,
     layers: [
       { layer: "C1_core_identity", payload: sampleC1(identity, SAMPLE_SCRIBE, NOW), issuerDid: identity.did, issuerRole: "agent", issuerKey: identity.keys.verification },
       { layer: "C2_technical_qualifications", payload: layer as unknown as Parameters<typeof assemblePassport>[0]["layers"][number]["payload"], issuerDid: identity.did, issuerRole: "guild", issuerKey: identity.keys.verification },
     ],
   });
-  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyPassport(passport, {
+    allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
+    now: NOW,
+    registryBindingKeys: registry.registryBindingKeys,
+  });
   const check = verdict.checks.find((entry) => entry.id === "base-model");
   assert.equal(check?.status, "pass");
   assert.match(check?.detail ?? "", /trade-secret/);

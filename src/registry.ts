@@ -26,6 +26,7 @@
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import type { RevocationAuthority } from "./revocation-record.js";
 import { issueSuspensionRegister } from "./suspension-register.js";
+import { issueRegistryBinding } from "./registry-binding.js";
 import {
   deviceNullifier,
   entropyCommitment,
@@ -1024,7 +1025,7 @@ function adminTokenFrom(request: { headers: { authorization?: string } }): strin
  * Hashing first is what makes the comparison fixed-length: `timingSafeEqual` refuses buffers of
  * different lengths, and the length of a token is not the secret.
  */
-function tokenMatches(presented: string | null, expected: string): boolean {
+export function tokenMatches(presented: string | null, expected: string): boolean {
   if (presented === null) return false;
   return timingSafeEqual(
     createHash("sha256").update(presented).digest(),
@@ -1036,8 +1037,9 @@ function isAdmin(store: { adminToken: string }, request: { headers: { authorizat
   const presented = adminTokenFrom(request);
   const expected = store.adminToken;
   if (presented === null || expected.trim().length === 0) return false;
-  return presented === expected;
+  return tokenMatches(presented, expected);
 }
+
 
 export interface ReplicationOptions {
   /**
@@ -1100,6 +1102,21 @@ export interface RegistryServerOptions {
    * registry that replicates nothing exposes no checkpoint route and needs no pinned key.
    */
   replication?: ReplicationOptions;
+  /**
+   * The token an operator reads `/metrics` with, when this registry has no admin token to read them with.
+   *
+   * A read-only replica administers nothing, so it holds no admin token and could not authenticate anyone. This is
+   * a token for reading counters and nothing else: it authorises no route, names no DID, and is compared in constant
+   * time like any other. Unset means `/metrics` is 401 for everyone, which is the safe default. (SECURITY: F3)
+   */
+  metricsToken?: string;
+  /**
+   * How long a federated verification may take before this registry gives up on it, in milliseconds.
+   *
+   * A request that holds a worker while a registry it must reach accepts the socket and never answers is a way to
+   * spend the registry's capacity from outside. Unset uses the verifier's default. (SECURITY: F8)
+   */
+  verifyDeadlineMs?: number;
   /**
    * DIDs that may act as this registry's operator, and DIDs it recognises as guards. A signed
    * request from one of these carries the authority the shared admin token used to carry on its own,
@@ -1714,6 +1731,114 @@ function rawBodyOf(request: IncomingMessage): Buffer | null {
   return rawBodies.get(request) ?? null;
 }
 
+/** How many verifications one process runs at once before it starts answering 503. (F8) */
+const MAX_CONCURRENT_VERIFICATIONS = 8;
+
+/** The largest /verify body this registry reads. A passport that does not fit is not one it can check. (F6) */
+const VERIFY_MAX_BODY_BYTES = 256 * 1024;
+
+/**
+ * The first member name that appears twice in one object, or null.
+ *
+ * `JSON.parse` keeps the last of two members with the same name and says nothing, so a body that carries a forged
+ * `credentials` followed by the real one reads to every check downstream as the body with only the second one in it.
+ * Two parties that disagree about which member counts is the whole trick, so the body is refused rather than
+ * resolved: the answer here is "this document says two things", not "the last one wins". (SECURITY: F4)
+ */
+function duplicateMemberPath(text: string): string | null {
+  let i = 0;
+  const bad = (): never => {
+    throw new PassportError("request body is not valid JSON");
+  };
+  const ws = (): void => {
+    while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i += 1;
+  };
+  const string = (): string => {
+    const start = i;
+    i += 1;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === "\\") {
+        i += 2;
+        continue;
+      }
+      if (c === '"') {
+        i += 1;
+        return JSON.parse(text.slice(start, i)) as string;
+      }
+      i += 1;
+    }
+    return bad();
+  };
+  const value = (path: string): string | null => {
+    ws();
+    const c = text[i];
+    if (c === "{") {
+      i += 1;
+      const seen = new Set<string>();
+      ws();
+      if (text[i] === "}") {
+        i += 1;
+        return null;
+      }
+      for (;;) {
+        ws();
+        if (text[i] !== '"') return bad();
+        const key = string();
+        const here = path === "" ? key : `${path}.${key}`;
+        if (seen.has(key)) return here;
+        seen.add(key);
+        ws();
+        if (text[i] !== ":") return bad();
+        i += 1;
+        const nested = value(here);
+        if (nested !== null) return nested;
+        ws();
+        if (text[i] === ",") {
+          i += 1;
+          continue;
+        }
+        if (text[i] === "}") {
+          i += 1;
+          return null;
+        }
+        return bad();
+      }
+    }
+    if (c === "[") {
+      i += 1;
+      ws();
+      if (text[i] === "]") {
+        i += 1;
+        return null;
+      }
+      for (let n = 0; ; n += 1) {
+        const nested = value(`${path}[${n}]`);
+        if (nested !== null) return nested;
+        ws();
+        if (text[i] === ",") {
+          i += 1;
+          continue;
+        }
+        if (text[i] === "]") {
+          i += 1;
+          return null;
+        }
+        return bad();
+      }
+    }
+    if (c === '"') {
+      string();
+      return null;
+    }
+    const literal = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(i));
+    if (literal === null) return bad();
+    i += literal[0].length;
+    return null;
+  };
+  return value("");
+}
+
 async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -1729,8 +1854,13 @@ async function readBody(request: IncomingMessage, limit = 2 * 1024 * 1024): Prom
   }
   const raw = Buffer.concat(chunks);
   rawBodies.set(request, raw);
+  const text = raw.toString("utf8");
+  const duplicate = duplicateMemberPath(text);
+  if (duplicate !== null) {
+    throw new PassportError(`request body names ${duplicate} twice in one object; a document that says two things is refused`);
+  }
   try {
-    return JSON.parse(raw.toString("utf8")) as unknown;
+    return JSON.parse(text) as unknown;
   } catch {
     throw new PassportError("request body is not valid JSON");
   }
@@ -2280,6 +2410,11 @@ export async function registerPassport(
     // This registry's own list, and the registries on its trust list, are lists a verifier
     // here can check a home-less passport against (SECURITY-REVIEW-CRYPTO-STATE 8).
     knownRegistries: [context.store.registryDid, ...context.trustedRegistries.map((entry) => entry.did)],
+    // Registration is what creates the binding, so no passport can carry one here: this DID is not in the register
+    // yet and the binding endpoint answers 404 for it. This is the only place a skipped binding is not a doubtful
+    // identity, and the only caller that passes false - every reader of a passport, including this registry's own
+    // `/verify`, expects one. (SECURITY: F1, F5)
+    expectRegistryBinding: false,
   });
   if (!verdict.valid) {
     return respond({
@@ -2718,8 +2853,8 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
   const guardDids = options.guardDids ?? [];
   const allowAdminToken = options.allowAdminToken ?? true;
   const requireSignedReservations = options.requireSignedReservations ?? true;
-  const consumeNonce = (key: string, deadline: number, now: number): boolean =>
-    withRegistryDirectoryLock(store.dir, () => consumePersistedNonce(store.dir, key, deadline, now));
+  const consumeNonce = (key: string, deadline: number, now: number, did?: string): boolean =>
+    withRegistryDirectoryLock(store.dir, () => consumePersistedNonce(store.dir, key, deadline, now, did ?? ""));
   let warnedAboutAdminToken = false;
 
   /** A registered caller can use only the verification key its card names for this instant. */
@@ -2877,6 +3012,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         `http-signature:${verdict.keyid}:${verdict.nonce}`,
         (verdict.created ?? nowSeconds) + REQUEST_MAX_AGE_SECONDS,
         nowSeconds,
+        callerDid ?? "",
       );
       if (!claimed) {
         return { ok: false, did: callerDid, via: "http-signature", problems: ["this nonce has already been used with this key"] };
@@ -3099,6 +3235,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     started_at: new Date().toISOString(),
     requests: 0,
     in_flight: 0,
+    verifications_in_flight: 0,
     by_status: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 } as Record<string, number>,
     by_route: {} as Record<string, number>,
     rate_limited: 0,
@@ -3134,11 +3271,19 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
     const startedAt = Date.now();
     counters.requests += 1;
     counters.in_flight += 1;
+    // A verification holds a slot for as long as it runs, and `finish` gives it back exactly once - including when the
+    // caller's socket dies before a verdict is written, which is why the slot is released here rather than in the
+    // route. The take itself happens in the route, before anything there awaits. (SECURITY: F8)
+    let holdsVerificationSlot = false;
     let logged = false;
     const finish = (): void => {
       if (logged) return;
       logged = true;
       counters.in_flight -= 1;
+      if (holdsVerificationSlot) {
+        holdsVerificationSlot = false;
+        counters.verifications_in_flight -= 1;
+      }
       const status = response.statusCode;
       const bucket = `${Math.floor(status / 100)}xx`;
       counters.by_status[bucket] = (counters.by_status[bucket] ?? 0) + 1;
@@ -3328,6 +3473,26 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         // Counters, for a person and for a scraper: JSON, and the same numbers as Prometheus text
         // when the caller asks for it. Per process, and monotonic until the process restarts.
         if (method === "GET" && path === "/metrics") {
+          // Counters name the registry, how big its store is and how much traffic it takes: reconnaissance for
+          // whoever is choosing a target, and nothing an anonymous reader needs. The operator reads them with the
+          // admin token, or with the metrics token where the registry has no admin token to offer - a read-only
+          // replica. Neither token appears in the response. (SECURITY: F3)
+          const metricsToken = options.metricsToken;
+          const presented = adminTokenFrom(request);
+          const byAdmin = (() => {
+            try {
+              return isAdmin(store, request);
+            } catch {
+              // A replica has no admin token to compare against; that is not an error here, it is the reason the
+              // metrics token exists.
+              return false;
+            }
+          })();
+          const byMetricsToken =
+            typeof metricsToken === "string" && metricsToken.length > 0 && presented !== null && tokenMatches(presented, metricsToken);
+          if (!byAdmin && !byMetricsToken) {
+            return json(response, { status: 401, body: { error: "metrics require the admin token, or the metrics token where one is set" } });
+          }
           const records = store.all();
           const body = {
             ...counters,
@@ -3348,6 +3513,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
             for (const [key, value] of Object.entries(counters.by_route)) lines.push(`seshat_requests_route{route="${key}"} ${value}`);
             lines.push(`seshat_requests_total ${counters.requests}`);
             lines.push(`seshat_requests_in_flight ${counters.in_flight}`);
+            lines.push(`seshat_verifications_in_flight ${counters.verifications_in_flight}`);
             lines.push(`seshat_rate_limited_total ${counters.rate_limited}`);
             lines.push(`seshat_store_records ${records.length}`);
             lines.push(`seshat_store_revoked ${body.store.revoked}`);
@@ -3380,6 +3546,25 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         // recorded here belongs to the registry, and injecting it into a signed document
         // would break its proof. A caller that asks for a resolution result gets the
         // standard shape instead, with `didDocumentMetadata.deactivated` beside it.
+        // The registry's own statement about a DID: the key it accepted and the status bit it assigned, signed with
+        // the registry's key. A DID document is signed by the subject, so it proves the subject said something; this
+        // is the registry saying it, which is what a verifier that was told to read this registry can check.
+        // (SECURITY: F1, F5)
+        if (method === "GET" && path.startsWith("/did/seshat/") && path.endsWith("/binding")) {
+          const id = path.slice("/did/seshat/".length, -"/binding".length);
+          const did = `did:seshat:${id}`;
+          const record = store.get(did);
+          if (!record) return json(response, { status: 404, body: { error: "notFound", did } });
+          // The registry's own clock, the same one the rest of the route reads: a binding dated by a second clock is
+          // a binding a verifier that started its run a moment ago reads as issued in its future.
+          const compact = await bindingForRecord(store, did, listId(), clock());
+          const claims = JSON.parse(Buffer.from(String(compact).split(".")[1] as string, "base64url").toString("utf8")) as unknown;
+          return json(response, {
+            status: 200,
+            body: { did, binding: compact, claims },
+          });
+        }
+
         if (method === "GET" && path.startsWith("/did/seshat/")) {
           const id = path.slice("/did/seshat/".length);
           const record = store.get(`did:seshat:${id}`);
@@ -4447,7 +4632,10 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               if (!shape.ok) {
                 return json(response, { status: 422, body: { error: "the passport is not shaped like a passport", issues: shape.issues.slice(0, 10) } });
               }
-              const verdict = await verifyOnline(store, fetcher, passport, clock(), registryCard);
+              // The same policy the `/verify` route passes, for the same reason: a binding this registry issues names
+              // the list it publishes, so without it the fetcher answers null and a passport homed here reads as
+              // unchecked in a DIDComm exchange. (SECURITY: F1, F5)
+              const verdict = await verifyOnline(store, fetcher, passport, clock(), registryCard, { statusListId: listId() });
               reply = createMessage({
                 type: "https://didcomm.org/seshat/1.0/verify-response",
                 from: registryDid,
@@ -4763,7 +4951,25 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         }
 
         if (method === "POST" && path === "/verify") {
-          const body = (await readBody(request)) as {
+          // A verification is the expensive route, and a rate limit that counts requests lets one client keep as many
+          // of them in flight as it likes. The budget here is work in progress, not arrivals: past it the registry
+          // answers 503 and keeps the capacity for callers who are waiting their turn. (SECURITY: F8)
+          if (counters.verifications_in_flight >= MAX_CONCURRENT_VERIFICATIONS) {
+            return json(response, {
+              status: 503,
+              body: {
+                error: `this registry is verifying ${counters.verifications_in_flight} passport(s), its limit; try again shortly`,
+                retry_after_seconds: 1,
+              },
+            });
+          }
+          // Taken here, synchronously, before anything in this route can await.
+          counters.verifications_in_flight += 1;
+          holdsVerificationSlot = true;
+          // A passport is a few kilobytes. The work a verification does is proportional to the bytes it is handed,
+          // so an unbounded body is an unbounded amount of work for one request, and a caller pays nothing for it.
+          // The cap is enforced before parsing, and it is the route's own, not the server's general one. (SECURITY: F6)
+          const body = (await readBody(request, VERIFY_MAX_BODY_BYTES)) as {
             passport?: PassportEnvelope;
             equivocation_proofs?: EquivocationProof[];
             accepted_attesters?: unknown;
@@ -4788,6 +4994,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               clock(),
               registryCard,
               {
+                statusListId: listId(),
                 ...(options.maxStatusListAgeSeconds !== undefined
                   ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
                   : {}),
@@ -4872,6 +5079,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               clock(),
               registryCard,
               {
+                statusListId: listId(),
                 ...(options.maxStatusListAgeSeconds !== undefined
                   ? { maxStatusListAgeSeconds: options.maxStatusListAgeSeconds }
                   : {}),
@@ -4880,6 +5088,7 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               },
               {
                 anchors: [registryEndpoint(store.registryDid, publicBaseUrl)],
+                ...(options.verifyDeadlineMs !== undefined ? { deadlineMs: options.verifyDeadlineMs } : {}),
                 ...(options.maxTrustChainDepth !== undefined ? { maxChainDepth: options.maxTrustChainDepth } : {}),
                 ...(options.ca !== undefined ? { ca: options.ca } : {}),
                 ...(options.requireHttps ? { requireHttps: true } : {}),
@@ -4958,7 +5167,13 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
         // body is what was too big. A 500 tells a caller to retry, which turns one bad request
         // into a loop (SECURITY-REVIEW-2 6).
         if (error instanceof PassportError) {
-          const status = /too large/i.test(error.message) ? 413 : 400;
+          // A verification that ran out of time is the server giving up on work it will not finish, not a malformed
+          // request: 504, with the reason the verifier gave. (SECURITY: F8)
+          const status = /too large/i.test(error.message)
+            ? 413
+            : /did not finish within|deadline/i.test(error.message)
+              ? 504
+              : 400;
           if (status === 413) {
             // The client is still sending. Answering 413 and leaving the connection open leaves the
             // rest of that body to be read as the next request on a keep-alive socket, which wedges
@@ -5162,6 +5377,13 @@ export interface OnlineFederationOptions {
   /** The registries this verifier trusts directly. For the registry itself, that is itself. */
   anchors: RegistryEndpoint[];
   /**
+   * The whole federated verification's deadline, in milliseconds. Unset uses the verifier's default.
+   *
+   * A passport homed elsewhere makes this registry send requests, and a registry that accepts a socket and never
+   * answers must not be able to hold this one's worker for a per-hop timeout per hop. (SECURITY: F8)
+   */
+  deadlineMs?: number;
+  /**
    * The registries this one publishes in its own trust list. Their equivocation evidence counts
    * here: a registry that accepts a peer's registrations also accepts its log (SECURITY-REVIEW-2 1).
    */
@@ -5227,6 +5449,39 @@ export interface OnlineVerdict {
  * here — and, when the passport is homed at another registry, the federation checks that
  * decide whether that registry is acceptable here.
  */
+/**
+ * The binding this registry issues for one of its own DIDs, or null when it holds no record for it.
+ *
+ * One implementation for the endpoint that publishes it and for the verification that checks it, so a registry
+ * verifying its own passport reads exactly the bytes it would serve to anyone else. (SECURITY: F1, F5)
+ */
+async function bindingForRecord(
+  store: RegistryBackend,
+  did: string,
+  statusList: string,
+  now: Date = new Date(),
+): Promise<string | null> {
+  const record = store.get(did);
+  if (record === null) return null;
+  const verificationKey = (decodeLayerCredential(record.c1_credential).layer as C1CoreIdentity).cryptographic_keys
+    .verification_key.public_key_multibase;
+  const keyId =
+    (record.did_document.verificationMethod ?? []).find((method) => method.publicKeyMultibase === verificationKey)?.id ??
+    `${did}#${verificationKey}`;
+  const binding = await issueRegistryBinding({
+    registryDid: store.registryDid,
+    registryKey: store.identity.keys.assertion,
+    did,
+    verificationKeyMultibase: verificationKey,
+    verificationKeyId: keyId,
+    statusIndex: record.status_list_index,
+    statusList,
+    now,
+    expiresAt: new Date(now.getTime() + 90 * 86400 * 1000),
+  });
+  return binding.compact;
+}
+
 export async function verifyOnline(
   store: RegistryBackend,
   fetcher: StatusListFetcher,
@@ -5249,28 +5504,119 @@ export async function verifyOnline(
     acceptedAttesters?: string[];
     /** The registries whose status lists this registry will check a home-less passport against. */
     knownRegistries?: string[];
+    /**
+     * Whether this verdict is expected to have a checkable registry binding. True for `/verify` and the UI; false
+     * only for the admission path, which calls `verifyPassport` directly rather than through here.
+     */
+    expectRegistryBinding?: boolean;
+    /** The status list this registry publishes, so a binding it issues itself names the right one. */
+    statusListId?: string;
   } = {},
   federation?: OnlineFederationOptions,
 ): Promise<OnlineVerdict> {
   const home = passport.passport_meta?.issuing_registry ?? null;
 
+  // The cheap check comes first. C1 and the layers are local work; the federated walk is outbound requests, and a
+  // passport that does not verify must not buy one. Without this, an unauthenticated caller spends a registry's
+  // outbound requests with a body that was never going to pass, and the walk - not the passport - is the expensive
+  // part. (SECURITY: F8)
+  // The gate is structural: signatures, hashes, shapes and dates, with the passport's own cards trusted and every
+  // layer allowed to be self-issued. Issuer trust is exactly what the walk would change, so a gate that judged it
+  // would refuse a passport for a fact the walk has not been allowed to establish yet. What it still refuses is a
+  // body whose credentials do not verify at all, which is what an unauthenticated caller sends.
+  //
+  // What it therefore does not refuse is a forged passport that is consistent with itself: a DID nobody registered,
+  // seven layers signed by the passport's own keys, and no check failing. That is by construction - structure is all
+  // this gate judges - so the cost an attacker can buy here is one walk and one verification slot, bounded by the
+  // verification's deadline and by the work budget on `/verify`, and the answer it gets is a verdict about the
+  // passport's shape, not about who the subject is. (SECURITY: F8)
+  // What this registry can say about a binding without asking anyone: its own key, from its own card, and the
+  // binding it issues itself for a DID it holds. A passport homed here is checked against both, so `/verify` stops
+  // reporting "binding skipped" for the one registry that can actually answer. (SECURITY: F1, F5)
+  const bindingOptions = {
+    ...(registryCard !== undefined
+      ? { registryBindingKeysFromCard: true, registryCards: { [store.registryDid]: registryCard } }
+      : {}),
+    registryBindingFetcher: async (input: { did: string; homeRegistry: string }): Promise<string | null> =>
+      input.homeRegistry === store.registryDid && policy.statusListId !== undefined
+        ? bindingForRecord(store, input.did, policy.statusListId, now)
+        : null,
+    ...(policy.expectRegistryBinding !== undefined ? { expectRegistryBinding: policy.expectRegistryBinding } : {}),
+  };
+  const cheapGate = await verifyPassport(passport, {
+    ...bindingOptions,
+    now,
+    // The status lists are part of what a passport's credentials say, and a list this registry can read is read:
+    // leaving the fetcher out would refuse a credential for a list nobody tried to reach.
+    statusLists: fetcher,
+    knownRegistries: policy.knownRegistries ?? [store.registryDid],
+    ...(policy.maxStatusListAgeSeconds !== undefined ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds } : {}),
+    ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
+    trustedCards: { ...(passport.issuers ?? {}) },
+    trustedCardSource: "own-list" as const,
+    allowSelfIssuedLayers: [
+      "C1_core_identity",
+      "C2_technical_qualifications",
+      "C3_security_record",
+      "C4_economic_reputation",
+      "C5_affiliations",
+      "C6_scientific_record",
+      "C7_live_operational",
+    ],
+  });
+
+  // What the walk established, when one ran: the binding it checked is carried into the offline verdict below.
+  let walkedFederated: FederatedVerifyResult | null = null;
   // A passport homed somewhere else is not this registry's to judge on its own records. Either
   // its home is reachable through a trust list this registry accepts, or it does not pass.
   if (home !== null && home !== store.registryDid) {
-    if (!federation) {
-      const offline = await verifyPassport(passport, {
-        statusLists: fetcher,
-        now,
-        knownRegistries: policy.knownRegistries ?? [store.registryDid],
-        ...(policy.maxStatusListAgeSeconds !== undefined
-          ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
-          : {}),
-        ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
-      });
+    // A list this gate could not reach is not a structural failure: the walk is where a list's origin becomes
+    // reachable, so judging it here would refuse the passport for the thing the walk exists to establish. What the
+    // gate refuses is a credential whose signature, hash, shape or dates do not hold.
+    const structuralFailure =
+      // `layer-credentials` is a roll-up of the per-layer checks below it, so it is not counted twice: a credential
+      // that fails only because its status list was unreachable is not a structural failure.
+      cheapGate.checks.some(
+        (check) =>
+          check.status === "fail" &&
+          check.id !== "status-lists" &&
+          check.id !== "revocation" &&
+          check.id !== "layer-credentials",
+      ) ||
+      cheapGate.layers.some(
+        (layer) => layer.present && layer.checks.some((check) => check.status === "fail" && check.id !== "status-list"),
+      );
+    if (structuralFailure) {
       return {
         valid: false,
         evidence: { checked: 0, refused: false, checks: [] },
-        offline,
+        offline: cheapGate,
+        registry: {
+          subject_registered: false,
+          subject_contested: false,
+          subject_revoked: false,
+          subject_deactivated: false,
+          subject_bound: false,
+          credentials_match: false,
+          home_registry: home,
+          issuers: [],
+          unknown_issuers: [],
+          cards_added: [],
+        },
+        federation: {
+          home_registry: home,
+          home_url: null,
+          chain: [],
+          checks: [{ id: "offline", status: "fail", detail: cheapGate.errors.join("; ") || "the passport does not verify" }],
+          errors: cheapGate.errors.length > 0 ? cheapGate.errors : ["the passport does not verify"],
+        },
+      };
+    }
+    if (!federation) {
+      return {
+        valid: false,
+        evidence: { checked: 0, refused: false, checks: [] },
+        offline: cheapGate,
         registry: {
           subject_registered: false,
           subject_contested: false,
@@ -5305,6 +5651,7 @@ export async function verifyOnline(
     const statusListOrigins = new Set<string>();
     const federated: FederatedVerifyResult = await verifyFederatedPassport(passport, {
       statusListOrigins,
+      ...(federation.deadlineMs !== undefined ? { deadlineMs: federation.deadlineMs } : {}),
       anchors: federation.anchors,
       ...(federation.maxChainDepth !== undefined ? { maxChainDepth: federation.maxChainDepth } : {}),
       seenSerials: federation.seenSerials ?? seenSerials,
@@ -5332,6 +5679,7 @@ export async function verifyOnline(
         ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
         : {}),
     });
+    walkedFederated = federated;
 
     // "Every issuer is known" is half of online verification (SPEC 14.3), and the federated path
     // used to skip it: a passport its own home refuses was accepted through a trust list
@@ -5428,7 +5776,45 @@ export async function verifyOnline(
   }
   if (registryCard) trustedCards[store.registryDid] = registryCard;
 
-  const offline = await verifyPassport(enriched, {
+  // What the federated walk already established about the binding, sealed so the verdict can tell whether it is
+  // about this passport. The walk held the home registry's card and fetched the statement from it, so asking again
+  // here would be the same question twice - and, for a home this registry does not hold, the only way to answer it.
+  const walkedBinding =
+    home !== null && home !== store.registryDid
+      ? (() => {
+          const walked = walkedFederated as FederatedVerifyResult | null;
+          const check = walked?.offline.checks.find((entry: { id: string }) => entry.id === "registry-binding");
+          if (check === undefined || check.status === "skipped") return undefined;
+          const subjectC1 = (() => {
+            try {
+              return decodeLayerCredential(enriched.credentials.C1_core_identity as string).layer as C1CoreIdentity;
+            } catch {
+              return null;
+            }
+          })();
+          const key = subjectC1?.cryptographic_keys?.verification_key?.public_key_multibase;
+          if (typeof key !== "string") return undefined;
+          // The index and the list are the passport's own credential status, read the same way the check reads them.
+          const status = (enriched as { credentialStatus?: { statusListIndex?: string; statusListCredential?: string } })
+            .credentialStatus;
+          const rawIndex = status?.statusListIndex;
+          const parsedIndex = typeof rawIndex === "string" && /^\d+$/.test(rawIndex) ? Number(rawIndex) : undefined;
+          return {
+            did: typeof subjectC1?.did === "string" ? subjectC1.did : "",
+            verification_key_multibase: key,
+            ...(parsedIndex !== undefined && Number.isSafeInteger(parsedIndex) ? { status_index: parsedIndex } : {}),
+            ...(typeof status?.statusListCredential === "string" ? { status_list: status.statusListCredential } : {}),
+            registry_did: home,
+            key_source: "walk" as const,
+            checked_at: now.toISOString(),
+            status: check.status === "pass" ? ("pass" as const) : ("fail" as const),
+            detail: check.detail,
+          };
+        })()
+      : undefined;
+  const offlineFinal = await verifyPassport(enriched, {
+    ...bindingOptions,
+    ...(walkedBinding !== undefined ? { registryBindingEvidence: walkedBinding } : {}),
     trustedCards,
     trustedCardSource: "registry-record" as const,
     statusLists: fetcher,
@@ -5440,7 +5826,7 @@ export async function verifyOnline(
     ...(policy.seenStatusListSerials ? { seenListSerials: policy.seenStatusListSerials } : {}),
     attestedIssuers: attestedSet,
   });
-  const subjectDid = offline.subject?.did ?? "";
+  const subjectDid = offlineFinal.subject?.did ?? "";
   // The subject's own card is resolved from C1, so it is not a card the registry supplied.
   const added = cardsAdded.filter((did) => did !== subjectDid);
   const subjectRecord = subjectDid ? store.get(subjectDid) : null;
@@ -5452,7 +5838,7 @@ export async function verifyOnline(
   const subjectBound = typeof subjectRecord?.credentials_hash === "string" && subjectRecord.credentials_hash !== "";
   const credentialsMatch = subjectBound && subjectRecord?.credentials_hash === credentialsHash(passport);
 
-  const issuers = offline.layers
+  const issuers = offlineFinal.layers
     .filter((layer) => layer.present && typeof layer.issuer === "string")
     .map((layer) => layer.issuer as string)
     .filter((did, index, all) => all.indexOf(did) === index)
@@ -5469,7 +5855,7 @@ export async function verifyOnline(
       };
     });
   const strongIssuers = new Set(
-    offline.layers
+    offlineFinal.layers
       .filter((layer) => layer.present && typeof layer.issuer === "string" && (STRONG_LAYERS as readonly string[]).includes(layer.layer))
       .map((layer) => layer.issuer as string),
   );
@@ -5499,7 +5885,7 @@ export async function verifyOnline(
   // denial of service (SECURITY-REVIEW-2 5, and the same lesson as its finding 1). It is reported,
   // and the operator decides.
   const valid =
-    offline.valid &&
+    offlineFinal.valid &&
     !evidence.refused &&
     subjectRecord !== null &&
     !subjectRecord.revoked &&
@@ -5515,7 +5901,9 @@ export async function verifyOnline(
       refused: evidence.refused,
       checks: evidence.checks,
     },
-    offline,
+    // The enriched verdict: the same passport with the cards this registry knows filled in, which is the offline
+    // check that matches what the registry actually did. The cheap pre-check above stays a gate, not the answer.
+    offline: offlineFinal,
     registry: {
       subject_registered: subjectRecord !== null,
       subject_contested: subjectContested,

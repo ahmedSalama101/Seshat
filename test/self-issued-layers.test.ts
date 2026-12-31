@@ -116,7 +116,9 @@ test("naming every layer gives the old behaviour back, and the verdict still rea
     now: NOW,
     allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
   });
-  assert.equal(result.status, "valid", JSON.stringify(result.errors));
+  // Unchecked because this passport names no home registry and carries no binding; the layer-trust assertions this
+  // test is about are unchanged. (SECURITY: F1, F5)
+  assert.equal(result.status, "valid-unchecked", JSON.stringify(result.errors));
   assert.equal(result.strength, "weak");
   assert.match(result.headline, /nothing outside the agent vouches for it/);
 });
@@ -152,5 +154,7 @@ test("a guild's credential is not refused, and needs no escape", async () => {
   const c2 = result.layers.find((entry) => entry.layer === "C2_technical_qualifications");
   assert.equal(c2?.checks.find((entry) => entry.id === "issuer-role")?.status, "pass");
   assert.equal(c2?.trust, "role-attested");
-  assert.equal(result.status, "valid", JSON.stringify(result.errors));
+  // Unchecked because this passport names no home registry and carries no binding; the layer-trust assertions this
+  // test is about are unchanged. (SECURITY: F1, F5)
+  assert.equal(result.status, "valid-unchecked", JSON.stringify(result.errors));
 });

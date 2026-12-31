@@ -23,13 +23,42 @@ import {
   verifyPassport,
   type C1CoreIdentity,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-23T18:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    // A caller that bound its key to another registry keeps its own binding: overriding it would sign nothing that
+    // matches the home it named, and the refusal would read as a bad signature rather than a mismatched registry.
+    ...(options.registryBinding !== undefined || registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 
 async function issued() {
   const identity = generateAgentIdentity();
   const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [
@@ -48,6 +77,7 @@ test("the document the registry published is carried into a new version that lin
     c1: { ...c1, did_document_url: published },
     identity,
     now: NOW,
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
 
   const renewedC1 = decodeLayerCredential(renewed.credentials.C1_core_identity as string).layer as C1CoreIdentity;
@@ -56,15 +86,23 @@ test("the document the registry published is carried into a new version that lin
   assert.equal(renewed.passport_meta.previous_version_hash, passport.passport_meta.passport_hash);
   assert.notEqual(renewed.passport_meta.passport_hash, passport.passport_meta.passport_hash);
 
-  // And it still verifies, which is the only thing that makes carrying the link worth a version.
-  const verdict = await verifyPassport(renewed, { now: NOW });
+  // And it still verifies, which is the only thing that makes carrying the link worth a version. The renewal
+  // carries the registry's fresh binding, so the new version is checked like the one it replaces.
+  const verdict = await verifyBound(renewed, { now: NOW });
   assert.equal(verdict.valid, true, verdict.errors?.join("; "));
 });
 
 test("a location that is not a fetchable URL is refused rather than carried (R-005)", async () => {
   const { identity, passport, c1 } = await issued();
   await assert.rejects(
-    () => renewPassport({ previous: passport, c1: { ...c1, did_document_url: "/did/seshat/abc" }, identity, now: NOW }),
+    async () =>
+      renewPassport({
+        previous: passport,
+        c1: { ...c1, did_document_url: "/did/seshat/abc" },
+        identity,
+        now: NOW,
+        registryBinding: await REGISTRY.bindingFor(identity),
+      }),
     (error: unknown) =>
       error instanceof Error &&
       /did_document_url/.test(error.message + JSON.stringify((error as { details?: string[] }).details ?? [])),

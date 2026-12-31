@@ -18,6 +18,8 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   assemblePassport,
+  decodeLayerCredential,
+  publicJwkFromMultibase,
   didDocumentForRegistration,
   HttpStatusListFetcher,
   issueDelegationGrant,
@@ -52,6 +54,27 @@ interface Registered {
   passport: PassportEnvelope;
   document: DidDocument;
   identity: ReturnType<typeof generateAgentIdentity>;
+}
+
+/** The registry's assertion key, as a verifier that pinned it would hold it. */
+function bindingKeysFrom(c1Credential: string): Record<string, Record<string, unknown>> {
+  const layer = decodeLayerCredential(c1Credential).layer as {
+    did: string;
+    cryptographic_keys: { assertion_key: { public_key_multibase: string } };
+  };
+  return {
+    [layer.did]: publicJwkFromMultibase(layer.cryptographic_keys.assertion_key.public_key_multibase) as unknown as Record<string, unknown>,
+  };
+}
+
+/** The binding as a relying party reads it: the registry publishes it at `/did/seshat/<id>/binding`. */
+function bindingFetcherFor(registry: RunningRegistry) {
+  return async (input: { did: string; homeRegistry: string }): Promise<string | null> => {
+    if (input.homeRegistry !== registry.registryDid) return null;
+    const response = await fetch(`${registry.url}/did/seshat/${input.did.slice("did:seshat:".length)}/binding`);
+    if (!response.ok) return null;
+    return ((await response.json()) as { binding?: string }).binding ?? null;
+  };
 }
 
 async function registered(registry: RunningRegistry): Promise<Registered> {
@@ -214,7 +237,15 @@ test("a suspension stops what the agent may do now, and touches nothing it did",
     const token = await adminToken(dir);
     const card = (await (await fetch(`${registry.url}/card`)).json()) as { did: string; c1_credential: string };
     const withCard: PassportEnvelope = { ...entry.passport, issuers: { [card.did]: card.c1_credential } };
-    const online = () => verifyPassport(withCard, { statusLists: new HttpStatusListFetcher(), now: NOW });
+    // The registry's own card is the key a binding is checked against, and the passport is homed here: pinning it is
+    // what a relying party that trusts this registry does, and it keeps this test about the sanction. (F1, F5)
+    const online = () =>
+      verifyPassport(withCard, {
+        statusLists: new HttpStatusListFetcher(),
+        registryBindingKeys: bindingKeysFrom(card.c1_credential),
+        registryBindingFetcher: bindingFetcherFor(registry),
+        now: NOW,
+      });
 
     // What the agent did before the sanction: a grant signed with its own key, naming a delegate and a scope.
     const delegate = generateAgentIdentity();

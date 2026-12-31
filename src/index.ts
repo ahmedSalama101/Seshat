@@ -800,6 +800,7 @@ export { recoveryUse, type RecoveryUse } from "./recovery.js";
 export { formatPolicy, formatVerifyReport, summarize, trustTable } from "./report.js";
 export {
   didDocumentForRegistration,
+  tokenMatches,
   REGISTRY_ADMIN_FILE,
   REGISTRY_FILE,
   REGISTRY_KEYS_FILE,
@@ -821,6 +822,7 @@ export {
   type RegistryState,
   type RunningRegistry,
 } from "./registry.js";
+export { consumePersistedNonce } from "./registry-auth.js";
 export { SqliteRegistryStore } from "./registry-db.js";
 export { credentialTransportAllowed } from "./registry.js";
 export { signTaskRecord, verifyTaskRecord, verifiedTaskCount, taskRecordPayload } from "./task-record.js";
@@ -832,6 +834,8 @@ export type { DomainReputation, DomainEvidence } from "./domain-reputation.js";
 export { issueJointPassport, revokeJointPassport, verifyJointPassport } from "./joint-passport.js";
 export type { JointPassportClaims, JointRevocationClaims, JointScope } from "./joint-passport.js";
 export { issueTemporaryPassport, verifyTemporaryPassport } from "./temporary-passport.js";
+export { issueRegistryBinding, verifyRegistryBinding } from "./registry-binding.js";
+export type { RegistryBindingClaims } from "./registry-binding.js";
 export type { TemporaryPassportClaims } from "./temporary-passport.js";
 export {
   CHECKPOINT_TYPE,

@@ -9,6 +9,19 @@ Releases before 0.4.0 were not tagged. Their record is the repository history an
 
 ## Unreleased
 
+### Breaking: a passport that carries a registry binding is wire version 1.2
+
+`did:seshat` commits to entropy, not to a key, so "the key in this passport signed this passport" was the passport's
+own claim: anyone could mint a DID and sign a C1 for it, and a revoked DID could sign a fresh C1 pointing at an index
+nobody revoked. What ties a key and a status index to an identifier is now the home registry's signed binding, and a
+passport that carries one is written as **1.2**.
+
+The version exists so an older verifier refuses it by name instead of ignoring a member it does not implement and
+reading the passport as checked. This build accepts 1.0, 1.1 and 1.2; a 1.0 passport with no binding still verifies,
+as `valid-unchecked` rather than `valid`, because nothing tied its key to its identifier. `VERSIONING.md` carries the
+compatibility rule, `docs/DID-METHOD-SESHAT.md` §2.2 the shape of the binding, and `--registry-key` is how a verifier
+pins the key it checks one against.
+
 ### Breaking: entropy is exactly 32 bytes, in both implementations
 
 `didFromEntropy` accepted 32 bytes or more and the Python implementation (`implementations/python/seshat/did.py`)

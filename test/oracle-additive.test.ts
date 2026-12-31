@@ -39,13 +39,42 @@ import {
   type PassportEnvelope,
   type ReputationInput,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    // A caller that bound its key to another registry keeps its own binding: overriding it would sign nothing that
+    // matches the home it named, and the refusal would read as a bad signature rather than a mismatched registry.
+    ...(options.registryBinding !== undefined || registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const PERIOD_TO = new Date("2026-12-23T00:00:00.000Z");
 const PERIOD_FROM = new Date("2026-12-22T00:00:00.000Z");
 
 async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
-  return await assemblePassport({
+  return await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [
@@ -63,7 +92,7 @@ async function passportFor(identity: AgentIdentity): Promise<PassportEnvelope> {
 test("a published snapshot changes no passport verdict, byte for byte", async () => {
   const agent = generateAgentIdentity();
   const passport = await passportFor(agent);
-  const before = await verifyPassport(passport, { allowUncheckedRevocation: true });
+  const before = await verifyBound(passport, { allowUncheckedRevocation: true });
   assert.equal(before.valid, true, before.errors?.join("; "));
 
   // A whole oracle, a whole quarter, a published distribution - and then the same passport again.
@@ -89,7 +118,7 @@ test("a published snapshot changes no passport verdict, byte for byte", async ()
   const cycle = await store.cycle({ now: new Date("2027-01-01T00:05:00.000Z") });
   assert.equal(cycle.published, false, "no records in the store yet, so nothing is published");
 
-  const after = await verifyPassport(passport, { allowUncheckedRevocation: true });
+  const after = await verifyBound(passport, { allowUncheckedRevocation: true });
 
   // `verdict_window` is when the check ran, not what it found: `checked_at`, and the `not_before`,
   // `valid_until` and `expires_at` derived from it. Two calls a second apart differ there by

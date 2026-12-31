@@ -136,6 +136,7 @@ import {
   startOracleServer,
 } from "./index.js";
 import { hashOf } from "./canonical.js";
+import { publicJwkFromMultibase } from "./didseshat.js";
 import { loadClientPupProver, loadRegistryPupVerifier } from "./zk-loader.js";
 import { publishSchemaDocument } from "./schema-publish.js";
 import type { Population } from "./governance.js";
@@ -252,7 +253,7 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    make a presentation: the layers you choose, with
                                                    the claims you choose opened (SD-JWT+KB)
   seshat present --presentation <file> --aud <did> (--nonce n | --allow-no-challenge)
-                 [--allow-self-issued <layer>[,<layer>]]
+                 [--allow-self-issued <layer>[,<layer>]] [--registry-key <did>=<file>]
   seshat chain verify <file...|dir> [--json]          a history of passport versions: ordered,
                                                    gap-free, one DID, with its Merkle root
   seshat statuslist watch --url <registry> [--since <serial>] [--wait <s>] [--once] [--json]
@@ -480,6 +481,7 @@ export const KNOWN_FLAGS: readonly string[] = [
   "source",
   "state",
   "status",
+  "registry-key",
   "status-entry-out",
   "status-index",
   "status-list",
@@ -1158,6 +1160,11 @@ async function cmdVerify(args: Args): Promise<number> {
     }
     return await verifyFederated(args, passport, registryFlag, maxAgeFlag);
   }
+  // The registry's key, when the person verifying pins one: `--registry-key <did>=<file>` holds a JWK. A pinned key
+  // is the strong form - it needs no network and no certificate - and when it is given it is the only anchor, so a
+  // card fetched from the registry is never consulted beside it. (SECURITY: F1, F5)
+  const pinnedRegistryKeys = readPinnedRegistryKeys(args);
+  let originCard: { did: string; c1_credential: string } | null = null;
   if (statusUrl) {
     // A list is signed by whoever maintains it, so a verifier that fetches one over HTTP
     // also needs that issuer's card to check the signature. The registry publishes its own
@@ -1166,13 +1173,18 @@ async function cmdVerify(args: Args): Promise<number> {
     // Through the same request helper as every other call, so --ca reaches this one too: a list
     // served over TLS by a private authority is the case --ca exists for, and a bare fetch here
     // failed with "fetch failed" while the list fetch beside it was given the CA.
-    const response = await httpRequest(`${base}/card`, { accept: "application/json", ...caFromFlags(args) });
+    // No redirects: this card is the key the binding is checked against, and "the origin the user named" has to mean
+    // that origin. A redirect to another host would hand the pinning decision to whoever answers first. (F1, F5)
+    const response = await httpRequest(`${base}/card`, { accept: "application/json", maxRedirects: 0, ...caFromFlags(args) });
     if (response.status !== 200) {
       throw new Error(`${base}/card returned ${response.status}: the registry's card is needed to check its status list`);
     }
     const card = JSON.parse(response.body) as { did?: string; c1_credential?: string };
     if (!card.did || !card.c1_credential) throw new Error(`${base}/card did not return a DID and a C1 credential`);
     passport.issuers = { ...(passport.issuers ?? {}), [card.did]: card.c1_credential };
+    // Kept apart from the passport's own issuers: this card came from the origin the person named, over TLS, and
+    // that is a different claim from one the presenter shipped.
+    originCard = { did: card.did, c1_credential: card.c1_credential };
   }
   // The registries this verifier knows: a passport that declares no home registry is checkable
   // only against one of these, because otherwise the presenter chose who may revoke it.
@@ -1206,6 +1218,30 @@ async function cmdVerify(args: Args): Promise<number> {
     ...(counterpart !== null ? { counterpartAttestations: counterpart.attestations } : {}),
     ...(knownRegistries.length > 0 ? { knownRegistries } : {}),
     ...(quorumGroups !== null ? { quorumGroups } : {}),
+    ...(Object.keys(pinnedRegistryKeys).length > 0 ? { registryBindingKeys: pinnedRegistryKeys } : {}),
+    ...(originCard !== null ? { registryCards: { [originCard.did]: originCard.c1_credential } } : {}),
+    ...(originCard !== null && Object.keys(pinnedRegistryKeys).length === 0 ? { registryBindingKeysFromCard: true } : {}),
+    ...(statusUrl
+      ? {
+          // The binding is asked of the registry the person pointed at. With a pinned key it is checked against that
+          // key; without one, against the card from the same origin, and the verdict records which.
+          registryBindingFetcher: async (input: { did: string; homeRegistry: string }) => {
+            const base = statusUrl.replace(/\/+$/, "");
+            const response = await httpRequest(`${base}/did/seshat/${input.did.slice("did:seshat:".length)}/binding`, {
+              accept: "application/json",
+              // The statement and the key both come from the one origin the person named, with no hop in between.
+              maxRedirects: 0,
+              ...caFromFlags(args),
+            });
+            if (response.status === 404) return null;
+            if (response.status !== 200) {
+              throw new Error(`${base}/did/seshat/${input.did.slice("did:seshat:".length)}/binding returned ${response.status}`);
+            }
+            const body = JSON.parse(response.body) as { binding?: unknown };
+            return typeof body.binding === "string" ? body.binding : null;
+          },
+        }
+      : {}),
     ...(statusUrl
       // The CA reaches the status-list fetch too: a list the passport names over https, behind a
       // private authority, is the normal case for a verifier that was given one.
@@ -1822,10 +1858,12 @@ async function cmdCapability(args: Args): Promise<number> {
     ...(amount !== null ? { amount: { value: amount, currency: currency as string } } : {}),
     ...(count !== null ? { count: Number(count) } : {}),
   });
-  // The exit code follows the verdict, not only the answer. A capability list in a passport that did
-  // not verify is a claim by nobody, and a caller that scripts `seshat capability` and reads the exit
-  // code was told "allowed" about it.
-  const answered = verdict.valid;
+  // The exit code follows the verdict, not only the answer. A capability list in a passport that did not verify is a
+  // claim by nobody, and a caller that scripts `seshat capability` and reads the exit code was told "allowed" about
+  // it. A verdict that is unchecked is a different thing: the list is the issuer's, and what was not established is
+  // whose key the passport carries - which the line below prints, so the answer is given with its caveat beside it
+  // rather than withheld. (SECURITY: F1, F5)
+  const answered = verdict.status !== "invalid";
   if (flagBool(args, "json")) {
     process.stdout.write(`${JSON.stringify({ passport: verdict.status, answered, layerTrust: verdict.capabilities.layerTrust, decision }, null, 2)}\n`);
     return answered && decision.allowed ? 0 : 1;
@@ -2628,6 +2666,14 @@ async function cmdTierIssue(args: Args): Promise<number> {
 }
 
 async function cmdTierVerify(args: Args): Promise<number> {
+  // A tier credential is not a passport: it carries no registry binding, so there is no key for `--registry-key` to be
+  // about. Taking the flag and ignoring it was worse than not having it - a security flag that answers nothing reads
+  // as a check that ran. It is refused by name instead. (SECURITY: F1)
+  if (args.flags.has("registry-key")) {
+    throw new Error(
+      "--registry-key pins the key a passport's registry binding is checked against, and a tier credential carries no registry binding: use `seshat verify --registry-key` for a passport",
+    );
+  }
   const credentialPath = requireFlag(args, "credential");
   const authorityPath = requireFlag(args, "authority");
   const workerPath = flagString(args, "worker");
@@ -2869,6 +2915,39 @@ async function cmdStatuslist(args: Args): Promise<number> {
  * Making one needs the subject's key file, because the key bindings are signed with its verification
  * key. Checking one needs nothing but the file and the audience this verifier answers to.
  */
+/**
+ * The registry keys this operator pinned, from `--registry-key <did>=<file>`.
+ *
+ * Two shapes, both of them the operator's own file: a bare JWK, or the registry's card as `/card` serves it. A card
+ * names the DID it belongs to, so a pin given as a card does not need the DID on the command line. Shared by every
+ * command that reads a passport, because a key that is pinned in one place and not another is a check that runs only
+ * where somebody remembered. (SECURITY: F1, F5)
+ */
+function readPinnedRegistryKeys(args: Args): Record<string, Record<string, unknown>> {
+  const pinned: Record<string, Record<string, unknown>> = {};
+  const registryKeyFlag = args.flags.get("registry-key");
+  const registryKeyEntries = typeof registryKeyFlag === "string" ? [registryKeyFlag] : [];
+  for (const entry of registryKeyEntries) {
+    const [named, file] = entry.includes("=") ? entry.split("=", 2) : ["", entry];
+    if (!file) throw new Error("--registry-key takes <did>=<file.json> or <file.json>, a registry DID and its key file");
+    const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown> & { did?: unknown; c1_credential?: unknown };
+    const did = named.startsWith("did:") ? named : typeof saved.did === "string" ? saved.did : "";
+    if (!did.startsWith("did:")) throw new Error(`${file} names no registry DID: pass <did>=${file}`);
+    if (typeof saved.kty === "string") {
+      pinned[did] = saved;
+    } else if (typeof saved.c1_credential === "string") {
+      const card = decodeLayerCredential(saved.c1_credential).layer as C1CoreIdentity;
+      pinned[did] = publicJwkFromMultibase(card.cryptographic_keys.assertion_key.public_key_multibase) as unknown as Record<
+        string,
+        unknown
+      >;
+    } else {
+      throw new Error(`${file} is neither a JWK nor a registry card: it has no "kty" and no "c1_credential"`);
+    }
+  }
+  return pinned;
+}
+
 async function cmdPresent(args: Args): Promise<number> {
   const aud = flagString(args, "aud");
   const file = flagString(args, "presentation");
@@ -2880,9 +2959,13 @@ async function cmdPresent(args: Args): Promise<number> {
     if (!aud) throw new Error("present --presentation needs --aud: a presentation is made for a verifier, and checking it means naming yourself");
     const document = JSON.parse(readFileSync(resolve(file), "utf8")) as PresentationDocument;
     const selfIssued = selfIssuedLayers(args);
+    const pinned = readPinnedRegistryKeys(args);
     const result = await verifyPresentation(document, {
       aud,
       ...challengeOptions,
+      // A presentation carries the passport's registry binding, and a verifier that trusts one registry holds its key:
+      // without a way to say so here, every bound passport's presentation read INVALID from this command. (F1, F5)
+      ...(Object.keys(pinned).length > 0 ? { registryBindingKeys: pinned } : {}),
       allowUncheckedStatusList: true,
       allowUncheckedRevocation: flagBool(args, "allow-unchecked-revocation"),
       ...(selfIssued.length > 0 ? { allowSelfIssuedLayers: selfIssued } : {}),

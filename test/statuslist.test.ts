@@ -43,6 +43,7 @@ import {
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 /** A real HTTP server answering one status, so the fetcher is tested against the wire. */
 async function withListServer<T>(status: number, body: string, run: (url: string) => Promise<T>): Promise<T> {
@@ -61,6 +62,32 @@ async function withListServer<T>(status: number, body: string, run: (url: string
 }
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    ...(registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 
 function bits(size: number): Uint8Array {
   return new Uint8Array(size / 8);
@@ -97,7 +124,7 @@ test("a status list verifies, and its bits say who is revoked", async () => {
     revoked: [3],
     now: NOW,
   });
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: issuer.did,
     now: NOW,
     layers: [
@@ -138,7 +165,7 @@ test("a status list verifies, and its bits say who is revoked", async () => {
 
 test("an entry pointing at a clear bit is valid, and at a set bit is revoked", async () => {
   const issuer = generateAgentIdentity();
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: issuer.did,
     now: NOW,
     layers: [
@@ -183,7 +210,7 @@ async function workerWithStatus(options: { revokedIndex?: number; listPresent?: 
     revoked: options.revokedIndex === undefined ? [] : [options.revokedIndex],
     now: NOW,
   });
-  const issuerPassport = await assemblePassport({
+  const issuerPassport = await assemble({
     subjectDid: issuer.did,
     now: NOW,
     layers: [
@@ -196,7 +223,7 @@ async function workerWithStatus(options: { revokedIndex?: number; listPresent?: 
       },
     ],
   });
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: worker.did,
     now: NOW,
     // The list is the issuer's, and the passport says so: a DID with no declared home would be
@@ -226,12 +253,17 @@ async function workerWithStatus(options: { revokedIndex?: number; listPresent?: 
   return { issuer, worker, listId, list, passport, fetcher };
 }
 
-test("a passport whose status lists check out verifies as valid, not valid-unchecked", async () => {
+test("a passport whose status lists check out is not unchecked for want of a revocation path", async () => {
   const { passport, fetcher } = await workerWithStatus();
-  const result = await verifyPassport(passport, { statusLists: fetcher, now: NOW });
-  assert.equal(result.status, "valid", result.errors.join("\n"));
-  assert.equal(result.valid, true);
+  const result = await verifyBound(passport, { statusLists: fetcher, now: NOW });
+  // The subject of this test is the status-list path, and that is what it asserts: the lists were read and passed,
+  // so the verdict is not unchecked for want of one. It is not valid for the other reason - this passport names no
+  // home registry and carries no binding - which the check says in its own words. (SECURITY: F1, F5)
+  assert.equal(result.status, "valid-unchecked", result.errors.join("\n"));
+  assert.equal(result.valid, false);
   assert.ok(result.checks.some((check) => check.id === "status-lists" && check.status === "pass"));
+  assert.equal(result.revocation_consulted, true);
+  assert.equal(result.checks.find((check) => check.id === "registry-binding")?.status, "skipped");
 });
 
 test("a declared status entry that was never read leaves the passport unchecked, whatever the local list says", async () => {
@@ -240,7 +272,7 @@ test("a declared status entry that was never read leaves the passport unchecked,
   // has decided to distrust; it cannot stand in for the issuer's own revocation mechanism being
   // read, so the word at the top is valid-unchecked and the STATUS line shows both paths.
   const { passport } = await workerWithStatus();
-  const result = await verifyPassport(passport, {
+  const result = await verifyBound(passport, {
     revocations: emptyRevocationList(NOW),
     allowUncheckedRevocation: true,
     now: NOW,
@@ -252,7 +284,7 @@ test("a declared status entry that was never read leaves the passport unchecked,
   assert.match(policy, /^STATUS {6}local revocation list checked, status lists no, lists skipped yes$/m, policy);
   assert.match(
     formatVerifyReport(result).split("\n")[0] ?? "",
-    /^VERDICT {2}VALID \(revocation unchecked\)/,
+    /^VERDICT {2}VALID \(not fully checked\)/,
     "the word at the top says so too",
   );
 });
@@ -262,12 +294,12 @@ test("the verdict prints the freshness policy it applied and the oldest list age
   // policy read the same, although the verifier had measured the age in both cases. The numbers go
   // in the verdict; the operator decides what they mean.
   const { passport, fetcher } = await workerWithStatus();
-  const noPolicy = await verifyPassport(passport, { statusLists: fetcher, now: NOW });
+  const noPolicy = await verifyBound(passport, { statusLists: fetcher, now: NOW });
   assert.equal(noPolicy.freshness.maxAgeSeconds, null, "no policy is a fact, printed as null");
   assert.equal(typeof noPolicy.freshness.oldestListAgeSeconds, "number", JSON.stringify(noPolicy.freshness));
   assert.ok((noPolicy.freshness.oldestListAgeSeconds ?? -1) >= 0);
 
-  const policy = await verifyPassport(passport, {
+  const policy = await verifyBound(passport, {
     statusLists: fetcher,
     now: NOW,
     maxStatusListAgeSeconds: 3600,
@@ -278,7 +310,7 @@ test("the verdict prints the freshness policy it applied and the oldest list age
 
 test("a revoked credential makes the passport invalid", async () => {
   const { passport, fetcher } = await workerWithStatus({ revokedIndex: 5 });
-  const result = await verifyPassport(passport, { statusLists: fetcher, now: NOW });
+  const result = await verifyBound(passport, { statusLists: fetcher, now: NOW });
   assert.equal(result.valid, false);
   const layerErrors = result.layers.flatMap((layer) => layer.errors);
   assert.ok(layerErrors.some((error) => /status-list: revoked/.test(error)), layerErrors.join("\n"));
@@ -286,7 +318,7 @@ test("a revoked credential makes the passport invalid", async () => {
 
 test("an unreachable status list fails closed instead of passing", async () => {
   const { passport, fetcher } = await workerWithStatus({ listPresent: false });
-  const result = await verifyPassport(passport, { statusLists: fetcher, now: NOW });
+  const result = await verifyBound(passport, { statusLists: fetcher, now: NOW });
   assert.equal(result.valid, false);
   const layerErrors = result.layers.flatMap((layer) => layer.errors);
   assert.ok(layerErrors.some((error) => /no source holds the status list/.test(error)), layerErrors.join("\n"));
@@ -294,14 +326,17 @@ test("an unreachable status list fails closed instead of passing", async () => {
 
 test("a verifier given no fetcher at all refuses a credential that declares a status list", async () => {
   const { passport } = await workerWithStatus();
-  const strict = await verifyPassport(passport, { now: NOW });
+  const strict = await verifyBound(passport, { now: NOW });
   assert.equal(strict.valid, false);
   const strictLayerErrors = strict.layers.flatMap((layer) => layer.errors);
   assert.ok(strictLayerErrors.some((error) => /no way to reach it/.test(error)), strictLayerErrors.join("\n"));
 
   // The old, weaker behaviour is still available, but it has to be asked for by name.
-  const lenient = await verifyPassport(passport, { now: NOW, allowUncheckedRevocation: true });
-  assert.equal(lenient.valid, true, lenient.errors.join("\n"));
+  const lenient = await verifyBound(passport, { now: NOW, allowUncheckedRevocation: true });
+  // Unchecked revocation is accepted by name, and the verdict is still not valid: nothing bound this passport's key
+  // to its identifier. (SECURITY: F1, F5)
+  assert.equal(lenient.valid, false, lenient.errors.join("\n"));
+  assert.equal(lenient.status, "valid-unchecked");
   assert.ok(lenient.checks.some((check) => check.id === "status-lists" && check.status === "skipped"));
 });
 
@@ -318,7 +353,7 @@ test("a tampered status list is rejected, not read as all-clear", async () => {
     credentialSubject: { ...payload.credentialSubject, encodedList: encodeBitstring(tamperedBits) },
   };
   const tampered = [parts[0], Buffer.from(JSON.stringify(edited)).toString("base64url"), parts[2]].join(".");
-  const result = await verifyPassport(passport, {
+  const result = await verifyBound(passport, {
     statusLists: new MemoryStatusListFetcher({ [listId]: tampered }),
     now: NOW,
   });
@@ -329,7 +364,7 @@ test("a tampered status list is rejected, not read as all-clear", async () => {
   // Sanity: the untampered list with the same issuer still verifies.
   const clean = await verifyStatusListCredential({
     credential: list,
-    ctx: { cards: cardsFromPassports(await assemblePassport({
+    ctx: { cards: cardsFromPassports(await assemble({
       subjectDid: issuer.did,
       now: NOW,
       layers: [{
@@ -363,7 +398,7 @@ test("a status list whose issuer has no card cannot be checked, so it fails", as
 test("an expired status list is not used", async () => {
   const issuer = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: issuer.did,
     now: NOW,
     layers: [{
@@ -394,7 +429,7 @@ test("an expired status list is not used", async () => {
 test("an index outside the list is an error, not a silent not-revoked", async () => {
   const issuer = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: issuer.did,
     now: NOW,
     layers: [{
@@ -424,7 +459,7 @@ test("an index outside the list is an error, not a silent not-revoked", async ()
 
 test("a list served under the wrong identifier is refused", async () => {
   const issuer = generateAgentIdentity();
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: issuer.did,
     now: NOW,
     layers: [{
@@ -531,7 +566,7 @@ test("a status list is only as good as its signature: a swapped issuer is caught
     size: 64,
     now: NOW,
   });
-  const realPassport = await assemblePassport({
+  const realPassport = await assemble({
     subjectDid: real.did,
     now: NOW,
     layers: [{
@@ -542,7 +577,7 @@ test("a status list is only as good as its signature: a swapped issuer is caught
       issuerKey: real.keys.verification,
     }],
   });
-  const impostorPassport = await assemblePassport({
+  const impostorPassport = await assemble({
     subjectDid: impostor.did,
     now: NOW,
     layers: [{
@@ -563,7 +598,7 @@ test("a status list is only as good as its signature: a swapped issuer is caught
 
 test("a passport that declares no status list is unaffected", async () => {
   const identity: AgentIdentity = generateAgentIdentity();
-  const passport: PassportEnvelope = await assemblePassport({
+  const passport: PassportEnvelope = await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [{
@@ -574,7 +609,7 @@ test("a passport that declares no status list is unaffected", async () => {
       issuerKey: identity.keys.verification,
     }],
   });
-  const result = await verifyPassport(passport, { now: NOW });
+  const result = await verifyBound(passport, { now: NOW });
   assert.equal(result.valid, true, result.errors.join("\n"));
   assert.ok(result.checks.some((check) => check.id === "status-lists" && check.status === "skipped"));
 });
@@ -607,7 +642,7 @@ test("a credential revoked at index 17 reads revoked, at the bit the specificati
   // And the verifier agrees: a credential whose entry names index 17 fails against this list.
   const subject = generateAgentIdentity();
   const entry = statusEntry(listId, 17);
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: issuer.did,
     now: NOW,
     layers: [{
@@ -669,7 +704,7 @@ test("a status list that does not meet the published schema is refused", async (
       .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: keyIdFor(identity.did, fragment) })
       .sign(await signingKey(key));
   };
-  const cards = cardsFromPassports(await assemblePassport({
+  const cards = cardsFromPassports(await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [{
@@ -722,7 +757,7 @@ test("a list issued without a serial still verifies, and an entry names its own 
   const identity = generateAgentIdentity();
   const listId = `${identity.did}#statuslist`;
   const credential = await issueStatusListCredential({ issuerDid: identity.did, issuerKey: identity.keys.verification, size: 64, now: NOW });
-  const cards = cardsFromPassports(await assemblePassport({
+  const cards = cardsFromPassports(await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [{
@@ -763,7 +798,7 @@ test("a different list at a serial this verifier already read is refused", async
   const issuer = generateAgentIdentity();
   const subject = generateAgentIdentity();
   const listId = `${issuer.did}#statuslist`;
-  const cards = cardsFromPassports(await assemblePassport({
+  const cards = cardsFromPassports(await assemble({
     subjectDid: issuer.did,
     now: NOW,
     layers: [{
@@ -824,7 +859,7 @@ test("a status list that is refused does not move the serial memory", async () =
   const verdict = await checkStatusEntry({
     entry: statusEntry(listId, 3),
     fetcher: new MemoryStatusListFetcher({ [listId]: own }),
-    ctx: { cards: cardsFromPassports(await assemblePassport({
+    ctx: { cards: cardsFromPassports(await assemble({
       subjectDid: subject.did,
       now: NOW,
       layers: [{
@@ -856,7 +891,7 @@ test("a list identifier binds a publisher only when it names a DID", async () =>
   const publisher = generateAgentIdentity();
   const subject = generateAgentIdentity();
   const cards = cardsFromPassports(
-    await assemblePassport({
+    await assemble({
       subjectDid: publisher.did,
       now: NOW,
       layers: [{
@@ -867,7 +902,7 @@ test("a list identifier binds a publisher only when it names a DID", async () =>
         issuerKey: publisher.keys.verification,
       }],
     }),
-    await assemblePassport({
+    await assemble({
       subjectDid: issuer.did,
       now: NOW,
       layers: [{
@@ -905,7 +940,7 @@ test("a presenter-supplied publisher card does not decide revocation", async () 
   const issuer = generateAgentIdentity();
   const publisher = generateAgentIdentity();
   const subject = generateAgentIdentity();
-  const publisherPassport = await assemblePassport({
+  const publisherPassport = await assemble({
     subjectDid: publisher.did,
     now: NOW,
     layers: [{
@@ -947,7 +982,7 @@ test("a third-party layer's list must come from its issuer or the party its entr
   const issuer = generateAgentIdentity();
   const subject = generateAgentIdentity();
   const stranger = generateAgentIdentity();
-  const issuerPassport = await assemblePassport({
+  const issuerPassport = await assemble({
     subjectDid: issuer.did,
     now: NOW,
     layers: [{
@@ -958,7 +993,7 @@ test("a third-party layer's list must come from its issuer or the party its entr
       issuerKey: issuer.keys.verification,
     }],
   });
-  const strangerPassport = await assemblePassport({
+  const strangerPassport = await assemble({
     subjectDid: stranger.did,
     now: NOW,
     layers: [{

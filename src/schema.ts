@@ -12,6 +12,7 @@ import {
   LAYER_KEYS,
   SESHAT_SCHEMA_ID,
   SESHAT_VERSION,
+  SESHAT_VERSION_BOUND,
   SESHAT_VERSION_SELECTIVE,
   PASSPORT_FILE_VERSION,
   type IssuerRole,
@@ -897,10 +898,16 @@ export function validatePassportMeta(value: unknown): ValidationResult {
   const meta = c.obj(value, "passport_meta");
   if (!meta) return { ok: false, issues: c.issues };
 
-  if (meta.seshat_version !== SESHAT_VERSION && meta.seshat_version !== SESHAT_VERSION_SELECTIVE) {
+  if (
+    meta.seshat_version !== SESHAT_VERSION &&
+    meta.seshat_version !== SESHAT_VERSION_SELECTIVE &&
+    meta.seshat_version !== SESHAT_VERSION_BOUND
+  ) {
+    // Refused by name, not ignored: a version this build does not implement may carry a member it would silently
+    // drop, and a passport that reads as checked while a check was skipped is the failure this versioning prevents.
     c.fail(
       "passport_meta.seshat_version",
-      `unsupported version ${JSON.stringify(meta.seshat_version)}; this build implements ${SESHAT_VERSION} and ${SESHAT_VERSION_SELECTIVE}`,
+      `unsupported version ${JSON.stringify(meta.seshat_version)}; this build implements ${SESHAT_VERSION}, ${SESHAT_VERSION_SELECTIVE} and ${SESHAT_VERSION_BOUND}`,
     );
   }
   if (meta.schema_did !== SESHAT_SCHEMA_ID) {
@@ -932,7 +939,11 @@ export function validateEnvelopeShell(value: unknown): ValidationResult {
   // The envelope member and `passport_meta.seshat_version` are one claim written twice, so they
   // have to agree: a file that says 1.0 outside and 1.1 inside is a file two readers describe
   // differently, and the outer member is what a reader that never parses the metadata sees.
-  if (envelope.seshat_passport_version !== SESHAT_VERSION && envelope.seshat_passport_version !== SESHAT_VERSION_SELECTIVE) {
+  if (
+    envelope.seshat_passport_version !== SESHAT_VERSION &&
+    envelope.seshat_passport_version !== SESHAT_VERSION_SELECTIVE &&
+    envelope.seshat_passport_version !== SESHAT_VERSION_BOUND
+  ) {
     c.fail(
       "seshat_passport_version",
       `must be ${JSON.stringify(SESHAT_VERSION)} or ${JSON.stringify(SESHAT_VERSION_SELECTIVE)}`,

@@ -59,6 +59,9 @@ async function passportFor(
   const index = reserved.body.status_list_index as number;
   const passport = await assemblePassport({
     subjectDid: identity.did,
+    // A DID reserved at this registry is homed here, and the registry signs the binding that says so: without it the
+    // registry's own verdict about a passport it holds would be unchecked. (SECURITY: F1, F5)
+    homeRegistry: registry.registryDid,
     now: NOW,
     layers: [
       {
@@ -213,6 +216,7 @@ test("online verification fills in an issuer card the passport did not ship", as
     const workerIndex = workerReservation.body.status_list_index as number;
     const withGuildLayer = await assemblePassport({
       subjectDid: worker.did,
+      homeRegistry: registry.registryDid,
       now: NOW,
       layers: [
         {
@@ -264,6 +268,7 @@ test("an unregistered issuer is reported as unknown, and the passport is not val
     const workerIndex = reservation.body.status_list_index as number;
     const withStrangerIssuer = await assemblePassport({
       subjectDid: worker.did,
+      homeRegistry: registry.registryDid,
       now: NOW,
       issuerCards: { [guild.did]: guildCard },
       layers: [

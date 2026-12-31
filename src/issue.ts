@@ -15,6 +15,7 @@ import {
   LAYER_KEYS,
   SESHAT_SCHEMA_ID,
   SESHAT_VERSION,
+  SESHAT_VERSION_BOUND,
   SESHAT_VERSION_SELECTIVE,
   PASSPORT_FILE_VERSION,
   VC_CONTEXT,
@@ -207,6 +208,13 @@ export interface AssembleOptions {
   /** The subject's assertion key. Required when `previous` is set (R-033). */
   assertionKey?: AgentKeyPair;
   creatorAttestation?: string | null;
+  /**
+   * The home registry's signed binding for this passport's key and status index, carried in the envelope.
+   *
+   * A passport that carries one is written as 1.2: a verifier that does not implement that version refuses it by name
+   * rather than ignoring the member and reading the passport as checked. (SECURITY: F1, F5)
+   */
+  registryBinding?: string | null;
   /** Completion attestations to carry, each exactly as its issuer signed it. */
   attestations?: string[];
   revocationRegistry?: string | null;
@@ -376,9 +384,12 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
   }
 
   const meta: PassportMeta = {
-    seshat_version: Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
-      ? SESHAT_VERSION_SELECTIVE
-      : SESHAT_VERSION,
+    seshat_version:
+      typeof options.registryBinding === "string" && options.registryBinding !== ""
+        ? SESHAT_VERSION_BOUND
+        : Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
+          ? SESHAT_VERSION_SELECTIVE
+          : SESHAT_VERSION,
     schema_did: SESHAT_SCHEMA_ID,
     issued_at: new Date(Math.min(...issued)).toISOString(),
     last_updated: new Date(Math.max(...issued)).toISOString(),
@@ -400,6 +411,9 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
     attestations: options.attestations ?? [],
     update_proof: updateProof,
     creator_attestation: options.creatorAttestation ?? null,
+    ...(typeof options.registryBinding === "string" && options.registryBinding !== ""
+      ? { registry_binding: options.registryBinding }
+      : {}),
   };
 }
 
@@ -537,6 +551,15 @@ export interface RenewOptions {
   /** The home registry to keep in the new C1. Defaults to the one the previous C1 named. */
   homeRegistry?: string | null;
   /**
+   * The registry's fresh statement that this key belongs to this identifier, for a passport that carried one.
+   *
+   * A binding names a key, so a renewal that rotates the verification key cannot carry the old one forward: the
+   * registry signs a new one, and this is where it comes in. A renewal of a passport that carried a binding and
+   * supplies none is refused by name - dropping it silently would turn a checked identity into an unchecked one in
+   * the ordinary course of keeping a passport current. (SECURITY: F1, F5)
+   */
+  registryBinding?: string | null;
+  /**
    * A fresh attestation from the creating professional, when the passport being renewed carries one (R-094).
    *
    * KRS-000 FR-009.4 asks for the creator's signature at every 90-day renewal. Where a creator is on record, a
@@ -630,6 +653,20 @@ async function verifySuspensionLift(
 
 export async function renewPassport(options: RenewOptions): Promise<PassportEnvelope> {
   const now = options.now ?? new Date();
+  const carriedBinding =
+    typeof options.previous.registry_binding === "string" && options.previous.registry_binding !== ""
+      ? options.previous.registry_binding
+      : null;
+  const nextBinding = typeof options.registryBinding === "string" && options.registryBinding !== "" ? options.registryBinding : null;
+  if (carriedBinding !== null && nextBinding === null) {
+    throw new PassportError(
+      "this passport carries a registry binding, and a renewal that drops it would turn a checked identity into an unchecked one",
+      [
+        "pass registryBinding: the binding the home registry issued for the key this version uses",
+        "a binding names a key, so a renewal that rotates the verification key needs a new one from the registry",
+      ],
+    );
+  }
 
   // Lifting a suspension is not the subject's to take alone when somebody else imposed it (R-031).
   // The check fails closed: a renewal that would lift one without an attestation naming the authority
@@ -763,9 +800,11 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     now,
   });
 
-  const version = Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"))
-    ? SESHAT_VERSION_SELECTIVE
-    : SESHAT_VERSION;
+  // A binding is carried only in 1.2, and a selective envelope with a binding is 1.2 as well: the binding is not a
+  // layer, so it survives disclosure - it says which key the identifier is bound to, and the key does not change
+  // because fewer claims are shown.
+  const selective = Object.values(credentials).some((credential) => typeof credential === "string" && credential.includes("~"));
+  const version = nextBinding !== null ? SESHAT_VERSION_BOUND : selective ? SESHAT_VERSION_SELECTIVE : SESHAT_VERSION;
   const renewed: PassportEnvelope = {
     seshat_passport_version: version,
     passport_meta: {
@@ -785,6 +824,7 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     attestations: options.previous.attestations ?? [],
     update_proof: updateProof,
     creator_attestation: creatorAttestation,
+    ...(nextBinding !== null ? { registry_binding: nextBinding } : {}),
   };
 
   // A renewal is a move in the paper's state machine, so the machine is asked before the move is

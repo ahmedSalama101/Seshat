@@ -22,8 +22,37 @@ import {
   verifyExtensions,
   verifyPassport,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-23T09:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    // A caller that bound its key to another registry keeps its own binding: overriding it would sign nothing that
+    // matches the home it named, and the refusal would read as a bad signature rather than a mismatched registry.
+    ...(options.registryBinding !== undefined || registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const register = EXTENSION_REGISTER;
 
 test("the register file and the register in code are the same table", () => {
@@ -100,7 +129,7 @@ test("an extension lives inside the layer payload, so the layer signature covers
   const agent = generateAgentIdentity();
   const base = sampleC1(agent, SAMPLE_SCRIBE, NOW) as unknown as Record<string, unknown>;
   const build = async (extensions: Record<string, unknown>) =>
-    await assemblePassport({
+    await assemble({
       subjectDid: agent.did,
       now: NOW,
       layers: [
@@ -116,7 +145,7 @@ test("an extension lives inside the layer payload, so the layer signature covers
   const one = await build({ "payment-split@1": { agreement_id: "agr-1", shares_hash: "sha3-256:aa" } });
   const two = await build({ "payment-split@1": { agreement_id: "agr-1", shares_hash: "sha3-256:bb" } });
   assert.notEqual(one.credentials.C1_core_identity, two.credentials.C1_core_identity, "an edited extension changes the signed bytes");
-  const verdict = await verifyPassport(one, { now: NOW });
+  const verdict = await verifyBound(one, { now: NOW });
   assert.equal(verdict.valid, true, JSON.stringify(verdict.errors));
   const check = verdict.checks.find((entry) => entry.id === "extensions");
   assert.equal(check?.status, "skipped", "published and correct, and unhandled here");
@@ -127,7 +156,7 @@ test("a passport carrying an unpublished extension is refused at issuance", asyn
   const agent = generateAgentIdentity();
   await assert.rejects(
     () =>
-      assemblePassport({
+      assemble({
         subjectDid: agent.did,
         now: NOW,
         layers: [

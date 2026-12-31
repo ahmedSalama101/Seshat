@@ -162,7 +162,9 @@ async function main() {
     const verify = expect(
       "quick start 3: verify",
       ["verify", "qs/passport.json", "--status-list-url", base, "--allow-local-registries"],
-      { "the verdict": /VERDICT\s+VALID/, "the usable window": /USABLE\s+until/, status: 0 },
+      // The verdict word carries the unchecked fact: this passport names no home registry, so nothing ties its key to
+      // its identifier and an unchecked verdict is not a pass. (SECURITY: F1, F5)
+      { "the verdict": /VERDICT\s+VALID \(not fully checked\)/, "the usable window": /USABLE\s+until/, status: 2 },
       { cwd: work },
     );
     const checks = (verify.match(/^(PASS|SKIP|FAIL)\s/gm) ?? []).length;

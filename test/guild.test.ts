@@ -249,7 +249,10 @@ test("an agent that starts with only a self-issued C1 ends strong, because three
     trustedCards: cards,
     trustedCardSource: "registry-record",
   });
-  assert.equal(roleAttested.status, "valid", JSON.stringify(roleAttested.errors));
+  // Unchecked because this passport names no home registry and carries no binding; the strength rule this test is
+  // about - three other parties signed, so the identity is role-attested rather than weak - is asserted below.
+  // (SECURITY: F1, F5)
+  assert.equal(roleAttested.status, "valid-unchecked", JSON.stringify(roleAttested.errors));
   assert.equal(roleAttested.strength, "role-attested", "three independent issuers, with their standing not yet checked");
 
   const strong = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,

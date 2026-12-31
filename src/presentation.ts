@@ -22,6 +22,7 @@ import { refusePrivateDisclosures } from "./disclosure-policy.js";
 import { materializeSdLayer } from "./sdjwt-layer.js";
 import {
   SESHAT_SCHEMA_ID,
+  SESHAT_VERSION_BOUND,
   SESHAT_VERSION_SELECTIVE,
   type AgentKeyPair,
   type Jwk,
@@ -55,6 +56,13 @@ export interface PresentationDocument {
   holder_key: Jwk;
   /** One SD-JWT+KB per layer presented. C1 is always one of them. */
   layers: Partial<Record<LayerKey, string>>;
+  /**
+   * The registry's statement that the holder's key belongs to the subject, when the passport carried one.
+   *
+   * Not a layer: it says whose key this is, and showing fewer claims does not change that. Without it a presentation
+   * of a bound passport is `valid-unchecked`, which is the doubt the binding exists to answer. (SECURITY: F1, F5)
+   */
+  registry_binding?: string;
 }
 
 export interface PresentOptions {
@@ -125,6 +133,9 @@ export async function presentPassport(options: PresentOptions): Promise<Presenta
     created_at: now.toISOString(),
     holder_key: holder,
     layers,
+    ...(typeof options.passport.registry_binding === "string" && options.passport.registry_binding !== ""
+      ? { registry_binding: options.passport.registry_binding }
+      : {}),
   };
 }
 
@@ -257,10 +268,18 @@ async function checkPresentation(
     );
   }
 
+  // A presentation of a bound passport is a bound presentation. The binding is not a layer: it says which key the
+  // identifier is bound to, and showing fewer claims does not change whose key it is. Dropping it here made every
+  // presentation of a 1.2 passport `valid-unchecked`, which is the same doubt the binding exists to answer - so the
+  // member is carried and the envelope says 1.2, and a verifier that holds no key for the registry still reads it as
+  // unchecked, by name. (SECURITY: F1, F5)
+  const carriedBinding =
+    typeof document.registry_binding === "string" && document.registry_binding !== "" ? document.registry_binding : null;
+  const envelopeVersion = carriedBinding !== null ? SESHAT_VERSION_BOUND : SESHAT_VERSION_SELECTIVE;
   const envelope: PassportEnvelope = {
-    seshat_passport_version: SESHAT_VERSION_SELECTIVE,
+    seshat_passport_version: envelopeVersion,
     passport_meta: {
-      seshat_version: SESHAT_VERSION_SELECTIVE,
+      seshat_version: envelopeVersion,
       schema_did: SESHAT_SCHEMA_ID,
       issued_at: new Date(Math.min(...issued)).toISOString(),
       last_updated: new Date(Math.max(...issued)).toISOString(),
@@ -277,18 +296,24 @@ async function checkPresentation(
     issuers: {},
     update_proof: null,
     creator_attestation: null,
+    ...(carriedBinding !== null ? { registry_binding: carriedBinding } : {}),
   };
 
   const base = await verifyPassport(envelope, { ...options, presentation: true, allowPartialDisclosure: true });
   const failed = presentationChecks.filter((check) => check.status === "fail");
-  const valid = base.valid && base.status !== "invalid" && failed.length === 0;
+  // A presentation is refused when the passport it carries is invalid or when one of its own checks failed. A
+  // passport that is unchecked - nothing found wrong, nothing shown to bind its key - makes the presentation
+  // unchecked too: `valid` is false, and the word keeps saying what was not established. Collapsing the two would
+  // call an honest 1.1 passport a forgery. (SECURITY: F1, F5)
+  const refused = base.status === "invalid" || failed.length > 0;
+  const valid = !refused && base.valid;
   return {
     ...base,
     valid,
-    status: valid ? base.status : "invalid",
-    headline: valid ? base.headline : "INVALID",
-    strength: valid ? base.strength : "weak",
-    strengthRule: valid ? base.strengthRule : null,
+    status: refused ? "invalid" : base.status,
+    headline: refused ? "INVALID" : base.headline,
+    strength: refused ? "weak" : base.strength,
+    strengthRule: refused ? null : base.strengthRule,
     errors: [...base.errors, ...failed.map((check) => `${check.id}: ${check.detail}`)],
     presentationChecks,
   };

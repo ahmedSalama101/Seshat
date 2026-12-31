@@ -20,8 +20,12 @@ import {
   SAMPLE_SCRIBE,
   type PassportEnvelope,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+// A presentation of a bound passport carries the binding, so the command that checks it is given the key - which is
+// what a verifier that trusts one registry holds. (SECURITY: F1, F5)
+const REGISTRY = await registryBindingFixture(NOW);
 const CLI = join(process.cwd(), "dist", "src", "cli.js");
 
 function run(args: string[]): { status: number; out: string; err: string } {
@@ -32,6 +36,8 @@ function run(args: string[]): { status: number; out: string; err: string } {
 async function writeFixtures(dir: string): Promise<{ passport: PassportEnvelope; keysPath: string }> {
   const identity = generateAgentIdentity();
   const passport = await assemblePassport({
+    homeRegistry: REGISTRY.registryDid,
+    registryBinding: await REGISTRY.bindingForKey(identity.did, identity.keys.verification.publicKeyMultibase),
     subjectDid: identity.did,
     now: NOW,
     layers: [
@@ -77,7 +83,9 @@ test("present from the terminal, then check it as the verifier it was made for",
     const document = JSON.parse(readFileSync(join(dir, "presentation.json"), "utf8")) as { layers: Record<string, string> };
     assert.ok(document.layers.C2_technical_qualifications?.includes("~"), "the presented layer is an SD-JWT");
 
-    const checked = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:seshat:verifier", "--nonce", "test-challenge", "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
+    const keyPath = join(dir, "registry-key.json");
+    writeFileSync(keyPath, JSON.stringify(REGISTRY.assertionJwk));
+    const checked = run(["present", "--presentation", join(dir, "presentation.json"), "--aud", "did:seshat:verifier", "--nonce", "test-challenge", "--registry-key", `${REGISTRY.registryDid}=${keyPath}`, "--allow-self-issued", "C2_technical_qualifications,C3_security_record,C4_economic_reputation,C5_affiliations,C6_scientific_record,C7_live_operational"]);
     assert.equal(checked.status, 0, `${checked.out}\n${checked.err}`);
     assert.match(checked.out, /PRESENTATION {2}valid/);
 

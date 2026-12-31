@@ -33,8 +33,20 @@ import {
   type WorkAgreement,
 } from "../src/index.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every party in this file is homed at one fixture registry that signed a
+// binding for its key, so a test about attestation cycles is not also a test about whose key it is.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: PassportEnvelope, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const DAY = 86400 * 1000;
 
 interface Party {
@@ -46,6 +58,8 @@ async function party(): Promise<Party> {
   const identity = generateAgentIdentity();
   const passport = await assemblePassport({
     subjectDid: identity.did,
+    homeRegistry: REGISTRY.registryDid,
+    registryBinding: await REGISTRY.bindingFor(identity),
     now: NOW,
     layers: [
       {
@@ -109,7 +123,7 @@ test("one client attesting a worker counts", async () => {
   const attestation = await attestationFor(client, worker, "task-1");
   const updated = attachAttestation(worker.passport, attestation, { cards: cardsFor(client) });
 
-  const result = await verifyPassport(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const result = await verifyBound(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   assert.equal(result.valid, true, result.errors.join("\n"));
   assert.equal(result.work.counted, 1);
   assert.equal(result.work.discounted.length, 0);
@@ -130,7 +144,7 @@ test("A attests B and B attests A: neither one gains anything", async () => {
     ["B", bPassport, a, bAttestsA],
     ["A", aPassport, b, aAttestsB],
   ] as const) {
-    const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
+    const result = await verifyBound(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
       now: NOW,
       counterpartAttestations: [counterpart],
     });
@@ -235,8 +249,8 @@ test("the discount survives the passport path when the counterparty's attestatio
   const bPassport = attachAttestation(b.passport, aAttestsB, { cards: cardsFor(a) });
   const aPassport = attachAttestation(a.passport, bAttestsA, { cards: cardsFor(b) });
 
-  const bResult = await verifyPassport(bPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, counterpartAttestations: [bAttestsA] });
-  const aResult = await verifyPassport(aPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, counterpartAttestations: [aAttestsB] });
+  const bResult = await verifyBound(bPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, counterpartAttestations: [bAttestsA] });
+  const aResult = await verifyBound(aPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, counterpartAttestations: [aAttestsB] });
   assert.equal(bResult.work.counted + aResult.work.counted, 0);
   assert.ok(bResult.checks.some((check) => check.id === "work-record" && /discounted/.test(check.detail)));
   assert.ok(bResult.checks.some((check) => check.id === "independence" && check.status === "pass"));
@@ -249,7 +263,7 @@ test("a passport alone says independence was not checked, instead of implying it
   const bAttestsA = await attestationFor(b, a, "task-b-a");
   const bPassport = attachAttestation(b.passport, aAttestsB, { cards: cardsFor(a) });
 
-  const alone = await verifyPassport(bPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const alone = await verifyBound(bPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   assert.ok(alone.checks.some((check) => check.id === "independence" && check.status === "skipped"));
   assert.ok(
     // The wording names what would settle it, so a reader is not left with "not checked" and no
@@ -258,7 +272,7 @@ test("a passport alone says independence was not checked, instead of implying it
     alone.work.explanation.join("\n"),
   );
   // And with the counterparty's attestation in hand, the loop is caught.
-  const withEvidence = await verifyPassport(bPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, counterpartAttestations: [bAttestsA] });
+  const withEvidence = await verifyBound(bPassport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, counterpartAttestations: [bAttestsA] });
   assert.equal(withEvidence.work.counted, 0);
 });
 
@@ -274,5 +288,5 @@ test("a self-issued attestation is still a failure, not merely a discount", asyn
   });
   // Attach a genuine one and a forged self-issued one: the passport must fail.
   const updated = attachAttestation(worker.passport, attestation, { cards: cardsFor(other) });
-  assert.equal((await verifyPassport(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW })).valid, true);
+  assert.equal((await verifyBound(updated, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW })).valid, true);
 });

@@ -149,7 +149,8 @@ node dist/src/cli.js \
 `--allow-local-registries` is there because the registry is on this machine: a status list URL arrives inside the passport, and a verifier refuses a loopback, link-local or private address unless the operator says otherwise, because a credential must not be able to aim it at its own host or at a cloud metadata service. The same flag is refused outright when `NODE_ENV` is `production`. The flag is one switch rather than a list: with it, a passport naming the cloud metadata address is fetched and will hang until the connection times out instead of being refused - see [What the flag actually allows](#what-the-flag-actually-allows-before-you-put-it-on-a-server).
 
 ```
-VERDICT  VALID — weak identity: nothing outside the agent vouches for it
+VERDICT  VALID (not fully checked) — weak identity: nothing outside the agent vouches for it
+         (not checked: registry-binding)
 SUBJECT  did:seshat:432cc09a…d45387
 AGENT    Quickstart Agent 1.0.0
 CREATOR  did:seshat:000000000…000000
@@ -641,7 +642,7 @@ signer-side, not verification properties: quorum-frost-duplicate-share
 
 The one it skips is signer-side, not verifier-side: reusing a nonce pair produces a valid signature that leaks the signing share, so a verifier sees nothing to refuse and cannot check it. The vector carries a `signerOnly` marker naming the TypeScript test that does prove it, and the runner prints that reason on every run, so a green build never reads as "checked twice". The other FROST property a verifier does owe - that a two-share signature verifies under a 3-of-3 key, and that nothing in the bytes says how many shares stood behind it - is a vector this implementation runs, verified from the bytes with plain Ed25519.
 
-**The test suite** is 1731 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
+**The test suite** is 1759 tests. The adversarial reviews' attacks are re-run as attacks that must fail, not as prose, and a stateful fuzzer drives the registry through mixed operations while checking its invariants after every step. `npm test` builds first, then runs the whole suite under a 45-second per-test timeout: a hang fails with the name of the test that hung rather than leaving a file silent, and `test/runner-timeout.test.ts` fails the suite if that number is removed or raised past a minute.
 
 ```bash
 npm test

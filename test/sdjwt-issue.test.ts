@@ -199,7 +199,11 @@ test("a selective passport says 1.1 in both places, and a disagreement is refuse
   const passport = await selectivePassport();
   assert.equal(passport.seshat_passport_version, SESHAT_VERSION_SELECTIVE, "the envelope member moves");
   assert.equal(passport.passport_meta.seshat_version, SESHAT_VERSION_SELECTIVE, "and so does the metadata");
-  assert.equal((await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW })).valid, true);
+  // A 1.1 passport carries no registry binding, so its verdict is unchecked and not valid; the version is the
+  // subject here, and it is asserted above. (SECURITY: F1, F5)
+  const selectiveVerdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  assert.equal(selectiveVerdict.status, "valid-unchecked");
+  assert.equal(selectiveVerdict.valid, false);
 
   const outerOld = { ...passport, seshat_passport_version: SESHAT_VERSION };
   const outerVerdict = await verifyPassport(outerOld, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
@@ -237,7 +241,11 @@ test("a plain passport is 1.0 in both places", async () => {
   });
   assert.equal(passport.seshat_passport_version, SESHAT_VERSION);
   assert.equal(passport.passport_meta.seshat_version, SESHAT_VERSION);
-  assert.equal((await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW })).valid, true);
+  // A 1.0 passport carries no registry binding by definition - a binding is written only in 1.2 - so the verdict is
+  // unchecked and not valid. What this test is about is the version, and it is asserted above. (SECURITY: F1, F5)
+  const verdict = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  assert.equal(verdict.status, "valid-unchecked");
+  assert.equal(verdict.valid, false);
 });
 
 /**

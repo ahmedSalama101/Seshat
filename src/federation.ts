@@ -513,6 +513,13 @@ export interface FederationFetchOptions {
    * a plain-http trust list entry is a refusal with a reason rather than a silent downgrade.
    */
   requireHttps?: boolean;
+  /**
+   * Cancels the whole verification's requests when the run gives up.
+   *
+   * A deadline that only stops waiting leaves the sockets and the work running: the slot is freed and the CPU is
+   * not, which is what an availability finding is about. (SECURITY: F8)
+   */
+  signal?: AbortSignal;
 }
 
 interface RawResponse {
@@ -528,6 +535,7 @@ async function request(url: string, accept: string, options: FederationFetchOpti
       ...(options.onRequest !== undefined ? { onRequest: options.onRequest } : {}),
       ...(options.ca !== undefined ? { ca: options.ca } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
   } catch (error) {
     throw new PassportError(`could not reach ${url}: ${error instanceof Error ? error.message : "?"}`);
@@ -609,6 +617,8 @@ export class RegistryDirectory {
     anchors: RegistryEndpoint[];
     maxChainDepth?: number;
     timeoutMs?: number;
+    /** Cancels every request this walk sends, when the run that owns it gives up. (SECURITY: F8) */
+    signal?: AbortSignal;
     /** PEM authorities to trust, for a registry whose TLS is signed by a private CA. */
     ca?: string | string[];
     /** Refuse a registry endpoint that is not HTTPS. */
@@ -650,6 +660,7 @@ export class RegistryDirectory {
     this.fetchOptions = {
       ...(options.ca !== undefined ? { ca: options.ca } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
       requireHttps: options.requireHttps !== false,
     };
     this.now = options.now ?? (() => new Date());
@@ -786,6 +797,28 @@ export class RegistryDirectory {
     }
   }
 
+  /**
+   * The registry's signed statement that a key belongs to one of its DIDs, or null when it holds none.
+   *
+   * A verifier that reached the home registry holds its card, which is the key this is checked against, so the walk
+   * that established where the identity lives can also check whose key it is. Without this, an honest passport homed
+   * at a reachable registry came back `valid-unchecked` - the binding was never asked for - and `valid` was false.
+   * (SECURITY: F1, F5)
+   */
+  async binding(endpoint: RegistryEndpoint, did: string): Promise<string | null> {
+    this.checkTransport(endpoint);
+    const id = did.startsWith("did:seshat:") ? did.slice("did:seshat:".length) : null;
+    if (id === null) return null;
+    const response = await this.get(`${endpoint.url}/did/seshat/${id}/binding`, "application/json", "walk");
+    if (response.status !== 200) return null;
+    try {
+      const body = JSON.parse(response.text) as { binding?: unknown };
+      return typeof body.binding === "string" && body.binding !== "" ? body.binding : null;
+    } catch {
+      return null;
+    }
+  }
+
   async card(endpoint: RegistryEndpoint): Promise<RegistryCard> {
     this.checkTransport(endpoint);
     const response = await this.get(`${endpoint.url}/card`, "application/json", "walk");
@@ -880,6 +913,7 @@ export class RegistryDirectory {
           ...(this.onRequest !== null ? { onRequest: () => this.onRequest?.("walk") } : {}),
           ...(this.fetchOptions.ca !== undefined ? { ca: this.fetchOptions.ca } : {}),
           ...(this.fetchOptions.timeoutMs !== undefined ? { timeoutMs: this.fetchOptions.timeoutMs } : {}),
+          ...(this.fetchOptions.signal !== undefined ? { signal: this.fetchOptions.signal } : {}),
         }),
       ],
     });
@@ -1075,6 +1109,13 @@ export interface FederatedVerifyOptions extends FederationFetchOptions {
   /** The registries this verifier trusts directly. */
   anchors: RegistryEndpoint[];
   /**
+   * The whole verification's deadline, in milliseconds of real time. Default 10000.
+   *
+   * Per-hop timeouts do not bound a run with several hops, and a hop that accepts and never answers costs its full
+   * timeout. This is the number an operator sets when a request must not hold a worker. (SECURITY: F8)
+   */
+  deadlineMs?: number;
+  /**
    * Extra registries whose equivocation evidence this verifier accepts, on top of the anchors and
    * the chain it walks. A proof from anywhere else proves nothing (SECURITY-REVIEW-2 1).
    */
@@ -1224,7 +1265,49 @@ export function signedHomeRegistry(passport: PassportEnvelope): string | null {
  * The offline verdict is not softened by the federation checks, and the federation checks are
  * not softened by it: a passport needs both, and each failure is reported separately.
  */
+/**
+ * Verify against the federated chain, within one deadline for the whole thing.
+ *
+ * A per-hop timeout bounds one request; it does not bound a verification. Five hops at five seconds each is twenty-five
+ * seconds of a worker for one unauthenticated request, and a registry whose socket accepts and never answers is
+ * enough to produce it. The deadline here is over the whole run, in real time, and it is the caller's to set.
+ * (SECURITY: F8)
+ */
 export async function verifyFederatedPassport(
+  passport: PassportEnvelope,
+  options: FederatedVerifyOptions,
+): Promise<FederatedVerifyResult> {
+  const deadlineMs = options.deadlineMs ?? DEFAULT_FEDERATED_DEADLINE_MS;
+  // One controller for the whole run: the timer aborts it, every request carries its signal, and the run's own
+  // completion aborts it too so nothing keeps running after the answer is given. Without this the deadline stopped
+  // the waiting and left the work: the slot freed while the sockets and the CPU stayed busy. (SECURITY: F8)
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new PassportError(`verification did not finish within ${deadlineMs}ms: the registries it had to reach did not answer in time`));
+    }, deadlineMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([runFederatedVerification(passport, { ...options, signal: controller.signal }), expired]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+/**
+ * How long a federated verification may take in real time before it gives up. (F8)
+ *
+ * Ten seconds, not five: a legitimate walk of several hops against registries on a real network has to fit, and a
+ * deadline that refuses honest passports is a different bug from the one this closes. Ten bounds the attack at ten
+ * seconds for one request instead of the twenty-five it took, and the operator sets it to what their network needs.
+ */
+export const DEFAULT_FEDERATED_DEADLINE_MS = 10_000;
+
+async function runFederatedVerification(
   passport: PassportEnvelope,
   options: FederatedVerifyOptions,
 ): Promise<FederatedVerifyResult> {
@@ -1252,7 +1335,11 @@ export async function verifyFederatedPassport(
       counts[purpose] += 1;
     },
     ...(options.maxChainDepth !== undefined ? { maxChainDepth: options.maxChainDepth } : {}),
-    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    // A hop may not outlive the run that contains it.
+    timeoutMs: Math.min(options.timeoutMs ?? 5000, options.deadlineMs ?? DEFAULT_FEDERATED_DEADLINE_MS),
+    // The run's own cancellation, carried into every request the walk makes. Without it the deadline refused the
+    // verdict and the walk kept going: a verification that ended while its sockets did not. (SECURITY: F8)
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
     ...(options.ca !== undefined ? { ca: options.ca } : {}),
     ...(options.requireHttps ? { requireHttps: true } : {}),
     ...(options.seenSerials ? { seenSerials: options.seenSerials } : {}),
@@ -1672,7 +1759,22 @@ export async function verifyFederatedPassport(
   }
 
   const enriched: PassportEnvelope = { ...passport, issuers: { ...(passport.issuers ?? {}), ...cards } };
+  // The home registry's card is the key a binding is checked against, and the home registry is where the binding is
+  // published. Both are in hand by the time the walk ends, so the walk answers "whose key is this" as well as "where
+  // does this identity live" - a passport the walk reached its home for is not left unchecked about its key.
+  const homeEndpoint =
+    home !== null && homeUrl !== null ? registryEndpoint(home, homeUrl) : null;
+  const bindingOptions =
+    homeCard !== null && homeEndpoint !== null
+      ? {
+          registryBindingKeysFromCard: true as const,
+          registryCards: { [homeCard.did]: homeCard.c1_credential },
+          registryBindingFetcher: async (input: { did: string; homeRegistry: string }): Promise<string | null> =>
+            input.homeRegistry === homeEndpoint.did ? await directory.binding(homeEndpoint, input.did) : null,
+        }
+      : {};
   const offline = await verifyPassport(enriched, {
+    ...bindingOptions,
     statusLists:
       options.statusLists === undefined
         ? new HttpStatusListFetcher({

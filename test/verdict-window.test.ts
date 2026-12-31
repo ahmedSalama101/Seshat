@@ -29,13 +29,40 @@ import {
   type PassportEnvelope,
   type VerifyResult,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-19T10:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string"
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    ...(registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 
 async function passport(): Promise<PassportEnvelope> {
   const identity = generateAgentIdentity();
-  return await assemblePassport({
+  return await assemble({
     subjectDid: identity.did,
     now: NOW,
     layers: [
@@ -65,7 +92,7 @@ async function passport(): Promise<PassportEnvelope> {
 }
 
 test("a verdict states how long it may be used, and where the window came from", async () => {
-  const verdict = await verifyPassport(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyBound(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   assert.equal(verdict.verdict_window.checked_at, NOW.toISOString());
   assert.equal(verdict.verdict_window.max_age_seconds, DEFAULT_VERDICT_MAX_AGE_SECONDS);
   assert.equal(verdict.verdict_window.basis, "default");
@@ -76,13 +103,13 @@ test("a verdict states how long it may be used, and where the window came from",
 });
 
 test("a caller can state a different window, and the verdict says so", async () => {
-  const verdict = await verifyPassport(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, maxVerdictAgeSeconds: 600 });
+  const verdict = await verifyBound(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, maxVerdictAgeSeconds: 600 });
   assert.equal(verdict.verdict_window.max_age_seconds, 600);
   assert.equal(verdict.verdict_window.basis, "caller");
 });
 
 test("the window is inclusive at its end and closed after it", async () => {
-  const verdict = await verifyPassport(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, maxVerdictAgeSeconds: 60 });
+  const verdict = await verifyBound(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, maxVerdictAgeSeconds: 60 });
   const until = new Date(verdict.verdict_window.valid_until);
   assert.equal(verdictUsable(verdict, until), true);
   assert.equal(verdictUsable(verdict, new Date(until.getTime() + 1000)), false);
@@ -95,13 +122,13 @@ test("a verdict with no window is unusable, not assumed fresh", () => {
 });
 
 test("an expired verdict is refused with the instants named", async () => {
-  const verdict = await verifyPassport(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyBound(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   const later = new Date(NOW.getTime() + 120 * 1000);
   assert.throws(() => assertVerdictUsable(verdict, later), /usable until .* cannot be used at/);
 });
 
 test("a policy evaluated against an expired verdict is rejected by name", async () => {
-  const verdict = await verifyPassport(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyBound(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   const policy = parseAcceptancePolicy({ name: "any valid passport" });
   const fresh = evaluateAcceptancePolicy(verdict, policy, { now: NOW });
   assert.equal(fresh.decision, "accept", JSON.stringify(fresh.violations));
@@ -113,7 +140,7 @@ test("a policy evaluated against an expired verdict is rejected by name", async 
 });
 
 test("a policy evaluated against a verdict of unknown age is rejected", async () => {
-  const verdict = await verifyPassport(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyBound(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   const stripped = { ...verdict } as Record<string, unknown>;
   delete stripped.verdict_window;
   const decision = evaluateAcceptancePolicy(stripped as unknown as VerifyResult, parseAcceptancePolicy({}), { now: NOW });
@@ -122,7 +149,7 @@ test("a policy evaluated against a verdict of unknown age is rejected", async ()
 });
 
 test("the window is bounded below, so a clock that steps backwards cannot reuse a verdict", async () => {
-  const verdict = await verifyPassport(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyBound(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   assert.equal(verdict.verdict_window.clock_skew_seconds, DEFAULT_VERDICT_CLOCK_SKEW_SECONDS);
   assert.equal(
     verdict.verdict_window.not_before,
@@ -144,14 +171,14 @@ test("the window is bounded below, so a clock that steps backwards cannot reuse 
 });
 
 test("the lower bound leaves room for ordinary skew between two machines", async () => {
-  const verdict = await verifyPassport(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyBound(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   const justBehind = new Date(NOW.getTime() - (DEFAULT_VERDICT_CLOCK_SKEW_SECONDS - 1) * 1000);
   assert.equal(verdictUsable(verdict, justBehind), true);
   assert.equal(verdictUsable(verdict, NOW), true);
 });
 
 test("a stored verdict written before the lower bound existed still gets one", async () => {
-  const verdict = await verifyPassport(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
+  const verdict = await verifyBound(await passport(), { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
   const older = {
     ...verdict,
     verdict_window: { ...verdict.verdict_window },

@@ -151,7 +151,11 @@ test("R-022: a layer whose issuer signature does not verify makes the passport i
       { layer: "C1_core_identity", payload: sampleC1(identity, SAMPLE_SCRIBE, now), issuerDid: identity.did, issuerRole: "agent", issuerKey: identity.keys.verification },
     ],
   });
-  assert.equal((await verifyPassport(passport)).valid, true, "the honest passport was not valid");
+  // The honest passport is unchecked, not invalid: it names no home registry and carries no binding, so nothing ties
+  // its key to its identifier. What R-022 is about - a broken layer signature - is asserted below. (SECURITY: F1, F5)
+  const honest = await verifyPassport(passport);
+  assert.equal(honest.status, "valid-unchecked", JSON.stringify(honest.errors));
+  assert.equal(honest.valid, false);
   const credential = passport.credentials.C1_core_identity as string;
   const parts = credential.split(".");
   const signature = parts[2] as string;

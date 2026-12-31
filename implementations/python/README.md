@@ -52,6 +52,16 @@ as configuration, so what is pinned is the verdict a reader would see and not on
 opinion. Re-running a signing session is a different thing and is not claimed: see the note on the
 skip map above.
 
+## The registry binding, precisely
+
+`conformance/vectors/registry-binding.json` is covered here, and the note on what "covered" means is the point of this
+paragraph. The runner verifies the compact JWS with the key the vector names, reads the claims out of the payload, and
+checks each of the five mismatches the vector records as a refusal. What this implementation does **not** have is a
+`verify_registry_binding` a caller can use, and it does not run the check inside `verify_passport`: a Python reader of
+a passport is not told that the key it holds belongs to the identifier, and nothing here should be read as saying it
+is. The Node implementation is where that check lives in the verification path, and the vector is what keeps the two
+readings of the signed bytes the same.
+
 ## What it does not cover
 
 Federation and trust-list walking, registry mutations, the registration log, work records, FROST

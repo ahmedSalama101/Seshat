@@ -97,6 +97,8 @@ export interface HttpTransport {
   ca?: string | string[];
   timeoutMs?: number;
   maxRedirects?: number;
+  /** Cancels the request, so a run that gives up stops the work as well as the waiting. (SECURITY: F8) */
+  signal?: AbortSignal;
 }
 
 /**

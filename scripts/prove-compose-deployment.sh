@@ -115,7 +115,20 @@ process.stdout.write(decodeLayerCredential(p.credentials.C1_core_identity).sub);
 printf 'subject: %s\n' "$SUBJECT_DID"
 
 step "6. verify it against the list the container publishes"
-cmd $CLI verify "$WORK/passport.json" --status-list-url "$PUBLIC" --ca "$CA"
+# Exit 2, not 0: the container has not registered this DID yet, so no registry has bound its key to its identifier,
+# and an unchecked verdict is not a pass. The list is reached and checked - that is the line under the verdict.
+set +e
+$CLI verify "$WORK/passport.json" --status-list-url "$PUBLIC" --ca "$CA" | tee "$WORK/verify-before-registration.txt"
+verified=$?
+set -e
+if [ "$verified" -ne 2 ]; then
+  echo "expected exit 2 (unchecked, the DID is not registered yet), got $verified"
+  exit 1
+fi
+grep -q "VALID (not fully checked)" "$WORK/verify-before-registration.txt" || {
+  echo "the verdict does not say it was not fully checked"
+  exit 1
+}
 
 step "7. register it, and ask the container what it knows"
 cmd $CLI registry register --url "$PUBLIC" --ca "$CA" --passport "$WORK/passport.json" --keys "$WORK/agent/agent.keys.json"

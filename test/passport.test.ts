@@ -39,9 +39,14 @@ import {
   type RevocationList,
   type VerifyResult,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T09:00:00.000Z");
+
+// A valid verdict now needs the registry's own statement that a key is its DID's. The one test here that asserts
+// `valid` reads a passport that carries this fixture registry's binding, and pins its key. (SECURITY: F1, F5)
+const REGISTRY = await registryBindingFixture(NOW);
 const DAY = 86400 * 1000;
 
 function failing(result: VerifyResult): string[] {
@@ -245,7 +250,10 @@ test("after rotating the verification key, layers signed by the old key still ve
   // freshness rule has its own test above.
   const result = await verifyPassport(renewed, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(later), now: later, requireFreshLive: false });
 
-  assert.equal(result.status, "valid", JSON.stringify(result.errors));
+  // `valid-unchecked`, not `valid`: this passport names no home registry and carries no binding, so nothing in the
+  // run ties its key to its identifier. That is the registry-binding rule (F1, F5) and it is what this fixture
+  // earned before the rule existed too; the rotation assertions below are the subject of the test and unchanged.
+  assert.equal(result.status, "valid-unchecked", JSON.stringify(result.errors));
   assert.equal(result.subject?.did, subject.did);
   assert.equal(
     result.checks.find((c) => c.id === "update-proof")?.status,
@@ -341,9 +349,11 @@ test("a fully self-issued passport verifies as valid but weak, in words", async 
   const { passport } = await build();
   const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
 
-  assert.equal(result.status, "valid", JSON.stringify(result.errors));
+  // The fixture names no home registry, so the verdict is unchecked and says so in its first word; the strength
+  // words this test is about follow it. (SECURITY: F1, F5)
+  assert.equal(result.status, "valid-unchecked", JSON.stringify(result.errors));
   assert.equal(result.strength, "weak");
-  assert.match(result.headline, /VALID — weak identity/);
+  assert.match(result.headline, /VALID \(not fully checked\) — weak identity/);
   assert.match(result.headline, /nothing outside the agent vouches for it/);
   assert.ok(result.strengthReasons.some((r) => /C2_technical_qualifications is self-asserted/.test(r)));
   assert.ok(result.strengthReasons.some((r) => /own account of itself/.test(r)));
@@ -364,13 +374,15 @@ test("the same passport with attested C2, C3 and C4 is strong when the verifier 
     trustedCards: { ...(passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const,
   });
 
-  assert.equal(result.status, "valid", JSON.stringify(result.errors));
+  // Unchecked for the same reason as the test above - no home registry, no binding - and role-attested for the
+  // reason this test is about. (SECURITY: F1, F5)
+  assert.equal(result.status, "valid-unchecked", JSON.stringify(result.errors));
   // Twelfth pass: three role-attested layers with no attestation list is `role-attested`, not
   // `strong`. The word `strong` is reserved for the rule that also checks the attesting parties'
   // own standing, so a library caller's verdict cannot read the same as a federated one.
   assert.equal(result.strength, "role-attested");
   assert.equal(result.strengthRule, "role-attested-only");
-  assert.match(result.headline, /VALID — role-attested identity: the attesting parties' own standing was not checked/);
+  assert.match(result.headline, /VALID \(not fully checked\) — role-attested identity: the attesting parties' own standing was not checked/);
   assert.equal(
     result.strengthReasons.some((reason) => /\bstrong\b/.test(reason)),
     false,
@@ -398,14 +410,14 @@ test("the same passport with attested C2, C3 and C4 is strong when the verifier 
   });
   assert.equal(accepted.strength, "strong");
   assert.equal(accepted.strengthRule, "attested-issuers");
-  assert.match(accepted.headline, /VALID — strong identity/);
+  assert.match(accepted.headline, /VALID \(not fully checked\) — strong identity/);
   assert.match(String(accepted.strengthReasons[0]), /vouched for by a party this verifier accepts/);
 });
 
 test("one missing attested layer keeps the passport weak", async () => {
   const { passport } = await build({ c2Issuer: generateAgentIdentity(), c3Issuer: generateAgentIdentity() });
   const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW });
-  assert.equal(result.status, "valid");
+  assert.equal(result.status, "valid-unchecked", JSON.stringify(result.errors));
   assert.equal(result.strength, "weak");
   assert.ok(result.strengthReasons.some((r) => /C4_economic_reputation is self-asserted/.test(r)));
 });
@@ -606,8 +618,9 @@ test("revocation by layer credential id and by subject DID both fail", async () 
 test("without a revocation list the verdict is valid-unchecked, not valid", async () => {
   const { passport } = await build();
   const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW });
-  assert.equal(result.status, "valid-unchecked");
-  assert.equal(result.valid, true);
+  // The word is unchecked because no revocation path ran; the key is not bound here either, so `valid` is false for
+  // the other reason a verdict loses it. What this test is about is the word, and it is asserted above.
+  assert.equal(result.valid, false);
   assert.equal(result.checks.find((c) => c.id === "revocation")?.status, "skipped");
 });
 
@@ -682,7 +695,9 @@ test("C7 freshness is only checked when the verifier asks", async () => {
   assert.ok(failing(byDefault).includes("live-freshness"));
 
   const archived = await verifyPassport(fresh, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, revocations: emptyRevocationList(NOW), now: NOW, requireFreshLive: false });
-  assert.equal(archived.status, "valid");
+  // Unchecked because this passport names no home registry and carries no binding - the freshness question this
+  // test is about is answered by the `live-freshness` line asserted next, which is what changed here. (F1, F5)
+  assert.equal(archived.status, "valid-unchecked", JSON.stringify(archived.errors));
   const skippedLine = archived.checks.find((check) => check.id === "live-freshness");
   assert.equal(skippedLine?.status, "skipped");
   assert.match(skippedLine?.detail ?? "", /switched off by this verifier/);

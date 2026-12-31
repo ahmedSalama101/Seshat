@@ -157,7 +157,10 @@ test("a consulted feed makes the verdict say so, as a field rather than a word",
   const withFeed = await verifyPassport(passport, { now: NOW, revocationFeed: { snapshot: snapshotOf(feed) } });
   assert.equal(withFeed.revocation_consulted, true);
   assert.equal(withFeed.policy.revocation_paths.feed, true);
-  assert.equal(withFeed.status, "valid", "a consulted feed is a revocation check, so the passport is not unchecked");
+  // A consulted feed is a revocation check, so the revocation half is not why this is unchecked: the fixture
+  // names no home registry and carries no binding, and that is the remaining reason. (F1, F5)
+  assert.equal(withFeed.status, "valid-unchecked");
+  assert.equal(withFeed.registry_binding_key_source, undefined, "no binding was checked, so no key source is recorded");
 
   const without = await verifyPassport(passport, { now: NOW });
   assert.equal(without.revocation_consulted, false);

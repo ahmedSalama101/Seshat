@@ -25,6 +25,7 @@ import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./laye
 import { readFeedForVerification, type FeedConsultation } from "./revocation-feed.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
+import { verifyRegistryBinding } from "./registry-binding.js";
 import { verifyOwnerLink, type OwnerSource } from "./verified-identity.js";
 import { verifyRoleAccreditation } from "./role.js";
 import { verifyExtensions, type ExtensionHandler } from "./extensions.js";
@@ -45,6 +46,7 @@ import {
   ISSUER_ROLES,
   LAYER_KEYS,
   SESHAT_VERSION,
+  SESHAT_VERSION_BOUND,
   SESHAT_VERSION_SELECTIVE,
   VC_CONTEXT,
   type C1CoreIdentity,
@@ -66,6 +68,19 @@ export interface CheckResult {
 }
 
 export type VerifyStatus = "valid" | "valid-unchecked" | "invalid";
+
+/** What a binding check that already ran was about, sealed so a verdict can tell whether it answers this passport. */
+export interface RegistryBindingEvidence {
+  did: string;
+  verification_key_multibase: string;
+  status_index?: number;
+  status_list?: string;
+  registry_did: string;
+  key_source: "pinned" | "origin" | "walk";
+  checked_at: string;
+  status: "pass" | "fail";
+  detail: string;
+}
 /**
  * What the passport's identity is worth.
  *
@@ -274,6 +289,11 @@ export function assertVerdictUsable(
 export interface VerifyResult {
   status: VerifyStatus;
   valid: boolean;
+  /**
+   * Where the key that checked the registry binding came from: `pinned` when the caller supplied it, `origin` when
+   * it was fetched from the registry the caller named, absent when no binding was checked.
+   */
+  registry_binding_key_source?: "pinned" | "origin";
   strength: Strength;
   /** One line a person can read: what the passport is worth and why. */
   headline: string;
@@ -394,6 +414,55 @@ export interface VerifyOptions {
    * that echoes the passport's own cards into this map has not added a source.
    */
   trustedCards?: Record<string, string>;
+  /**
+   * The home registries this verifier holds a key for, by DID, so a registry binding can be checked.
+   *
+   * A binding is only worth the key it is checked against: a map the caller filled from the passport's own
+   * bytes is not a pin, and a registry that is not in this map is one this verifier cannot check, which the
+   * verdict says rather than assuming.
+   */
+  registryBindingKeys?: Record<string, Record<string, unknown>>;
+  /**
+   * Read the home registry's key from the card served at the origin the caller named, when no key is pinned.
+   *
+   * A pinned key is the strong form and needs no network. This is the weaker one, and it is only honest when the
+   * caller says so: the trust then rests on TLS to an origin the person chose, which is why the verdict records
+   * which of the two it used rather than leaving a reader to guess. (SECURITY: F1, F5)
+   */
+  registryBindingKeysFromCard?: boolean;
+  /**
+   * Cards this verifier fetched itself from the origin it named, by DID.
+   *
+   * Separate from `trustedCards` and from `passport.issuers` on purpose: a card that arrived with the passport is
+   * the presenter's word, and one the caller fetched over TLS from a registry it chose is the caller's.
+   */
+  registryCards?: Record<string, string>;
+  /**
+   * Fetch the home registry's binding for this DID, for a passport that carries none.
+   *
+   * The registry is the party that accepted the key, so it can be asked. A null answer means the registry holds no
+   * binding for this identifier; a throw means it could not be reached, which the verdict reports as its own reason.
+   */
+  registryBindingFetcher?: (input: { did: string; homeRegistry: string }) => Promise<string | null>;
+  /**
+   * A binding check another verifier already ran, sealed so this one can tell what it was about.
+   *
+   * The federated walk checks the home registry's binding while it is out there - it holds the card and it fetched the
+   * statement - and this is how that answer reaches the verdict instead of the same question being asked twice. What
+   * makes it usable is the seal: it names the identifier, the key, the index and the list it was about, the registry
+   * that signed, where that registry's key came from, and when. A result about another DID or another key is refused
+   * by name rather than read as if it were about this passport. (SECURITY: F1, F5)
+   */
+  registryBindingEvidence?: RegistryBindingEvidence;
+  /**
+   * Whether this verdict is expected to have a checkable registry binding. True by default.
+   *
+   * It is false in exactly one place: a registry deciding whether to *admit* a passport. The binding is what the
+   * registry issues once it holds the record, so requiring one before admission is a closed loop - the DID is not in
+   * the register yet, and `GET /did/seshat/<id>/binding` answers 404 for it. Every other caller, including this
+   * registry's own `/verify`, leaves it true, and a skipped binding there is not a valid verdict. (SECURITY: F1, F5)
+   */
+  expectRegistryBinding?: boolean;
   /**
    * Where the cards in `trustedCards` came from. Required for them to count: a card is worth what
    * its source is worth, so a caller must name the source rather than let membership in a map
@@ -1163,9 +1232,13 @@ async function verifyPassportUnguarded(
     return result;
   }
   let subjectC1: C1CoreIdentity;
+  // The subject's own status entry, kept from the credential it came in: the registry binding below has to compare
+  // the index and the list the passport presents against the ones the registry signed.
+  let subjectStatus: CredentialStatus | null = null;
   try {
     const payload = decodeLayerCredential(c1Credential);
     subjectC1 = payload.layer as C1CoreIdentity;
+    subjectStatus = payload.credentialStatus ?? null;
   } catch (error) {
     fail(
       "envelope-format",
@@ -1392,10 +1465,48 @@ async function verifyPassportUnguarded(
   // Where an identity lives is a claim the subject signs in C1. `passport_meta` is a summary
   // nobody signs, so the two have to agree, or a bearer could point a passport at a friendlier
   // registry without touching a credential.
+  // Where an identity lives is a claim the subject signs in C1, and `passport_meta` is a summary nobody signs, so
+  // the two have to agree. Agreement is not binding, though: both are the passport's own words about itself. What
+  // makes the key belong to the identifier is the home registry's signature over the two, which is why a passport
+  // without a checkable binding is `valid-unchecked` and never `valid` (SECURITY: F1, F5).
   const signedHome = homeRegistry;
   const declaredHome = doc.passport_meta.issuing_registry ?? null;
+  const carriedBinding = doc.registry_binding;
+  // The version and the member have to agree, in both directions. A passport that carries a binding but says 1.0
+  // would be read by a verifier that knows only 1.0, which would ignore the member and call it checked; a passport
+  // that says 1.2 without the member claims a shape it does not have.
+  const declaredVersion = doc.passport_meta.seshat_version;
+  const carriesBinding = typeof carriedBinding === "string" && carriedBinding !== "";
+  if (carriesBinding && declaredVersion !== SESHAT_VERSION_BOUND) {
+    fail(
+      "registry-binding",
+      `this passport carries a registry binding and is written as ${JSON.stringify(declaredVersion)}: a binding is carried only in a ${SESHAT_VERSION_BOUND} passport, so a verifier that does not implement ${SESHAT_VERSION_BOUND} refuses it instead of ignoring the member`,
+    );
+  } else if (!carriesBinding && declaredVersion === SESHAT_VERSION_BOUND) {
+    fail("registry-binding", `this passport is written as ${SESHAT_VERSION_BOUND} and carries no registry binding`);
+  }
+  let pinnedRegistryKey = signedHome === null ? undefined : options.registryBindingKeys?.[signedHome];
+  let keySource: "pinned" | "origin" | null = pinnedRegistryKey === undefined ? null : "pinned";
+  // The registry's card, when the caller allowed it, is the key a binding is checked against in the network case.
+  // It comes from the origin the caller named, never from the passport's own issuers, which the presenter wrote.
+  if (pinnedRegistryKey === undefined && signedHome !== null && options.registryBindingKeysFromCard === true) {
+    const card = options.registryCards?.[signedHome];
+    if (typeof card === "string") {
+      try {
+        const assertion = (decodeLayerCredential(card).layer as C1CoreIdentity).cryptographic_keys.assertion_key
+          .public_key_multibase;
+        pinnedRegistryKey = publicJwkFromMultibase(assertion) as unknown as Record<string, unknown>;
+        keySource = "origin";
+      } catch {
+        pinnedRegistryKey = undefined;
+      }
+    }
+  }
   if (signedHome === null && declaredHome === null) {
-    skip("registry-binding", "the passport names no home registry: it is a single-registry passport, verifiable offline only");
+    skip(
+      "registry-binding",
+      "the passport names no home registry and carries no registry binding: nothing shows that the key it signs with belongs to its identifier",
+    );
   } else if (signedHome === null) {
     fail(
       "registry-binding",
@@ -1407,7 +1518,94 @@ async function verifyPassportUnguarded(
       `passport_meta names ${declaredHome ?? "no registry"} as the home registry, but C1 names ${signedHome}`,
     );
   } else {
-    pass("registry-binding", `home registry ${signedHome}, as C1 signs it`);
+    // Where the binding comes from: the passport's own envelope when it carries one, and otherwise the registry
+    // itself, asked at the address the caller named. A registry that cannot be reached is not a pass and not a
+    // failure of the passport: it is a check that did not run, and it says so by name.
+    let compact = typeof carriedBinding === "string" && carriedBinding !== "" ? carriedBinding : null;
+    let unreachable: string | null = null;
+    if (compact === null && options.registryBindingFetcher !== undefined) {
+      try {
+        compact = await options.registryBindingFetcher({ did: subjectDid, homeRegistry: signedHome });
+      } catch (error) {
+        unreachable = error instanceof Error ? error.message : String(error);
+      }
+    }
+    // A check another verifier already ran, when it is about this passport: same identifier, same key, same registry,
+    // and the same index and list when it names them. Anything else is refused by name rather than read as an answer
+    // to a question it did not ask. (SECURITY: F1, F5)
+    const evidence = options.registryBindingEvidence;
+    if (evidence !== undefined) {
+      const boundKey = (subjectC1.cryptographic_keys?.verification_key as { public_key_multibase?: string } | undefined)
+        ?.public_key_multibase ?? "";
+      const presentedIndex = (() => {
+        const raw = subjectStatus?.statusListIndex;
+        const parsed = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : undefined;
+        return parsed !== undefined && Number.isSafeInteger(parsed) ? parsed : undefined;
+      })();
+      const presentedList = typeof subjectStatus?.statusListCredential === "string" ? subjectStatus.statusListCredential : undefined;
+      const mismatch =
+        evidence.did !== subjectDid
+          ? `a binding check about ${evidence.did} is not about ${subjectDid}`
+          : evidence.registry_did !== signedHome
+            ? `a binding check against ${evidence.registry_did} is not against ${signedHome}`
+            : evidence.verification_key_multibase !== boundKey
+              ? "a binding check about another key is not about the key this passport signs with"
+              : presentedIndex !== undefined && evidence.status_index !== undefined && evidence.status_index !== presentedIndex
+                ? `a binding check about index ${evidence.status_index} is not about the index this passport presents`
+                : presentedList !== undefined && evidence.status_list !== undefined && evidence.status_list !== presentedList
+                  ? `a binding check about ${evidence.status_list} is not about the list this passport points at`
+                  : null;
+      if (mismatch !== null) {
+        fail("registry-binding", mismatch);
+      } else if (evidence.status === "pass") {
+        if (result !== null) result.registry_binding_key_source = evidence.key_source === "walk" ? "origin" : evidence.key_source;
+        pass("registry-binding", `${evidence.detail} (checked by the federated walk at ${evidence.checked_at})`);
+      } else {
+        fail("registry-binding", evidence.detail);
+      }
+    } else if (compact === null) {
+      skip(
+        "registry-binding",
+        unreachable !== null
+          ? `the registry ${signedHome} could not be reached, so the binding that would tie this key to the identifier was not checked: ${unreachable}`
+          : `neither the passport nor ${signedHome} holds a binding for this identifier: nothing shows that the key it signs with belongs to it`,
+      );
+    } else if (pinnedRegistryKey === undefined) {
+      skip(
+        "registry-binding",
+        `the binding is signed by ${signedHome}, and this verifier holds no key for it: an uncheckable binding is not a checked one`,
+      );
+    } else {
+    const boundKey =
+      (subjectC1.cryptographic_keys?.verification_key as { public_key_multibase?: string } | undefined)?.public_key_multibase ?? "";
+    // `statusListIndex` is a decimal string on the wire, so the number a registry signed has to be read out of it
+    // rather than compared as a string: "07" and 7 are the same index, and a comparison that never matches is a
+    // check that never runs.
+    const rawIndex = subjectStatus?.statusListIndex;
+    const parsedIndex = typeof rawIndex === "string" && /^\d+$/.test(rawIndex) ? Number(rawIndex) : undefined;
+    const presentedIndex = parsedIndex !== undefined && Number.isSafeInteger(parsedIndex) ? parsedIndex : undefined;
+    const presentedList = typeof subjectStatus?.statusListCredential === "string" ? subjectStatus.statusListCredential : undefined;
+    const binding = await verifyRegistryBinding({
+      compact,
+      registryPublicJwk: pinnedRegistryKey,
+      did: subjectDid,
+      verificationKeyMultibase: boundKey,
+      ...(presentedIndex === undefined ? {} : { statusIndex: presentedIndex }),
+      ...(presentedList === undefined ? {} : { statusList: presentedList }),
+      registryDid: signedHome,
+      at: now,
+      clockSkewSeconds: skew,
+    });
+    if (keySource !== null) result.registry_binding_key_source = keySource;
+    if (binding.valid) {
+      pass(
+        "registry-binding",
+        `key${presentedIndex === undefined ? "" : ` and status index ${presentedIndex}`} bound to ${signedHome} by its own signature`,
+      );
+    } else {
+      fail("registry-binding", binding.reasons.join("; "));
+    }
+    }
   }
 
   if (Date.parse(doc.passport_meta.valid_until) + skew * 1000 < now.getTime()) {
@@ -1586,11 +1784,16 @@ async function verifyPassportUnguarded(
     }
     const home = doc.passport_meta?.issuing_registry;
     if (typeof home === "string") named.push(home);
+    // `did:seshat` is registry-backed, not self-certifying: it is not a weaker basis, it is the basis this whole
+    // system rests on, and the line above is skipped when every party shares it.
     const weak = distinct(named)
       .map((did) => identityBasis(did))
-      .filter((reading) => reading.basis !== "self-certifying");
+      .filter((reading) => reading.basis !== "self-certifying" && reading.basis !== "registry-backed");
     if (weak.length === 0) {
-      skip("identity-basis", "every party this passport names is self-certifying: the identifier itself says who holds the key");
+      skip(
+        "identity-basis",
+        "every party this passport names rests on the same basis, and none of them is domain-backed: did:seshat names the party through the registry that accepted its key",
+      );
     } else {
       skip(
         "identity-basis",
@@ -2171,7 +2374,10 @@ async function verifyPassportUnguarded(
   const declaredListUnread =
     declaresStatusEntry && checks.find((c) => c.id === "status-lists")?.status === "skipped";
   const feedChecked = checks.find((c) => c.id === "revocation-feed")?.status === "pass";
-  const unchecked = declaredListUnread || (!revocationChecked && !statusListsChecked && !feedChecked);
+  // A key that is not shown to belong to its identifier is not a checked identity, whatever else passed: the
+  // verdict says `valid-unchecked` rather than `valid` (SECURITY: F1, F5).
+  const bindingUnchecked = checks.find((c) => c.id === "registry-binding")?.status === "skipped";
+  const unchecked = declaredListUnread || bindingUnchecked || (!revocationChecked && !statusListsChecked && !feedChecked);
   // A caller's minimum policy: unchecked revocation is not a verdict this verifier accepts, so it
   // is a failed check with a name rather than a word on a passport that otherwise passed.
   const refusedUnchecked = options.requireRevocationChecked === true && unchecked;
@@ -2186,8 +2392,15 @@ async function verifyPassportUnguarded(
     result.errors.push("revocation was required to be checked, and it was not");
   }
   result.revocation_consulted = revocationChecked || statusListsChecked || feedChecked;
-  result.valid = !anyFail && !refusedUnchecked;
-  result.status = result.valid ? (unchecked ? "valid-unchecked" : "valid") : "invalid";
+  // `valid` is the field a caller reads without reading the word next to it, so it may not say true about a passport
+  // whose key was never shown to belong to its identifier: the binding check is the one that answers "whose key is
+  // this", and without it a forged passport is exactly as well-formed as an honest one. The verdict keeps the word
+  // `valid-unchecked` - it is not `invalid`, nothing was found wrong - and `valid` says false so the boolean and the
+  // word cannot disagree. This is the only case where the two part company: a revocation path that did not run is a
+  // weaker verdict, not a doubtful identity. (SECURITY: F1, F5)
+  const checked = !anyFail && !refusedUnchecked;
+  result.valid = checked && !(bindingUnchecked && options.expectRegistryBinding !== false);
+  result.status = !checked ? "invalid" : unchecked ? "valid-unchecked" : "valid";
 
   // R-097: what verification is worth when the world is on fire, decided here and not next to the path.
   // A caller that says nothing about its services gets nothing new; a caller that does gets a verdict
@@ -2219,14 +2432,18 @@ async function verifyPassportUnguarded(
     }
   }
 
+  // An unchecked verdict says so in its first word. The strength words follow it, because strength is a claim about
+  // what vouches for the identity, and a reader who sees only "VALID" has been told the check passed when part of
+  // it did not run. (SECURITY: F1, F5)
+  const verdictWord = result.status === "invalid" ? "INVALID" : result.status === "valid-unchecked" ? "VALID (not fully checked)" : "VALID";
   if (result.status === "invalid") {
     result.headline = "INVALID";
   } else if (result.strength === "strong") {
-    result.headline = "VALID — strong identity";
+    result.headline = `${verdictWord} — strong identity`;
   } else if (result.strength === "role-attested") {
-    result.headline = "VALID — role-attested identity: the attesting parties' own standing was not checked";
+    result.headline = `${verdictWord} — role-attested identity: the attesting parties' own standing was not checked`;
   } else {
-    result.headline = "VALID — weak identity: nothing outside the agent vouches for it";
+    result.headline = `${verdictWord} — weak identity: nothing outside the agent vouches for it`;
   }
   if (result.degradation !== undefined && result.degradation.mode === "refused") {
     result.headline = `INVALID — refused: ${result.degradation.headline}`;

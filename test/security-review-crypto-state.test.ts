@@ -14,6 +14,7 @@
  * throwaway directory.
  */
 
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { startRegistryForTest as startRegistryServer } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -49,7 +50,25 @@ import {
 } from "../src/index.js";
 import { registrationPossession } from "../src/registration.js";
 
+// A valid verdict needs the registry's own statement that a key is its DID's. The passports that assert `valid` in
+// this file carry this fixture registry's binding and pin its key. (SECURITY: F1, F5)
+const REGISTRY = await registryBindingFixture(new Date("2026-12-14T10:00:00.000Z"));
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+/** The binding a running registry publishes for one of its DIDs, as a relying party would read it. */
+async function bindingFromRegistry(registry: { url: string }, did: string): Promise<string> {
+  const response = await fetch(`${registry.url}/did/seshat/${did.slice("did:seshat:".length)}/binding`);
+  if (!response.ok) throw new Error(`the registry published no binding for ${did}: ${response.status}`);
+  const body = (await response.json()) as { binding?: string };
+  if (typeof body.binding !== "string") throw new Error(`the registry answered without a binding for ${did}`);
+  return body.binding;
+}
+
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const HOUR = 60 * 60 * 1000;
 const at = (hours: number): Date => new Date(NOW.getTime() + hours * HOUR);
 
@@ -136,10 +155,20 @@ async function c1OnlyPassport(options: {
   credentialStatus?: ReturnType<typeof statusEntry>;
   homeRegistry?: string | null;
 }): Promise<PassportEnvelope> {
+  // A passport with no named home is still bound by default: the tests that ask about a home say so, and the ones that
+  // assert a valid verdict need the registry's statement. `homeRegistry: null` means "no home, no binding".
+  const home = options.homeRegistry === null ? null : (options.homeRegistry ?? REGISTRY.registryDid);
+  const verificationKey = (options.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } })
+    .cryptographic_keys?.verification_key?.public_key_multibase;
+  const binding =
+    home !== null && typeof verificationKey === "string"
+      ? await REGISTRY.bindingForKey(options.did, verificationKey)
+      : null;
   return await assemblePassport({
     subjectDid: options.did,
     now: options.now,
-    ...(options.homeRegistry ? { homeRegistry: options.homeRegistry } : {}),
+    ...(home !== null ? { homeRegistry: home } : {}),
+    ...(binding !== null ? { registryBinding: binding } : {}),
     layers: [
       {
         layer: "C1_core_identity",
@@ -170,7 +199,7 @@ test("a C1 issued after the rotation, signed by the retired verification key, is
   const victim = generateAgentIdentity();
   const c1 = sampleC1(victim, SAMPLE_SCRIBE, NOW);
   const first = await c1OnlyPassport({ did: victim.did, payload: c1, key: victim.keys.verification, now: NOW });
-  assert.equal((await verifyPassport(first, { now: NOW })).valid, true, "the baseline passport verifies");
+  assert.equal((await verifyBound(first, { now: NOW })).valid, true, "the baseline passport verifies");
 
   const rotation = rotateKey({
     c1,
@@ -193,7 +222,7 @@ test("a C1 issued after the rotation, signed by the retired verification key, is
   const issuedAt = decodeLayerCredential(forged.credentials.C1_core_identity as string).iat;
   assert.ok(issuedAt * 1000 > Date.parse(at(1).toISOString()), "the credential is newer than the retirement");
 
-  const verdict = await verifyPassport(forged, { now: at(3) });
+  const verdict = await verifyBound(forged, { now: at(3) });
   assert.equal(verdict.valid, false, "a retired key does not sign a passport that verifies");
   assert.ok(
     verdict.layers[0]?.checks.some((check) => check.status === "fail"),
@@ -225,8 +254,14 @@ test("a retired assertion key does not authorise a new passport version", async 
     ...victim,
     keys: { ...victim.keys, assertion: rotation.newKey },
   };
-  const second = await renewPassport({ previous: first, c1: rotation.c1, identity: rotatedIdentity, now: at(2) });
-  assert.equal((await verifyPassport(second, { now: at(2) })).valid, true, "the honest renewal verifies");
+  const second = await renewPassport({
+    previous: first,
+    c1: rotation.c1,
+    identity: rotatedIdentity,
+    now: at(2),
+    registryBinding: await REGISTRY.bindingFor(rotatedIdentity),
+  });
+  assert.equal((await verifyBound(second, { now: at(2) })).valid, true, "the honest renewal verifies");
 
   // The attacker holds assertion-1, which the rotation retired, and chains a new version from
   // the honest one with it.
@@ -235,8 +270,10 @@ test("a retired assertion key does not authorise a new passport version", async 
     c1: rotation.c1,
     identity: victim, // keys.assertion is still assertion-1
     now: at(4),
+    // A binding so the renewal gets as far as the update proof, which is what this test is about.
+    registryBinding: await REGISTRY.bindingFor(victim),
   });
-  const verdict = await verifyPassport(forged, { now: at(4) });
+  const verdict = await verifyBound(forged, { now: at(4) });
   assert.equal(verdict.valid, false, "a retired assertion key does not authorise updates");
   assert.equal(
     verdict.checks.find((check) => check.id === "update-proof")?.status,
@@ -349,6 +386,7 @@ test("poc: after a rotation the rotated key cannot re-register the DID, and the 
       now: at(1),
       credentialStatus: statusEntry(lab.registry.listId, first.index),
       homeRegistry: lab.registry.registryDid,
+      registryBinding: await bindingFromRegistry(lab.registry, rotatedIdentity.did),
     });
     const secondDocument = await didDocumentForRegistration(second, rotatedIdentity, at(1));
 
@@ -427,6 +465,7 @@ test("a captured retired verification key cannot re-register the DID", async () 
       now: at(1),
       credentialStatus: statusEntry(lab.registry.listId, first.index),
       homeRegistry: lab.registry.registryDid,
+      registryBinding: await bindingFromRegistry(lab.registry, rotatedIdentity.did),
     });
     const secondDocument = await didDocumentForRegistration(second, rotatedIdentity, at(1));
     // The honest rotation goes through: the holder reports it with the key that replaced the old
@@ -539,14 +578,14 @@ test("an older signed status list cannot replay a revocation away", async () => 
     const now = at(2);
     // A verifier with memory: it has seen the current list, so the older one is a replay.
     const seen = new Map<string, number>();
-    const withNew = await verifyPassport(passport, {
+    const withNew = await verifyBound(passport, {
       statusLists: new MemoryStatusListFetcher({ [lab.registry.listId]: after }),
       now,
       seenListSerials: seen,
     });
     assert.equal(withNew.valid, false, "the current list refuses the revoked passport");
     assert.ok((seen.get(lab.registry.registryDid) ?? 0) > 0, "the verifier remembered the serial");
-    const withOld = await verifyPassport(passport, {
+    const withOld = await verifyBound(passport, {
       statusLists: new MemoryStatusListFetcher({ [lab.registry.listId]: before }),
       now,
       seenListSerials: seen,
@@ -847,7 +886,7 @@ test("a passport with no home registry cannot pick its own revocation authority"
   });
 
   const statusLists = new MemoryStatusListFetcher({ [listId]: list });
-  const verdict = await verifyPassport(passport, { statusLists, now: NOW });
+  const verdict = await verifyBound(passport, { statusLists, now: NOW });
   assert.equal(verdict.valid, false, "the passport does not verify");
   assert.ok(
     verdict.layers.flatMap((layer) => layer.errors).some((error) => /declares no home registry, so the list at/.test(error)),
@@ -856,14 +895,18 @@ test("a passport with no home registry cannot pick its own revocation authority"
 
   // A verifier that knows the list's issuer can check it, because then the choice was the
   // verifier's and not the presenter's.
-  const known = await verifyPassport(passport, { statusLists, now: NOW, knownRegistries: [authority.did] });
-  assert.equal(known.valid, true, JSON.stringify(known.layers.map((layer) => [layer.layer, layer.errors])));
+  const known = await verifyBound(passport, { statusLists, now: NOW, knownRegistries: [authority.did] });
+  // The list is checked, which is what this half of the test is about. The verdict is not valid: this passport names
+  // no home registry by design, so nothing ties its key to the identifier. (SECURITY: F1, F5)
+  assert.equal(known.status, "valid-unchecked", JSON.stringify(known.layers.map((layer) => [layer.layer, layer.errors])));
+  assert.equal(known.valid, false);
   assert.equal(known.checks.find((check) => check.id === "status-lists")?.status, "pass");
 
   // And a verifier that says, in the open, that it will take the presenter's word gets a
   // `skipped`, not a `pass`: the report says what was not checked.
-  const lenient = await verifyPassport(passport, { statusLists, now: NOW, allowUncheckedStatusList: true });
-  assert.equal(lenient.valid, true);
+  const lenient = await verifyBound(passport, { statusLists, now: NOW, allowUncheckedStatusList: true });
+  assert.equal(lenient.status, "valid-unchecked");
+  assert.equal(lenient.valid, false);
   assert.equal(lenient.checks.find((check) => check.id === "status-lists")?.status, "skipped");
   // The layer check is where the reason lives, and it says what was not checked.
   assert.equal(
@@ -1126,7 +1169,7 @@ test("a key marked revoked in the archive cannot sign a passport after the revoc
     ],
   });
 
-  const after = await verifyPassport(passport, { revocations: emptyRevocationList(NOW), now: NOW });
+  const after = await verifyBound(passport, { revocations: emptyRevocationList(NOW), now: NOW });
   assert.equal(after.status, "invalid", "a key revoked two hours ago does not sign a passport now");
   const layer = after.layers.find((entry) => entry.layer === "C1_core_identity");
   assert.ok(
@@ -1149,7 +1192,7 @@ test("a key marked revoked in the archive cannot sign a passport after the revoc
       },
     ],
   });
-  const before = await verifyPassport(earlier, {
+  const before = await verifyBound(earlier, {
     revocations: emptyRevocationList(at(-3)),
     now: at(-3),
   });
@@ -1171,8 +1214,14 @@ test("an update proof made before its key was retired still verifies after the r
   // The archive records assertion-1's retirement at at(1). The proof is made now, while that key
   // is still current, and covers the passport the rotated archive belongs to.
   const rotation = rotateKey({ c1, role: "assertion", assertionKey: identity.keys.assertion, now: at(1) });
-  const second = await renewPassport({ previous: first, c1: rotation.c1, identity, now: NOW });
-  const verdict = await verifyPassport(second, { now: at(2) });
+  const second = await renewPassport({
+    previous: first,
+    c1: rotation.c1,
+    identity,
+    now: NOW,
+    registryBinding: await REGISTRY.bindingFor(identity),
+  });
+  const verdict = await verifyBound(second, { now: at(2) });
   assert.equal(
     verdict.checks.find((check) => check.id === "update-proof")?.status,
     "pass",

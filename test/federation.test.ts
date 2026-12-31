@@ -1058,8 +1058,10 @@ test("a passport with forty junk issuers cannot turn the verifier into an amplif
     const padded: PassportEnvelope = { ...passport.passport, credentials: credentials as PassportEnvelope["credentials"] };
     // Counted where it matters: at the registries, not in the verifier's own bookkeeping. The
     // before-build can be measured this way too, which is the point.
-    const served = async (registry: { url: string }): Promise<number> => {
-      const response = await fetch(`${registry.url}/metrics`);
+    // `/metrics` requires the admin token now: counters are reconnaissance for whoever picks a target. These
+    // readers are the operator's, so they present it. (SECURITY: F3)
+    const served = async (registry: { url: string; store: { adminToken: string } }): Promise<number> => {
+      const response = await fetch(`${registry.url}/metrics`, { headers: { authorization: `Bearer ${registry.store.adminToken}` } });
       const body = (await response.json()) as { requests?: number };
       return body.requests ?? 0;
     };
@@ -1563,8 +1565,8 @@ test("the reported request counters are the requests the registries served", asy
     const b = await fed.start();
     const a = await fed.start([endpointOf(b)]);
     // The registry's own counter, including the request that reads it.
-    const servedBy = async (registry: { url: string }): Promise<{ total: number; routes: Record<string, number> }> => {
-      const response = await fetch(`${registry.url}/metrics`);
+    const servedBy = async (registry: { url: string; store: { adminToken: string } }): Promise<{ total: number; routes: Record<string, number> }> => {
+      const response = await fetch(`${registry.url}/metrics`, { headers: { authorization: `Bearer ${registry.store.adminToken}` } });
       const body = (await response.json()) as { requests?: number; by_route?: Record<string, number> };
       return { total: body.requests ?? 0, routes: body.by_route ?? {} };
     };
@@ -2078,6 +2080,52 @@ test("a thin federated verification prints what it rested on, and none of it rea
     // And nothing in the policy or the reasons reads as a strong result.
     assert.equal(/strong/i.test(printed), false, printed);
     assert.notEqual(result.offline.strength, "strong", "no attestation list was supplied, so strong is not available");
+  } finally {
+    await fed.close();
+  }
+});
+
+test("a passport homed at a registry the walk reached is valid, because the walk checked its binding", async () => {
+  const fed = federation();
+  try {
+    // A holds the agent; B is the registry that walks to it, so it is B that carries A on its trust list.
+    const a = await fed.start();
+    const b = await fed.start([endpointOf(a)]);
+    const cardA = (await (await fetch(`${a.url}/card`)).json()) as { did: string; c1_credential: string };
+    const clientA = new RegistryClient(a.url);
+    const identity = generateAgentIdentity();
+    const reserved = await clientA.reserve(identity.did, { identity, now: NOW });
+    const passport = await assemblePassport({
+      subjectDid: identity.did,
+      now: NOW,
+      homeRegistry: cardA.did,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+          issuerDid: identity.did,
+          issuerRole: "agent",
+          issuerKey: identity.keys.verification,
+          credentialStatus: statusEntry(a.listId, reserved.body.status_list_index as number),
+        },
+      ],
+    });
+    assert.equal(
+      (await clientA.register({ passport, didDocument: await didDocumentForRegistration(passport, identity, NOW), identity })).status,
+      201,
+    );
+
+    // B does not hold this DID: it walks to A through its trust list, and the walk is where the binding is checked -
+    // A's card is the key and A publishes the statement. That answer has to reach the verdict, or B reads a passport
+    // it just established the home of as unchecked. (SECURITY: F1, F5)
+    const verdict = (await new RegistryClient(b.url).verify(passport)) as {
+      valid: boolean;
+      offline: { checks: { id: string; status: string; detail: string }[]; valid: boolean };
+    };
+    const binding = verdict.offline.checks.find((check) => check.id === "registry-binding");
+    assert.equal(binding?.status, "pass", JSON.stringify(binding));
+    assert.match(binding?.detail ?? "", /by its own signature/);
+    assert.equal(verdict.offline.valid, true, "a passport whose home the walk reached is valid at the registry that walked");
   } finally {
     await fed.close();
   }

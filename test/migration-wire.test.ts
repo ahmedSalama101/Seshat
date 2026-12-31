@@ -26,15 +26,18 @@ import { fetchForTest as fetch, startRegistryForTest as startRegistry } from "./
 import { migration } from "./fixtures/migration.js";
 import {
   assemblePassport,
+  decodeLayerCredential,
   didDocumentForRegistration,
   issueExportCredential,
   issueMigrationApproval,
   issueMigrationIntent,
+  publicJwkFromMultibase,
   RegistryClient,
   SAMPLE_SCRIBE,
   sampleC1,
   statusEntry,
   verifyAdmission,
+  verifyRegistryBinding,
 } from "../src/index.js";
 import { loadOrCreateRegistryIdentity } from "../src/registry.js";
 import { hashOf } from "../src/canonical.js";
@@ -228,6 +231,33 @@ test("two registries with separate stores: the intent is recorded at the source 
     const anchor = admitted.body.admission_anchor as { vc_hash: string };
     const anchored = await fetch(`${b.url}/anchors/${anchor.vc_hash}`);
     assert.equal(anchored.status, 200);
+
+    // And the DID the destination admitted now has a binding it issued itself. The admission is the one place a
+    // passport is taken without one - the destination issues it once it holds the record - so the thing that made the
+    // exception honest is checked here: after admission there is a binding, and it verifies against the
+    // destination's own key. (SECURITY: F1, F5)
+    const published = await fetch(`${b.url}/did/seshat/${agent.did.slice("did:seshat:".length)}/binding`);
+    assert.equal(published.status, 200, "the destination holds the DID and publishes no binding for it");
+    const publishedBinding = (await published.json()) as { binding?: string; claims?: { did?: string; registry_did?: string } };
+    assert.equal(publishedBinding.claims?.did, agent.did);
+    assert.equal(publishedBinding.claims?.registry_did, cardB.did, "the binding is the destination's, not the source's");
+    const destinationKey = (decodeLayerCredential(cardB.c1_credential).layer as {
+      cryptographic_keys: { assertion_key: { public_key_multibase: string } };
+    }).cryptographic_keys.assertion_key.public_key_multibase;
+    const subjectKey = (decodeLayerCredential(passportAtA.credentials.C1_core_identity as string).layer as {
+      cryptographic_keys: { verification_key: { public_key_multibase: string } };
+    }).cryptographic_keys.verification_key.public_key_multibase;
+    const bindingVerdict = await verifyRegistryBinding({
+      compact: publishedBinding.binding as string,
+      registryPublicJwk: publicJwkFromMultibase(destinationKey) as unknown as Record<string, unknown>,
+      did: agent.did,
+      verificationKeyMultibase: subjectKey,
+      statusIndex: reservedAtB.body.status_list_index as number,
+      statusList: b.listId,
+      registryDid: cardB.did,
+      at: AT,
+    });
+    assert.equal(bindingVerdict.valid, true, bindingVerdict.reasons.join("; "));
 
     // --- the refusals ------------------------------------------------------------------------------------
     const base = {

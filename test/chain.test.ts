@@ -11,6 +11,7 @@
  * be in the history from its leaf and a path, without the rest.
  */
 
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { spawnSyncForTest as spawnSync } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -42,9 +43,22 @@ import {
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 const HOUR = 3600 * 1000;
 
+// A valid verdict now needs the registry's own statement that a key is its DID's: without a binding the verdict is
+// `valid-unchecked` and `valid` is false. Every version in this file is homed at one fixture registry that signed a
+// binding for the subject's key, so a test about a chain is not also a test about whose key it is.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: PassportEnvelope, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
+
 async function firstVersion(identity: AgentIdentity, selective = false): Promise<PassportEnvelope> {
   return await assemblePassport({
     subjectDid: identity.did,
+    homeRegistry: REGISTRY.registryDid,
+    registryBinding: await REGISTRY.bindingFor(identity),
     now: NOW,
     layers: [
       {
@@ -81,12 +95,14 @@ async function chainOfThree(): Promise<{ identity: AgentIdentity; versions: Pass
     c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Scribe 2.0" }, new Date(NOW.getTime() + HOUR)),
     identity,
     now: new Date(NOW.getTime() + HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   const third = await renewPassport({
     previous: second,
     c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Scribe 3.0" }, new Date(NOW.getTime() + 2 * HOUR)),
     identity,
     now: new Date(NOW.getTime() + 2 * HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   return { identity, versions: [first, second, third] };
 }
@@ -175,6 +191,7 @@ test("a chain refuses a version that moves the passport backwards a stage", asyn
     c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Second" }, new Date(NOW.getTime() + HOUR)),
     identity,
     now: new Date(NOW.getTime() + HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   // A successor that carries only C1 is a move back from ACTIVE to BOOTSTRAP, whatever its hashes say.
   const renewed = await renewPassport({
@@ -182,6 +199,7 @@ test("a chain refuses a version that moves the passport backwards a stage", asyn
     c1: sampleC1(identity, { ...SAMPLE_SCRIBE, name: "Back" }, new Date(NOW.getTime() + 2 * HOUR)),
     identity,
     now: new Date(NOW.getTime() + 2 * HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   const backwards: PassportEnvelope = {
     ...renewed,
@@ -204,6 +222,8 @@ test("a reissued credential set with the same payload is a revision, and the cha
   const c1 = sampleC1(identity, SAMPLE_SCRIBE, NOW);
   const first = await assemblePassport({
     subjectDid: identity.did,
+    homeRegistry: REGISTRY.registryDid,
+    registryBinding: await REGISTRY.bindingFor(identity),
     now: NOW,
     layers: [{ layer: "C1_core_identity", payload: c1, issuerDid: identity.did, issuerRole: "agent", issuerKey: identity.keys.verification }],
   });
@@ -213,14 +233,16 @@ test("a reissued credential set with the same payload is a revision, and the cha
     c1,
     identity,
     now: new Date(NOW.getTime() + HOUR),
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
 
   // The same claims under new bytes: one payload version, two credential revisions.
   assert.equal(versionHash(revised).hash, versionHash(first).hash, "the payload did not change");
   assert.notEqual(credentialsHash(revised), credentialsHash(first), "the credentials did");
 
-  // The update proof that authorises it links the version to itself, which is what a revision is.
-  const verified = await verifyPassport(revised, { now: new Date(NOW.getTime() + HOUR) });
+  // The update proof that authorises it links the version to itself, which is what a revision is. The renewal
+  // carries the registry's fresh binding, so the version it produces is checked like any other.
+  const verified = await verifyBound(revised, { now: new Date(NOW.getTime() + HOUR) });
   assert.equal(verified.valid, true, verified.errors.join("; "));
 
   const verdict = verifyPassportChain([first, revised]);
@@ -350,7 +372,7 @@ test("two files with the same passport_hash are one version, and the chain says 
 
 test("a fully disclosed selective version has the same hash in chain and ordinary verification", async () => {
   const passport = await firstVersion(generateAgentIdentity(), true);
-  const ordinary = await verifyPassport(passport, { now: NOW, allowUncheckedRevocation: true });
+  const ordinary = await verifyBound(passport, { now: NOW, allowUncheckedRevocation: true });
   assert.equal(ordinary.checks.find((check) => check.id === "passport-hash")?.status, "pass");
   const chain = verifyPassportChain([passport]);
   assert.equal(chain.valid, true, chain.problems.join("; "));
@@ -391,6 +413,7 @@ test("a recovery key appended after issuance breaks the chain", async () => {
     },
     identity,
     now: later,
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
 
   const verdict = verifyPassportChain([first, second]);
@@ -404,6 +427,7 @@ test("a recovery key appended after issuance breaks the chain", async () => {
     c1: sampleC1(identity, SAMPLE_SCRIBE, later),
     identity,
     now: later,
+    registryBinding: await REGISTRY.bindingFor(identity),
   });
   assert.equal(verifyPassportChain([first, clean]).valid, true);
 });

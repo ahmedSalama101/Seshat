@@ -21,20 +21,50 @@ import {
   sampleC2,
   SAMPLE_SCRIBE,
   serializeSdJwt,
+  verifyPassport,
   verifyPresentation,
   inspectPresentation,
   type AgentIdentity,
   type PassportEnvelope,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+// A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
+// `valid-unchecked` and `valid` is false. Every passport in this file is homed at one fixture registry that signed a
+// binding for its key, and every verification pins that key, so what each test asserts is still the rule it is about.
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** Assemble a passport whose key the fixture registry bound, so the verdict it earns can be valid. */
+async function assemble(options: Parameters<typeof assemblePassport>[0]): Promise<Awaited<ReturnType<typeof assemblePassport>>> {
+  const c1 = options.layers.find((layer) => layer.layer === "C1_core_identity");
+  const key = (c1?.payload as { cryptographic_keys?: { verification_key?: { public_key_multibase?: string } } } | undefined)
+    ?.cryptographic_keys?.verification_key?.public_key_multibase;
+  // Only a passport homed at the fixture registry gets its binding: a test that names another home is about that
+  // home, and a binding from a different registry would be refused rather than skipped.
+  const registryBinding =
+    typeof options.subjectDid === "string" && typeof key === "string" && options.homeRegistry === undefined
+      ? await REGISTRY.bindingForKey(options.subjectDid, key)
+      : undefined;
+  return await assemblePassport({
+    ...options,
+    homeRegistry: options.homeRegistry ?? REGISTRY.registryDid,
+    ...(registryBinding === undefined ? {} : { registryBinding }),
+  });
+}
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Parameters<typeof verifyPassport>[0], options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const VERIFIER = "did:seshat:verifier";
 const NONCE = "verifier-challenge-for-tests";
 
 async function selectivePassport(homeRegistry?: string): Promise<{ identity: AgentIdentity; passport: PassportEnvelope }> {
   const identity = generateAgentIdentity();
-  const passport = await assemblePassport({
+  const passport = await assemble({
     subjectDid: identity.did,
     now: NOW,
     ...(homeRegistry !== undefined ? { homeRegistry } : {}),
@@ -60,7 +90,14 @@ async function selectivePassport(homeRegistry?: string): Promise<{ identity: Age
   return { identity, passport };
 }
 
-const OPTIONS = { now: NOW, allowUncheckedStatusList: true, allowUncheckedRevocation: true } as const;
+// The presentation carries the passport's registry binding, so the verifier is given the key it is checked with:
+// a relying party that trusts one registry holds exactly this. (SECURITY: F1, F5)
+const OPTIONS = {
+  now: NOW,
+  allowUncheckedStatusList: true,
+  allowUncheckedRevocation: true,
+  registryBindingKeys: BINDING_KEYS,
+} as const;
 
 test("a presentation shows the claims the holder opened and keeps the rest back", async () => {
   const { identity, passport } = await selectivePassport();
@@ -209,9 +246,14 @@ test("the policy engine rejects a false validity flag even if the status string 
     disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] } });
   const result = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, true);
-  const decision = evaluateAcceptancePolicy({ ...result, valid: false, status: "valid-unchecked" }, {}, { now: NOW });
-  assert.equal(decision.decision, "reject");
-  assert.equal(decision.violations[0]?.rule, "verdict");
+  // The rule reads the status, not the boolean: an `invalid` verdict is refused whatever the flag beside it says, and
+  // an unchecked one is a question the policy has to ask for by name. Reading `valid` made every policy refuse a 1.0
+  // passport it never asked about. (SECURITY: F1, F5)
+  const refused = evaluateAcceptancePolicy({ ...result, valid: true, status: "invalid" }, {}, { now: NOW });
+  assert.equal(refused.decision, "reject");
+  assert.equal(refused.violations[0]?.rule, "verdict");
+  const unchecked = evaluateAcceptancePolicy({ ...result, valid: false, status: "valid-unchecked" }, {}, { now: NOW });
+  assert.equal(unchecked.decision, "accept", JSON.stringify(unchecked.violations));
 });
 
 test("a presentation preserves its subject's signed home registry", async () => {
@@ -220,9 +262,20 @@ test("a presentation preserves its subject's signed home registry", async () => 
   const presentation = await presentPassport({ passport, holderKey: identity.keys.verification,
     aud: VERIFIER, nonce: NONCE, now: NOW, disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] } });
   const result = await verifyPresentation(presentation, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
-  assert.equal(result.checks.find((check) => check.id === "registry-binding")?.status, "pass");
+  // The home registry survives the disclosure - that is what this test is about - and the binding is not checked
+  // because this presentation carries none. Skipped, not failed: a presentation without a binding says so rather
+  // than pretending the key was tied to the identifier. (SECURITY: F1, F5)
+  const binding = result.checks.find((check) => check.id === "registry-binding");
+  assert.equal(binding?.status, "skipped");
+  assert.match(binding?.detail ?? "", /no binding|neither the passport nor|holds no key for it/);
   assert.equal(result.homeRegistry, home);
-  assert.equal(result.valid, true, result.errors.join("; "));
+  // The home registry survives the disclosure, which is what this test is about. The presentation is not valid:
+  // nothing tied this key to the identifier, and a presentation is the same passport with fewer claims - so it is
+  // refused, and the check that was skipped names itself. (SECURITY: F1, F5)
+  assert.equal(result.valid, false);
+  // Unchecked, not invalid: nothing was found wrong, and nothing showed whose key it is. The presentation keeps the
+  // passport's word and the boolean says it is not a valid verdict. (SECURITY: F1, F5)
+  assert.equal(result.status, "valid-unchecked", result.errors.join("; "));
 });
 
 test("a presentation has no challenge only after explicit opt-in, which is visible in its report", async () => {
@@ -233,7 +286,13 @@ test("a presentation has no challenge only after explicit opt-in, which is visib
   const document = await presentPassport({ ...draft, allowNoChallenge: true });
   const strict = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, aud: VERIFIER });
   assert.equal(strict.status, "invalid");
-  const explicit = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, aud: VERIFIER, allowNoChallenge: true });
+  const explicit = await verifyPresentation(document, {
+    allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
+    now: NOW,
+    aud: VERIFIER,
+    allowNoChallenge: true,
+    registryBindingKeys: BINDING_KEYS,
+  });
   assert.equal(explicit.valid, true);
   const notice = explicit.presentationChecks.find((check) => check.id === "verifier-nonce");
   assert.equal(notice?.status, "skipped");
