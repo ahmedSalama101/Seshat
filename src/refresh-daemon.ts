@@ -92,7 +92,10 @@ export function readTargets(dir: string): { targets: RefreshTarget[]; failed: { 
   const targets: RefreshTarget[] = [];
   const failed: { id: string; error: string }[] = [];
   for (const name of readdirSync(dir)) {
-    if (!name.endsWith(".json")) continue;
+    // The state file lives in this directory by default (`<dir>/.refresh-state.json`), so a reader that takes every
+    // `.json` file takes the loop's own bookkeeping as a layer and reports it as a failure on every pass - a
+    // permanent failure beside the real ones, which is how a real one gets missed. A dotfile is not a layer.
+    if (name.startsWith(".") || !name.endsWith(".json")) continue;
     const id = name.slice(0, -".json".length);
     try {
       const layer = JSON.parse(readFileSync(join(dir, name), "utf8")) as C7LiveOperational;

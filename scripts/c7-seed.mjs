@@ -69,4 +69,5 @@ if (written.length > 0) {
     "The values are the package's sample: this is a starting point for the refresh loop, not a measurement of the subject. Replace it with the layer your monitor issues.\n",
   );
 }
-process.stdout.write(`${readdirSync(dir).filter((name) => name.endsWith(".json")).length} layer(s) in ${dir}\n`);
+// A dotfile is the refresh loop's bookkeeping, not a layer: `.refresh-state.json` sits in this directory too.
+process.stdout.write(`${readdirSync(dir).filter((name) => !name.startsWith(".") && name.endsWith(".json")).length} layer(s) in ${dir}\n`);
