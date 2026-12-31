@@ -9,7 +9,7 @@ module, and nothing in it is shown to exercise the clause. The file is generated
 not match what the generator would write, so a test that moves or disappears takes its requirement's row with
 it instead of leaving a sentence that reads fine.
 
-104 requirements: 96 guarded by a test that names the requirement, 0 guarded only by a file that imports the code, 7 partly waiting on something outside this repository, 1 partly waiting on work in this repository that is not done, 0 unguarded.
+104 requirements: 97 guarded by a test that names the requirement, 0 guarded only by a file that imports the code, 6 partly waiting on something outside this repository, 1 partly waiting on work in this repository that is not done, 0 unguarded.
 
 | Requirement | Status | Sections | Code | Tests |
 | --- | --- | --- | --- | --- |
@@ -104,7 +104,7 @@ it instead of leaving a sentence that reads fine.
 | R-090 | guarded | 12.45 | `src/institutional.ts` | `test/institutional.test.ts` |
 | R-091 | guarded | 14.8 | - | `test/bootstrap-bound.test.ts` |
 | R-092 | guarded | 12.32, 14.8 | `src/guild.ts` | `test/guild.test.ts` |
-| R-093 | partial | 12.57, 12.46 | `src/monitor.ts`<br>`src/live-scheduler.ts`<br>`src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/c7-refresh-log.test.ts`<br>`test/c7-seed.test.ts`<br>`test/fly-deploy.test.ts`<br>`test/live-refresh.test.ts`<br>`test/live-scheduler.test.ts`<br>`test/monitor.test.ts`<br>`test/refresh-daemon.test.ts` |
+| R-093 | guarded | 12.57, 12.46 | `src/monitor.ts`<br>`src/live-scheduler.ts`<br>`src/live-refresh.ts`<br>`test/c7-refresh-log.test.ts`<br>`src/refresh-daemon.ts` | `test/c7-refresh-log.test.ts`<br>`test/c7-seed.test.ts`<br>`test/fly-deploy.test.ts`<br>`test/live-refresh.test.ts`<br>`test/live-scheduler.test.ts`<br>`test/monitor.test.ts`<br>`test/refresh-daemon.test.ts` |
 | R-094 | guarded | 12.67 | `src/issue.ts` | `test/creator-renewal.test.ts` |
 | R-095 | guarded | 12.36 | `src/succession.ts` | `test/succession.test.ts` |
 | R-096 | guarded | 12.56, 12.39 | `src/coverage.ts`<br>`src/registry-db.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/coverage.test.ts`<br>`test/federation-transfer.test.ts` *(import only)*<br>`test/l3-backup.test.ts` *(import only)*<br>`test/migration-wire.test.ts` *(import only)*<br>`test/proof-gate.test.ts` *(import only)*<br>`test/pup-register-legacy.test.ts` *(import only)*<br>`test/pup-standin-gate.test.ts` *(import only)* |
@@ -128,7 +128,6 @@ Each of these has its mechanism here, a test that guards it, and a named missing
 - **R-066**: a deployed register with a live adversary: the parameters are measured in simulation here, not against real duplicates.
 - **R-067**: a standards body that grants a DID method name: registration is not something a repository can do.
 - **R-088**: a ledger the operator does not run: anchors are published and checkable, and nothing here makes a third party order them.
-- **R-093**: an operator's scheduler: the protocol can say when a refresh is due and refuse a bad one, and cannot promise anyone ran it.
 
 ## Partly waiting on work in this repository that is not done
 

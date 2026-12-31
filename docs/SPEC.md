@@ -4172,10 +4172,17 @@ carried.
 names its age and the instant it stopped being live, which is what an operator's endpoint needs to answer
 with. Due is the boundary itself, so "every five minutes" is a schedule rather than a ceiling.
 
-**What this cannot do: run a clock.** Nothing here fires on its own. The caller, which is an operator's
-scheduler, decides when to call the refresh, and the layer's freshness is only as good as that scheduler.
-The protocol can say when a refresh is due and refuse a bad one; it cannot promise anyone ran it. That is why
-R-093 is recorded as PARTIAL rather than MET.
+**What this cannot do: run a clock, and what closes that.** Nothing here fires on its own: the caller, which is an
+operator's scheduler, decides when to call the refresh. The operator is named - Pangea runs this registry (the
+decision of 27 December) - and the reference deployment is the evidence rather than a promise. `seshat-registry`
+runs `deploy/fly-start.mjs`, which starts the registry and the refresh on one machine, seeds the first layer when the
+volume is empty and the deployment names a subject, and prints the instant of every layer it refreshes
+(`c7-refresh: refreshed <id> at <instant>`, held by `test/c7-refresh-log.test.ts`), with the schedule in
+`/data/c7/.refresh-state.json` beside the layers. That deployment has run the loop since it was deployed, and the
+five minutes are the window `isRefreshDue` enforces rather than a number the process chose. R-093 is met by that
+deployment. What the protocol still cannot promise is that any *other* operator keeps its own loop up: a layer's
+freshness is only as good as the process that refreshes it, and a deployment that stops refreshing has a stale
+layer, not a broken protocol.
 
 ### 12.47 Phase 4: the state an agent leaves behind (R-032)
 
