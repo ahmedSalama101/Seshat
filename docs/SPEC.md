@@ -4417,6 +4417,19 @@ than a count. And the reference string is a property of this proof system, not o
 transparent system is where the dependency disappears, and KRS-006 §12.1 names it as the planned remedy for
 generation cost.
 
+**The transparent spike, and the criteria that decide it before it runs.** R-101's remedy is a proof system with
+no reference string. ProveKit compiles Noir to R1CS and proves with WHIR, which is why it is the one candidate
+that does not mean rewriting sixteen circuits in another language; it is also unaudited, and its proofs are
+hash-based rather than pairing-based. So the spike is one circuit - `claim_guild_member`, the smallest artifact
+here at 2,172 bytes of bytecode - and five numbers: the prover key's size, the proof's size, proving time in Node,
+proving time in a browser, and verification time, plus the sixteen-circuit key total estimated from that one key.
+
+It is killed, and R-101 is recorded as evaluated and rejected with its numbers, if any of these holds:
+verification in a browser exceeds 150 ms, a proof exceeds 300 KB, or one circuit's prover key exceeds 5 MB.
+The thresholds are written here before the run, so the result cannot choose them. Nothing in the envelope, the
+vectors or the verifier changes until this comes back, and a passing spike is a plan for a second backend, not
+a migration.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
