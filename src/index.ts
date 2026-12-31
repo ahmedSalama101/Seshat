@@ -1408,3 +1408,6 @@ export type { NetworkProfile, TransactionPlan } from "./anchor-tx.js";
 
 export { RelyingParty } from "./relying-party.js";
 export type { RelyingPartyDecision, RelyingPartyOptions } from "./relying-party.js";
+
+export { RevocationCouncil } from "./council.js";
+export type { CouncilDecision, CouncilPublication, RevocationCouncilOptions } from "./council.js";
