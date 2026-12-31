@@ -131,6 +131,11 @@ That a verifier needs them at all is measured rather than assumed: the library i
 string for a verification too. It is a property of this proof system, not of the protocol, and R-101's
 transparent system is where the dependency disappears.
 
+R-101's transparent system is where the dependency would disappear, and it was measured rather than assumed:
+ProveKit (Noir to R1CS, WHIR proofs) prepared this package's smallest circuit with a 123,056-byte prover key,
+proved in 171 ms and verified in 36 ms, and wrote a 404,340-byte proof - 28 times the 14,656 bytes below, against
+a 300 KB bar set before the run. The dependency stayed. SPEC §12.52 has the numbers and the two caveats.
+
 ## Numbers
 
 Node 22.24, one CI-class box: prove 362-599 ms, verify 18-28 ms steady state (133 ms first call), proof
