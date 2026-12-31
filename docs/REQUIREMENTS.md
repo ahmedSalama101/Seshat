@@ -49,8 +49,8 @@ it instead of leaving a sentence that reads fine.
 | R-034 | guarded | 16.7 | `src/cli.ts`<br>`src/policy.ts`<br>`src/verify.ts` | `test/policy.test.ts`<br>`test/self-issued-layers.test.ts` |
 | R-035 | guarded | 9.3, 18.1 | `src/chain.ts`<br>`src/cli.ts` | `test/chain.test.ts`<br>`test/version-root.test.ts` |
 | R-036 | guarded | 12.26, 14.5 | `src/log.ts`<br>`src/registry-db.ts`<br>`src/registry.ts`<br>`src/revocation-record.ts` | `test/coverage-registry.test.ts` *(import only)*<br>`test/federation-transfer.test.ts` *(import only)*<br>`test/l3-backup.test.ts` *(import only)*<br>`test/migration-wire.test.ts` *(import only)*<br>`test/proof-gate.test.ts` *(import only)*<br>`test/pup-register-legacy.test.ts` *(import only)*<br>`test/pup-standin-gate.test.ts` *(import only)*<br>`test/registry.test.ts`<br>`test/revocation-record.test.ts` |
-| R-037 | partial | 12.26, 12.34 | `src/revocation-feed.ts`<br>`src/revocation-record.ts`<br>`src/verify.ts` | `test/revocation-feed-verify.test.ts`<br>`test/revocation-feed.test.ts`<br>`test/revocation-record.test.ts` |
-| R-038 | partial | 12.34 | `src/revocation-feed.ts` | `test/revocation-feed.test.ts` |
+| R-037 | partial | 12.26, 12.34 | `src/revocation-feed.ts`<br>`src/relying-party.ts`<br>`src/revocation-record.ts`<br>`src/verify.ts` | `test/relying-party.test.ts`<br>`test/revocation-feed-verify.test.ts`<br>`test/revocation-feed.test.ts`<br>`test/revocation-record.test.ts` |
+| R-038 | partial | 12.34 | `src/revocation-feed.ts`<br>`src/relying-party.ts` | `test/relying-party.test.ts` *(import only)*<br>`test/revocation-feed.test.ts` |
 | R-039 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
 | R-040 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
 | R-041 | guarded | 12.26 | `src/revocation-record.ts` | `test/due-process.test.ts` |
@@ -122,7 +122,7 @@ it instead of leaving a sentence that reads fine.
 
 Each of these has its mechanism here, a test that guards it, and a named missing part that this tree cannot supply.
 
-- **R-037**: a verifier that reads the revocation feed: the feed and its bound exist here, whether anyone consults it is another operator's behaviour.
+- **R-037**: another operator that runs a reader: the feed, the bound and a reference relying party that reads it in a loop (src/relying-party.ts, scripts/relying-party.mjs) exist here, and whether anyone else consults it is another operator's behaviour.
 - **R-038**: a council that publishes when it decided: the bound runs from the record's own instant, and the gap before it is not observable from here.
 - **R-047**: a runtime without the native proving binary and a network fetch of a larger reference string: this package vendors its string and downloads nothing.
 - **R-066**: a deployed register with a live adversary: the parameters are measured in simulation here, not against real duplicates.
