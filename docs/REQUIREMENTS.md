@@ -32,7 +32,7 @@ it instead of leaving a sentence that reads fine.
 | R-017 | guarded | R-017 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
 | R-018 | guarded | R-018 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
 | R-019 | guarded | R-019 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/onboarding.test.ts` *(import only)*<br>`test/requirement-guards.test.ts`<br>`test/threshold.test.ts` *(import only)* |
-| R-020 | guarded | R-020 | `src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/requirement-guards.test.ts` |
+| R-020 | guarded | R-020 | `src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/c7-seed.test.ts` *(import only)*<br>`test/requirement-guards.test.ts` |
 | R-021 | guarded | 18.0 | `src/renewal.ts` | `test/cli-identity.test.ts`<br>`test/passport.test.ts`<br>`test/renewal.test.ts` *(import only)* |
 | R-022 | guarded | R-022 | `src/verify.ts` | `test/requirement-guards.test.ts` |
 | R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts`<br>`src/cli.ts`<br>`src/crosslayer.ts`<br>`src/sample.ts`<br>`src/verify.ts` | `test/cli-issue-verify.test.ts`<br>`test/crosslayer.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
@@ -104,7 +104,7 @@ it instead of leaving a sentence that reads fine.
 | R-090 | guarded | 12.45 | `src/institutional.ts` | `test/institutional.test.ts` |
 | R-091 | guarded | 14.8 | - | `test/bootstrap-bound.test.ts` |
 | R-092 | guarded | 12.32, 14.8 | `src/guild.ts` | `test/guild.test.ts` |
-| R-093 | partial | 12.57, 12.46 | `src/monitor.ts`<br>`src/live-scheduler.ts`<br>`src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/c7-refresh-log.test.ts`<br>`test/fly-deploy.test.ts`<br>`test/live-refresh.test.ts`<br>`test/live-scheduler.test.ts`<br>`test/monitor.test.ts`<br>`test/refresh-daemon.test.ts` |
+| R-093 | partial | 12.57, 12.46 | `src/monitor.ts`<br>`src/live-scheduler.ts`<br>`src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/c7-refresh-log.test.ts`<br>`test/c7-seed.test.ts`<br>`test/fly-deploy.test.ts`<br>`test/live-refresh.test.ts`<br>`test/live-scheduler.test.ts`<br>`test/monitor.test.ts`<br>`test/refresh-daemon.test.ts` |
 | R-094 | guarded | 12.67 | `src/issue.ts` | `test/creator-renewal.test.ts` |
 | R-095 | guarded | 12.36 | `src/succession.ts` | `test/succession.test.ts` |
 | R-096 | guarded | 12.56, 12.39 | `src/coverage.ts`<br>`src/registry-db.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/coverage.test.ts`<br>`test/federation-transfer.test.ts` *(import only)*<br>`test/l3-backup.test.ts` *(import only)*<br>`test/migration-wire.test.ts` *(import only)*<br>`test/proof-gate.test.ts` *(import only)*<br>`test/pup-register-legacy.test.ts` *(import only)*<br>`test/pup-standin-gate.test.ts` *(import only)* |

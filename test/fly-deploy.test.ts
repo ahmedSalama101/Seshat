@@ -77,3 +77,18 @@ test("the refresh runs in the same machine as the registry, which is the only ma
   assert.ok(/^COPY scripts\/c7-refresh\.mjs /m.test(dockerfile), "the image does not carry the refresh");
   assert.ok(supervisor.includes('refresh.on("exit"'), "a refresh that dies is not restarted");
 });
+
+test("the supervisor can seed the directory the refresh watches, and the image carries the script it names", () => {
+  // The refresh refreshes what is in its directory and invents none, so a fresh volume is an empty directory and a
+  // loop that runs healthy and does no work. The supervisor has to say which of the two it is, and the script it
+  // names to fix it has to be in the image it runs in - a supervisor that logs a command the image does not carry
+  // is a deployment that tells an operator to type something that is not there.
+  assert.match(
+    supervisor,
+    /holds no layer/,
+    "the supervisor does not say when the refresh has nothing to keep fresh, so an empty volume looks like a monitor with nothing to report",
+  );
+  assert.match(supervisor, /scripts\/c7-seed\.mjs/, "the supervisor names no seeding script");
+  assert.ok(existsSync(join(process.cwd(), "scripts", "c7-seed.mjs")), "the seeding script the supervisor names is not in the repository");
+  assert.match(dockerfile, /COPY scripts\/c7-seed\.mjs/, "the image does not copy the seeding script the supervisor runs");
+});
