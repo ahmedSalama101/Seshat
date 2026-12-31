@@ -32,7 +32,7 @@ const outPath = join(root, "docs", "REQUIREMENTS.md");
  */
 const OUTSIDE = {
   "R-037": "another operator that runs a reader: the feed, the bound and a reference relying party that reads it in a loop (src/relying-party.ts, scripts/relying-party.mjs) exist here, and whether anyone else consults it is another operator's behaviour",
-  "R-038": "a council that publishes when it decided: the bound runs from the record's own instant, and the gap before it is not observable from here",
+  "R-038": "a council whose decision instant a reader can check: the bound runs from the record's own instant, and a reference council (src/council.ts) now dates the record at the decision and reports the gap it held it for, but no reader can tell a council that sat on a decision from one that did not",
   "R-047": "a runtime without the native proving binary and a network fetch of a larger reference string: this package vendors its string and downloads nothing",
   "R-066": "a deployed register with a live adversary: the parameters are measured in simulation here, not against real duplicates",
   "R-067": "a standards body that grants a DID method name: registration is not something a repository can do",

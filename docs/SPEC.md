@@ -2885,10 +2885,13 @@ heads, which is what "the feed I hold is not older than the one I held yesterday
 cannot prove is not stale is a feed you cannot trust. And `unpropagated` names every record whose
 effective instant has passed that the feed has not carried, with how long it has been late.
 
-**What is measured, and what is not.** The bound runs from the record's own `iat`, because that is the
-earliest instant the protocol can see. The gap between a council's decision and the record it produces
-is not visible here, and nothing in this repository can observe it; R-038's row says so rather than
-counting it as satisfied.
+**What is measured, and what is not.** The bound runs from the record's own `iat`, because that is the earliest
+instant the protocol can see. The gap between a council's decision and the record it produces is not visible here,
+and nothing in this repository can observe it. What this repository can do is stop a reference council from hiding
+it: `src/council.ts` dates the record at the instant the council decided, carries it at the instant it published,
+and reports the difference, so a council that sat on a decision for a week produces a number that says so. A reader
+still trusts the council's `iat`, which is why R-038's row stays partial and says that rather than counting it as
+satisfied.
 
 **What this does not do, and the reference that does it.** It cannot make a third party look. The feed and the
 bound are what the protocol offers; whether a verifier consults them is the verifier's behaviour. So the
