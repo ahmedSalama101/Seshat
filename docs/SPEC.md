@@ -4430,6 +4430,22 @@ The thresholds are written here before the run, so the result cannot choose them
 vectors or the verifier changes until this comes back, and a passing spike is a plan for a second backend, not
 a migration.
 
+**The spike ran, and it failed on the one number that travels.** ProveKit v1.2.1 was built from source - the
+default fat-LTO link was killed by the OOM killer on a 2 GB box, so the binary is built with `lto=false` and
+`codegen-units=16`, which if anything makes proving slower than the release default. `prepare` on
+`claim_guild_member` took 834 ms and wrote a 123,056-byte prover key and a 75,053-byte verifier key. Proving
+took 171 ms wall (158 ms internal) and wrote a 404,340-byte proof; verifying it took 36-37 ms wall (30.2 ms
+internal) and accepted it, three runs. Sixteen circuits at this key size would be about 1.9 MB of prover keys,
+against 8.2 MB of shared reference string.
+
+The proof is 404 KB against a bar of 300 KB set before the run, so the spike is killed and R-101 stays partial:
+the transparent system was measured and refused rather than left unbuilt. Two caveats belong with the numbers.
+ProveKit v1.2.1 bundles Noir 1.0.0 and refused this tree's `compiler_version = ">=1.1.0"`, so the run used a
+copy with that field relaxed; adopting it would mean downgrading Noir or waiting for ProveKit to catch up. And
+404 KB is at ProveKit's own 128-bit configuration - a smaller proof is available by weakening the parameters,
+which is the trade the threshold exists to refuse. Browser proving was not measured, because the proof-size
+criterion had already decided the run.
+
 ### 12.29 A device bound to the DID, and what that does not prove (R-063)
 
 R-063 asks for two things: a zero-knowledge proof that the entropy behind a DID was never used for a
