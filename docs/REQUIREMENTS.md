@@ -9,7 +9,7 @@ module, and nothing in it is shown to exercise the clause. The file is generated
 not match what the generator would write, so a test that moves or disappears takes its requirement's row with
 it instead of leaving a sentence that reads fine.
 
-104 requirements: 94 guarded by a test that names the requirement, 3 guarded only by a file that imports the code, 7 partly waiting on something outside this repository, 0 unguarded.
+104 requirements: 95 guarded by a test that names the requirement, 2 guarded only by a file that imports the code, 7 partly waiting on something outside this repository, 0 unguarded.
 
 | Requirement | Status | Sections | Code | Tests |
 | --- | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ it instead of leaving a sentence that reads fine.
 | R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts`<br>`src/cli.ts`<br>`src/crosslayer.ts`<br>`src/sample.ts`<br>`src/verify.ts` | `test/cli-issue-verify.test.ts`<br>`test/crosslayer.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
 | R-024 | guarded | R-024 | `src/verify.ts` | `test/requirement-guards.test.ts` |
 | R-025 | guarded | 18.2 | `src/verify.ts` | `test/crosslayer.test.ts` |
-| R-026 | guarded | R-026 | `src/verify.ts`<br>`zk/src/verifier.ts` | `zk/test/zk.test.ts` *(import only)* |
+| R-026 | guarded | R-026 | `src/verify.ts`<br>`zk/src/verifier.ts` | `test/requirement-named-guards.test.ts`<br>`zk/test/zk.test.ts` *(import only)* |
 | R-027 | guarded | 9.3, 12.57 | `src/monitor.ts`<br>`src/live-feed.ts` | `test/live-feed.test.ts` |
 | R-028 | guarded | 12.21 | `src/issue.ts`<br>`src/chain.ts`<br>`src/lifecycle.ts` | `test/chain.test.ts`<br>`test/lifecycle-transitions.test.ts`<br>`test/lifecycle.test.ts` |
 | R-029 | guarded | R-029 | `src/issue.ts`<br>`src/anchor.ts`<br>`src/anchor-send.ts`<br>`src/anchor-tx.ts` | `test/anchor-live-record.test.ts`<br>`test/anchor-receipt.test.ts`<br>`test/anchor-send.test.ts`<br>`test/anchor-tx.test.ts`<br>`test/anchor.test.ts` |
@@ -137,6 +137,5 @@ not evidence that the clause is asserted: it is evidence that a module the claus
 A row leaves this list when a test names the requirement and exercises the clause, and the test it was waiting for
 is the one that would fail if the behaviour were reversed.
 
-- **R-026**: R-026 Offline verification - `zk/test/zk.test.ts`.
 - **R-045**: 12.52 A claim proved in zero knowledge, and what the proof is about (R-045, R-047) - `zk/test/crs-size.test.ts`, `zk/test/zk.test.ts`.
 - **R-101**: 12.52 A claim proved in zero knowledge, and what the proof is about (R-045, R-047) - `zk/test/crs-size.test.ts`, `zk/test/zk.test.ts`.

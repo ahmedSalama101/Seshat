@@ -3,7 +3,8 @@
 
 /**
  * The requirements the map listed as guarded only by a file that imports the code
- * (R-002, R-004, R-006, R-013, R-014, R-017, R-018).
+ * (R-002, R-004, R-006, R-013, R-014, R-017, R-018), and R-026, which was held the same way by the zk
+ * tests: it is the one requirement whose clause is about what verification does *not* do over a network.
  *
  * `scripts/requirements-map.mjs` puts a test file on a requirement's row when the file names the requirement
  * or imports the module its section points at, and the second is the weaker evidence: one import of
@@ -235,4 +236,40 @@ test("R-018: a guild membership carries the role the guild has a word for", () =
     issueOn(result, "role"),
     `the refusal did not name role: ${JSON.stringify(result.issues)}`,
   );
+});
+
+test("R-026: verification needs no call to the issuer, so a verifier with no network still decides", async () => {
+  const identity = generateAgentIdentity();
+  const passport = await assemblePassport({
+    subjectDid: identity.did,
+    now: NOW,
+    layers: [
+      {
+        layer: "C1_core_identity",
+        payload: sampleC1(identity, SAMPLE_SCRIBE, NOW),
+        issuerDid: identity.did,
+        issuerRole: "agent",
+        issuerKey: identity.keys.verification,
+      },
+    ],
+  });
+
+  // The credentials carry their own signatures, so nothing has to be asked of the issuer. The stub stands in
+  // for the network: a call is a failure of the clause, not a slow path, and the counter says which.
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    throw new Error("verification reached the network");
+  }) as typeof globalThis.fetch;
+  try {
+    const verdict = await verifyPassport(passport);
+    assert.equal(calls, 0, "offline verification made a network call");
+    assert.ok(
+      verdict.checks.some((check) => check.id === "layer-credentials" && check.status === "pass"),
+      `the layer credential did not verify from the file alone: ${JSON.stringify(verdict.checks.filter((check) => check.status !== "pass"))}`,
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
