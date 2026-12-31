@@ -18,6 +18,8 @@
 export { proveClaim, windowRoot, type ProveOptions } from "./prover.js";
 export { verifyClaim, closeVerifier, type VerifyOptions } from "./verifier.js";
 export { checkCrs, defaultCrsDir, ensureCrsDir, mergePins, pinnedHashes, CRS_FILES, SRS_SIZE, type CrsCheck } from "./crs.js";
+export { fetchPinnedCrs } from "./crs-fetch.js";
+export type { PinnedCrs } from "./crs-fetch.js";
 export { MAX_ENTRIES, rootOf, leafOf, p2, FIELD_MODULUS, fieldToBytes, bytesToField } from "./log-root.js";
 export { CIRCUIT_FOR_CLAIM, PUBLIC_INPUT_COUNT, loadArtifact, loadVerificationKey, artifactDigest, type CircuitName } from "./circuit.js";
 export type { LogEntry, LogWindow, ClaimStatement, ZkClaim, ZkClaimVerdict } from "./claim.js";
