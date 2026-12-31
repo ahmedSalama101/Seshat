@@ -57,11 +57,19 @@ import {
   type WorkTerms,
   issueIssuerVouch,
 } from "../src/index.js";
+import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 import { httpRequest } from "../src/http.js";
 import { registrationPossession } from "../src/registration.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
+const REGISTRY = await registryBindingFixture(NOW);
+const BINDING_KEYS = REGISTRY.registryBindingKeys;
+
+/** The verifier this file uses: the real one, with the fixture registry's key pinned. */
+function verifyBound(passport: Awaited<ReturnType<typeof assemblePassport>>, options: Parameters<typeof verifyPassport>[1] = {}) {
+  return verifyPassport(passport, { ...options, registryBindingKeys: BINDING_KEYS });
+}
 const DAY = 86400 * 1000;
 
 // ---------------------------------------------------------------------------
@@ -330,7 +338,7 @@ test("one DID holding all three mandated roles does not make a strong passport",
     // Offline, with only the passport and no issuer cards, those three layers do not verify at
     // all: a layer whose issuer's key cannot be resolved fails closed. The registry's free
     // registration is what turns that into a verdict a verifier acts on.
-    const offline = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
+    const offline = await verifyBound(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
     assert.equal(offline.headline, "INVALID");
     assert.match(offline.errors.join(" "), /layer-credentials/);
 
@@ -419,8 +427,8 @@ test("shipping a genuine issuer card does not make a passport weaker online than
 
     // And offline the two properties are mutually exclusive: the passport that is strong online
     // does not verify at all without a registry, because its issuer's key cannot be resolved.
-    const shippedOffline = await verifyPassport(shipped, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
-    const strippedOffline = await verifyPassport(stripped, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
+    const shippedOffline = await verifyBound(shipped, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
+    const strippedOffline = await verifyBound(stripped, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
     assert.equal(shippedOffline.strength, "weak");
     assert.equal(strippedOffline.headline, "INVALID");
   } finally {
@@ -681,6 +689,10 @@ async function farmPassport(options: {
   }
   return await assemblePassport({
     subjectDid: worker.did,
+    // A valid verdict needs the registry's own statement that the key is this DID's; the tests that read `valid` in
+    // this file get one, and the ones that do not are unaffected. (SECURITY: F1, F5)
+    homeRegistry: REGISTRY.registryDid,
+    registryBinding: await REGISTRY.bindingForKey(worker.did, worker.keys.verification.publicKeyMultibase),
     now: NOW,
     issuerCards: cards,
     attestations,
@@ -719,8 +731,8 @@ test("poc: one decoy attestation turns 'independence not checked' into 'independ
 
   const passport = await farmPassport({ worker, clients, attestations });
 
-  const withoutEvidence = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
-  const withDecoy = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
+  const withoutEvidence = await verifyBound(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
+  const withDecoy = await verifyBound(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     now: NOW,
     allowUncheckedRevocation: true,
     counterpartAttestations: [decoy],
@@ -829,7 +841,7 @@ test("poc: one signed attestation, carried twenty times, is counted twenty times
     attestations: Array.from({ length: 20 }, () => one),
   });
 
-  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
+  const result = await verifyBound(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
   assert.equal(result.work?.present, 20);
   assert.equal(result.work?.valid, 20);
   assert.equal(result.work?.counted, 20);
@@ -869,7 +881,7 @@ test("poc: five purchased attestations for work that never happened verify, and 
     );
   }
   const passport = await farmPassport({ worker, clients, attestations, selfSignedC4: true });
-  const result = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
+  const result = await verifyBound(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
 
   assert.equal(result.valid, true);
   assert.equal(result.work?.counted, 5);
@@ -923,7 +935,7 @@ test("an attestation about another DID is refused, not counted in this passport'
     clients: [realClient, workerA],
     attestations: [real],
   });
-  const verdict = await verifyPassport(resold, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
+  const verdict = await verifyBound(resold, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, now: NOW, allowUncheckedRevocation: true });
 
   assert.equal(verdict.subject?.did, workerB.did);
   assert.equal(verdict.work?.attestations[0]?.subject, workerA.did, "the attestation is about workerA");

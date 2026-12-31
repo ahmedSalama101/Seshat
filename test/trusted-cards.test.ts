@@ -224,11 +224,16 @@ test("the flag is what turns a policy's role-attested requirement into an accept
     mkdirSync(cardsDir);
     writeFileSync(join(cardsDir, "guild.json"), JSON.stringify(fx.issuerPassports[fx.guild.did]));
 
-    const without = runCli(["verify", passportPath, "--policy", policyPath]);
+    // The passport carries the registry's binding, so the command is given the key it is checked against - the same
+    // way an operator who trusts one registry pins it. (SECURITY: F1, F5)
+    const keyPath = join(dir, "registry-key.json");
+    writeFileSync(keyPath, JSON.stringify(REGISTRY.assertionJwk));
+    const pinned = ["--registry-key", `${REGISTRY.registryDid}=${keyPath}`];
+    const without = runCli(["verify", passportPath, "--policy", policyPath, ...pinned]);
     assert.equal(without.status, 3, `${without.stdout}${without.stderr}`);
     assert.match(without.stdout, /minTrust: C2_technical_qualifications is peer-attested/);
 
-    const withCards = runCli(["verify", passportPath, "--policy", policyPath, "--trusted-cards", cardsDir]);
+    const withCards = runCli(["verify", passportPath, "--policy", policyPath, "--trusted-cards", cardsDir, ...pinned]);
     assert.equal(withCards.status, 0, `${withCards.stdout}${withCards.stderr}`);
     assert.match(withCards.stdout, /DECISION {2}ACCEPT guild-signed/);
   } finally {
