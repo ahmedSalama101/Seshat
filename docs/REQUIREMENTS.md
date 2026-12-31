@@ -9,28 +9,28 @@ module, and nothing in it is shown to exercise the clause. The file is generated
 not match what the generator would write, so a test that moves or disappears takes its requirement's row with
 it instead of leaving a sentence that reads fine.
 
-104 requirements: 87 guarded by a test that names the requirement, 10 guarded only by a file that imports the code, 7 partly waiting on something outside this repository, 0 unguarded.
+104 requirements: 94 guarded by a test that names the requirement, 3 guarded only by a file that imports the code, 7 partly waiting on something outside this repository, 0 unguarded.
 
 | Requirement | Status | Sections | Code | Tests |
 | --- | --- | --- | --- | --- |
-| R-001 | guarded | R-001 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/onboarding.test.ts` *(import only)*<br>`test/requirement-guards.test.ts`<br>`test/threshold.test.ts` *(import only)* |
-| R-002 | guarded | R-002 | `src/schema.ts`<br>`src/verify.ts` | `test/onboarding.test.ts` *(import only)* |
+| R-001 | guarded | R-001 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/onboarding.test.ts` *(import only)*<br>`test/requirement-guards.test.ts`<br>`test/requirement-named-guards.test.ts`<br>`test/threshold.test.ts` *(import only)* |
+| R-002 | guarded | R-002 | `src/schema.ts`<br>`src/verify.ts` | `test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
 | R-003 | guarded | 12.55 | `src/didion.ts`<br>`src/registry-binding.ts`<br>`src/types.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/did-method-conformance.test.ts`<br>`test/registry-binding.test.ts`<br>`test/threshold.test.ts` *(import only)* |
-| R-004 | guarded | R-004 | `src/identity.ts`<br>`src/did-discovery.ts` | `test/did-discovery.test.ts` *(import only)* |
+| R-004 | guarded | R-004 | `src/identity.ts`<br>`src/did-discovery.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
 | R-005 | guarded | 9.3 | `src/cli.ts` | `test/document-location.test.ts`<br>`test/passport.test.ts` |
-| R-006 | guarded | 4.2 | `src/issue.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/onboarding.test.ts` *(import only)*<br>`test/threshold.test.ts` *(import only)* |
+| R-006 | guarded | 4.2 | `src/issue.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts`<br>`test/threshold.test.ts` *(import only)* |
 | R-007 | guarded | R-007 | `src/identity.ts`<br>`src/didseshat.ts` | `test/crypto-hardening.test.ts` *(import only)*<br>`test/pup.test.ts` *(import only)*<br>`test/security-review-crypto-state.test.ts`<br>`test/security-review-privacy-dos.test.ts` *(import only)*<br>`test/threshold.test.ts` *(import only)* |
 | R-008 | guarded | 12.28 | `test/ownership.test.ts`<br>`src/didseshat.ts`<br>`src/identity.ts` | `test/crypto-hardening.test.ts` *(import only)*<br>`test/passport.test.ts`<br>`test/pup.test.ts` *(import only)*<br>`test/security-review-privacy-dos.test.ts` *(import only)*<br>`test/threshold.test.ts` *(import only)* |
 | R-009 | guarded | R-009 | `src/schema.ts`<br>`src/issue.ts`<br>`src/registry-binding.ts`<br>`src/types.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/onboarding.test.ts` *(import only)*<br>`test/registry-binding.test.ts`<br>`test/threshold.test.ts` *(import only)* |
 | R-010 | guarded | R-010 | `src/verify.ts` | `test/paper-threshold.test.ts` |
 | R-011 | guarded | R-011 | `src/chain.ts`<br>`src/issue.ts` | `test/requirement-guards.test.ts` |
 | R-012 | guarded | R-012 | `src/issue.ts`<br>`src/renewal.ts` | `test/passport.test.ts`<br>`test/renewal.test.ts` *(import only)* |
-| R-013 | guarded | R-013 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)* |
-| R-014 | guarded | R-014 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)* |
+| R-013 | guarded | R-013 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
+| R-014 | guarded | R-014 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
 | R-015 | guarded | 12.56 | `src/base-model.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts` | `test/base-model-disclosure.test.ts`<br>`test/did-discovery.test.ts` *(import only)*<br>`test/onboarding.test.ts` *(import only)*<br>`test/threshold.test.ts` *(import only)* |
 | R-016 | guarded | R-016 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)*<br>`test/requirement-guards.test.ts` |
-| R-017 | guarded | R-017 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)* |
-| R-018 | guarded | R-018 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)* |
+| R-017 | guarded | R-017 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
+| R-018 | guarded | R-018 | `src/schema.ts` | `test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
 | R-019 | guarded | R-019 | `src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/onboarding.test.ts` *(import only)*<br>`test/requirement-guards.test.ts`<br>`test/threshold.test.ts` *(import only)* |
 | R-020 | guarded | R-020 | `src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/requirement-guards.test.ts` |
 | R-021 | guarded | 18.0 | `src/renewal.ts` | `test/cli-identity.test.ts`<br>`test/passport.test.ts`<br>`test/renewal.test.ts` *(import only)* |
@@ -137,13 +137,6 @@ not evidence that the clause is asserted: it is evidence that a module the claus
 A row leaves this list when a test names the requirement and exercises the clause, and the test it was waiting for
 is the one that would fail if the behaviour were reversed.
 
-- **R-002**: R-002 The issuer each layer has - `test/onboarding.test.ts`.
-- **R-004**: R-004 Three keys in C1, and what each one is for - `test/did-discovery.test.ts`.
-- **R-006**: 4.2 Presence, null and representation, member by member - `test/did-discovery.test.ts`, `test/onboarding.test.ts`, `test/threshold.test.ts`.
-- **R-013**: R-013 What a C2 credential carries - `test/onboarding.test.ts`.
-- **R-014**: R-014 Capabilities and declared limitations - `test/onboarding.test.ts`.
-- **R-017**: R-017 What C4 carries - `test/onboarding.test.ts`.
-- **R-018**: R-018 What C5 carries - `test/onboarding.test.ts`.
 - **R-026**: R-026 Offline verification - `zk/test/zk.test.ts`.
 - **R-045**: 12.52 A claim proved in zero knowledge, and what the proof is about (R-045, R-047) - `zk/test/crs-size.test.ts`, `zk/test/zk.test.ts`.
 - **R-101**: 12.52 A claim proved in zero knowledge, and what the proof is about (R-045, R-047) - `zk/test/crs-size.test.ts`, `zk/test/zk.test.ts`.
