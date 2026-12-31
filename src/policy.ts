@@ -66,6 +66,15 @@ export interface AcceptancePolicy {
   /** Require that revocation was actually checked, rather than skipped or allowed unchecked. */
   requireRevocationChecked?: boolean;
   /**
+   * Require that the passport's key was tied to its identifier by its home registry.
+   *
+   * Off by default, and deliberately: `valid` is false for a passport whose binding was not checked, so a policy that
+   * read only that boolean would refuse every 1.0 passport - and refusing is a decision the relying party makes, not
+   * one the verdict imposes. A policy that wants the binding says so here, and the refusal names the rule.
+   * (SECURITY: F1, F5)
+   */
+  requireRegistryBinding?: boolean;
+  /**
    * Require that the work record's attestations were examined for a loop, and that none was found.
    *
    * A loop is not a verification failure: the attestations verify and are discounted, so the
@@ -175,11 +184,26 @@ export function evaluateAcceptancePolicy(
   };
 
   // An invalid passport is not a candidate, whatever the policy asks for. Said as a rule so a
-  // decision never reads "accept" next to a failed verdict.
+  // decision never reads "accept" next to a failed verdict. What is refused here is `invalid`: a verdict that is
+  // `valid-unchecked` found nothing wrong and left a question open - whose key this is, whether revocation was read -
+  // and which open questions a relying party accepts is what the rules below are for. Reading `valid` instead would
+  // make every 1.0 passport unacceptable without anybody asking for that. (SECURITY: F1, F5)
   rules += 1;
-  if (verdict.valid !== true || verdict.status === "invalid") {
+  if (verdict.status === "invalid") {
     const why = verdict.errors.length > 0 ? verdict.errors[0] : "the verification failed";
     reject("verdict", `the passport did not verify: ${why}`);
+  }
+  if (policy.requireRegistryBinding === true) {
+    rules += 1;
+    const binding = verdict.checks.find((check) => check.id === "registry-binding");
+    if (binding?.status !== "pass") {
+      reject(
+        "requireRegistryBinding",
+        binding?.status === "skipped"
+          ? `this policy requires the key to be bound to its identifier, and the check did not run: ${binding.detail}`
+          : `this policy requires the key to be bound to its identifier, and ${binding?.status === "fail" ? binding.detail : "no binding check was recorded"}`,
+      );
+    }
   }
 
   // A verdict states how long it may be used (SPEC §8.2). Past that instant it is not stale, it is

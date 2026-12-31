@@ -661,3 +661,37 @@ test("the policy parser refuses a layer name it does not know, rather than silen
   const parsed = parseAcceptancePolicy({ requireIssuerSignedLayers: ["C2_technical_qualifications"] });
   assert.deepEqual(parsed.requireIssuerSignedLayers, ["C2_technical_qualifications"]);
 });
+
+test("a policy that asks for nothing accepts an unchecked passport, and one that asks for the binding refuses it", async () => {
+  const fx = await fixture();
+  // Verified without a pinned registry key: nothing shows the key belongs to the identifier, so the verdict is
+  // unchecked and `valid` is false. Whether that is acceptable is the relying party's decision, not the verdict's.
+  const unchecked = await verifyPassport(fx.passport, {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: fx.trustedCards,
+    trustedCardSource: "own-list",
+  });
+  assert.equal(unchecked.status, "valid-unchecked", unchecked.errors.join("; "));
+  assert.equal(unchecked.valid, false);
+  assert.equal(unchecked.checks.find((check) => check.id === "registry-binding")?.status, "skipped");
+
+  // A policy that states no requirement has nothing to refuse it for: unchecked is not invalid.
+  const plain = evaluateAcceptancePolicy(unchecked, { name: "anything" }, { now: NOW });
+  assert.equal(plain.decision, "accept", JSON.stringify(plain.violations));
+
+  // A policy that asks for the binding gets a refusal that names the rule and the question that went unanswered.
+  const strict = evaluateAcceptancePolicy(unchecked, { name: "bound", requireRegistryBinding: true }, { now: NOW });
+  assert.equal(strict.decision, "reject");
+  assert.equal(strict.violations[0]?.rule, "requireRegistryBinding");
+  assert.match(strict.violations[0]?.detail ?? "", /did not run/);
+
+  // And a passport whose binding was checked passes the same rule, so the rule is about the check and not about
+  // refusing everything. (SECURITY: F1, F5)
+  const checked = await verdictFor(fx);
+  assert.equal(checked.checks.find((check) => check.id === "registry-binding")?.status, "pass");
+  assert.equal(
+    evaluateAcceptancePolicy(checked, { name: "bound", requireRegistryBinding: true }, { now: NOW }).decision,
+    "accept",
+  );
+});
