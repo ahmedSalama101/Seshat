@@ -66,7 +66,7 @@ it instead of leaving a sentence that reads fine.
 | R-053 | guarded | 12.10, 12.27 | `src/oracle.ts` | `test/oracle-service.test.ts`<br>`test/oracle.test.ts` |
 | R-054 | guarded | 12.54 | `src/didcomm.ts`<br>`test/didcomm-authcrypt.test.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/didcomm-authcrypt.test.ts`<br>`test/didcomm-registry.test.ts`<br>`test/didcomm.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-standin-gate.test.ts` |
 | R-055 | guarded | 12.23 | `src/history.ts` | `test/history.test.ts` |
-| R-056 | guarded | R-056 | - | `test/requirement-guards.test.ts` |
+| R-056 | guarded | R-056 | `test/verify-budget.test.ts` | `test/requirement-guards.test.ts` |
 | R-057 | guarded | 12.18 | `src/porting.ts` | `test/oracle-service.test.ts`<br>`test/porting.test.ts` |
 | R-058 | guarded | 12.18, 12.27 | `src/oracle-store.ts`<br>`src/oracle.ts`<br>`src/porting.ts` | `test/oracle-service.test.ts`<br>`test/oracle.test.ts`<br>`test/porting.test.ts` |
 | R-059 | guarded | 12.21, 12.28, 12.64, 12.68 | `src/issue.ts`<br>`src/chain.ts`<br>`test/l3-backup.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/migration-wire.test.ts`<br>`src/migration.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts`<br>`test/federation-transfer.test.ts`<br>`test/l3-backup.test.ts`<br>`test/migration-wire.test.ts`<br>`test/migration.test.ts`<br>`test/proof-gate.test.ts`<br>`test/pup-standin-gate.test.ts` |
