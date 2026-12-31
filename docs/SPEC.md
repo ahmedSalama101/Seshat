@@ -4414,8 +4414,8 @@ change to any of them is a deliberate edit rather than a drift.
 hold sixteen slots and a longer window is refused rather than truncated, so a log proves a narrower window
 and says which. It cannot answer `claim:quality-gte-Q`, which needs an average over private values rather
 than a count. And the reference string is a property of this proof system, not of the protocol: R-101's
-transparent system is where the dependency disappears, and KRS-006 §12.1 names it as the planned remedy for
-generation cost.
+transparent system is where the dependency would disappear, and KRS-006 §12.1 names it as the planned remedy
+for generation cost. It was measured: see the spike below, which refused it on proof size.
 
 **The transparent spike, and the criteria that decide it before it runs.** R-101's remedy is a proof system with
 no reference string. ProveKit compiles Noir to R1CS and proves with WHIR, which is why it is the one candidate
