@@ -1405,3 +1405,6 @@ export type { Anchor, AnchorCheck, AnchorReading, AnchorReceipt, AnchorRecord, J
 
 export { NETWORK_PROFILES, addressOf, anchorTransactionPlan, rlpEncode, signTransaction, unsignedPayload } from "./anchor-tx.js";
 export type { NetworkProfile, TransactionPlan } from "./anchor-tx.js";
+
+export { RelyingParty } from "./relying-party.js";
+export type { RelyingPartyDecision, RelyingPartyOptions } from "./relying-party.js";

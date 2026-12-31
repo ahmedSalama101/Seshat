@@ -2890,9 +2890,14 @@ earliest instant the protocol can see. The gap between a council's decision and 
 is not visible here, and nothing in this repository can observe it; R-038's row says so rather than
 counting it as satisfied.
 
-**What this does not do.** It cannot make a third party look. The feed and the bound are what the
-protocol offers; whether a verifier consults them is the verifier's behaviour. R-037 stays partial on
-exactly that half, and says the protocol has a feed and a bound and cannot make anyone read them.
+**What this does not do, and the reference that does it.** It cannot make a third party look. The feed and the
+bound are what the protocol offers; whether a verifier consults them is the verifier's behaviour. So the
+behaviour is written down as a reference: `src/relying-party.ts` is a party that reads a feed in a loop, keeps the
+head it accepted so a feed that was rewound is refused on the pass that sees it, treats an unreadable feed as a
+refusal for that pass rather than the end of the loop, and records every decision with the reading's own sentence
+in it. `scripts/relying-party.mjs` runs it against a feed over HTTP and appends one JSON line per decision, so the
+record of what this party concluded is a file an operator keeps and a reader checks. R-037 stays partial on the
+half that is not a mechanism: whether any *other* operator runs one.
 **The feed is consulted, and an unreadable feed is a refusal.** A verifier that is configured with a
 feed passes it to `verifyPassport` as `revocationFeed`, and the verdict gains a `revocation-feed` check
 that answers four questions in order (`readFeedForVerification` in `src/revocation-feed.ts`):

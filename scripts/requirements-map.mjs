@@ -31,7 +31,7 @@ const outPath = join(root, "docs", "REQUIREMENTS.md");
  * listed rather than inferred: a requirement that quietly became unguarded should not read as "waiting".
  */
 const OUTSIDE = {
-  "R-037": "a verifier that reads the revocation feed: the feed and its bound exist here, whether anyone consults it is another operator's behaviour",
+  "R-037": "another operator that runs a reader: the feed, the bound and a reference relying party that reads it in a loop (src/relying-party.ts, scripts/relying-party.mjs) exist here, and whether anyone else consults it is another operator's behaviour",
   "R-038": "a council that publishes when it decided: the bound runs from the record's own instant, and the gap before it is not observable from here",
   "R-047": "a runtime without the native proving binary and a network fetch of a larger reference string: this package vendors its string and downloads nothing",
   "R-066": "a deployed register with a live adversary: the parameters are measured in simulation here, not against real duplicates",
