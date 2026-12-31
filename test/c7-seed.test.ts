@@ -12,18 +12,17 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { readTargets } from "../src/refresh-daemon.js";
+import { execFileSyncResultForTest } from "./fixtures/io.js";
 
 const DID = `did:seshat:${"b".repeat(64)}`;
 
 function seed(args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, ["scripts/c7-seed.mjs", ...args], { encoding: "utf8" });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  return execFileSyncResultForTest(process.execPath, ["scripts/c7-seed.mjs", ...args]);
 }
 
 function directory(): string {
