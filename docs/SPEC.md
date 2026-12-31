@@ -4049,6 +4049,16 @@ with probability one half and the rate is 0.75265, which is `1 - 0.25` as it sho
 reported separately rather than averaged, because an average depends on the mix and the mix is the adversary's
 choice.
 
+**What a deployment measures, and what it still does not.** On 31 December 2026 a probe ran against a throwaway
+deployment of this image - `seshat-sybil-probe`, its own volume, destroyed after the run - with
+`scripts/sybil-probe.mjs`: five attempts, four honest registrations (the fifth hit the register's own limit of ten
+registrations in sixty seconds per key, which is `p2` observed rather than assumed), and four attempts to build a
+second identity from an entropy source the deployment already held. All four were refused before a possession proof
+existed - "the DID's first half is not the hash of this entropy" - so the register never saw a duplicate commitment.
+Re-registering the same identity was accepted four times, which is idempotency and not an escape. What this does not
+measure is `p1` against an adversary who does not reuse the identifier's own entropy, and `p3` is still the paper's
+figure; the row stays partial on those two.
+
 At the half-and-half mix the measured `p1` is 0.7527, and the combination with the paper's `p2` and `p3` gives
 `epsilon = 4.9e-4` instead of `1e-6`: it no longer meets the target. At a mix where the adversary brings both
 fresh it is `p1 = 0` and the combination is `p2` and `p3` alone. What the paper's 0.95 describes, then, is an
