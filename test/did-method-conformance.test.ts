@@ -19,6 +19,9 @@ import {
   sampleC1,
   SAMPLE_SCRIBE,
   SeshatResolver,
+  seshatMethodUnderTest,
+  SESHAT_MALFORMED_DID,
+  SESHAT_UNKNOWN_DID,
   type DidMethodUnderTest,
 } from "../src/index.js";
 
@@ -46,11 +49,10 @@ async function adapter(): Promise<DidMethodUnderTest> {
     },
   };
   const resolver = new SeshatResolver({ sources: [source] });
-  return {
-    methodName: "seshat",
-    known: () => identity.did,
-    unknown: () => `did:seshat:${"0".repeat(64)}`,
-    malformed: () => "did:seshat:NOT-HEX",
+  // The adapter a deployment hands to the suite is the one in `src/`, not one written here: a submission about an
+  // adapter only the test has is a submission about the test.
+  return seshatMethodUnderTest({
+    known: identity.did,
     resolve: (did) => resolver.resolve(did) as never,
     deactivate: async () => {
       deactivated = true;
@@ -60,7 +62,7 @@ async function adapter(): Promise<DidMethodUnderTest> {
       // deactivated DID until its TTL runs out.
       resolver.clearCache();
     },
-  };
+  });
 }
 
 test("the identifier a new identity carries is this build's own method name (R-003)", () => {
@@ -114,4 +116,31 @@ test("a method that says notFound for a malformed DID fails the check that tells
 test("the suite refuses a method name that is not a method name", async () => {
   const method = await adapter();
   await assert.rejects(() => runDidMethodConformance({ ...method, methodName: "Seshat" }), /a method name is lowercase letters and digits/);
+});
+
+test("R-067: the adapter is the one a deployment hands to the suite, and it refuses two ways of making the suite meaningless", async () => {
+  const identity = generateAgentIdentity();
+  const method = seshatMethodUnderTest({
+    known: identity.did,
+    resolve: async () => ({ didDocument: null, didResolutionMetadata: { error: "notFound" }, didDocumentMetadata: {} }),
+  });
+
+  // The defaults are this method's own: the identifier the suite must not resolve, and a string its syntax refuses.
+  assert.equal(method.methodName, "seshat");
+  assert.equal(method.unknown(), SESHAT_UNKNOWN_DID);
+  assert.equal(method.malformed?.(), SESHAT_MALFORMED_DID);
+
+  // A known DID that is not this method's would be resolved by a resolver that never sees a did:seshat identifier,
+  // and a suite run against it reports passes about nothing.
+  assert.throws(
+    () => seshatMethodUnderTest({ known: "did:web:example.org", resolve: async () => ({ didDocument: null, didResolutionMetadata: {}, didDocumentMetadata: {} }) }),
+    /must be a did:seshat identifier/,
+  );
+
+  // And an "unknown" DID that is the known one is the same failure from the other side: the check resolves it and
+  // reports a pass that means nothing.
+  assert.throws(
+    () => seshatMethodUnderTest({ known: SESHAT_UNKNOWN_DID, resolve: async () => ({ didDocument: null, didResolutionMetadata: {}, didDocumentMetadata: {} }) }),
+    /the unknown DID is the known one/,
+  );
 });

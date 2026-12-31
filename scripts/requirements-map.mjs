@@ -35,7 +35,7 @@ const OUTSIDE = {
   "R-038": "a council whose decision instant a reader can check: the bound runs from the record's own instant, and a reference council (src/council.ts) now dates the record at the decision and reports the gap it held it for, but no reader can tell a council that sat on a decision from one that did not",
   "R-047": "a runtime without the native proving binary and a network fetch of a larger reference string: this package vendors its string and downloads nothing",
   "R-066": "a deployed register with a live adversary: the parameters are measured in simulation here, not against real duplicates",
-  "R-067": "a standards body that grants a DID method name: registration is not something a repository can do",
+  "R-067": "a standards body that grants a DID method name: registration is not something a repository can do, and the suite and the adapter a deployment hands it (src/did-method-seshat.ts) are ready for the submission",
   "R-088": "a ledger the operator does not run: anchors are published and checkable, and nothing here makes a third party order them",
 };
 

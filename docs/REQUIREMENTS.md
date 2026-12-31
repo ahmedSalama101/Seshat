@@ -64,7 +64,7 @@ it instead of leaving a sentence that reads fine.
 | R-049 | guarded | 12.20 | `src/agent-card.ts` | `test/agent-card.test.ts` |
 | R-050 | guarded | 12.27, 12.53 | `src/l3.ts`<br>`src/oracle.ts`<br>`src/registry.ts`<br>`src/replication.ts` | `test/coverage-registry.test.ts` *(import only)*<br>`test/federation-transfer.test.ts` *(import only)*<br>`test/l3-backup.test.ts`<br>`test/l3-registry.test.ts`<br>`test/l3.test.ts`<br>`test/migration-wire.test.ts` *(import only)*<br>`test/proof-gate.test.ts` *(import only)*<br>`test/pup-standin-gate.test.ts` *(import only)* |
 | R-051 | guarded | 12.22, 12.55 | `src/didion.ts`<br>`src/didresolver.ts`<br>`src/didweb.ts` | `test/didion.test.ts`<br>`test/didweb.test.ts` |
-| R-052 | guarded | 12.22, 12.63 | `test/deactivation.test.ts`<br>`test/did-method-conformance.test.ts`<br>`src/didresolver.ts` | `test/did-method-conformance.test.ts`<br>`test/resolver-cache.test.ts` |
+| R-052 | guarded | 12.22, 12.63 | `src/did-method-seshat.ts`<br>`test/deactivation.test.ts`<br>`test/did-method-conformance.test.ts`<br>`src/didresolver.ts` | `test/did-method-conformance.test.ts`<br>`test/resolver-cache.test.ts` |
 | R-053 | guarded | 12.10, 12.27 | `src/oracle.ts` | `test/oracle-service.test.ts`<br>`test/oracle.test.ts` |
 | R-054 | guarded | 12.54 | `src/didcomm.ts`<br>`test/didcomm-authcrypt.test.ts`<br>`src/registry.ts` | `test/coverage-registry.test.ts` *(import only)*<br>`test/didcomm-authcrypt.test.ts`<br>`test/didcomm-registry.test.ts`<br>`test/didcomm.test.ts`<br>`test/federation-transfer.test.ts` *(import only)*<br>`test/l3-backup.test.ts` *(import only)*<br>`test/migration-wire.test.ts` *(import only)*<br>`test/proof-gate.test.ts` *(import only)*<br>`test/pup-standin-gate.test.ts` *(import only)* |
 | R-055 | guarded | 12.23 | `src/history.ts` | `test/history.test.ts` |
@@ -79,7 +79,7 @@ it instead of leaving a sentence that reads fine.
 | R-064 | guarded | R-064 | `src/task-record.ts` | `test/requirement-guards.test.ts` |
 | R-065 | guarded | R-065 | `src/collaboration.ts` | `test/collaboration.test.ts` |
 | R-066 | partial | 12.62, 12.61, 12.51 | `src/sybil.ts`<br>`zk/src/registry-proof.ts`<br>`src/zk-loader.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/sybil-pup.ts` | `test/sybil-adversary.test.ts`<br>`test/sybil-pup.test.ts`<br>`test/sybil.test.ts`<br>`test/zk-loader.test.ts` *(import only)*<br>`zk/test/pup-registration.test.ts` *(import only)* |
-| R-067 | partial | 12.63 | `test/deactivation.test.ts`<br>`test/did-method-conformance.test.ts`<br>`src/did-method-conformance.ts` | `test/did-method-conformance.test.ts` |
+| R-067 | partial | 12.63 | `src/did-method-seshat.ts`<br>`test/deactivation.test.ts`<br>`test/did-method-conformance.test.ts`<br>`src/did-method-conformance.ts` | `test/did-method-conformance.test.ts` |
 | R-068 | guarded | 12.17 | `src/openid4vc.ts` | `test/openid4vc.test.ts` |
 | R-069 | guarded | 12.17 | `src/http-signature.ts`<br>`src/openid4vc.ts` | `test/http-signature.test.ts` *(import only)*<br>`test/openid4vc.test.ts` |
 | R-071 | guarded | 12.31 | `src/interoperability.ts` | `test/interoperability.test.ts` |
@@ -126,7 +126,7 @@ Each of these has its mechanism here, a test that guards it, and a named missing
 - **R-038**: a council whose decision instant a reader can check: the bound runs from the record's own instant, and a reference council (src/council.ts) now dates the record at the decision and reports the gap it held it for, but no reader can tell a council that sat on a decision from one that did not.
 - **R-047**: a runtime without the native proving binary and a network fetch of a larger reference string: this package vendors its string and downloads nothing.
 - **R-066**: a deployed register with a live adversary: the parameters are measured in simulation here, not against real duplicates.
-- **R-067**: a standards body that grants a DID method name: registration is not something a repository can do.
+- **R-067**: a standards body that grants a DID method name: registration is not something a repository can do, and the suite and the adapter a deployment hands it (src/did-method-seshat.ts) are ready for the submission.
 - **R-088**: a ledger the operator does not run: anchors are published and checkable, and nothing here makes a third party order them.
 
 ## Partly waiting on work in this repository that is not done

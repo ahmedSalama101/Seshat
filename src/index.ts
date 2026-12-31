@@ -1411,3 +1411,5 @@ export type { RelyingPartyDecision, RelyingPartyOptions } from "./relying-party.
 
 export { RevocationCouncil } from "./council.js";
 export type { CouncilDecision, CouncilPublication, RevocationCouncilOptions } from "./council.js";
+export { seshatMethodUnderTest, SESHAT_MALFORMED_DID, SESHAT_UNKNOWN_DID } from "./did-method-seshat.js";
+export type { SeshatDidMethodOptions } from "./did-method-seshat.js";
