@@ -2,7 +2,7 @@
 // Copyright 2026 Ahmed Salama
 
 /**
- * The requirements the map could not see, held by a test each (R-016, R-019, R-020, R-022, R-024, R-042, R-046, R-056, R-064).
+ * The requirements the map could not see, held by a test each (R-001, R-016, R-019, R-020, R-022, R-024, R-042, R-046, R-056, R-064).
  *
  * These nine were named by the specification's requirement index and by no test, which is the state a requirement
  * is in when it is real, built and unprotected: the behaviour is there, and a change that reverses it passes CI. Each
@@ -27,6 +27,22 @@ import {
   verifyTaskRecord,
 } from "../src/index.js";
 import type { C7LiveOperational, CounterpartyKey } from "../src/index.js";
+
+test("R-001: a layer the schema does not know is refused, not thrown at", () => {
+  // The refusal is the result, not an exception: this function's contract is a ValidationResult, and a caller
+  // reading a layer name out of a document it was handed is exactly the caller that cannot catch a TypeError.
+  const unknown = validateLayerPayload("C8_unknown_layer" as never, { anything: 1 });
+  assert.equal(unknown.ok, false, "a layer the schema does not know was accepted");
+  assert.match(
+    unknown.issues.map((issue) => issue.message).join(" "),
+    /is not a passport layer \(C1\.\.C7\)/,
+    "the refusal did not say what was wrong with the name",
+  );
+
+  // The honest seven still pass, so the refusal is about the name and not about the payload beside it.
+  const good = validateLayerPayload("C3_security_record", sampleC3(new Date("2026-12-30T12:00:00.000Z")));
+  assert.equal(good.ok, true, JSON.stringify(good.issues));
+});
 
 test("R-020: a C7 layer older than five minutes is not current, and the window is five minutes", () => {
   assert.equal(C7_REFRESH_SECONDS, 300);
