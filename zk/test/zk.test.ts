@@ -96,6 +96,34 @@ test("a tasks-gt-N claim proves above the threshold and refuses below it", async
   await assert.rejects(() => proveClaim(windowOf(tasks(2)), statement), /not enough tasks|Cannot satisfy constraint|failed/i);
 });
 
+test("R-045: the proof is about the claim, and carries none of the entries it is about", async () => {
+  // The requirement is that a claim is proved in zero knowledge and that the proof is about the claim: what a
+  // verifier learns is the statement and its answer, not the log the answer was computed from.
+  const statement: ClaimStatement = { ...noP0Statement, claim: "tasks-gt-N", minTasks: 3 };
+  const entries: LogEntry[] = [
+    { id: "987654321001", kind: 1, severity: 0, time: 1_700_000_100 },
+    { id: "987654321002", kind: 1, severity: 0, time: 1_700_000_160 },
+    { id: "987654321003", kind: 1, severity: 0, time: 1_700_000_220 },
+    { id: "987654321004", kind: 1, severity: 0, time: 1_700_000_280 },
+  ];
+  const claim = await proveClaim(windowOf(entries), statement);
+  const verdict = await verifyClaim(claim, { expectedRoot: claim.root });
+  assert.equal(verdict.verified, true, verdict.reason);
+  assert.equal(verdict.threshold, 3, "the answer the verifier reads is not the one the statement asked for");
+
+  // The entries' identifiers are distinctive digits, because a log entry's id is a field element: a hit in the
+  // proof is a leak, and these are long enough that a coincidence in hex is not the explanation.
+  const carried = JSON.stringify(claim);
+  for (const entry of entries) {
+    assert.ok(!carried.includes(entry.id), `the proof carries the entry id ${entry.id}, so it is not zero knowledge about the log`);
+  }
+
+  // And a proof is about one root: the same bytes offered against another window's root are refused.
+  const other = await proveClaim(windowOf(tasks(5)), statement);
+  const mismatched = await verifyClaim(claim, { expectedRoot: other.root });
+  assert.equal(mismatched.verified, false, "a proof for one root verified against another");
+});
+
 test("a quality-gte-Q claim proves when the window's assessed quality reaches the score, and refuses below it", async () => {
   const statement: ClaimStatement = { ...noP0Statement, claim: "quality-gte-Q", minQuality: 80 };
   const scored = (scores: number[]): LogEntry[] =>

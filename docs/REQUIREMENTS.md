@@ -9,7 +9,7 @@ module, and nothing in it is shown to exercise the clause. The file is generated
 not match what the generator would write, so a test that moves or disappears takes its requirement's row with
 it instead of leaving a sentence that reads fine.
 
-104 requirements: 95 guarded by a test that names the requirement, 2 guarded only by a file that imports the code, 7 partly waiting on something outside this repository, 0 unguarded.
+104 requirements: 96 guarded by a test that names the requirement, 0 guarded only by a file that imports the code, 7 partly waiting on something outside this repository, 1 partly waiting on work in this repository that is not done, 0 unguarded.
 
 | Requirement | Status | Sections | Code | Tests |
 | --- | --- | --- | --- | --- |
@@ -57,7 +57,7 @@ it instead of leaving a sentence that reads fine.
 | R-042 | guarded | R-042 | `src/schema-publish.ts`<br>`src/delegation.ts`<br>`src/identity.ts` | `test/requirement-guards.test.ts` |
 | R-043 | guarded | 13.0 | `src/disclosure-policy.ts`<br>`src/presentation.ts` | `test/disclosure-policy.test.ts` |
 | R-044 | guarded | 12.19 | `zk/src/circuit.ts`<br>`zk/test/circuit-map.test.ts`<br>`src/claims.ts`<br>`zk/test/signed-claim.test.ts`<br>`test/claim-library-coverage.test.ts` | `test/claim-library-coverage.test.ts`<br>`test/claims.test.ts`<br>`zk/test/circuit-map.test.ts` *(import only)* |
-| R-045 | guarded | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/sybil.ts` | `zk/test/crs-size.test.ts` *(import only)*<br>`zk/test/zk.test.ts` *(import only)* |
+| R-045 | guarded | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts`<br>`src/sybil.ts` | `zk/test/crs-size.test.ts` *(import only)*<br>`zk/test/zk.test.ts` |
 | R-046 | guarded | R-046 | `src/disclosure-policy.ts`<br>`src/claims.ts`<br>`src/presentation.ts` | `test/requirement-guards.test.ts` |
 | R-047 | partial | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts` | `zk/test/crs-size.test.ts` *(import only)*<br>`zk/test/zk.test.ts` *(import only)* |
 | R-048 | guarded | 12.25 | `src/verification-log.ts` | `test/verification-log.test.ts` |
@@ -112,7 +112,7 @@ it instead of leaving a sentence that reads fine.
 | R-098 | guarded | 12.28 | `test/l3-backup.test.ts`<br>`src/ipfs.ts`<br>`src/schema.ts`<br>`src/types.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/ipfs-backup.test.ts`<br>`test/l3-backup.test.ts`<br>`test/onboarding.test.ts` *(import only)*<br>`test/threshold.test.ts` *(import only)* |
 | R-099 | guarded | 12.35, 12.58, 12.59 | `src/transparency.ts`<br>`test/registry-suspension.test.ts`<br>`src/log.ts`<br>`src/registry-db.ts`<br>`src/registry.ts`<br>`src/replication.ts`<br>`src/suspension-register.ts`<br>`src/verify.ts` | `test/coverage-registry.test.ts` *(import only)*<br>`test/federation-transfer.test.ts` *(import only)*<br>`test/l3-backup.test.ts` *(import only)*<br>`test/migration-wire.test.ts` *(import only)*<br>`test/proof-gate.test.ts` *(import only)*<br>`test/pup-register-legacy.test.ts` *(import only)*<br>`test/pup-standin-gate.test.ts` *(import only)*<br>`test/registry-suspension.test.ts`<br>`test/suspension-register.test.ts`<br>`test/transparency.test.ts` |
 | R-100 | guarded | 12.38, R-100 | `src/launch-gate.ts` | `test/launch-gate.test.ts` |
-| R-101 | guarded | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts` | `zk/test/crs-size.test.ts` *(import only)*<br>`zk/test/zk.test.ts` *(import only)* |
+| R-101 | partial | 12.52 | `src/claims.ts`<br>`src/science.ts`<br>`zk/test/signed-claim.test.ts`<br>`zk/src/crs.ts`<br>`zk/test/crs-size.test.ts`<br>`zk/test/pup-registration.test.ts` | `zk/test/crs-size.test.ts` *(import only)*<br>`zk/test/zk.test.ts` *(import only)* |
 | R-102 | guarded | R-102 | `src/normalise.ts` | `test/extension-requirements.test.ts` |
 | R-103 | guarded | 12.10, R-103 | `src/joint-passport.ts` | `test/extension-requirements.test.ts`<br>`test/requirement-guards.test.ts` |
 | R-104 | guarded | R-104 | `src/domain-reputation.ts` | `test/extension-requirements.test.ts` |
@@ -130,6 +130,13 @@ Each of these has its mechanism here, a test that guards it, and a named missing
 - **R-088**: a ledger the operator does not run: anchors are published and checkable, and nothing here makes a third party order them.
 - **R-093**: an operator's scheduler: the protocol can say when a refresh is due and refuse a bad one, and cannot promise anyone ran it.
 
+## Partly waiting on work in this repository that is not done
+
+Each of these is partial for a reason this tree could close itself: the missing part is work here, not a party
+or an authority outside it. A reader who cannot tell the two apart reads unfinished work as someone else's.
+
+- **R-101**: a transparent proving system: this build's proofs rest on a pinned reference string, and no transparent system is implemented or vendored here. This is work in this repository that has not been done yet, not a part that waits on someone outside it.
+
 ## Guarded by an import, not by a test that names the requirement
 
 These are on the table as guarded, and every file on their row imports the code and names no requirement. That is
@@ -137,5 +144,4 @@ not evidence that the clause is asserted: it is evidence that a module the claus
 A row leaves this list when a test names the requirement and exercises the clause, and the test it was waiting for
 is the one that would fail if the behaviour were reversed.
 
-- **R-045**: 12.52 A claim proved in zero knowledge, and what the proof is about (R-045, R-047) - `zk/test/crs-size.test.ts`, `zk/test/zk.test.ts`.
-- **R-101**: 12.52 A claim proved in zero knowledge, and what the proof is about (R-045, R-047) - `zk/test/crs-size.test.ts`, `zk/test/zk.test.ts`.
+- none.

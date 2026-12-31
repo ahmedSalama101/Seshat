@@ -40,6 +40,17 @@ const OUTSIDE = {
   "R-093": "an operator's scheduler: the protocol can say when a refresh is due and refuse a bad one, and cannot promise anyone ran it",
 };
 
+/**
+ * The requirements whose missing part is work in this repository that has not been done.
+ *
+ * Separate from OUTSIDE on purpose: OUTSIDE is a part no repository can supply (a standards body, a live
+ * adversary, a ledger the operator does not run), and a reader who sees the two in one list cannot tell a
+ * requirement that waits on the world from one that waits on us. Both are partial; only one is anyone else's.
+ */
+const PENDING = {
+  "R-101": "a transparent proving system: this build's proofs rest on a pinned reference string, and no transparent system is implemented or vendored here. This is work in this repository that has not been done yet, not a part that waits on someone outside it",
+};
+
 const SPEC = readFileSync(specPath, "utf8");
 
 /** The specification, split into sections by their `###` headings. */
@@ -147,12 +158,18 @@ const ROWS = requirements().map((entry) => {
   const naming = new Set([...named, ...entry.quoted]);
   const importOnly = importing.filter((path) => !naming.has(path));
   const guards = [...new Set([...named, ...importing, ...entry.quoted])].sort();
-  const status = OUTSIDE[entry.id] !== undefined ? "partial" : guards.length > 0 ? "guarded" : "unguarded";
+  const status =
+    OUTSIDE[entry.id] !== undefined || PENDING[entry.id] !== undefined
+      ? "partial"
+      : guards.length > 0
+        ? "guarded"
+        : "unguarded";
   return { ...entry, guards, naming, importOnly, status };
 });
 
 const unguarded = ROWS.filter((row) => row.status === "unguarded");
-const outside = ROWS.filter((row) => row.status === "partial");
+const outside = ROWS.filter((row) => row.status === "partial" && OUTSIDE[row.id] !== undefined);
+const pending = ROWS.filter((row) => row.status === "partial" && PENDING[row.id] !== undefined);
 const namedOnly = ROWS.filter((row) => row.status === "guarded" && row.naming.size > 0);
 const importOnlyRows = ROWS.filter((row) => row.status === "guarded" && row.naming.size === 0);
 
@@ -168,7 +185,7 @@ const lines = [
   "not match what the generator would write, so a test that moves or disappears takes its requirement's row with",
   "it instead of leaving a sentence that reads fine.",
   "",
-  `${ROWS.length} requirements: ${namedOnly.length} guarded by a test that names the requirement, ${importOnlyRows.length} guarded only by a file that imports the code, ${outside.length} partly waiting on something outside this repository, ${unguarded.length} unguarded.`,
+  `${ROWS.length} requirements: ${namedOnly.length} guarded by a test that names the requirement, ${importOnlyRows.length} guarded only by a file that imports the code, ${outside.length} partly waiting on something outside this repository, ${pending.length} partly waiting on work in this repository that is not done, ${unguarded.length} unguarded.`,
   "",
   "| Requirement | Status | Sections | Code | Tests |",
   "| --- | --- | --- | --- | --- |",
@@ -186,6 +203,13 @@ const lines = [
   "Each of these has its mechanism here, a test that guards it, and a named missing part that this tree cannot supply.",
   "",
   ...(outside.length > 0 ? outside.map((row) => `- **${row.id}**: ${OUTSIDE[row.id]}.`) : ["- none."]),
+  "",
+  "## Partly waiting on work in this repository that is not done",
+  "",
+  "Each of these is partial for a reason this tree could close itself: the missing part is work here, not a party",
+  "or an authority outside it. A reader who cannot tell the two apart reads unfinished work as someone else's.",
+  "",
+  ...(pending.length > 0 ? pending.map((row) => `- **${row.id}**: ${PENDING[row.id]}.`) : ["- none."]),
   "",
 ];
 
@@ -225,6 +249,6 @@ if (process.argv.includes("--check")) {
   console.log(`docs/REQUIREMENTS.md is current: ${ROWS.length} requirements, ${unguarded.length} unguarded, ${importOnlyRows.length} guarded only by an import.`);
 } else {
   writeFileSync(outPath, generated);
-  console.log(`wrote docs/REQUIREMENTS.md: ${ROWS.length} requirements, ${outside.length} outside, ${importOnlyRows.length} import-only, ${unguarded.length} unguarded`);
+  console.log(`wrote docs/REQUIREMENTS.md: ${ROWS.length} requirements, ${outside.length} outside, ${pending.length} pending work here, ${importOnlyRows.length} import-only, ${unguarded.length} unguarded`);
   if (unguarded.length > 0) console.log(`unguarded: ${unguarded.map((row) => row.id).join(", ")}`);
 }
