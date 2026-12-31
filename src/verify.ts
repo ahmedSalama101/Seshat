@@ -68,6 +68,19 @@ export interface CheckResult {
 }
 
 export type VerifyStatus = "valid" | "valid-unchecked" | "invalid";
+
+/** What a binding check that already ran was about, sealed so a verdict can tell whether it answers this passport. */
+export interface RegistryBindingEvidence {
+  did: string;
+  verification_key_multibase: string;
+  status_index?: number;
+  status_list?: string;
+  registry_did: string;
+  key_source: "pinned" | "origin" | "walk";
+  checked_at: string;
+  status: "pass" | "fail";
+  detail: string;
+}
 /**
  * What the passport's identity is worth.
  *
@@ -431,6 +444,16 @@ export interface VerifyOptions {
    * binding for this identifier; a throw means it could not be reached, which the verdict reports as its own reason.
    */
   registryBindingFetcher?: (input: { did: string; homeRegistry: string }) => Promise<string | null>;
+  /**
+   * A binding check another verifier already ran, sealed so this one can tell what it was about.
+   *
+   * The federated walk checks the home registry's binding while it is out there - it holds the card and it fetched the
+   * statement - and this is how that answer reaches the verdict instead of the same question being asked twice. What
+   * makes it usable is the seal: it names the identifier, the key, the index and the list it was about, the registry
+   * that signed, where that registry's key came from, and when. A result about another DID or another key is refused
+   * by name rather than read as if it were about this passport. (SECURITY: F1, F5)
+   */
+  registryBindingEvidence?: RegistryBindingEvidence;
   /**
    * Whether this verdict is expected to have a checkable registry binding. True by default.
    *
@@ -1507,7 +1530,40 @@ async function verifyPassportUnguarded(
         unreachable = error instanceof Error ? error.message : String(error);
       }
     }
-    if (compact === null) {
+    // A check another verifier already ran, when it is about this passport: same identifier, same key, same registry,
+    // and the same index and list when it names them. Anything else is refused by name rather than read as an answer
+    // to a question it did not ask. (SECURITY: F1, F5)
+    const evidence = options.registryBindingEvidence;
+    if (evidence !== undefined) {
+      const boundKey = (subjectC1.cryptographic_keys?.verification_key as { public_key_multibase?: string } | undefined)
+        ?.public_key_multibase ?? "";
+      const presentedIndex = (() => {
+        const raw = subjectStatus?.statusListIndex;
+        const parsed = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : undefined;
+        return parsed !== undefined && Number.isSafeInteger(parsed) ? parsed : undefined;
+      })();
+      const presentedList = typeof subjectStatus?.statusListCredential === "string" ? subjectStatus.statusListCredential : undefined;
+      const mismatch =
+        evidence.did !== subjectDid
+          ? `a binding check about ${evidence.did} is not about ${subjectDid}`
+          : evidence.registry_did !== signedHome
+            ? `a binding check against ${evidence.registry_did} is not against ${signedHome}`
+            : evidence.verification_key_multibase !== boundKey
+              ? "a binding check about another key is not about the key this passport signs with"
+              : presentedIndex !== undefined && evidence.status_index !== undefined && evidence.status_index !== presentedIndex
+                ? `a binding check about index ${evidence.status_index} is not about the index this passport presents`
+                : presentedList !== undefined && evidence.status_list !== undefined && evidence.status_list !== presentedList
+                  ? `a binding check about ${evidence.status_list} is not about the list this passport points at`
+                  : null;
+      if (mismatch !== null) {
+        fail("registry-binding", mismatch);
+      } else if (evidence.status === "pass") {
+        if (result !== null) result.registry_binding_key_source = evidence.key_source === "walk" ? "origin" : evidence.key_source;
+        pass("registry-binding", `${evidence.detail} (checked by the federated walk at ${evidence.checked_at})`);
+      } else {
+        fail("registry-binding", evidence.detail);
+      }
+    } else if (compact === null) {
       skip(
         "registry-binding",
         unreachable !== null

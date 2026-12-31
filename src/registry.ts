@@ -4632,7 +4632,10 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
               if (!shape.ok) {
                 return json(response, { status: 422, body: { error: "the passport is not shaped like a passport", issues: shape.issues.slice(0, 10) } });
               }
-              const verdict = await verifyOnline(store, fetcher, passport, clock(), registryCard);
+              // The same policy the `/verify` route passes, for the same reason: a binding this registry issues names
+              // the list it publishes, so without it the fetcher answers null and a passport homed here reads as
+              // unchecked in a DIDComm exchange. (SECURITY: F1, F5)
+              const verdict = await verifyOnline(store, fetcher, passport, clock(), registryCard, { statusListId: listId() });
               reply = createMessage({
                 type: "https://didcomm.org/seshat/1.0/verify-response",
                 from: registryDid,
@@ -5562,6 +5565,8 @@ export async function verifyOnline(
     ],
   });
 
+  // What the walk established, when one ran: the binding it checked is carried into the offline verdict below.
+  let walkedFederated: FederatedVerifyResult | null = null;
   // A passport homed somewhere else is not this registry's to judge on its own records. Either
   // its home is reachable through a trust list this registry accepts, or it does not pass.
   if (home !== null && home !== store.registryDid) {
@@ -5674,6 +5679,7 @@ export async function verifyOnline(
         ? { maxStatusListAgeSeconds: policy.maxStatusListAgeSeconds }
         : {}),
     });
+    walkedFederated = federated;
 
     // "Every issuer is known" is half of online verification (SPEC 14.3), and the federated path
     // used to skip it: a passport its own home refuses was accepted through a trust list
@@ -5770,8 +5776,45 @@ export async function verifyOnline(
   }
   if (registryCard) trustedCards[store.registryDid] = registryCard;
 
+  // What the federated walk already established about the binding, sealed so the verdict can tell whether it is
+  // about this passport. The walk held the home registry's card and fetched the statement from it, so asking again
+  // here would be the same question twice - and, for a home this registry does not hold, the only way to answer it.
+  const walkedBinding =
+    home !== null && home !== store.registryDid
+      ? (() => {
+          const walked = walkedFederated as FederatedVerifyResult | null;
+          const check = walked?.offline.checks.find((entry: { id: string }) => entry.id === "registry-binding");
+          if (check === undefined || check.status === "skipped") return undefined;
+          const subjectC1 = (() => {
+            try {
+              return decodeLayerCredential(enriched.credentials.C1_core_identity as string).layer as C1CoreIdentity;
+            } catch {
+              return null;
+            }
+          })();
+          const key = subjectC1?.cryptographic_keys?.verification_key?.public_key_multibase;
+          if (typeof key !== "string") return undefined;
+          // The index and the list are the passport's own credential status, read the same way the check reads them.
+          const status = (enriched as { credentialStatus?: { statusListIndex?: string; statusListCredential?: string } })
+            .credentialStatus;
+          const rawIndex = status?.statusListIndex;
+          const parsedIndex = typeof rawIndex === "string" && /^\d+$/.test(rawIndex) ? Number(rawIndex) : undefined;
+          return {
+            did: typeof subjectC1?.did === "string" ? subjectC1.did : "",
+            verification_key_multibase: key,
+            ...(parsedIndex !== undefined && Number.isSafeInteger(parsedIndex) ? { status_index: parsedIndex } : {}),
+            ...(typeof status?.statusListCredential === "string" ? { status_list: status.statusListCredential } : {}),
+            registry_did: home,
+            key_source: "walk" as const,
+            checked_at: now.toISOString(),
+            status: check.status === "pass" ? ("pass" as const) : ("fail" as const),
+            detail: check.detail,
+          };
+        })()
+      : undefined;
   const offlineFinal = await verifyPassport(enriched, {
     ...bindingOptions,
+    ...(walkedBinding !== undefined ? { registryBindingEvidence: walkedBinding } : {}),
     trustedCards,
     trustedCardSource: "registry-record" as const,
     statusLists: fetcher,
