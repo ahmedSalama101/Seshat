@@ -246,9 +246,14 @@ test("the policy engine rejects a false validity flag even if the status string 
     disclose: { C1_core_identity: [], C2_technical_qualifications: ["declared_capabilities"] } });
   const result = await verifyPresentation(document, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...OPTIONS, aud: VERIFIER, nonce: NONCE });
   assert.equal(result.valid, true);
-  const decision = evaluateAcceptancePolicy({ ...result, valid: false, status: "valid-unchecked" }, {}, { now: NOW });
-  assert.equal(decision.decision, "reject");
-  assert.equal(decision.violations[0]?.rule, "verdict");
+  // The rule reads the status, not the boolean: an `invalid` verdict is refused whatever the flag beside it says, and
+  // an unchecked one is a question the policy has to ask for by name. Reading `valid` made every policy refuse a 1.0
+  // passport it never asked about. (SECURITY: F1, F5)
+  const refused = evaluateAcceptancePolicy({ ...result, valid: true, status: "invalid" }, {}, { now: NOW });
+  assert.equal(refused.decision, "reject");
+  assert.equal(refused.violations[0]?.rule, "verdict");
+  const unchecked = evaluateAcceptancePolicy({ ...result, valid: false, status: "valid-unchecked" }, {}, { now: NOW });
+  assert.equal(unchecked.decision, "accept", JSON.stringify(unchecked.violations));
 });
 
 test("a presentation preserves its subject's signed home registry", async () => {
