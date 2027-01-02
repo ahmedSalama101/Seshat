@@ -2331,10 +2331,15 @@ async function cmdRegistryRegister(args: Args): Promise<number> {
   if (result.status === 201 && typeof publishedUrl === "string") {
     if (documentOut !== null) {
       const previousC1 = decodeLayerCredential(passport.credentials.C1_core_identity as string).layer as C1CoreIdentity;
+      // The registry may have just assigned this DID its status entry; carrying it here is what keeps the version
+      // this command writes registrable, because a passport that declares no status entry is one the registry
+      // refuses and no verifier can check the status of.
+      const assigned = (result.body as { status_entry?: CredentialStatus }).status_entry;
       const renewed = await renewPassport({
         previous: passport,
         c1: { ...previousC1, did_document_url: publishedUrl },
         identity,
+        ...(assigned ? { credentialStatus: assigned } : {}),
       });
       writeOut(documentOut, JSON.stringify(renewed, null, 2));
       process.stdout.write(`wrote ${documentOut}: the passport now names the document the registry published\n`);

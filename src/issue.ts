@@ -761,6 +761,21 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
   })();
   const homeRegistry = options.homeRegistry === undefined ? previousHome : options.homeRegistry;
 
+  // The status entry is the DID's revocation pointer, and a renewal that dropped it would produce a passport no
+  // registry will take and no verifier can check the status of - silently, in the ordinary course of keeping a
+  // passport current. The registry hands the entry back at registration and the agent renews with it, so a renewal
+  // that names none carries the previous C1's; naming null is how a caller drops it on purpose.
+  const previousStatus = (() => {
+    const credential = options.previous.credentials.C1_core_identity;
+    if (typeof credential !== "string") return null;
+    try {
+      return (decodeLayerCredential(credential).credentialStatus as CredentialStatus | undefined) ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  const credentialStatus = options.credentialStatus === undefined ? previousStatus : options.credentialStatus;
+
   const c1Credential = await issueLayerCredential({
     layer: "C1_core_identity",
     payload: options.c1,
@@ -770,7 +785,7 @@ export async function renewPassport(options: RenewOptions): Promise<PassportEnve
     issuerKey: options.identity.keys.verification,
     now,
     validForSeconds: validity,
-    ...(options.credentialStatus ? { credentialStatus: options.credentialStatus } : {}),
+    ...(credentialStatus ? { credentialStatus } : {}),
     ...(homeRegistry ? { homeRegistry } : {}),
   });
 

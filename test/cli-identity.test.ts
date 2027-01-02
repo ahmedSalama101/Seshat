@@ -54,9 +54,12 @@ test("renew rotates a key and keeps the DID", async () => {
     assert.equal(seshat(["keygen", "--out", dir]).status, 0);
     const { draft } = writeDraft(dir);
     const passportPath = join(dir, "passport.json");
-    const list = await publishedList(dir);
+    // `--no-status`: this test is about the rotation, and a passport that declares a status entry needs a home
+    // registry for that entry to be checkable at all - without one the verifier refuses the passport by name
+    // ("a status is checked where the verifier looks, not where the presenter points"), which would make this a
+    // test about status. The status path has its own test below.
     assert.equal(
-      seshat(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--status", list.entry, "--out", passportPath]).status,
+      seshat(["issue", "--keys", join(dir, "agent.keys.json"), "--draft", draft, "--no-status", "--out", passportPath]).status,
       0,
     );
 
