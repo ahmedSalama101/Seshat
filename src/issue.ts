@@ -180,10 +180,23 @@ export async function issueLayerCredential(options: IssueLayerOptions): Promise<
 
 export interface LayerInput {
   layer: LayerKey;
-  payload: LayerPayload;
-  issuerDid: string;
-  issuerRole: IssuerRole;
-  issuerKey: AgentKeyPair;
+  /**
+   * A credential the issuer signed on its own machine, used as-is.
+   *
+   * The issuer is the party a third party actually is - a guild, a guard, a registry - and until this existed the
+   * only way it could sign a layer was to hand its private key file to the process assembling the subject's
+   * passport (`issuer_keys` in a draft). This is the alternative: the issuer signs a credential for the subject
+   * and sends the credential, and its key never leaves its own machine.
+   *
+   * When this is set, `payload` and `issuerKey` are not used; the credential's own `sub` and layer are checked
+   * against the passport being assembled, and its signature is checked by whoever verifies the passport, against
+   * the issuer's card - which is where every issuer's signature is checked in this build.
+   */
+  credential?: string;
+  payload?: LayerPayload;
+  issuerDid?: string;
+  issuerRole?: IssuerRole;
+  issuerKey?: AgentKeyPair;
   derivedFrom?: { issuer: string; vc_id: string; layer_hash: Sha3Hash } | null;
   validForSeconds?: number;
   credentialStatus?: CredentialStatus | null;
@@ -312,7 +325,7 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
     if (payloads[input.layer] !== undefined) {
       throw new PassportError(`layer ${input.layer} was supplied twice`);
     }
-    payloads[input.layer] = input.payload;
+    payloads[input.layer] = input.credential !== undefined ? decodeLayerCredential(input.credential).layer : input.payload;
   }
   if (payloads.C1_core_identity === undefined) {
     throw new PassportError("a passport needs C1_core_identity");
@@ -336,6 +349,38 @@ export async function assemblePassport(options: AssembleOptions): Promise<Passpo
   const expiries: number[] = [];
 
   for (const input of ordered) {
+    if (input.credential !== undefined) {
+      const decoded = decodeLayerCredential(input.credential);
+      if (decoded.seshat.layer !== input.layer) {
+        throw new PassportError(
+          `the credential supplied for ${input.layer} is a ${decoded.seshat.layer} credential`,
+          ["a layer's credential states which layer it is, and a passport places it by that statement"],
+        );
+      }
+      if (decoded.sub !== options.subjectDid) {
+        throw new PassportError(
+          `the ${input.layer} credential is about ${decoded.sub}, and this passport is about ${options.subjectDid}`,
+          ["an issuer signs a credential for a subject; placing it in another subject's passport would move it"],
+        );
+      }
+      if (input.layer === "C1_core_identity") {
+        throw new PassportError(
+          "C1 is the subject's own statement and cannot be supplied pre-signed",
+          ["C1 is signed by the DID's own key and carries its status entry, home registry and key archive"],
+        );
+      }
+      credentials[input.layer] = input.credential;
+      layerHashes[input.layer] = decoded.seshat.layer_hash;
+      issued.push(decoded.iat * 1000);
+      expiries.push(decoded.exp * 1000);
+      continue;
+    }
+    if (input.payload === undefined || input.issuerKey === undefined || input.issuerDid === undefined || input.issuerRole === undefined) {
+      throw new PassportError(
+        `layer ${input.layer} needs either a signed credential or a payload and its issuer's key`,
+        ["pass credential: <jws>, or payload plus issuerDid, issuerRole and issuerKey"],
+      );
+    }
     const credential = await issueLayerCredential({
       layer: input.layer,
       payload: input.payload,
