@@ -131,6 +131,30 @@ concurrency 1, 2.75 at concurrency 4 - because there is one core and the work is
 workers share it rather than overlapping. A deployment that verifies claims needs cores per concurrent
 verifier, not a queue, and this measurement is what says so.
 
+**What caching the prover's backend changed, and what it did not.** `proveClaim` used to open a backend on
+every call and destroy it afterwards, so every proof paid the reference string's init again - the cost the
+verifier's own cache documents as 78-89 ms against 6 ms with a key already in hand. It now takes a backend
+from a pool, one per core by default and sized by `SESHAT_ZK_BACKENDS`. Measured the same way, same box, at
+commit `a362773` before and on the branch after:
+
+| concurrency | backends | prove p50 | prove p95 | verify p50 | verify p95 | verify max | proofs/s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1, before | one per call | 518 ms | 548 ms | 35 ms | 43 ms | 46 ms | 1.83 |
+| 1, after | 1 | 462 ms | 496 ms | 26 ms | 43 ms | 51 ms | 2.08 |
+| 4, before | one per call | 1,943 ms | 2,078 ms | 105 ms | 169 ms | 171 ms | 2.00 |
+| 4, after | 1 | 1,883 ms | 3,247 ms | 47 ms | 307 ms | 1,380 ms | 2.08 |
+| 4, after | 4 | 1,892 ms | 2,157 ms | 139 ms | 196 ms | 268 ms | 2.08 |
+
+One at a time the pool is a straight win: proving 11% faster, verification 26% faster, throughput 14% higher,
+because the init is paid once instead of per proof. Under four at once on one core it is a trade, and the
+trade is worth stating rather than averaging away. With one backend the verification median returns inside
+the 100 ms bound (47 ms) and the tail does not (p95 307 ms, max 1,380 ms), because a verification issued
+while a proof is in the wasm call waits behind it on the same thread. With four backends the tail improves
+(268 ms) and the median worsens (139 ms), because four reference strings compete for one core. Neither
+configuration holds 100 ms at the 95th on one core, and proving at concurrency 4 stays outside 800 ms in
+both - which is the earlier paragraph's conclusion, now with the pool's numbers under it: the bound at four
+in flight needs cores, and the pool is what makes a machine with cores use them.
+
 **What they do not say.** Nothing about the device the requirement is about. The Chrome measurement in
 SPEC §12.52 already shows the generation bound missed where a claim would actually be proved - 1,041 ms of
 proof inside 4,481 ms from page load to a verified proof - and no measurement here changes that. R-047 stays

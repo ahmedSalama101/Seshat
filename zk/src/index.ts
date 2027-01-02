@@ -15,7 +15,7 @@
  * package but on the other side of the wall: the verifier does not import it.
  */
 
-export { proveClaim, windowRoot, type ProveOptions } from "./prover.js";
+export { closeProver, proveClaim, proverBackendStats, windowRoot, type ProveOptions } from "./prover.js";
 export { verifyClaim, closeVerifier, type VerifyOptions } from "./verifier.js";
 export { checkCrs, defaultCrsDir, ensureCrsDir, mergePins, pinnedHashes, CRS_FILES, SRS_SIZE, type CrsCheck } from "./crs.js";
 export { fetchPinnedCrs } from "./crs-fetch.js";
