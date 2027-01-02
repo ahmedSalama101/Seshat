@@ -236,10 +236,19 @@ def assemble_passport(credentials, *, issuers=None, attestations=None, previous=
     return out
 
 
-def trust_level(kind, issuer, subject, role, *, trusted=False):
+def trust_level(kind, issuer, subject, role, *, trusted=False, role_attested=False):
+    """A role string is the signer's claim about itself (SPEC 18.3).
+
+    `trusted` says the verifier holds the issuer's card from a source it chose, which makes the
+    signature worth checking; it says nothing about the role. `role_attested` says a registry attested
+    that this DID is registered in the role this layer requires, and only that reaches
+    `role-attested`.
+    """
     if issuer == subject:
         return "self-asserted"
-    return "role-attested" if trusted and role in MANDATED[kind] else "peer-attested"
+    if not (trusted and role in MANDATED[kind]):
+        return "peer-attested"
+    return "role-attested" if role_attested else "self-claimed-role"
 
 
 def strength(levels, sources, *, issuers, attested_issuer=None):
@@ -294,7 +303,7 @@ def _cross_layer(bodies):
             require(instant(cert["last_assessed"]) >= created, "cross-layer", "last_assessed predates identity")
 
 
-def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_source=None, static_revocations=None,
+def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_source=None, role_attestations=None, static_revocations=None,
                     status_lists=None, known_registries=None, seen_serials=None, status_publishers=None,
                     require_revocation=False, allow_unchecked_status=False, max_status_age=None,
                     live_freshness=True, attested_issuers=None, quorum_groups=None,
@@ -342,7 +351,11 @@ def verify_passport(passport, *, now=None, trusted_cards=None, trusted_card_sour
                     isinstance(derived.get("vc_id"), str) and is_hash(derived.get("layer_hash"))), "derived-from")
             result.issuer_sources[kind] = "trusted" if issuer in cards and issuer != subject else (
                 "subject" if issuer == subject else "presenter")
-            result.levels[kind] = trust_level(kind, issuer, subject, role, trusted=issuer in cards)
+            result.levels[kind] = trust_level(
+                kind, issuer, subject, role,
+                trusted=issuer in cards,
+                role_attested=role_attestations.get(issuer) == role if role_attestations else False,
+            )
             result.checks[f"{kind}:issuer-card-source"] = "pass" if issuer in cards and issuer != subject else "skipped"
             bodies[kind] = body
         result.checks["layer-credentials"] = "pass"
