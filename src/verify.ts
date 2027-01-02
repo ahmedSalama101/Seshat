@@ -689,7 +689,13 @@ async function resolveSignerKey(
     // verifier holds is (SECURITY-REVIEW-DOCS 1).
     const cardCredential = ctx.cards[did] ?? ctx.issuerCards[did];
     if (!cardCredential) {
-      return { error: `no issuer card for ${did}, so its key cannot be resolved offline` };
+      // An outsider reading this line is holding a passport with a layer it cannot check, and the fix is not
+      // obvious from "no card": the card is the issuer's own C1, a registry serves it at /card/<did>, and
+      // --trusted-cards is where a verifier puts it. Naming the next step is the difference between a refusal and
+      // a dead end.
+      return {
+        error: `no issuer card for ${did}, so its key cannot be resolved offline: pass --trusted-cards with that issuer's card, or fetch it from the registry that holds that DID, which serves it at GET /card/<did>`,
+      };
     }
     const verified = await verifyRegistryCard(cardCredential, did);
     if (!verified.valid || verified.card === null) {
