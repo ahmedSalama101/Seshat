@@ -38,7 +38,7 @@ it instead of leaving a sentence that reads fine.
 | R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts`<br>`src/cli.ts`<br>`src/crosslayer.ts`<br>`src/sample.ts`<br>`src/verify.ts` | `test/cli-issue-verify.test.ts`<br>`test/crosslayer.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
 | R-024 | guarded | R-024 | `src/verify.ts` | `test/requirement-guards.test.ts` |
 | R-025 | guarded | 18.2 | `src/verify.ts` | `test/crosslayer.test.ts` |
-| R-026 | guarded | R-026 | `src/verify.ts`<br>`zk/src/verifier.ts` | `test/requirement-named-guards.test.ts`<br>`zk/test/zk.test.ts` *(import only)* |
+| R-026 | guarded | R-026 | `src/verify.ts`<br>`zk/src/verifier.ts` | `test/requirement-named-guards.test.ts`<br>`zk/test/prover-backend-cache.test.ts` *(import only)*<br>`zk/test/zk.test.ts` *(import only)* |
 | R-027 | guarded | 9.3, 12.57 | `src/monitor.ts`<br>`src/live-feed.ts` | `test/live-feed.test.ts` |
 | R-028 | guarded | 12.21 | `src/issue.ts`<br>`src/chain.ts`<br>`src/lifecycle.ts` | `test/chain.test.ts`<br>`test/lifecycle-transitions.test.ts`<br>`test/lifecycle.test.ts` |
 | R-029 | guarded | R-029 | `src/issue.ts`<br>`src/anchor.ts`<br>`src/anchor-send.ts`<br>`src/anchor-tx.ts` | `test/anchor-live-record.test.ts`<br>`test/anchor-receipt.test.ts`<br>`test/anchor-send.test.ts`<br>`test/anchor-tx.test.ts`<br>`test/anchor.test.ts` |
