@@ -347,7 +347,18 @@ test("one DID holding all three mandated roles does not make a strong passport",
 
     assert.equal(facts.valid, true);
     assert.equal(facts.offline.strength, "weak", "one party in three roles is not three attestations");
-    assert.match(facts.offline.strengthReasons.join(" "), /distinct parties/);
+    // §18.3 closed the half of this the review named: a layer is `role-attested` only when the
+    // registry that holds its issuer attests the role, and this registry recorded no role at all. So
+    // none of the three can be role-attested, whoever signed it. (This assertion read
+    // /distinct parties/ until the rule: the layers were role-attested and only the strength rule
+    // noticed the shared party.)
+    assert.equal(
+      offline.layers.filter(
+        (layer) => layer.present && ["C2_technical_qualifications", "C3_security_record", "C4_economic_reputation"].includes(layer.layer) && layer.trust === "role-attested",
+      ).length,
+      0,
+      "a registration that records no role cannot make a layer role-attested",
+    );
 
     // The registry recorded the issuer with no role at all, and that is enough: `role-attested`
     // comes from the registration, not from the role anybody claimed.
@@ -422,8 +433,15 @@ test("shipping a genuine issuer card does not make a passport weaker online than
     // (Both are weak now for another reason, ECONOMIC 2: one DID holds all three roles. What this
     // test pins is that disclosing the card changes nothing.)
     assert.equal(withCard.offline.strength, withoutCard.offline.strength);
-    assert.deepEqual(withCard.offline.strengthReasons, withoutCard.offline.strengthReasons);
-    assert.doesNotMatch(withCard.offline.strengthReasons.join(" "), /came with the passport/);
+    // Disclosing the card costs nothing, and now it buys nothing either: with no role in the
+    // registry's record, neither passport can reach role-attested (SPEC §18.3), so the difference the
+    // review measured between shipping a card and stripping it is gone rather than merely inverted.
+    assert.equal(
+      withoutCard.offline.strengthReasons.some((reason) => /role-attested identity/.test(reason)),
+      false,
+      `a registration with no role cannot buy role-attested standing: ${withoutCard.offline.strengthReasons.join("; ")}`,
+    );
+    assert.equal(withCard.offline.strengthReasons.some((reason) => /role-attested identity/.test(reason)), false);
 
     // And offline the two properties are mutually exclusive: the passport that is strong online
     // does not verify at all without a registry, because its issuer's key cannot be resolved.

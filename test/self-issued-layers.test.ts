@@ -33,6 +33,7 @@ import {
   type PassportEnvelope,
 } from "../src/index.js";
 import { SELF_ISSUED_LAYERS, guildParty, cardsOf } from "./fixtures/identities.js";
+import { registryAttesting } from "./fixtures/role-attestation.js";
 
 const NOW = new Date("2026-12-14T09:00:00.000Z");
 const PAYLOAD = ((payload: unknown) => payload) as (payload: unknown) => LayerInput["payload"];
@@ -144,12 +145,16 @@ test("a guild's credential is not refused, and needs no escape", async () => {
   } as LayerInput;
   const built = await assemblePassport({ subjectDid: subject.did, now: NOW, layers });
 
+  // The guild's card names its key; the registry's attestation is what says the key holds the guild
+  // role this layer requires (SPEC §18.3).
+  const { roleAttestations } = await registryAttesting([{ did: guild.identity.did, role: "guild" }], { now: NOW });
   const result = await verifyPassport(built, {
     revocations: emptyRevocationList(NOW),
     now: NOW,
     allowSelfIssuedLayers: ["C3_security_record", "C4_economic_reputation", "C5_affiliations", "C6_scientific_record", "C7_live_operational"],
     trustedCards: cardsOf(guild),
     trustedCardSource: "own-list",
+    roleAttestations,
   });
   const c2 = result.layers.find((entry) => entry.layer === "C2_technical_qualifications");
   assert.equal(c2?.checks.find((entry) => entry.id === "issuer-role")?.status, "pass");

@@ -108,15 +108,18 @@ export type IssuerRole = (typeof ISSUER_ROLES)[number];
 /**
  * How much a layer's content is worth, derived by the verifier:
  *
- *   self-asserted  the issuer is the subject: the agent's own account of itself
- *   peer-attested  another party signed it, but not in the role this layer requires
- *   role-attested  another party signed it in the role this layer requires
+ *   self-asserted       the issuer is the subject: the agent's own account of itself
+ *   peer-attested       another party signed it, but not in the role this layer requires
+ *   self-claimed-role   another party signed it and named itself the role this layer requires,
+ *                       and no registry vouches that it holds that role
+ *   role-attested       a registry attests that the signing DID is registered in the role this
+ *                       layer requires
  *
- * `role-attested` means "a key belonging to a DID other than the subject signed this in
- * the mandated role". Until the registry exists (S5) nothing proves that DID belongs to
- * the organisation it names; see docs/SPEC.md §10.
+ * A role string inside a credential is the signer's claim about itself. `role-attested` is the
+ * only level that rests on someone else's statement about the signer, and that statement is the
+ * registry's attestation; see docs/SPEC.md §18.3.
  */
-export const TRUST_LEVELS = ["self-asserted", "peer-attested", "role-attested"] as const;
+export const TRUST_LEVELS = ["self-asserted", "peer-attested", "self-claimed-role", "role-attested"] as const;
 export type TrustLevel = (typeof TRUST_LEVELS)[number];
 
 /** One key, current or archived. The archive is what lets an old signature still verify. */

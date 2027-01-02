@@ -13,6 +13,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { registryAttesting } from "./fixtures/role-attestation.js";
 import {
   assemblePassport,
   charter,
@@ -242,12 +243,23 @@ test("an agent that starts with only a self-issued C1 ends strong, because three
 
   const passport = await assemblePassport({ subjectDid: subject.did, now: NOW, layers });
   const attested = new Set([guildIdentity.did, guard.did, reputation.did]);
+  // What makes the three third-party layers role-attested rather than self-claimed: the registry's
+  // attestation that each issuer is registered in the role its layer requires (SPEC §18.3).
+  const { roleAttestations } = await registryAttesting(
+    [
+      { did: guildIdentity.did, role: MANDATED_ROLES.C2_technical_qualifications[0] },
+      { did: guard.did, role: MANDATED_ROLES.C3_security_record[0] },
+      { did: reputation.did, role: MANDATED_ROLES.C4_economic_reputation[0] },
+    ],
+    { now: NOW },
+  );
 
   const roleAttested = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS,
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: cards,
     trustedCardSource: "registry-record",
+    roleAttestations,
   });
   // Unchecked because this passport names no home registry and carries no binding; the strength rule this test is
   // about - three other parties signed, so the identity is role-attested rather than weak - is asserted below.
@@ -260,6 +272,7 @@ test("an agent that starts with only a self-issued C1 ends strong, because three
     now: NOW,
     trustedCards: cards,
     trustedCardSource: "registry-record",
+    roleAttestations,
     attestedIssuers: attested,
   });
   assert.equal(strong.strength, "strong", JSON.stringify(strong.strengthReasons));

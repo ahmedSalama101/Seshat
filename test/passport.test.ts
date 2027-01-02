@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { roleAttestationsOfPassport } from "./fixtures/role-attestation.js";
 import {
   addRevocation,
   assemblePassport,
@@ -43,6 +44,14 @@ import { registryBindingFixture } from "./fixtures/binding.js";
 import { SELF_ISSUED_LAYERS } from "./fixtures/identities.js";
 
 const NOW = new Date("2026-12-14T09:00:00.000Z");
+
+/**
+ * What a verifier needs before a third-party layer's role counts: the registry's attestation that the
+ * signing DID is registered in the role the layer requires. A card on its own names a key, not a role.
+ */
+async function attestationsFor(passport: PassportEnvelope, now: Date = NOW) {
+  return (await roleAttestationsOfPassport(passport, { now })).roleAttestations;
+}
 
 // A valid verdict now needs the registry's own statement that a key is its DID's. The one test here that asserts
 // `valid` reads a passport that carries this fixture registry's binding, and pins its key. (SECURITY: F1, F5)
@@ -372,6 +381,7 @@ test("the same passport with attested C2, C3 and C4 is strong when the verifier 
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: { ...(passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const,
+    roleAttestations: await attestationsFor(passport),
   });
 
   // Unchecked for the same reason as the test above - no home registry, no binding - and role-attested for the
@@ -406,6 +416,7 @@ test("the same passport with attested C2, C3 and C4 is strong when the verifier 
     now: NOW,
     trustedCards: { ...(passport.issuers ?? {}) },
     trustedCardSource: "registry-record" as const,
+    roleAttestations: await attestationsFor(passport),
     attestedIssuers: issuers,
   });
   assert.equal(accepted.strength, "strong");
@@ -433,6 +444,7 @@ test("the same C2 claims under two signers read at different trust", async () =>
     revocations: emptyRevocationList(NOW),
     now: NOW,
     trustedCards: { ...(attested.passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const,
+    roleAttestations: await attestationsFor(attested.passport),
   });
   // The same passport without a trusted card for the guild is worth less: somebody signed the
   // layer, and this verifier cannot say who.
@@ -485,14 +497,18 @@ test("the same C2 claims under two signers read at different trust", async () =>
   assert.equal(attestedPayload.credentials[0]?.issuer_did, guild.did);
 });
 
-test("trust levels follow the issuer relationship, not the role string", async () => {
+test("a role string is the signer's claim about itself, and the issuer relationship caps it", async () => {
   assert.equal(
     trustLevelFor({ layer: "C3_security_record", issuerDid: "did:seshat:a", subjectDid: "did:seshat:a", issuerRole: "guard" }),
     "self-asserted",
   );
+  // A third party naming itself the mandated role is `self-claimed-role`: nothing in the credential
+  // says it holds that role, and a verifier lifts it to `role-attested` only on the registry's
+  // attestation (SPEC §18.3). Before that rule this assertion read "role-attested", which was the
+  // defect: the string was the whole of the evidence.
   assert.equal(
     trustLevelFor({ layer: "C3_security_record", issuerDid: "did:seshat:b", subjectDid: "did:seshat:a", issuerRole: "guard" }),
-    "role-attested",
+    "self-claimed-role",
   );
   assert.equal(
     trustLevelFor({ layer: "C3_security_record", issuerDid: "did:seshat:b", subjectDid: "did:seshat:a", issuerRole: "guild" }),
@@ -729,7 +745,13 @@ test("strong is bound to attested: a known issuer does not make a passport stron
     c3Issuer: generateAgentIdentity(),
     c4Issuer: generateAgentIdentity(),
   });
-  const base = { revocations: emptyRevocationList(NOW), now: NOW, trustedCards: { ...(passport.issuers ?? {}) }, trustedCardSource: "registry-record" as const };
+  const base = {
+    revocations: emptyRevocationList(NOW),
+    now: NOW,
+    trustedCards: { ...(passport.issuers ?? {}) },
+    trustedCardSource: "registry-record" as const,
+    roleAttestations: await attestationsFor(passport),
+  };
   const issuerDids = Object.keys(passport.issuers ?? {});
 
   const known = await verifyPassport(passport, { allowSelfIssuedLayers: SELF_ISSUED_LAYERS, ...base, attestedIssuers: new Set<string>() });

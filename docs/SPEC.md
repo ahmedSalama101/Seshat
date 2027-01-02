@@ -5743,6 +5743,43 @@ name. What it authorises is the replacement of a credential set, not a change to
 
 
 
+### 18.3 Who attests a role (R-023, R-101)
+
+A layer credential carries `seshat.issuer_role`: the role its signer says it holds. Until this
+section that string was the whole of the evidence. A DID registered as an ordinary agent could sign
+C2 naming itself `guild`, and a verifier holding its card graded the layer `role-attested` and the
+passport `valid`. The registry's record of what it had accepted the DID as was never published, so a
+verifier had nothing to check.
+
+The trust a layer is graded at is now:
+
+| level | what it means |
+| --- | --- |
+| `self-asserted` | the issuer is the subject |
+| `peer-attested` | another party signed it, in a role this layer does not ask for |
+| `self-claimed-role` | another party signed it and named itself the role this layer asks for, and no registry attests that role |
+| `role-attested` | the registry that holds the signing DID attests that it is registered in the role this layer asks for |
+
+**Who attests.** The registry that holds the DID, in an attestation it signs with its own verification
+key: a compact JWS whose payload names the registry (`iss`), the DID (`sub`), and `seshat.kind` and
+`seshat.issuer_role` as the registry recorded them. It is served with the DID's card at
+`GET /card/<did>` as `attestation`, and `seshat card fetch` writes it into the card file together with
+the registry's own card (`registry_card`), so a verifier that fetched a card can check it offline.
+
+**Who trusts whom.** The attestation is checked against the registry's card: the verifier resolves the
+registry's key from the card it holds, verifies the signature, and requires `sub` to be the layer's
+issuer, `kind` to be `issuer`, and `issuer_role` to be one this layer mandates. A registry a verifier
+holds no card for attests nothing, in the same way an issuer it holds no card for proves nothing. What
+the attestation adds is not trust in the registry; it is the registry's statement, which a verifier
+that already chose the registry can now read.
+
+**What changes for an existing passport.** Nothing about verification: every credential that verified
+before still verifies. What changes is the word next to it. A card names a key, and a role is worth
+what the registry says it is worth, so a passport whose issuers are not registered anywhere, or are
+registered without a role, grades its third-party layers `self-claimed-role` and is no longer
+`role-attested` or `strong`. A registry that serves no attestation is in the same position: its
+registrants keep their cards and lose the claim.
+
 ### 18.2 Cross-layer consistency (R-023)
 
 Each layer credential is verified on its own: signature, issuer authority, status, dates. Nothing

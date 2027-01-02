@@ -32,6 +32,7 @@ import {
   type PassportEnvelope,
 } from "../src/index.js";
 import { registryBindingFixture } from "./fixtures/binding.js";
+import { registryAttesting } from "./fixtures/role-attestation.js";
 
 const NOW = new Date("2026-12-14T10:00:00.000Z");
 // A valid verdict now needs the registry's own statement that a key is its DID's: a passport with no binding is
@@ -195,8 +196,30 @@ test("--trusted-cards with the issuers' own passports reaches role-attested", as
     writeFileSync(passportPath, JSON.stringify(fx.passport));
     const cardsDir = join(dir, "cards");
     mkdirSync(cardsDir);
+    // A card names a key; the role a layer requires is worth what the registry's attestation, served
+    // with the card, says it is (SPEC §18.3). `card fetch` writes these files in this shape.
+    const { roleAttestations, registry } = await registryAttesting(
+      [
+        { did: fx.guild.did, role: "guild" },
+        { did: fx.guard.did, role: "guard" },
+      ],
+      { now: NOW },
+    );
     for (const [did, passport] of Object.entries(fx.issuerPassports)) {
-      writeFileSync(join(cardsDir, `${did.slice(-12)}.json`), JSON.stringify(passport));
+      const held = roleAttestations[did];
+      writeFileSync(
+        join(cardsDir, `${did.slice(-12)}.json`),
+        JSON.stringify(
+          held === undefined
+            ? passport
+            : {
+                did,
+                c1_credential: passport.credentials.C1_core_identity,
+                attestation: held.attestation,
+                registry_card: { did: registry.did, c1_credential: held.registryCard },
+              },
+        ),
+      );
     }
 
     const run = runCli(["verify", passportPath, "--trusted-cards", cardsDir]);
@@ -222,7 +245,16 @@ test("the flag is what turns a policy's role-attested requirement into an accept
     );
     const cardsDir = join(dir, "cards");
     mkdirSync(cardsDir);
-    writeFileSync(join(cardsDir, "guild.json"), JSON.stringify(fx.issuerPassports[fx.guild.did]));
+    const { roleAttestations, registry } = await registryAttesting([{ did: fx.guild.did, role: "guild" }], { now: NOW });
+    writeFileSync(
+      join(cardsDir, "guild.json"),
+      JSON.stringify({
+        did: fx.guild.did,
+        c1_credential: fx.issuerPassports[fx.guild.did]?.credentials.C1_core_identity,
+        attestation: roleAttestations[fx.guild.did]?.attestation,
+        registry_card: { did: registry.did, c1_credential: roleAttestations[fx.guild.did]?.registryCard },
+      }),
+    );
 
     // The passport carries the registry's binding, so the command is given the key it is checked against - the same
     // way an operator who trusts one registry pins it. (SECURITY: F1, F5)
@@ -249,7 +281,16 @@ test("a registry card file is read as one, and reaches role-attested on its own"
     writeFileSync(passportPath, JSON.stringify(fx.passport));
     const cardPath = join(dir, "card.json");
     const card = fx.issuerPassports[fx.guild.did]?.credentials.C1_core_identity as string;
-    writeFileSync(cardPath, JSON.stringify({ did: fx.guild.did, c1_credential: card }));
+    const { roleAttestations, registry } = await registryAttesting([{ did: fx.guild.did, role: "guild" }], { now: NOW });
+    writeFileSync(
+      cardPath,
+      JSON.stringify({
+        did: fx.guild.did,
+        c1_credential: card,
+        attestation: roleAttestations[fx.guild.did]?.attestation,
+        registry_card: { did: registry.did, c1_credential: roleAttestations[fx.guild.did]?.registryCard },
+      }),
+    );
 
     const run = runCli(["verify", passportPath, "--trusted-cards", cardPath]);
     assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);

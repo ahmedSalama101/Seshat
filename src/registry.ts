@@ -51,6 +51,7 @@ import {
 
 import { checkMtpReport, transparencyObligation } from "./transparency.js";
 import { recoveryUse, type RecoveryUse } from "./recovery.js";
+import { issueRegistryAttestation } from "./registry-attestation.js";
 import { authorizeRequest, consumePersistedNonce, REQUEST_MAX_AGE_SECONDS, reservationBindingC1, reservationCardLabelProblem, signRequest, signedRequestFrom, verifyRequestSignature } from "./registry-auth.js";
 import { verifyHttpRequest, type HttpMessage } from "./http-signature.js";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
@@ -3884,7 +3885,20 @@ async function startLockedRegistryServer(options: RegistryServerOptions, serveLo
           }
           const record = store.get(did);
           if (!record) return json(response, { status: 404, body: { error: "notFound", did } });
-          return json(response, { status: 200, body: { did, c1_credential: record.c1_credential } });
+          // What this registry accepted the DID as, signed with its own key. A card alone proves a key;
+          // the role a layer credential names is the signer's claim about itself until the registry that
+          // holds the DID says otherwise, and this is where it says it.
+          const attestation = await issueRegistryAttestation({
+            registryDid: store.registryDid,
+            registryKey: store.identity.keys.verification,
+            did,
+            kind: record.kind,
+            issuerRole: record.issuer_role,
+          });
+          return json(response, {
+            status: 200,
+            body: { did, c1_credential: record.c1_credential, attestation },
+          });
         }
 
         // --- the PUP register (R-063) -------------------------------------------------------------------
@@ -5776,6 +5790,28 @@ export async function verifyOnline(
   }
   if (registryCard) trustedCards[store.registryDid] = registryCard;
 
+  // What this registry registered each of those DIDs as, signed with its own key: the same JWS it
+  // serves with the card. A card names a key, and a layer's role is worth what this says it is -
+  // without it the layer is `self-claimed-role`, however the issuer described itself.
+  const roleAttestations: Record<string, { attestation: string; registryCard: string }> = {};
+  if (registryCard !== undefined) {
+    for (const did of Object.keys(trustedCards)) {
+      const record = did === store.registryDid ? null : store.get(did);
+      if (record === null) continue;
+      roleAttestations[did] = {
+        attestation: await issueRegistryAttestation({
+          registryDid: store.registryDid,
+          registryKey: store.identity.keys.verification,
+          did,
+          kind: record.kind,
+          issuerRole: record.issuer_role,
+          now,
+        }),
+        registryCard,
+      };
+    }
+  }
+
   // What the federated walk already established about the binding, sealed so the verdict can tell whether it is
   // about this passport. The walk held the home registry's card and fetched the statement from it, so asking again
   // here would be the same question twice - and, for a home this registry does not hold, the only way to answer it.
@@ -5817,6 +5853,7 @@ export async function verifyOnline(
     ...(walkedBinding !== undefined ? { registryBindingEvidence: walkedBinding } : {}),
     trustedCards,
     trustedCardSource: "registry-record" as const,
+    ...(Object.keys(roleAttestations).length > 0 ? { roleAttestations } : {}),
     statusLists: fetcher,
     now,
     knownRegistries: policy.knownRegistries ?? [store.registryDid],
@@ -6076,7 +6113,7 @@ export class RegistryClient {
    * the issuer's own C1 which this registry serves. Refusing a response about another DID is the point: a
    * registry answers for the DIDs it holds and for no others.
    */
-  async card(did: string): Promise<{ did: string; c1_credential: string }> {
+  async card(did: string): Promise<{ did: string; c1_credential: string; attestation?: string }> {
     const answer = await this.call("GET", `/card/${encodeURIComponent(did)}`);
     if (answer.status !== 200) {
       throw new PassportError(
@@ -6091,7 +6128,28 @@ export class RegistryClient {
         ["a card is that DID's own C1 credential, served by the registry that holds it"],
       );
     }
-    return { did, c1_credential: body.c1_credential };
+    const attestation = typeof (body as { attestation?: unknown }).attestation === "string"
+      ? ((body as { attestation: string }).attestation)
+      : undefined;
+    return { did, c1_credential: body.c1_credential, ...(attestation ? { attestation } : {}) };
+  }
+
+  /**
+   * The registry's own card, `{did, c1_credential}`, as served at `GET /card`.
+   *
+   * A verifier needs it to check the registry's attestations: the signature on one is the registry's, and
+   * the card is the artefact that names the registry's key.
+   */
+  async registryCard(): Promise<{ did: string; c1_credential: string }> {
+    const answer = await this.call("GET", "/card");
+    if (answer.status !== 200) {
+      throw new PassportError(`the registry at ${this.baseUrl} answered ${answer.status} for its own card`);
+    }
+    const body = answer.body as { did?: unknown; c1_credential?: unknown };
+    if (typeof body.did !== "string" || typeof body.c1_credential !== "string") {
+      throw new PassportError(`the registry at ${this.baseUrl} served no card, so its attestations cannot be checked`);
+    }
+    return { did: body.did, c1_credential: body.c1_credential };
   }
 
   async registryDid(): Promise<string> {

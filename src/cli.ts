@@ -689,7 +689,11 @@ function readPassport(path: string): PassportEnvelope {
  * was pointed at would launder exactly the cards this flag exists to replace. So pointing this flag
  * at the passport being verified adds one card, for that passport's own subject, and nothing else.
  */
-function loadTrustedCards(path: string): { cards: Record<string, string>; files: number } {
+function loadTrustedCards(path: string): {
+  cards: Record<string, string>;
+  files: number;
+  roleAttestations: Record<string, { attestation: string; registryCard: string }>;
+} {
   const target = resolve(path);
   if (!existsSync(target)) throw new Error(`--trusted-cards ${path}: no such file or directory`);
   const files: string[] = [];
@@ -701,12 +705,28 @@ function loadTrustedCards(path: string): { cards: Record<string, string>; files:
     files.push(target);
   }
   const cards: Record<string, string> = {};
+  const roleAttestations: Record<string, { attestation: string; registryCard: string }> = {};
   for (const file of files) {
     const raw = readJson(file);
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) continue;
     const record = raw as Record<string, unknown>;
     if (typeof record.did === "string" && typeof record.c1_credential === "string") {
       cards[record.did] = record.c1_credential;
+      // The registry's attestation of what this DID is, when the file carries one. Without it the DID's
+      // role stays self-claimed: a card names a key, and only the registry says what role the key holds.
+      const registryCard = record.registry_card as { did?: unknown; c1_credential?: unknown } | undefined;
+      if (
+        typeof record.attestation === "string" &&
+        registryCard !== undefined &&
+        typeof registryCard === "object" &&
+        registryCard !== null &&
+        typeof registryCard.c1_credential === "string"
+      ) {
+        roleAttestations[record.did] = {
+          attestation: record.attestation,
+          registryCard: registryCard.c1_credential,
+        };
+      }
       continue;
     }
     const c1 = (record.credentials as Record<string, unknown> | undefined)?.C1_core_identity;
@@ -724,7 +744,7 @@ function loadTrustedCards(path: string): { cards: Record<string, string>; files:
       `--trusted-cards ${path}: no card found. A card file is { "did": ..., "c1_credential": ... }; a passport contributes only its own subject's C1`,
     );
   }
-  return { cards, files: files.length };
+  return { cards, files: files.length, roleAttestations };
 }
 
 /**
@@ -1254,6 +1274,9 @@ async function cmdVerify(args: Args): Promise<number> {
           trustedCards: { ...(trusted?.cards ?? {}), ...(counterpart?.cards ?? {}) },
           trustedCardSource: "own-list" as const,
         }
+      : {}),
+    ...(trusted !== null && Object.keys(trusted.roleAttestations).length > 0
+      ? { roleAttestations: trusted.roleAttestations }
       : {}),
     ...(counterpart !== null ? { counterpartAttestations: counterpart.attestations } : {}),
     ...(knownRegistries.length > 0 ? { knownRegistries } : {}),
@@ -2884,10 +2907,22 @@ async function cmdCardFetch(args: Args): Promise<number> {
       );
     }
   }
-  writeOut(outPath, JSON.stringify(card, null, 2));
+  // The registry's own card travels with the attestation: the attestation's signature is the
+  // registry's, and the card is what names the key it is checked against.
+  const registryCard = card.attestation === undefined ? null : await client.registryCard();
+  const file = {
+    ...card,
+    ...(registryCard === null ? {} : { registry_card: registryCard }),
+  };
+  writeOut(outPath, JSON.stringify(file, null, 2));
   process.stdout.write(`wrote ${outPath}\n`);
   process.stdout.write(`did     ${card.did}\n`);
   process.stdout.write(`issuer  ${decoded.iss} (${decoded.seshat.issuer_role})\n`);
+  process.stdout.write(
+    card.attestation === undefined
+      ? `role    this registry publishes no attestation for the DID, so its role is self-claimed\n`
+      : `role    attested by ${registryCard === null ? "the registry" : registryCard.did}\n`,
+  );
   process.stdout.write(`use it  verify <passport> --trusted-cards ${outPath}\n`);
   return 0;
 }

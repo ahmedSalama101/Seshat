@@ -860,6 +860,8 @@ export function describeAttestationTrust(level: TrustLevel): string {
       return "the agent vouched for itself; this raises nothing";
     case "peer-attested":
       return "a client who was party to the work vouches for it (not the registry the paper mandates)";
+    case "self-claimed-role":
+      return "a party signed it and names itself the role this layer requires, with no registry vouching for that role";
     case "role-attested":
       return "attested by a party in the role this layer requires";
   }

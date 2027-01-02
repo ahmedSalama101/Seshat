@@ -12,6 +12,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { registryAttesting } from "./fixtures/role-attestation.js";
 import {
   assemblePassport,
   emptyRevocationList,
@@ -114,7 +115,11 @@ test("a forged card echoed back through trustedCards does not lift the cap", asy
     trustedCardSource: "registry-record",
   });
   const declaredC2 = declared.layers.find((layer) => layer.layer === "C2_technical_qualifications");
-  assert.equal(declaredC2?.trust, "role-attested");
+  // A card from a source the caller names is a source, and that is all it is: it proves the key, and
+  // the role the credential claims stays the signer's own claim until the registry that holds the DID
+  // attests it (SPEC §18.3). This assertion read "role-attested" until that rule, which is exactly the
+  // hole the forged card walked through.
+  assert.equal(declaredC2?.trust, "self-claimed-role");
 });
 
 test("a key retired after it signed a layer still verifies that layer", async () => {
@@ -166,11 +171,16 @@ test("a key retired after it signed a layer still verifies that layer", async ()
   // A verifier looking at the passport two days later. The key was current when the C2 was signed
   // and is retired now: the credential stands, because a rotation is not a reason to disown what
   // the old key signed.
+  const { roleAttestations } = await registryAttesting(
+    [{ did: guild.did, role: MANDATED_ROLES.C2_technical_qualifications[0] }],
+    { now: NOW },
+  );
   const later = await verifyPassport(passport, {
     revocations: emptyRevocationList(),
     now: new Date(NOW.getTime() + 2 * DAY),
     trustedCards: { [guild.did]: rotatedCard },
     trustedCardSource: "registry-record",
+    roleAttestations,
   });
   const laterC2 = later.layers.find((layer) => layer.layer === "C2_technical_qualifications");
   assert.equal(
