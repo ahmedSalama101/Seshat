@@ -2,3 +2,5 @@ dist/
 node_modules/
 .crs-cache/
 circuits/*/target/
+crs/bn254_g1.dat
+crs/crs.lock

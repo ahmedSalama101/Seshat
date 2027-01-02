@@ -20,6 +20,75 @@ import { CIRCUIT_FOR_CLAIM, encodeInputs, loadArtifact } from "./circuit.js";
 import { checkCrs, defaultCrsDir, SRS_SIZE } from "./crs.js";
 import { bytesToField, fieldToBytes } from "./log-root.js";
 
+/**
+ * The prover's backends: created once, and bounded.
+ *
+ * `proveClaim` used to open a backend on every call and destroy it afterwards, so every proof paid the
+ * reference string's init again - the same cost the verifier's own cache documents as 78-89 ms against 6 ms
+ * with a key already in hand. One backend serves one proof at a time: the library's instance is a wasm module
+ * with per-call state, and two proofs interleaving inside one instance is not something this package can
+ * promise. A deployment with more cores raises `SESHAT_ZK_BACKENDS` rather than hoping.
+ *
+ * The default is one. On a single core a second backend buys nothing - the proofs share the core either way -
+ * and on more cores the right number is the number of proofs the machine can actually run at once.
+ */
+const backends = {
+  crsDir: "",
+  created: 0,
+  idle: [] as Barretenberg[],
+  waiting: [] as ((api: Barretenberg) => void)[],
+};
+
+/** How many backends may exist at once. `SESHAT_ZK_BACKENDS`, one by default. */
+function backendLimit(): number {
+  const raw = Number(process.env.SESHAT_ZK_BACKENDS ?? 1);
+  return Number.isInteger(raw) && raw >= 1 ? raw : 1;
+}
+
+/** What the pool has done, for a test that has to see the reuse rather than trust it. */
+export function proverBackendStats(): { created: number; idle: number; waiting: number; limit: number } {
+  return { created: backends.created, idle: backends.idle.length, waiting: backends.waiting.length, limit: backendLimit() };
+}
+
+async function acquireBackend(crsDir: string): Promise<{ api: Barretenberg; release: () => void }> {
+  if (backends.crsDir !== crsDir) {
+    for (const api of backends.idle) await api.destroy();
+    backends.idle = [];
+    backends.created = 0;
+    backends.crsDir = crsDir;
+  }
+  const release = (api: Barretenberg): void => {
+    const next = backends.waiting.shift();
+    if (next !== undefined) next(api);
+    else backends.idle.push(api);
+  };
+  const idle = backends.idle.pop();
+  if (idle !== undefined) return { api: idle, release: () => release(idle) };
+  if (backends.created < backendLimit()) {
+    // Reserve the slot before awaiting: two callers that both read `created` first would both open a backend,
+    // which is the one thing the limit exists to prevent.
+    backends.created += 1;
+    try {
+      process.env.CRS_PATH = crsDir;
+      const api = await Barretenberg.new({ crsPath: crsDir, srsSize: SRS_SIZE });
+      return { api, release: () => release(api) };
+    } catch (error) {
+      backends.created -= 1;
+      throw error;
+    }
+  }
+  return await new Promise<{ api: Barretenberg; release: () => void }>((resolve) => {
+    backends.waiting.push((api) => resolve({ api, release: () => release(api) }));
+  });
+}
+
+/** Release the cached backends. A process that is done proving can call this. */
+export async function closeProver(): Promise<void> {
+  for (const api of backends.idle) await api.destroy();
+  backends.idle = [];
+  backends.created = 0;
+}
+
 export interface ProveOptions {
   /** Where the vendored reference string is. Defaults to the package's own `crs/`. */
   crsDir?: string;
@@ -70,7 +139,7 @@ export async function proveClaim(
   }
   const circuit = CIRCUIT_FOR_CLAIM[statement.claim];
   const artifact = loadArtifact(circuit);
-  const api = await Barretenberg.new({ crsPath: crs.dir, srsSize: SRS_SIZE });
+  const { api, release } = await acquireBackend(crs.dir);
   try {
     const noir = new Noir(artifact as never);
     const { witness, returnValue } = await noir.execute(encodeInputs(window, statement) as never);
@@ -85,7 +154,7 @@ export async function proveClaim(
       bytes: proof.proof.byteLength,
     };
   } finally {
-    await api.destroy();
+    release();
   }
 }
 
@@ -99,13 +168,13 @@ export async function windowRoot(window: LogWindow, issuerField: string, options
   if (!crs.ok) {
     throw new Error(`the reference string is not usable: ${crs.problems.join("; ")}`);
   }
-  const api = await Barretenberg.new({ crsPath: crs.dir, srsSize: SRS_SIZE });
+  const { api, release } = await acquireBackend(crs.dir);
   try {
     const { rootOf } = await import("./log-root.js");
     const root = await rootOf(api, window.entries, issuerField);
     return "0x" + Buffer.from(fieldToBytes(root)).toString("hex");
   } finally {
-    await api.destroy();
+    release();
   }
 }
 
