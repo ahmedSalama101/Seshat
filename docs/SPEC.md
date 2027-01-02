@@ -5784,8 +5784,11 @@ cross-layer: C2.credentials[0].issuer_did names did:seshat:1111…, but C2 was i
 
 A guild-signed C2 names the guild; a self-issued C2 names the agent and reads `self-asserted`, which is
 what R-025 already says about a layer the agent issues itself. `seshat issue` refuses the same mismatch
-at the draft, before a passport exists, because that is where a caller can still fix it: give the layer
-`issuer_role` and `issuer_keys` so the guild signs it, or name the agent in the payload.
+at the draft, before a passport exists, because that is where a caller can still fix it: name the agent in the
+payload, hand the draft a credential the guild signed with `seshat credential issue` (the issuer signs on its own
+machine and the subject places the credential, so the issuer's key never moves), or - the older path, which does
+move it - give the layer `issuer_role` and `issuer_keys` so the guild's key file signs it inside the subject's
+process.
 
 **A field a layer uses to name another party by DID must carry a DID.** That covers C2's
 `credentials[].issuer_did` and C5's `guild_did`, `issuer_did`, `endorser_did` and `partner_did`. A

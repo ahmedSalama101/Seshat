@@ -35,7 +35,7 @@ it instead of leaving a sentence that reads fine.
 | R-020 | guarded | R-020 | `src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/c7-seed.test.ts` *(import only)*<br>`test/requirement-guards.test.ts` |
 | R-021 | guarded | 18.0 | `src/renewal.ts` | `test/cli-identity.test.ts`<br>`test/passport.test.ts`<br>`test/renewal.test.ts` *(import only)* |
 | R-022 | guarded | R-022 | `src/verify.ts` | `test/requirement-guards.test.ts` |
-| R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts`<br>`src/cli.ts`<br>`src/crosslayer.ts`<br>`src/sample.ts`<br>`src/verify.ts` | `test/cli-issue-verify.test.ts`<br>`test/crosslayer.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
+| R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts`<br>`src/cli.ts`<br>`src/crosslayer.ts`<br>`src/sample.ts`<br>`src/verify.ts` | `test/cli-issue-verify.test.ts`<br>`test/credential-issue.test.ts`<br>`test/crosslayer.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
 | R-024 | guarded | R-024 | `src/verify.ts` | `test/requirement-guards.test.ts` |
 | R-025 | guarded | 18.2 | `src/verify.ts` | `test/crosslayer.test.ts` |
 | R-026 | guarded | R-026 | `src/verify.ts`<br>`zk/src/verifier.ts` | `test/requirement-named-guards.test.ts`<br>`zk/test/prover-backend-cache.test.ts` *(import only)*<br>`zk/test/zk.test.ts` *(import only)* |

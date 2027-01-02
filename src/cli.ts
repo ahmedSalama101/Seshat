@@ -260,6 +260,13 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    wait for the registry to sign a newer list,
                                                    and print what changed; the notify path a
                                                    verifier uses instead of polling
+  seshat credential issue --keys <issuer> --subject <did> --layer C2_technical_qualifications
+              --payload <file> --out <credential.jws> [--role <role>] [--days N]
+                                                   sign one layer credential for a subject, on the issuer's
+                                                   own machine; the subject places it with a draft layer of
+                                                   {"credential": "<this file>"}, and the issuer's key never
+                                                   leaves its machine (issuer_keys in a draft is the older
+                                                   path, and it does hand the key over)
   seshat tier issue --keys <authority> --worker <did> --client <did> --tier gold
                  --out <credential> [--attestation <id>] [--nonce-out <f>]
                  [--status-list <list-id> --status-index <n>]
@@ -484,6 +491,9 @@ export const KNOWN_FLAGS: readonly string[] = [
   "registry-key",
   "status-entry-out",
   "status-index",
+  "subject",
+  "layer",
+  "payload",
   "status-list",
   "status-list-url",
   "status-lists",
@@ -786,7 +796,16 @@ function loadIdentity(path: string): AgentIdentity {
 }
 
 interface DraftLayer {
-  payload: unknown;
+  payload?: unknown;
+  /**
+   * A credential the issuer signed on its own machine, used as-is.
+   *
+   * This is the path that does not move an issuer's private key: the guild (or guard, or registry) runs
+   * `seshat credential issue` and sends the credential, and the subject's `issue` places it. `issuer_keys` is the
+   * legacy path that hands the issuer's key file to the subject's process; it still works, and it is what this
+   * replaces.
+   */
+  credential?: string;
   issuer_role?: IssuerRole;
   issuer_keys?: string;
   issuer_name?: string;
@@ -816,6 +835,20 @@ async function cmdKeygen(args: Args): Promise<number> {
     process.stdout.write(`key recovery     ${identity.did}#${identity.keys.recovery.keyId} (signs a rotation and nothing else)\n`);
   }
   return 0;
+}
+
+/** A C2 credential has to name the party that signs C2 (R-023, §18.2). */
+function refuseC2ThatNamesSomebodyElse(layer: LayerKey, payload: unknown, signerDid: string): void {
+  if (layer !== "C2_technical_qualifications") return;
+  const credentials = (payload as { credentials?: unknown } | null)?.credentials;
+  if (!Array.isArray(credentials)) return;
+  credentials.forEach((entry, index) => {
+    const named = (entry as { issuer_did?: unknown } | null)?.issuer_did;
+    if (typeof named !== "string" || named === signerDid) return;
+    throw new Error(
+      `C2.credentials[${index}].issuer_did names ${named}, but this draft leaves C2 to be signed by ${signerDid}: a C2 credential has to name the party that signs C2 (R-023). Give the layer issuer_role and issuer_keys so a guild signs it, or name ${signerDid} in the payload`,
+    );
+  });
 }
 
 async function cmdIssue(args: Args): Promise<number> {
@@ -881,6 +914,22 @@ async function cmdIssue(args: Args): Promise<number> {
   for (const [key, value] of Object.entries(draft.layers ?? {})) {
     const layer = key as LayerKey;
     const spec = value as DraftLayer;
+    if (spec.credential !== undefined) {
+      if (spec.payload !== undefined || spec.issuer_keys !== undefined) {
+        throw new Error(
+          `${layer}: a draft layer carries either credential or payload and issuer_keys, not both; the credential is already signed`,
+        );
+      }
+      const decoded = decodeLayerCredential(spec.credential);
+      if (decoded.seshat.layer !== layer) {
+        throw new Error(`${layer}: the credential supplied here is a ${decoded.seshat.layer} credential`);
+      }
+      if (decoded.sub !== identity.did) {
+        throw new Error(`${layer}: the credential is about ${decoded.sub}, and this passport is about ${identity.did}`);
+      }
+      layers.push({ layer, credential: spec.credential });
+      continue;
+    }
     const role = spec.issuer_role ?? MANDATED_ROLES[layer][0];
     if (!MANDATED_ROLES[layer].includes(role)) {
       process.stderr.write(
@@ -888,19 +937,6 @@ async function cmdIssue(args: Args): Promise<number> {
       );
     }
 
-/** A C2 credential has to name the party that signs C2 (R-023, §18.2). */
-function refuseC2ThatNamesSomebodyElse(layer: LayerKey, payload: unknown, signerDid: string): void {
-  if (layer !== "C2_technical_qualifications") return;
-  const credentials = (payload as { credentials?: unknown } | null)?.credentials;
-  if (!Array.isArray(credentials)) return;
-  credentials.forEach((entry, index) => {
-    const named = (entry as { issuer_did?: unknown } | null)?.issuer_did;
-    if (typeof named !== "string" || named === signerDid) return;
-    throw new Error(
-      `C2.credentials[${index}].issuer_did names ${named}, but this draft leaves C2 to be signed by ${signerDid}: a C2 credential has to name the party that signs C2 (R-023). Give the layer issuer_role and issuer_keys so a guild signs it, or name ${signerDid} in the payload`,
-    );
-  });
-}
 
     if (spec.issuer_keys) {
       const issuer = loadIdentity(spec.issuer_keys);
@@ -2625,6 +2661,57 @@ async function cmdRegistry(args: Args): Promise<number> {
   }
 }
 
+/**
+ * Sign one layer credential for a subject, on the issuer's own machine.
+ *
+ * The party that issues C2..C7 is a third party - a guild, a guard, a registry - and until this command existed the
+ * only way it could sign was to hand its private key file to whoever assembled the subject's passport. Here the
+ * issuer signs and sends the credential; the subject places it with `issue`, and the key never leaves the issuer.
+ */
+async function cmdCredentialIssue(args: Args): Promise<number> {
+  const keysPath = requireFlag(args, "keys");
+  const subjectDid = requireFlag(args, "subject");
+  const layer = requireFlag(args, "layer") as LayerKey;
+  if (!LAYER_KEYS.includes(layer)) {
+    throw new Error(`--layer must be one of ${LAYER_KEYS.join(", ")}, got ${JSON.stringify(layer)}`);
+  }
+  if (layer === "C1_core_identity") {
+    throw new Error(
+      "C1 is the subject's own statement: it is signed by the DID's key and carries its status entry, so no issuer signs it for somebody else",
+    );
+  }
+  const payloadPath = requireFlag(args, "payload");
+  const outPath = requireFlag(args, "out");
+  const identity = loadIdentity(keysPath);
+  const role = (flagString(args, "role") ?? MANDATED_ROLES[layer][0]) as IssuerRole;
+  if (!MANDATED_ROLES[layer].includes(role)) {
+    process.stderr.write(
+      `warning: ${layer} is mandated to ${MANDATED_ROLES[layer].join(" or ")}, but this credential names ${role}; it will grade as peer-attested\n`,
+    );
+  }
+  const payload = JSON.parse(readFileSync(payloadPath, "utf8")) as unknown;
+  refuseC2ThatNamesSomebodyElse(layer, payload, identity.did);
+  const days = flagString(args, "days");
+  const credential = await issueLayerCredential({
+    layer,
+    payload: payload as LayerPayload,
+    subjectDid,
+    issuerDid: identity.did,
+    issuerRole: role,
+    issuerKey: identity.keys.verification,
+    ...(days ? { validForSeconds: Math.round(Number(days) * 86400) } : {}),
+  });
+  writeOut(outPath, credential);
+  const decoded = decodeLayerCredential(credential);
+  process.stdout.write(`wrote ${outPath}\n`);
+  process.stdout.write(`layer   ${layer}\n`);
+  process.stdout.write(`issuer  ${decoded.iss} (${decoded.seshat.issuer_role})\n`);
+  process.stdout.write(`subject ${decoded.sub}\n`);
+  process.stdout.write(`hash    ${decoded.seshat.layer_hash}\n`);
+  process.stdout.write(`give this file to the subject: issue --draft with {"${layer}": {"credential": "<this file>"}}\n`);
+  return 0;
+}
+
 async function cmdTierIssue(args: Args): Promise<number> {
   const keysPath = requireFlag(args, "keys");
   const outPath = requireFlag(args, "out");
@@ -2747,6 +2834,18 @@ async function cmdTierVerify(args: Args): Promise<number> {
     process.stdout.write(`${mark}  ${check.id.padEnd(22)}${check.detail}\n`);
   }
   return verdict.valid ? 0 : 1;
+}
+
+async function cmdCredential(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  switch (sub) {
+    case "issue":
+      return await cmdCredentialIssue(rest);
+    default:
+      process.stderr.write(`unknown credential command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
+      return 1;
+  }
 }
 
 async function cmdTier(args: Args): Promise<number> {
@@ -3245,6 +3344,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdChain(args);
     case "present":
       return await cmdPresent(args);
+    case "credential":
+      return await cmdCredential(args);
     case "tier":
       return await cmdTier(args);
     case "registry":
