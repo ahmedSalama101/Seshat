@@ -17,7 +17,7 @@ import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
 import { Noir } from "@noir-lang/noir_js";
 import type { ClaimStatement, LogWindow, ZkClaim } from "./claim.js";
 import { CIRCUIT_FOR_CLAIM, encodeInputs, loadArtifact } from "./circuit.js";
-import { checkCrs, defaultCrsDir, SRS_SIZE } from "./crs.js";
+import { checkCrs, defaultCrsDir, ensureCrsDir, SRS_SIZE } from "./crs.js";
 import { bytesToField, fieldToBytes } from "./log-root.js";
 
 /**
@@ -137,9 +137,14 @@ export async function proveClaim(
   if (!crs.ok) {
     throw new Error(`the reference string is not usable: ${crs.problems.join("; ")}`);
   }
+  // The backend is pointed at the seeded cache, never at the vendored directory: the library writes the
+  // decompressed points and a lock file beside the ones it reads, and a vendored directory that grew two files
+  // nobody pinned is a directory `checkCrs` refuses - which is how one proof made `registry serve` refuse to
+  // start on a machine that had proved anything. The verifier has always done this; the prover did not.
+  const backendDir = ensureCrsDir(undefined, options.crsDir);
   const circuit = CIRCUIT_FOR_CLAIM[statement.claim];
   const artifact = loadArtifact(circuit);
-  const { api, release } = await acquireBackend(crs.dir);
+  const { api, release } = await acquireBackend(backendDir);
   try {
     const noir = new Noir(artifact as never);
     const { witness, returnValue } = await noir.execute(encodeInputs(window, statement) as never);
@@ -168,7 +173,7 @@ export async function windowRoot(window: LogWindow, issuerField: string, options
   if (!crs.ok) {
     throw new Error(`the reference string is not usable: ${crs.problems.join("; ")}`);
   }
-  const { api, release } = await acquireBackend(crs.dir);
+  const { api, release } = await acquireBackend(ensureCrsDir(undefined, options.crsDir));
   try {
     const { rootOf } = await import("./log-root.js");
     const root = await rootOf(api, window.entries, issuerField);
