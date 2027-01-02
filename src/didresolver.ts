@@ -18,7 +18,7 @@
  */
 
 import { CompactSign, compactVerify } from "jose";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalize } from "./canonical.js";
 import { isDidSeshat, keyIdFor, publicJwkFromMultibase } from "./didseshat.js";
@@ -506,20 +506,40 @@ export class MemoryDidSource implements DidSource {
 /** A source backed by a directory: `<dir>/<method-specific-id>.json`, one document per file. */
 export class FileDidSource implements DidSource {
   readonly name: string;
+  /**
+   * True when the source was given one document rather than a directory of them.
+   *
+   * `did document --out <file>` writes a single document, and a resolver pointed at that file used to fail with
+   * ENOTDIR - the caller had to guess that a directory of `<id>.json` files is what this wants. A file is what the
+   * CLI itself produces, so it is what this accepts.
+   */
+  private readonly singleFile: boolean;
   constructor(private readonly dir: string) {
     this.name = `file:${dir}`;
+    this.singleFile = (() => {
+      try {
+        return statSync(dir).isFile();
+      } catch {
+        return false;
+      }
+    })();
+  }
+
+  /** The path this source reads for a DID: a directory's `<id>.json`, or the one file it was given. */
+  pathFor(did: string): string {
+    return this.singleFile ? this.dir : join(this.dir, `${methodSpecificId(did)}.json`);
   }
 
   async get(did: string): Promise<unknown | null> {
-    const id = methodSpecificId(did);
+    const path = this.pathFor(did);
     try {
-      const text = readFileSync(join(this.dir, `${id}.json`), "utf8");
+      const text = readFileSync(path, "utf8");
       return JSON.parse(text) as unknown;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") return null;
       throw new PassportError(
-        `file source could not read ${did}: ${error instanceof Error ? error.message : "?"}`,
+        `file source could not read ${did} from ${path}: ${error instanceof Error ? error.message : "?"}`,
       );
     }
   }
