@@ -967,7 +967,14 @@ checks["card-provenance"] = async (vector) => {
     if (c2?.trust !== expected.C2_trust) problems.push(`${name}: C2 is ${c2?.trust}, expected ${expected.C2_trust}`);
     if (verdict.status !== expected.status) problems.push(`${name}: status is ${verdict.status}, expected ${expected.status}`);
   }
-  if (runs.presenter.strength === runs.configured.strength) {
+  // The two runs have to differ, or the vector proves nothing. Strength is not the only thing that can
+  // differ: since SPEC §18.3 a card from a source the verifier names is a source, so the layer is
+  // `self-claimed-role` rather than the `peer-attested` a presenter's own copy earns, and the grade is
+  // what this vector is about. Both are `weak` in strength, and that is the honest state of a passport
+  // whose issuers no registry has attested.
+  const presenterC2 = runs.presenter.layers.find((layer) => layer.layer === "C2_technical_qualifications")?.trust;
+  const configuredC2 = runs.configured.layers.find((layer) => layer.layer === "C2_technical_qualifications")?.trust;
+  if (runs.presenter.strength === runs.configured.strength && presenterC2 === configuredC2) {
     problems.push("the presenter and configured runs agree, so this vector proves nothing");
   }
   return problems;

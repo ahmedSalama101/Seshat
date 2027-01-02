@@ -311,7 +311,7 @@ export async function writeFixtures(impl, dir, nowIso = "2026-03-10T00:00:00.000
   write("card-provenance.json", {
     kind: "card-provenance",
     now: now.toISOString(),
-    note: "one passport, three provenances. Presenter-carried cards cap every third-party layer at peer-attested; the same bytes supplied by the verifier as its own list lift them to role-attested; a card map with no declared source is ignored, which is the presenter case again",
+    note: "one passport, three provenances. Presenter-carried cards cap every third-party layer at peer-attested; the same bytes supplied by the verifier as its own list are a source, so the layer is self-claimed-role - the signer named the role and no registry attested it (SPEC 18.3), which is the step role-attested needs on top; a card map with no declared source is ignored, which is the presenter case again",
     passport: full.passport,
     cards: full.cards,
     expected: { presenter: shape(presented), configured: shape(configured), no_source: shape(noSource) },

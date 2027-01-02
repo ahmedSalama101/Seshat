@@ -1,7 +1,7 @@
 {
   "kind": "card-provenance",
   "now": "2026-03-10T00:00:00.000Z",
-  "note": "one passport, three provenances. Presenter-carried cards cap every third-party layer at peer-attested; the same bytes supplied by the verifier as its own list lift them to role-attested; a card map with no declared source is ignored, which is the presenter case again",
+  "note": "one passport, three provenances. Presenter-carried cards cap every third-party layer at peer-attested; the same bytes supplied by the verifier as its own list are a source, so the layer is self-claimed-role - the signer named the role and no registry attested it (SPEC 18.3), which is the step role-attested needs on top; a card map with no declared source is ignored, which is the presenter case again",
   "passport": {
     "seshat_passport_version": "1.0",
     "passport_meta": {
@@ -54,9 +54,9 @@
     },
     "configured": {
       "status": "valid-unchecked",
-      "strength": "role-attested",
-      "strength_rule": "role-attested-only",
-      "C2_trust": "role-attested"
+      "strength": "weak",
+      "strength_rule": null,
+      "C2_trust": "self-claimed-role"
     },
     "no_source": {
       "status": "valid-unchecked",
