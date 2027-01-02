@@ -116,8 +116,8 @@ export function checkCrs(crsDir: string = defaultCrsDir()): CrsCheck {
  * Nothing here fetches anything. `SESHAT_ZK_CRS` names the cache directory; the default is
  * `~/.cache/seshat-zk/crs`.
  */
-export function ensureCrsDir(cacheDir?: string): string {
-  const vendored = defaultCrsDir();
+export function ensureCrsDir(cacheDir?: string, vendoredDir?: string): string {
+  const vendored = vendoredDir ?? defaultCrsDir();
   const source = checkCrs(vendored);
   if (!source.ok) throw new Error(`the vendored reference string is not usable: ${source.problems.join("; ")}`);
   const target = cacheDir ?? process.env.SESHAT_ZK_CRS ?? join(homedir(), ".cache", "seshat-zk", "crs");
