@@ -260,6 +260,10 @@ const USAGE = `seshat — Seshat ${CLI_VERSION}
                                                    wait for the registry to sign a newer list,
                                                    and print what changed; the notify path a
                                                    verifier uses instead of polling
+  seshat card fetch --registry <url> --did <did> --out <file>
+                                                   fetch that DID's card from the registry that holds it, in the
+                                                   shape --trusted-cards reads: a verifier that holds no card for
+                                                   an issuer cannot check the layer it signed
   seshat credential issue --keys <issuer> --subject <did> --layer C2_technical_qualifications
               --payload <file> --out <credential.jws> [--role <role>] [--days N]
                                                    sign one layer credential for a subject, on the issuer's
@@ -2836,6 +2840,50 @@ async function cmdTierVerify(args: Args): Promise<number> {
   return verdict.valid ? 0 : 1;
 }
 
+async function cmdCard(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
+  switch (sub) {
+    case "fetch":
+      return await cmdCardFetch(rest);
+    default:
+      process.stderr.write(`unknown card command ${JSON.stringify(sub ?? "")}\n\n${USAGE}`);
+      return 1;
+  }
+}
+
+/**
+ * Fetch one issuer's card from the registry that holds its DID, in the shape `--trusted-cards` reads.
+ *
+ * A third party verifying a passport with a layer signed by an issuer it holds no card for cannot check that layer:
+ * the card is the issuer's own C1, and this is where it comes from. The registry has to be the one that holds the
+ * DID - the card's own `home_registry` has to name it - because a registry answers for its own DIDs and for no
+ * others, and a card from anywhere else would be a card the caller chose for itself.
+ */
+async function cmdCardFetch(args: Args): Promise<number> {
+  const url = requireFlag(args, "registry");
+  const did = requireFlag(args, "did");
+  const outPath = requireFlag(args, "out");
+  const client = new RegistryClient(url, caFromFlags(args));
+  const card = await client.card(did);
+  const decoded = decodeLayerCredential(card.c1_credential);
+  const home = (decoded.seshat as { home_registry?: unknown }).home_registry;
+  if (typeof home === "string" && home !== "") {
+    const registryDid = await client.registryDid();
+    if (home !== registryDid) {
+      throw new Error(
+        `${did} is homed at ${home}, and the registry at ${url} is ${registryDid}: a card comes from the registry that holds the DID, not from another one`,
+      );
+    }
+  }
+  writeOut(outPath, JSON.stringify(card, null, 2));
+  process.stdout.write(`wrote ${outPath}\n`);
+  process.stdout.write(`did     ${card.did}\n`);
+  process.stdout.write(`issuer  ${decoded.iss} (${decoded.seshat.issuer_role})\n`);
+  process.stdout.write(`use it  verify <passport> --trusted-cards ${outPath}\n`);
+  return 0;
+}
+
 async function cmdCredential(args: Args): Promise<number> {
   const sub = args.positional[0];
   const rest: Args = { positional: args.positional.slice(1), flags: args.flags };
@@ -3344,6 +3392,8 @@ async function main(argv: string[]): Promise<number> {
       return await cmdChain(args);
     case "present":
       return await cmdPresent(args);
+    case "card":
+      return await cmdCard(args);
     case "credential":
       return await cmdCredential(args);
     case "tier":
