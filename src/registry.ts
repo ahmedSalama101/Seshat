@@ -5794,7 +5794,16 @@ export async function verifyOnline(
   // serves with the card. A card names a key, and a layer's role is worth what this says it is -
   // without it the layer is `self-claimed-role`, however the issuer described itself.
   const roleAttestations: Record<string, { attestation: string; registryCard: string }> = {};
-  if (registryCard !== undefined) {
+  // A read-only replica holds no signing identity, so it cannot attest anything: it publishes the
+  // cards it replicates and leaves the roles to the registry that issued them, which is the registry
+  // a verifier would fetch the attestation from anyway.
+  let attestingIdentity: AgentIdentity | null = null;
+  try {
+    attestingIdentity = store.identity;
+  } catch {
+    attestingIdentity = null;
+  }
+  if (registryCard !== undefined && attestingIdentity !== null) {
     for (const did of Object.keys(trustedCards)) {
       const record = did === store.registryDid ? null : store.get(did);
       if (record === null) continue;
