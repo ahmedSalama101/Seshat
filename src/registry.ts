@@ -6069,6 +6069,31 @@ export class RegistryClient {
    * registry it is talking to: a statement naming no home authorises nothing, because a copy of it
    * says as much about one registry as another (eleventh pass).
    */
+  /**
+   * The registry's own card for a DID it holds, in the shape `--trusted-cards` reads.
+   *
+   * A verifier that has only a passport cannot check a layer whose issuer it holds no card for, and the card is
+   * the issuer's own C1 which this registry serves. Refusing a response about another DID is the point: a
+   * registry answers for the DIDs it holds and for no others.
+   */
+  async card(did: string): Promise<{ did: string; c1_credential: string }> {
+    const answer = await this.call("GET", `/card/${encodeURIComponent(did)}`);
+    if (answer.status !== 200) {
+      throw new PassportError(
+        `this registry does not serve a card for ${did}: ${answer.status} ${JSON.stringify(answer.body)}`,
+        ["a registry answers for the DIDs registered with it; the card has to come from the one that holds this DID"],
+      );
+    }
+    const body = answer.body as { did?: unknown; c1_credential?: unknown };
+    if (body.did !== did || typeof body.c1_credential !== "string") {
+      throw new PassportError(
+        `the registry answered about ${JSON.stringify(body.did)} with no card for ${did}`,
+        ["a card is that DID's own C1 credential, served by the registry that holds it"],
+      );
+    }
+    return { did, c1_credential: body.c1_credential };
+  }
+
   async registryDid(): Promise<string> {
     if (this.cachedRegistryDid !== null) return this.cachedRegistryDid;
     const answer = await this.call("GET", "/card");
