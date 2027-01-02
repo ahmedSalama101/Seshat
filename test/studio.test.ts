@@ -98,11 +98,10 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     // missing and C1 is the agent's own word about itself.
     // The verdict word on the page is the one the verification gave it. This passport names no home registry, so it
     // reads `valid-unchecked`, and the page says so rather than shortening it to `valid`. (SECURITY: F1, F5)
+    // `weak` at this step because C2 is missing and C1 is the agent's own word; the three
+    // third-party layers that are present are `role-attested`, from the attestations this registry
+    // served when the studio registered the three parties in their roles (SPEC §18.3).
     assert.match(afterPassport, /valid-unchecked · weak · 3 layers · revocation: status-lists pass/);
-    // The demo's three issuers are cards this studio assembled, and none of them is registered
-    // anywhere, so no registry attests their roles: the page says `weak` because the layers are
-    // self-claimed-role (SPEC §18.3), not because anything about the passport changed. Registering
-    // the three at the demo's own registry is the follow-up that would make this read `strong`.
 
     // 2. The limit is a real capability, and the passport answers for it.
     assert.equal((await tap(base, "/limit", { amount: "500.00", currency: "USDC" })).status, 303);
@@ -115,9 +114,15 @@ test("the whole job, from an empty page to a stranger's verdict", async () => {
     // The capability arrived as a fourth layer, the DID did not move, and the passport is strong.
     // Unchecked for the same reason the first page is: no home registry, no binding. The strength and the layer
     // count are what this step is about and they are unchanged. (SECURITY: F1, F5)
-    // `weak`, for the reason stated at the first page: the issuers are unregistered, so their roles
-    // are self-claimed. The capability layer still arrives and the layer count is what this step is about.
-    assert.match(allowed, /valid-unchecked · weak · 4 layers · revocation: status-lists pass/);
+    // `strong` because the three parties are registered with this registry in their roles and it
+    // attests them, not because the studio wrote the cards. The assertion below takes the
+    // attestations away and shows what the same passport is worth without them.
+    assert.match(allowed, /valid-unchecked · strong · 4 layers · revocation: status-lists pass/);
+    // And the page says the layers are `role-attested`, which under SPEC §18.3 only a registry's
+    // signed attestation can make them: the studio's own cards, without those attestations, grade
+    // `self-claimed-role`. So `strong` here rests on the registration the studio made, not on the
+    // cards it wrote.
+    assert.match(allowed, /role-attested/);
 
     // 3. A price above the limit is refused before anything is signed.
     await tap(base, "/terms", { title: "Translate a product sheet", price: "900.00", days: "3" });
