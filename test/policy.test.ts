@@ -14,6 +14,7 @@
  */
 
 import { registryBindingFixture } from "./fixtures/binding.js";
+import { registryAttesting } from "./fixtures/role-attestation.js";
 import { spawnSyncForTest as spawnSync } from "./fixtures/io.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -54,6 +55,8 @@ const HOUR = 3600;
 interface Fixture {
   passport: PassportEnvelope;
   trustedCards: Record<string, string>;
+  /** The registry's attestations of the three issuers' roles, which is what a role is worth. */
+  roleAttestations: Record<string, { attestation: string; registryCard: string }>;
   subject: AgentIdentity;
   guild: AgentIdentity;
   guard: AgentIdentity;
@@ -122,7 +125,15 @@ async function fixture(options: { now?: Date; omit?: string[]; noStatus?: boolea
     now,
     ...(options.noStatus ? {} : {}),
   });
-  return { passport, trustedCards, subject, guild, guard, registry };
+  const { roleAttestations } = await registryAttesting(
+    [
+      { did: guild.did, role: MANDATED_ROLES.C2_technical_qualifications[0] },
+      { did: guard.did, role: MANDATED_ROLES.C3_security_record[0] },
+      { did: registry.did, role: MANDATED_ROLES.C4_economic_reputation[0] },
+    ],
+    { now },
+  );
+  return { passport, trustedCards, roleAttestations, subject, guild, guard, registry };
 }
 
 /** Verify with the cards a verifier chose, which is what makes the layers role-attested. */
@@ -133,6 +144,7 @@ async function verdictFor(fx: Fixture, options: { now?: Date; attested?: boolean
     now: options.now ?? NOW,
     trustedCards: fx.trustedCards,
     trustedCardSource: "own-list",
+    roleAttestations: fx.roleAttestations,
     ...(options.attested
       ? { attestedIssuers: new Set([fx.guild.did, fx.guard.did, fx.registry.did]) }
       : {}),

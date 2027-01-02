@@ -19,6 +19,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { registryAttesting } from "./fixtures/role-attestation.js";
 import {
   assemblePassport,
   cardsFromPassports,
@@ -49,9 +50,12 @@ test("R-002: a layer signed by a role the layer does not admit is not counted as
 
   // The role a layer admits is what makes a credential role-attested; any other role is peer-attested, which
   // is the level a credential from the right party with the wrong claim earns.
+  // A role string is the signer's claim about itself: `self-claimed-role`, and a verifier lifts it to
+  // `role-attested` only on the registry's attestation (SPEC §18.3). This assertion read
+  // "role-attested" until that rule, which was the defect the rule fixes.
   assert.equal(
     trustLevelFor({ layer: "C2_technical_qualifications", issuerDid: guild.did, subjectDid: agent.did, issuerRole: "guild" }),
-    "role-attested",
+    "self-claimed-role",
   );
   assert.equal(
     trustLevelFor({ layer: "C2_technical_qualifications", issuerDid: guild.did, subjectDid: agent.did, issuerRole: "registry" }),
@@ -81,7 +85,17 @@ test("R-002: a layer signed by a role the layer does not admit is not counted as
     return cardsFromPassports(passport);
   };
   const trustedCards = { ...(await cardOf(guild)), ...(await cardOf(guard)), ...(await cardOf(registry)) };
-  const options = { trustedCards, trustedCardSource: "own-list" as const };
+  // The roles the three layers ask for, attested by one registry: a card names a key, and the registry
+  // is the party that says which role that key holds (SPEC §18.3).
+  const { roleAttestations } = await registryAttesting(
+    [
+      { did: guild.did, role: "guild" },
+      { did: guard.did, role: "guard" },
+      { did: registry.did, role: "registry" },
+    ],
+    { now: NOW },
+  );
+  const options = { trustedCards, trustedCardSource: "own-list" as const, roleAttestations };
 
   const layers = (c2Role: "guild" | "registry") => [
     { layer: "C1_core_identity" as const, payload: sampleC1(agent, SAMPLE_SCRIBE, NOW), issuerDid: agent.did, issuerRole: "agent" as const, issuerKey: agent.keys.verification },

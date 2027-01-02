@@ -13,7 +13,7 @@ Pinned [main](https://github.com/ahmedSalama101/Seshat) at `d4895f126904b89ce6c1
 | Vector | Strict result | Observation |
 |---|---|---|
 | `canonicalisation.json` | PASS | Exact canonical UTF-8 bytes and SHA3-256. |
-| `card-provenance.json` | PASS | Configured independent source yields `role-attested`; presenter and undeclared source yield peer/weak. |
+| `card-provenance.json` | PASS | Configured independent source yields `self-claimed-role`, which is what a card alone is worth (SPEC 18.3: the role needs the registry's attestation on top); presenter and undeclared source yield peer/weak. |
 | `credentials-hash.json` | PASS | Canonical envelope-binding hash. |
 | `did-document-post-rotation.json` | PASS | Signed document verifies under the new assertion key, not the retired key. This is not a passport update authorization test. |
 | `did-document.json` | PASS | Canonical proof input only. |

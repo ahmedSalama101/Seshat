@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  issueRegistryAttestation,
   addRevocation,
   assemblePassport,
   decodeLayerCredential,
@@ -303,11 +304,42 @@ export async function runDemo(): Promise<number> {
   // the passport: a list taken from the passport would be the passport vouching for itself, and `strong` would mean
   // nothing. This is a verifier's configuration, which is where the rule says it belongs.
   const TRUSTED_ATTESTERS = [guild.did, guard.did, registry.did];
+  // A role is worth what the registry that holds the DID says it is: a card names a key, and the
+  // credential's own `issuer_role` is the signer's claim about itself. The demo plays the registry too,
+  // so it registers the three parties in their roles and signs the attestations a real one would serve
+  // with each card. Without them the layers are `self-claimed-role` and the passport is not strong.
+  const demoRegistry = generateAgentIdentity();
+  const demoRegistryCard = await issueLayerCredential({
+    layer: "C1_core_identity",
+    payload: sampleC1(demoRegistry, SAMPLE_SCRIBE, new Date()),
+    subjectDid: demoRegistry.did,
+    issuerDid: demoRegistry.did,
+    issuerRole: "agent",
+    issuerKey: demoRegistry.keys.verification,
+  });
+  const roleAttestations: Record<string, { attestation: string; registryCard: string }> = {};
+  for (const [did, role] of [
+    [guild.did, "guild"],
+    [guard.did, "guard"],
+    [registry.did, "registry"],
+  ] as [string, "guild" | "guard" | "registry"][]) {
+    roleAttestations[did] = {
+      attestation: await issueRegistryAttestation({
+        registryDid: demoRegistry.did,
+        registryKey: demoRegistry.keys.verification,
+        did,
+        kind: "issuer",
+        issuerRole: role,
+      }),
+      registryCard: demoRegistryCard,
+    };
+  }
   const withCards = await verifyPassport(cartographerPassport, {
     revocations: list,
     allowSelfIssuedLayers: [...SELF_ISSUED],
     trustedCards: cartographerPassport.issuers ?? {},
     trustedCardSource: "own-list",
+    roleAttestations,
     attestedIssuers: new Set(TRUSTED_ATTESTERS),
   });
   out();

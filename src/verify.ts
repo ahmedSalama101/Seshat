@@ -22,6 +22,7 @@ import { decodeCredentialHeader, decodeLayerCredential, PassportError, passportH
 import { describeKeyRefusal, findKey, instantOf, keyRefusal } from "./identity.js";
 import { verifyRegistryCard } from "./registry-card.js";
 import { MANDATED_ROLES, STRONG_LAYERS, TRUST_RANK, trustLevelFor } from "./layers.js";
+import { verifyRegistryAttestation } from "./registry-attestation.js";
 import { readFeedForVerification, type FeedConsultation } from "./revocation-feed.js";
 import { checkRevocation, type RevocationList } from "./revocation.js";
 import { checkStatusEntry, type StatusListFetcher, type StatusListVerdict } from "./statuslist.js";
@@ -415,6 +416,15 @@ export interface VerifyOptions {
    */
   trustedCards?: Record<string, string>;
   /**
+   * The registry attestations the verifier holds, by the DID each speaks about, each with the registry
+   * card that lets its signature be checked.
+   *
+   * This is what a role is worth: a credential naming `guild` is the signer's claim about itself, and
+   * only the registry that holds that DID can say it is registered in that role. A card file from
+   * `card fetch` carries both, so a verifier that fetched the card has what it needs.
+   */
+  roleAttestations?: Record<string, { attestation: string; registryCard: string }>;
+  /**
    * The home registries this verifier holds a key for, by DID, so a registry binding can be checked.
    *
    * A binding is only worth the key it is checked against: a map the caller filled from the passport's own
@@ -647,6 +657,12 @@ interface LayerContext {
   cards: Record<string, string>;
   /** Where the caller said its `trustedCards` came from, if it said. */
   trustedCardSource?: "registry-record" | "own-list";
+  /**
+   * The registry attestations the verifier holds, by the DID each one speaks about: the registry's
+   * own signed statement of what it registered that DID as. A card proves a key; this is the only
+   * artefact that says the key belongs to a party holding the role a layer requires.
+   */
+  roleAttestations?: Record<string, { attestation: string; registryCard: string }>;
 }
 
 /** Resolve the public key a credential's kid names: the subject's own archive, or an issuer card's. */
@@ -1012,6 +1028,38 @@ async function verifyLayerCredential(
     subjectDid,
     issuerRole: verdict.issuerRole ?? "agent",
   });
+  // A role named inside a credential is the signer's claim about itself. The registry that holds the
+  // signing DID is the party that can say what it is, and it says it in the attestation served with the
+  // DID's card: without one, the layer stays `self-claimed-role` however senior the role sounds.
+  if (verdict.trust === "self-claimed-role") {
+    const held = ctx.roleAttestations?.[payload.iss];
+    const attested = held
+      ? await verifyRegistryAttestation(held.attestation, { did: payload.iss, registryCard: held.registryCard, now: options.now })
+      : null;
+    if (
+      attested !== null &&
+      attested.valid &&
+      attested.kind === "issuer" &&
+      attested.issuerRole !== null &&
+      MANDATED_ROLES[layer].includes(attested.issuerRole)
+    ) {
+      verdict.trust = "role-attested";
+      pass(
+        "role-attestation",
+        `${String(attested.registryDid)} attests that ${payload.iss} is registered in the ${attested.issuerRole} role this layer requires`,
+      );
+    } else if (held === undefined) {
+      skip(
+        "role-attestation",
+        `this layer names ${payload.iss} as a ${String(verdict.issuerRole)}, which is its own claim: no registry attestation for it was supplied, so the layer is self-claimed-role and not role-attested (fetch the card with card fetch, which carries the registry's attestation)`,
+      );
+    } else {
+      skip(
+        "role-attestation",
+        `the registry attestation for ${payload.iss} does not make it a ${MANDATED_ROLES[layer].join(" or ")}: ${attested === null ? "unreadable" : attested.errors.join("; ") || `it is registered as ${String(attested.kind)}/${String(attested.issuerRole)}`}; the layer is self-claimed-role`,
+      );
+    }
+  }
   // A card that came with the passport is the presenter's word. `did:seshat` commits to entropy
   // and not to a key, so nothing binds a card to the DID it names except a source the verifier
   // trusts - which means a presenter-supplied card can carry a signature that checks out and
@@ -1019,10 +1067,10 @@ async function verifyLayerCredential(
   // verifier cannot say who. A card from a trusted source (a registry's record, a verifier's own
   // list, the caller's `trustedCards`) lifts it back to "role-attested".
   const presenterOnly = ctx.presenterCards.has(payload.iss) && payload.iss !== subjectDid;
-  if (presenterOnly && verdict.trust === "role-attested") {
+  if (presenterOnly && (verdict.trust === "role-attested" || verdict.trust === "self-claimed-role")) {
     skip(
       "issuer-card-source",
-      `the card for ${payload.iss} came with the passport, and nothing binds a card to a DID except a source the verifier trusts: this layer is worth "peer-attested", not "role-attested"`,
+      `the card for ${payload.iss} came with the passport, and nothing binds a card to a DID except a source the verifier trusts: this layer is worth "peer-attested", not "${verdict.trust}"`,
     );
     verdict.trust = "peer-attested";
   } else if (presenterOnly) {
@@ -1307,6 +1355,7 @@ async function verifyPassportUnguarded(
     issuerCards: doc.issuers ?? {},
     cards: { ...(doc.issuers ?? {}), ...independentCards, [subjectDid]: c1Credential },
     ...(declaredSource !== undefined ? { trustedCardSource: declaredSource } : {}),
+    ...(options.roleAttestations !== undefined ? { roleAttestations: options.roleAttestations } : {}),
   };
   const statusCache = new Map<string, StatusListVerdict>();
 

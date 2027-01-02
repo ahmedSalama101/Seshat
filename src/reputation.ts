@@ -87,6 +87,8 @@ export interface ReputationOptions {
 const TRUST_WEIGHT: Record<TrustLevel, number> = {
   "self-asserted": 0,
   "peer-attested": 1,
+  // A role its signer claims for itself is worth what any peer's word is worth: nobody else said it.
+  "self-claimed-role": 1,
   "role-attested": 2,
 };
 

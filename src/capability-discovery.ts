@@ -72,6 +72,7 @@ export interface CapabilityDiscoveryResult {
 const TRUST_ORDER: Record<string, number> = {
   "self-asserted": 0,
   "peer-attested": 1,
+  "self-claimed-role": 1,
   "role-attested": 2,
 };
 

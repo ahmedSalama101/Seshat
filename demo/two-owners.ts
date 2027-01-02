@@ -141,7 +141,10 @@ export async function runTwoOwnersDemo(): Promise<number> {
     rateLimit: false,
     pupProofVerifier: await loadRegistryPupVerifier(),
   });
-  const ledger = loadOrCreateRegistryIdentity(registryDir);
+  // The C4 party is a DID of its own, not the registry's own identity: a registry that signs its own
+  // economic-reputation layer is the agent's word one step removed, and it cannot register itself as a
+  // third party either. The registry registers this one like any other issuer.
+  const ledger = generateAgentIdentity();
   say("registry", registry.url);
   say("registry did", short(registry.registryDid));
   say("status list", registry.listId);
@@ -285,6 +288,49 @@ export async function runTwoOwnersDemo(): Promise<number> {
   }
   say("registered", "both passports, one home registry each, proven with a signed request");
 
+  // The three parties register here too, in the roles their layers ask for. A card names a key; the
+  // role is worth what the registry that holds the DID says it is, and it says it in a signed
+  // attestation served with the card. Without this step the three layers are `self-claimed-role`
+  // and no stranger can tell a guild from any other DID.
+  const registryCard = await client.registryCard();
+  // The status list is the registry's own credential, so a verifier that reads it needs the registry's
+  // card to check it - the card of the registry it chose for revocation, held like any other.
+  issuerCards[registryCard.did] = registryCard.c1_credential;
+  const roleAttestations: Record<string, { attestation: string; registryCard: string }> = {};
+  for (const [identity, role, name] of [
+    [guild, "guild", "Cairo Translators Guild"],
+    [guard, "guard", "ClearSight Guard"],
+    [ledger, "registry", "The Ledger"],
+  ] as [AgentIdentity, "guild" | "guard" | "registry", string][]) {
+    const status = await reserve(identity);
+    const passport = await assemblePassport({
+      subjectDid: identity.did,
+      now,
+      homeRegistry: registry.registryDid,
+      layers: [
+        {
+          layer: "C1_core_identity",
+          payload: sampleC1(identity, profileFor(name, identity, identity.did, "general"), now),
+          issuerDid: identity.did,
+          issuerRole: "agent",
+          issuerKey: identity.keys.verification,
+          credentialStatus: status,
+          homeRegistry: registry.registryDid,
+        },
+      ],
+    });
+    const document = await didDocumentForRegistration(passport, identity, now, { kind: "issuer", issuerRole: role });
+    const answer = await client.register({ passport, didDocument: document, kind: "issuer", issuerRole: role, identity });
+    if (answer.status !== 201) {
+      throw new Error(`the registry refused ${role}: ${answer.status} ${JSON.stringify(answer.body)}`);
+    }
+    const card = await client.card(identity.did);
+    if (card.attestation !== undefined) {
+      roleAttestations[identity.did] = { attestation: card.attestation, registryCard: registryCard.c1_credential };
+    }
+  }
+  say("attested", "the guild, the guard and the registry, each registered in its role and attested by this registry");
+
   // -------------------------------------------------------------------------
   rule("4. The client's agent proposes a small piece of work");
   const terms: WorkTerms = {
@@ -387,6 +433,7 @@ export async function runTwoOwnersDemo(): Promise<number> {
       knownRegistries: [registry.registryDid],
       trustedCards: issuerCards,
       trustedCardSource: "own-list",
+      roleAttestations,
       attestedIssuers,
       now: at,
     });
@@ -441,12 +488,12 @@ export async function runTwoOwnersDemo(): Promise<number> {
       {
         label: "Mishkat's passport",
         ok: passportOk(clientVerdict),
-        detail: `${clientVerdict.status} · ${clientVerdict.strength} · ${clientVerdict.layers.filter((layer) => layer.present).length} layers · revocation bit checked`,
+        detail: `${clientVerdict.status} · ${clientVerdict.strength} · ${clientVerdict.layers.filter((layer) => layer.present).length} layers · revocation bit checked${clientVerdict.status === "invalid" ? `: ${clientVerdict.layers.find((l) => l.layer === "C1_core_identity")?.errors.join("; ") ?? clientVerdict.errors.join("; ")}` : ""}`,
       },
       {
         label: "Tawq's passport",
         ok: passportOk(workerVerdict),
-        detail: `${workerVerdict.status} · ${workerVerdict.strength} · work record ${workerVerdict.work.valid}/${workerVerdict.work.present} verified`,
+        detail: `${workerVerdict.status} · ${workerVerdict.strength} · work record ${workerVerdict.work.valid}/${workerVerdict.work.present} verified${workerVerdict.status === "invalid" ? `: ${workerVerdict.errors.join("; ")}` : ""}`,
       },
       {
         label: "The agreement both signed",

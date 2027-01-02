@@ -857,6 +857,13 @@ export {
 } from "./replication.js";
 export { verifyRegistryCard, type RegistryCard } from "./registry-card.js";
 export {
+  issueRegistryAttestation,
+  verifyRegistryAttestation,
+  REGISTRY_ATTESTATION_TYPE,
+  type RegistryAttestationPayload,
+  type RegistryAttestationVerdict,
+} from "./registry-attestation.js";
+export {
   registrationPossession,
   verifyRegistrationPossession,
   didDocumentHash,

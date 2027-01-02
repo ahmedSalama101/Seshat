@@ -10,6 +10,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { registryAttesting } from "./fixtures/role-attestation.js";
 import {
   assemblePassport,
   generateAgentIdentity,
@@ -31,6 +32,8 @@ const NOW = new Date("2026-12-19T10:00:00.000Z");
 interface Fixture {
   passport: PassportEnvelope;
   cards: Record<string, string>;
+  /** The registry's attestations of the three issuers' roles, which is what a role is worth. */
+  roleAttestations: Record<string, { attestation: string; registryCard: string }>;
   issuers: AgentIdentity[];
 }
 
@@ -79,7 +82,17 @@ async function fixture(): Promise<Fixture> {
     });
   }
   const passport = await assemblePassport({ subjectDid: subject.did, layers, issuerCards: cards, now: NOW });
-  return { passport, cards, issuers: [guild, guard, registry] };
+  // The registry's attestation of each issuer's role: a card names a key, and only the registry says
+  // which role that key holds (SPEC §18.3).
+  const { roleAttestations } = await registryAttesting(
+    [
+      { did: guild.did, role: "guild" },
+      { did: guard.did, role: "guard" },
+      { did: registry.did, role: "registry" },
+    ],
+    { now: NOW },
+  );
+  return { passport, cards, roleAttestations, issuers: [guild, guard, registry] };
 }
 
 test("peer-attested strong layers are never strong, even when their issuers are on the accepted list", async () => {
@@ -104,6 +117,7 @@ test("role-attested layers without an accepted list are role-attested, not stron
     now: NOW,
     trustedCards: fx.cards,
     trustedCardSource: "own-list",
+    roleAttestations: fx.roleAttestations,
   });
   assert.equal(verdict.strength, "role-attested");
   assert.equal(verdict.strengthRule, "role-attested-only");
@@ -115,6 +129,7 @@ test("strong needs both role-attested layers and an accepted list of their issue
     now: NOW,
     trustedCards: fx.cards,
     trustedCardSource: "own-list",
+    roleAttestations: fx.roleAttestations,
     attestedIssuers: new Set(fx.issuers.map((issuer) => issuer.did)),
   });
   assert.equal(verdict.strength, "strong", verdict.strengthReasons.join("; "));
@@ -125,6 +140,7 @@ test("strong needs both role-attested layers and an accepted list of their issue
     now: NOW,
     trustedCards: fx.cards,
     trustedCardSource: "own-list",
+    roleAttestations: fx.roleAttestations,
     attestedIssuers: new Set(fx.issuers.slice(0, 2).map((issuer) => issuer.did)),
   });
   assert.equal(partial.strength, "weak");

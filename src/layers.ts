@@ -25,9 +25,14 @@ export const STRONG_LAYERS = [
   "C4_economic_reputation",
 ] as const;
 
+/**
+ * Where each level sits. `self-claimed-role` sits with `peer-attested` on purpose: the signature is
+ * real in both, and in neither of them does anyone but the signer say what role the signer holds.
+ */
 export const TRUST_RANK: Record<TrustLevel, number> = {
   "self-asserted": 0,
   "peer-attested": 1,
+  "self-claimed-role": 1,
   "role-attested": 2,
 };
 
@@ -36,7 +41,9 @@ export const TRUST_RANK: Record<TrustLevel, number> = {
  * subject, plus whether the issuer claims the role the paper mandates for that layer.
  *
  * The relationship is the part that cannot be faked: `iss === sub` means the agent is
- * talking about itself, whatever role string the credential carries.
+ * talking about itself, whatever role string the credential carries. What the role string buys is
+ * `self-claimed-role` and no more: a verifier lifts the layer to `role-attested` only when the
+ * registry that holds the signing DID attests that it is registered in that role.
  */
 export function trustLevelFor(input: {
   layer: LayerKey;
@@ -45,7 +52,7 @@ export function trustLevelFor(input: {
   issuerRole: IssuerRole;
 }): TrustLevel {
   if (input.issuerDid === input.subjectDid) return "self-asserted";
-  return MANDATED_ROLES[input.layer].includes(input.issuerRole) ? "role-attested" : "peer-attested";
+  return MANDATED_ROLES[input.layer].includes(input.issuerRole) ? "self-claimed-role" : "peer-attested";
 }
 
 /** True when `a` outranks `b`. */
@@ -60,6 +67,8 @@ export function describeTrust(level: TrustLevel): string {
       return "self-asserted: the agent's own account of itself";
     case "peer-attested":
       return "attested by another party, but not in the role this layer requires";
+    case "self-claimed-role":
+      return "signed by another party that names itself the role this layer requires, with no registry vouching for that role";
     case "role-attested":
       return "attested by another party in the role this layer requires";
   }

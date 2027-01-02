@@ -774,7 +774,14 @@ export class RegistryDirectory {
     return true;
   }
 
-  async issuerCard(endpoint: RegistryEndpoint, did: string): Promise<string | null> {
+  /**
+   * A DID's card from the registry that holds it, with the registry's own attestation of what that DID
+   * is, when the registry publishes one.
+   *
+   * Both come from the one response: the card names the key, and the attestation - signed by the
+   * registry - is the only thing that says the key holds the role a layer requires.
+   */
+  async issuerCard(endpoint: RegistryEndpoint, did: string): Promise<{ card: string; attestation: string | null } | null> {
     this.checkTransport(endpoint);
     const response = await this.get(`${endpoint.url}/card/${encodeURIComponent(did)}`, "application/json", "issuer_cards");
     if (response.status === 404) return null;
@@ -782,7 +789,7 @@ export class RegistryDirectory {
       throw new PassportError(`${endpoint.url}/card/<did> answered ${response.status}`);
     }
     try {
-      const body = JSON.parse(response.text) as { c1_credential?: unknown };
+      const body = JSON.parse(response.text) as { c1_credential?: unknown; attestation?: unknown };
       if (typeof body.c1_credential !== "string") return null;
       // The card has to be for the DID that was asked for: a registry answering with somebody else's
       // card would otherwise be accepted here and re-bound by luck further up (fifth pass).
@@ -790,7 +797,10 @@ export class RegistryDirectory {
       if (!verdict.valid) {
         throw new PassportError(`${endpoint.url}/card/<did> answered with a card that does not verify for ${did}: ${verdict.errors.join("; ")}`);
       }
-      return body.c1_credential;
+      return {
+        card: body.c1_credential,
+        attestation: typeof body.attestation === "string" ? body.attestation : null,
+      };
     } catch (error) {
       if (error instanceof PassportError) throw error;
       throw new PassportError(`${endpoint.url}/card/<did> did not answer with JSON`);
@@ -1543,7 +1553,7 @@ async function runFederatedVerification(
     didCardFor: async () => {
       if (homeUrl === null || home === null) return null;
       try {
-        return await directory.issuerCard(registryEndpoint(home, homeUrl), subjectDid);
+        return (await directory.issuerCard(registryEndpoint(home, homeUrl), subjectDid))?.card ?? null;
       } catch {
         return null;
       }
@@ -1603,6 +1613,8 @@ async function runFederatedVerification(
   // issuer homed elsewhere with its card unrequested, which made "three separate parties" mean "one
   // registry holding all four DIDs" (INTEROP review 3, F3).
   const fetchedCards: Record<string, string> = {};
+  /** The registry's attestation of each issuer's role, from the same response the card came in. */
+  const fetchedAttestations: Record<string, { attestation: string; registryCard: string }> = {};
   const issuers = new Set<string>();
   // Only the seven layers a passport has, never every key in the object. A passport carrying forty
   // junk credentials made this loop fetch a card and a vouch per junk entry per registry - 130
@@ -1638,10 +1650,13 @@ async function runFederatedVerification(
         if (!(await directory.holdsRecord(endpoint, issuer))) continue;
         if (requestBudget.left <= 0) break;
         requestBudget.left -= 1;
-        const card = await directory.issuerCard(endpoint, issuer);
-        if (card !== null) {
-          fetchedCards[issuer] = card;
+        const found = await directory.issuerCard(endpoint, issuer);
+        if (found !== null) {
+          fetchedCards[issuer] = found.card;
           cardSources[issuer] = endpoint.did;
+          if (found.attestation !== null && cards[endpoint.did] !== undefined) {
+            fetchedAttestations[issuer] = { attestation: found.attestation, registryCard: cards[endpoint.did] as string };
+          }
           break;
         }
       } catch {
@@ -1690,12 +1705,12 @@ async function runFederatedVerification(
     }
     try {
       const endpoint: RegistryEndpoint = registryEndpoint(source.registry, source.url);
-      const card = await directory.issuerCard(endpoint, voucher);
-      if (card === null) {
+      const found = await directory.issuerCard(endpoint, voucher);
+      if (found === null) {
         note(`${source.url} holds no card for this DID`);
         continue;
       }
-      cards[voucher] = card;
+      cards[voucher] = found.card;
       cardSources[voucher] = source.registry;
     } catch (error) {
       note(error instanceof Error ? error.message : "the source could not be read");
@@ -1795,6 +1810,9 @@ async function runFederatedVerification(
     ...(Object.keys(cards).length > 0
       ? { trustedCards: cards, trustedCardSource: "registry-record" as const }
       : {}),
+    // A card names a key; the registry's attestation, fetched with it, is what says the key holds the
+    // role the layer requires (SPEC §18.3).
+    ...(Object.keys(fetchedAttestations).length > 0 ? { roleAttestations: fetchedAttestations } : {}),
     // Always passed, even when empty: "strong" is a claim that somebody vouched for the parties
     // that attested, and a verifier that cannot check it must not award it (ADR 0004, INTEROP
     // review 3 F1).

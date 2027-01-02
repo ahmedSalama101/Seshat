@@ -1883,9 +1883,13 @@ test("a card the verifier already holds is not replaced by a registry below it",
     });
     assert.equal(result.valid, true, `the forged card was let in: ${result.errors.join("; ")}`);
     assert.equal(result.card_sources[guild.identity.did], "caller", "the card that counted is the one the verifier named");
+    // The guild's own key verified the layer, which only the real card can do. What a card does not
+    // do is say the guild holds the guild role: this verifier holds no registry attestation for it,
+    // so the layer is `self-claimed-role` (SPEC §18.3). This assertion read "role-attested" until
+    // that rule; the card-source assertion above is the one this test is about.
     assert.equal(
       result.offline.layers.find((layer) => layer.layer === "C2_technical_qualifications")?.trust,
-      "role-attested",
+      "self-claimed-role",
       "the guild's own key verified the layer, which only the real card can do",
     );
   } finally {
