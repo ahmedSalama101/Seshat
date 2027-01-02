@@ -17,7 +17,7 @@ it instead of leaving a sentence that reads fine.
 | R-002 | guarded | R-002 | `src/schema.ts`<br>`src/verify.ts` | `test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
 | R-003 | guarded | 12.55 | `src/didion.ts`<br>`src/registry-binding.ts`<br>`src/types.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/did-method-conformance.test.ts`<br>`test/registry-binding.test.ts`<br>`test/threshold.test.ts` *(import only)* |
 | R-004 | guarded | R-004 | `src/identity.ts`<br>`src/did-discovery.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts` |
-| R-005 | guarded | 9.3 | `src/cli.ts` | `test/document-location.test.ts`<br>`test/passport.test.ts` |
+| R-005 | guarded | 9.3 | `src/cli.ts` | `test/document-location.test.ts`<br>`test/issuer-registration.test.ts`<br>`test/passport.test.ts` |
 | R-006 | guarded | 4.2 | `src/issue.ts`<br>`src/schema.ts`<br>`src/types.ts`<br>`src/verify.ts` | `test/did-discovery.test.ts` *(import only)*<br>`test/onboarding.test.ts` *(import only)*<br>`test/requirement-named-guards.test.ts`<br>`test/threshold.test.ts` *(import only)* |
 | R-007 | guarded | R-007 | `src/identity.ts`<br>`src/didseshat.ts` | `test/crypto-hardening.test.ts` *(import only)*<br>`test/pup.test.ts` *(import only)*<br>`test/security-review-crypto-state.test.ts`<br>`test/security-review-privacy-dos.test.ts` *(import only)*<br>`test/threshold.test.ts` *(import only)* |
 | R-008 | guarded | 12.28 | `test/ownership.test.ts`<br>`src/didseshat.ts`<br>`src/identity.ts` | `test/crypto-hardening.test.ts` *(import only)*<br>`test/passport.test.ts`<br>`test/pup.test.ts` *(import only)*<br>`test/security-review-privacy-dos.test.ts` *(import only)*<br>`test/threshold.test.ts` *(import only)* |
@@ -35,7 +35,7 @@ it instead of leaving a sentence that reads fine.
 | R-020 | guarded | R-020 | `src/live-refresh.ts`<br>`src/refresh-daemon.ts` | `test/c7-seed.test.ts` *(import only)*<br>`test/requirement-guards.test.ts` |
 | R-021 | guarded | 18.0 | `src/renewal.ts` | `test/cli-identity.test.ts`<br>`test/passport.test.ts`<br>`test/renewal.test.ts` *(import only)* |
 | R-022 | guarded | R-022 | `src/verify.ts` | `test/requirement-guards.test.ts` |
-| R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts`<br>`src/cli.ts`<br>`src/crosslayer.ts`<br>`src/sample.ts`<br>`src/verify.ts` | `test/cli-issue-verify.test.ts`<br>`test/credential-issue.test.ts`<br>`test/crosslayer.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
+| R-023 | guarded | 9.3, 12.32, 18.2 | `src/guild.ts`<br>`src/cli.ts`<br>`src/crosslayer.ts`<br>`src/sample.ts`<br>`src/verify.ts` | `test/cli-issue-verify.test.ts`<br>`test/credential-issue.test.ts`<br>`test/crosslayer.test.ts`<br>`test/issuer-registration.test.ts`<br>`test/passport.test.ts`<br>`test/self-issued-layers.test.ts` |
 | R-024 | guarded | R-024 | `src/verify.ts` | `test/requirement-guards.test.ts` |
 | R-025 | guarded | 18.2 | `src/verify.ts` | `test/crosslayer.test.ts` |
 | R-026 | guarded | R-026 | `src/verify.ts`<br>`zk/src/verifier.ts` | `test/requirement-named-guards.test.ts`<br>`zk/test/prover-backend-cache.test.ts` *(import only)*<br>`zk/test/zk.test.ts` *(import only)* |

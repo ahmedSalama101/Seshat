@@ -2342,8 +2342,16 @@ async function cmdRegistryRegister(args: Args): Promise<number> {
   const keysPath = requireFlag(args, "keys");
   const identity = loadIdentity(keysPath);
   const passport = readPassport(passportPath);
-  const document = await didDocumentForRegistration(passport, identity);
+  const kind = flagString(args, "kind") === "issuer" ? "issuer" : "agent";
   const role = flagString(args, "role");
+  // The possession proof is signed while the DID document is built, and it is the proof that says what this
+  // registration is for: a proof signed for an agent registration cannot authorise an issuer one, and the registry
+  // says so by name. Passing the kind here is what makes `--kind issuer --role guild` a registration the registry
+  // can accept at all.
+  const document = await didDocumentForRegistration(passport, identity, new Date(), {
+    kind,
+    ...(role ? { issuerRole: role } : {}),
+  });
   // The registration carries a proof of unique possession, which this process proves itself: the proving system is
   // loaded from the zk package and its artifact and reference string are checked against their pins first. It costs
   // a few seconds per registration, which is why it happens once, at the moment an identity is created (R-063).
@@ -2351,7 +2359,7 @@ async function cmdRegistryRegister(args: Args): Promise<number> {
   const result = await new RegistryClient(url, { ...caFromFlags(args), pupProver: prover }).register({
     passport,
     didDocument: document,
-    kind: flagString(args, "kind") === "issuer" ? "issuer" : "agent",
+    kind,
     identity,
     ...(role ? { issuerRole: role as IssuerRoleType } : {}),
   });
