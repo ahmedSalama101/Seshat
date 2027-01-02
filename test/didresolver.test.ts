@@ -143,6 +143,28 @@ test("resolution reads a document published to a directory", async () => {
   }
 });
 
+test("a source given one document file resolves the DID in it", async () => {
+  // `did document --out qs/did.json` writes one file, and a resolver pointed at it used to fail with ENOTDIR:
+  // the caller had to know that a directory of `<id>.json` files is what a file source wants. Found by walking
+  // the outsider path.
+  const { identity, document } = await agent();
+  const dir = mkdtempSync(join(tmpdir(), "seshat-did-one-"));
+  const file = join(dir, "did.json");
+  try {
+    writeFileSync(file, JSON.stringify(document));
+    const resolver = new SeshatResolver({ sources: [new FileDidSource(file)] });
+    const result = await resolver.resolve(identity.did);
+    assert.equal(result.didDocument?.id, identity.did);
+    assert.equal(result.didResolutionMetadata.error, undefined);
+    // The same file asked about somebody else is not their document.
+    const stranger = generateAgentIdentity();
+    const other = await resolver.resolve(stranger.did);
+    assert.equal(other.didDocument, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an unknown DID is notFound, and the resolver says so without inventing a document", async () => {
   const { document } = await agent();
   const stranger = generateAgentIdentity();
