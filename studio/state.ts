@@ -303,6 +303,8 @@ export class Studio {
   private guild: AgentIdentity | null = null;
   private guard: AgentIdentity | null = null;
   private issuerCards: Record<string, string> = {};
+  /** The registry's attestation of each issuer's role, served with its card. */
+  private roleAttestations: Record<string, { attestation: string; registryCard: string }> = {};
   private client: RegistryClient | null = null;
 
   private you: Participant | null = null;
@@ -335,7 +337,10 @@ export class Studio {
     const registryDir = join(dir, "registry");
     mkdirSync(registryDir, { recursive: true });
     studio.registry = await startRegistryServer({ dir: registryDir, port: 0, rateLimit: false });
-    studio.ledger = loadOrCreateRegistryIdentity(registryDir);
+    // The C4 party is a DID of its own rather than the registry's own identity: a registry cannot
+    // register itself as a third party, and a C4 layer the registry signs for itself is the agent's
+    // word one step removed. The registry registers this one like any other issuer.
+    studio.ledger = generateAgentIdentity();
     studio.guild = generateAgentIdentity();
     studio.guard = generateAgentIdentity();
     studio.client = new RegistryClient(studio.registry.url);
@@ -362,6 +367,18 @@ export class Studio {
       [studio.guard.did]: await issuerCard(studio.guard, "ClearSight Guard"),
       [studio.ledger.did]: await issuerCard(studio.ledger, "The Ledger"),
     };
+    // The three parties register with this registry in the roles their layers ask for. That
+    // registration is what a stranger can check: the registry serves a signed attestation with each
+    // card, and a card on its own names a key, not a role (SPEC 18.3).
+    //
+    // A failure here has to take the registry down with it: this page started a listener, and a page
+    // that throws on the way up while leaving a server behind is a leak the caller cannot see.
+    try {
+      await studio.registerIssuers();
+    } catch (error) {
+      await studio.close();
+      throw error;
+    }
     return studio;
   }
 
@@ -914,6 +931,54 @@ export class Studio {
     return participant;
   }
 
+  /**
+   * Register the three parties that sign for others, in the roles their layers ask for.
+   *
+   * This is the step that makes `strong` mean something: the registry serves a signed attestation of
+   * what it registered each DID as, and a stranger reads the roles from there. Without it the three
+   * layers are `self-claimed-role` - the studio wrote the cards itself, and a card names a key.
+   */
+  private async registerIssuers(): Promise<void> {
+    const client = this.client as RegistryClient;
+    const registryCard = await client.registryCard();
+    // The status list is the registry's own credential, so a verifier that reads it holds the
+    // registry's card like any other.
+    this.issuerCards[registryCard.did] = registryCard.c1_credential;
+    const now = new Date();
+    for (const [identity, role, name] of [
+      [this.guild as AgentIdentity, "guild", "Cairo Agents Guild"],
+      [this.guard as AgentIdentity, "guard", "ClearSight Guard"],
+      [this.ledger as AgentIdentity, "registry", "The Ledger"],
+    ] as [AgentIdentity, "guild" | "guard" | "registry", string][]) {
+      const status = await this.reserve(identity);
+      const passport = await assemblePassport({
+        subjectDid: identity.did,
+        now,
+        homeRegistry: this.registryDid,
+        layers: [
+          {
+            layer: "C1_core_identity",
+            payload: sampleC1(identity, profileFor(name, identity.did, "general"), now),
+            issuerDid: identity.did,
+            issuerRole: "agent",
+            issuerKey: identity.keys.verification,
+            credentialStatus: status,
+            homeRegistry: this.registryDid,
+          },
+        ],
+      });
+      const document = await didDocumentForRegistration(passport, identity, now, { kind: "issuer", issuerRole: role });
+      const answer = await client.register({ passport, didDocument: document, kind: "issuer", issuerRole: role, identity });
+      if (answer.status !== 201) {
+        throw new StudioRefused(`The registry refused the ${role} registration: ${answer.status} ${JSON.stringify(answer.body).slice(0, 200)}`);
+      }
+      const card = await client.card(identity.did);
+      if (card.attestation !== undefined) {
+        this.roleAttestations[identity.did] = { attestation: card.attestation, registryCard: registryCard.c1_credential };
+      }
+    }
+  }
+
   /** Reserve this agent's revocation bit: one bit per DID, spent once. */
   private async reserve(identity: AgentIdentity): Promise<CredentialStatus> {
     const client = this.client as RegistryClient;
@@ -1018,6 +1083,7 @@ export class Studio {
       knownRegistries: [this.registryDid],
       trustedCards: this.issuerCards,
       trustedCardSource: "own-list",
+      roleAttestations: this.roleAttestations,
       attestedIssuers: new Set([(this.guild as AgentIdentity).did, (this.guard as AgentIdentity).did, (this.ledger as AgentIdentity).did]),
       now: at,
     });
